@@ -105,6 +105,32 @@ export function createTimelineQueries(ctx: TimelineQueriesContext) {
     )
   }
 
+  /** Width of the visible timeline lane (px), right of the pinned header column. */
+  function visibleTimelineWidthPx(): number {
+    const a = app.value
+    if (!a) return 0
+    return a.renderer.screen.width - SCROLLBAR_WIDTH - geometry.headerWidth()
+  }
+
+  /** Edge auto-scroll pressure for a group drag. A selection narrower than the
+   *  visible lane chases its leading clip edge — "as if the cursor were on the
+   *  furthest clip" — so the destination stays in view. A selection WIDER than
+   *  the lane can never bring that edge on-screen, so chasing it would run away
+   *  to the end of the timeline the moment the drag starts; such drags fall
+   *  back to the cursor, whose pressure only exists while the hand sits in an
+   *  edge zone. */
+  function groupAutoScrollDelta(
+    leadMs: number | null,
+    cursorClientX: number | null,
+    spanMs: number
+  ): number {
+    if (leadMs === null || cursorClientX === null) return 0
+    const pxPerSecond = geometry.pxPerSecond.value
+    const viewportMs = pxPerSecond > 0 ? (visibleTimelineWidthPx() / pxPerSecond) * 1000 : 0
+    if (spanMs > viewportMs) return clipAutoScrollDelta(cursorClientX)
+    return clipAutoScrollDeltaAtMs(leadMs)
+  }
+
   /**
    * Host-local pointer to world (content) coordinates, or `null` in the ruler band.
    *
@@ -286,6 +312,7 @@ export function createTimelineQueries(ctx: TimelineQueriesContext) {
     snapTimelineMs,
     clipAutoScrollDelta,
     clipAutoScrollDeltaAtMs,
+    groupAutoScrollDelta,
     hitTestClip,
     hitTestMarker,
     hitTestPlayhead,

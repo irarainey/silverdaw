@@ -102,7 +102,7 @@ export function useDragHandlers(opts: DragHandlersOptions): DragHandlers {
     pointerToRawMsClamped,
     snapTimelineMs,
     clipAutoScrollDelta,
-    clipAutoScrollDeltaAtMs,
+    groupAutoScrollDelta: queriesGroupAutoScrollDelta,
     hitTestClip,
     hitTestMarker,
     hitTestPlayhead,
@@ -751,10 +751,27 @@ export function useDragHandlers(opts: DragHandlersOptions): DragHandlers {
     return lead
   }
 
-  /** Auto-scroll pressure for a group drag, driven by the leading clip edge rather than the cursor. */
+  /** Timeline span (ms) from the earliest origin start to the latest origin end. */
+  function groupSpanMs(): number {
+    let minStartMs = Number.POSITIVE_INFINITY
+    let maxEndMs = Number.NEGATIVE_INFINITY
+    for (const o of groupDragOrigins) {
+      const clip = project.clips[o.clipId]
+      if (!clip) continue
+      minStartMs = Math.min(minStartMs, o.startMs)
+      maxEndMs = Math.max(maxEndMs, o.startMs + effectiveClipDurationMs(clip))
+    }
+    return maxEndMs === Number.NEGATIVE_INFINITY ? 0 : maxEndMs - minStartMs
+  }
+
+  /** Auto-scroll pressure for a group drag: the leading clip edge for a selection that fits the
+   *  viewport, the cursor for a wider one (see `timelineQueries.groupAutoScrollDelta`). */
   function groupAutoScrollDelta(): number {
-    const leadMs = groupLeadingEdgeMs()
-    return leadMs === null ? 0 : clipAutoScrollDeltaAtMs(leadMs)
+    return queriesGroupAutoScrollDelta(
+      groupLeadingEdgeMs(),
+      latestClipDragPointer?.clientX ?? null,
+      groupSpanMs()
+    )
   }
 
   function onGroupPointerMove(e: PointerEvent): void {

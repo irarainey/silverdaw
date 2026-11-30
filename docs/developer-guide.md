@@ -5327,7 +5327,10 @@ and its header panel.
 **Multi-selection.** Shift-click builds a same-track range and Ctrl-click toggles clips across
 tracks; the store keeps a `selectedClipIds` set alongside the single anchor clip. When more than
 one clip is selected, Delete / Ctrl+L / Duplicate / Copy / Cut and the dedicated context menu act
-on the whole set (each as one undo step), a body-drag moves the group by a uniform delta, and
+on the whole set (each as one undo step), a body-drag moves the group by a uniform delta (near
+the viewport edge the timeline auto-scrolls to keep the group's leading clip edge in view; a
+selection **wider** than the viewport follows the cursor instead, so the view only slides while
+the pointer sits in an edge zone rather than running to the end of the timeline), and
 Paste drops the whole group at the playhead starting on the selected track — keeping each clip's
 relative timing and track offset, rejected wholesale if any clip wouldn't fit. Selection is
 renderer-only (never serialised), so it needs no migration.
