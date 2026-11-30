@@ -25,6 +25,7 @@ import {
   createWaveformRunMerger
 } from './waveformColumn'
 import { CLIP_VERTICAL_PADDING } from './constants'
+import { fillDashedOutline, type DashOutlineStyle } from './dashedOutline'
 import { createClipHeaderRenderer } from './clipHeaderRenderer'
 import { createClipDecorationsRenderer } from './clipDecorationsRenderer'
 import type { ClipHitRegion } from './useDragHandlers'
@@ -33,6 +34,9 @@ import type { TimelineSceneResources } from './timeline-scene-resources'
 
 /** Minimum px height per stacked stereo lane. */
 const MIN_STEREO_LANE_HEIGHT = 18
+
+/** Selected-clip outline: a touch thicker than the 3 px selected border it overlays. */
+const SELECTED_CLIP_DASH: DashOutlineStyle = { thickness: 4, dash: 7, gap: 5, alpha: 1 }
 
 export interface ClipRendererContext {
   sceneResources: TimelineSceneResources
@@ -589,6 +593,28 @@ export function createClipRenderer(ctx: ClipRendererContext) {
     }
 
     drawClipHeader(clip, absX, innerY, w, palette, libItem, markerSourceBpm)
+
+    // Selected-clip dashed outline: own pooled graphics, added after the header
+    // strip and badges so nothing covers it, and FILLED dashes because
+    // stroke-only pooled Graphics silently never paint in Pixi's batcher (see
+    // the beat-marker comment above — this renderer was bitten by it before).
+    // The dashes use the palette's light `wave` shade: in the `border` colour
+    // they would sit on the identical-coloured solid border and vanish.
+    if (isSelected) {
+      const outline = acquireGraphics(G)
+      fillDashedOutline(
+        outline,
+        absX,
+        innerY,
+        w,
+        innerH,
+        worldLeft,
+        worldRight,
+        palette.wave,
+        SELECTED_CLIP_DASH
+      )
+      tracksL.addChild(outline)
+    }
   }
 
   return {
