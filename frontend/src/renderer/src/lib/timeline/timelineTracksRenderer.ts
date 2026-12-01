@@ -17,7 +17,6 @@ import {
   GRID_BEAT,
   GRID_SUB,
   MIN_BAR_SPACING_PX,
-  MIN_TICK_SPACING_PX,
   RULER_HEIGHT,
   RULER_TICK,
   SCROLLBAR_WIDTH,
@@ -29,8 +28,8 @@ import { drawAutomationLane } from './automationLaneRenderer'
 import { makeLaneHeightOf } from '@/lib/automation/laneLayout'
 import type { GridGeometry } from './useGridGeometry'
 import type { createClipRenderer } from './clipRenderer'
-import { barThinningStep, horizontalOverscanPx, isBarKept } from './timelineWindow'
-import { visibleSubRange } from './timelineWindow'
+import { barThinningStep, horizontalOverscanPx } from './timelineWindow'
+import { computeGridBand, firstStrideSub, gridTierAt } from './timelineGridBand'
 
 export interface TimelineTracksRendererDeps {
   app: ShallowRef<Application | null>
@@ -81,44 +80,26 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
     const gridBottom = RULER_HEIGHT + Math.max(trackAreaHeight.value, tracksContentHeight.value)
     if (gridBottom <= gridTop || rightEdge <= gridLeft) return
 
-    const pxPerBeat = (60 / transport.bpm) * pxPerSecond.value
-    const pxPerSub = pxPerBeat / subsPerBeat.value
-    const subsPerBarNow = subsPerBar.value
-    const pxPerBar = (subsPerBarNow / subsPerBeat.value) * pxPerBeat
+    // Same band and density rules as the ruler ticks.
+    const band = computeGridBand({
+      bpm: transport.bpm,
+      pxPerSecond: pxPerSecond.value,
+      subsPerBeat: subsPerBeat.value,
+      subsPerBar: subsPerBar.value,
+      scrollX: scrollX.value,
+      viewWidth: rightEdge - gridLeft,
+      projectDurationMs: project.durationMs
+    })
+    const barStep = barThinningStep(band.pxPerBar, MIN_BAR_SPACING_PX)
 
-    const viewWidth = rightEdge - gridLeft
-    const projectPx = (project.durationMs / 1000) * pxPerSecond.value
-    const lastSub = Math.ceil((projectPx + viewWidth) / pxPerSub)
-    // Window to the visible band (see drawRulerTicks); horizontal scroll rebuilds.
-    const { first: firstSub, last: lastVisibleSub } = visibleSubRange(
-      scrollX.value,
-      viewWidth,
-      pxPerSub,
-      lastSub
-    )
-
-    // Same density rules as the ruler ticks (see drawRulerTicks): suppress
-    // tiers finer than the minimum spacing, thin bars by displayed bar number,
-    // and stride the band loop by the finest tier actually drawn. Bars use
-    // the wider minimum so the strongest lines never pack into a solid wall.
-    const drawSubs = pxPerSub >= MIN_TICK_SPACING_PX
-    const drawBeats = pxPerBeat >= MIN_TICK_SPACING_PX
-    const barStep = barThinningStep(pxPerBar, MIN_BAR_SPACING_PX)
-    const stride = drawSubs ? 1 : drawBeats ? subsPerBeat.value : subsPerBarNow
-
-    const subLines = new G()
-    const beatLines = new G()
-    const barLines = new G()
-
-    for (let s = Math.ceil(firstSub / stride) * stride; s <= lastVisibleSub; s += stride) {
-      const x = gridLeft + s * pxPerSub + 0.5
-      const isBar =
-        s % subsPerBarNow === 0 && isBarKept(s / subsPerBarNow, barStep)
-      const isBeat = drawBeats && s % subsPerBeat.value === 0
-      const target = isBar ? barLines : isBeat ? beatLines : subLines
-      if (!isBar && !isBeat && !drawSubs) continue
-      target.moveTo(x, gridTop).lineTo(x, gridBottom)
+    const lines = { bar: new G(), beat: new G(), sub: new G() }
+    for (let s = firstStrideSub(band); s <= band.lastSub; s += band.stride) {
+      const tier = gridTierAt(band, s, barStep)
+      if (!tier) continue
+      const x = gridLeft + s * band.pxPerSub + 0.5
+      lines[tier].moveTo(x, gridTop).lineTo(x, gridBottom)
     }
+    const { sub: subLines, beat: beatLines, bar: barLines } = lines
     subLines.stroke({ color: GRID_SUB, width: 1, alpha: 0.5 })
     beatLines.stroke({ color: GRID_BEAT, width: 1, alpha: 0.7 })
     barLines.stroke({ color: GRID_BAR, width: 1, alpha: 0.95 })

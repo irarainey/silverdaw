@@ -14,7 +14,6 @@ import {
   MARKER,
   MIN_BAR_LABEL_SPACING_PX,
   MIN_BAR_SPACING_PX,
-  MIN_TICK_SPACING_PX,
   MIN_TIME_LABEL_SPACING_PX,
   RULER_BG,
   RULER_HEIGHT,
@@ -24,7 +23,8 @@ import {
   TRACK_HEADER_BG
 } from './constants'
 import type { GridGeometry } from './useGridGeometry'
-import { barThinningStep, formatRulerTime, isBarKept, timeLabelStepSeconds, visibleSubRange } from './timelineWindow'
+import { barThinningStep, formatRulerTime, timeLabelStepSeconds } from './timelineWindow'
+import { computeGridBand, firstStrideSub, gridTierAt, type GridBand } from './timelineGridBand'
 
 export interface TimelineRulerRendererDeps {
   app: ShallowRef<Application | null>
@@ -137,88 +137,20 @@ export function createTimelineRulerRenderer(deps: TimelineRulerRendererDeps) {
     ruler.addChild(headerCorner)
   }
 
-  /** Bar/beat/sub ticks drawn in world coordinates for translate-only scroll. */
-  function drawRulerTicks(width: number): void {
+  /**
+   * Full-height ticks, each with a label hanging to its right so the label at
+   * the timeline origin is never centred under the pinned header corner.
+   */
+  function drawLabelledTicks(labels: { text: string; x: number }[]): void {
     const rulerTicks = rulerTicksLayer.value
     const G = GraphicsCtor.value
     const T = TextCtor.value
     if (!rulerTicks || !G) return
 
-    if (project.tracks.length === 0) return
-
-    const rightEdge = width - SCROLLBAR_WIDTH
-
-    const pxPerBeat = (60 / transport.bpm) * pxPerSecond.value
-    const pxPerSub = pxPerBeat / subsPerBeat.value
-    const subsPerBarNow = subsPerBar.value
-    const pxPerBar = (subsPerBarNow / subsPerBeat.value) * pxPerBeat
-
-    // Project extent in subdivisions, used as the clamp ceiling for the band.
-    const viewWidth = rightEdge - headerWidth()
-    const projectPx = (project.durationMs / 1000) * pxPerSecond.value
-    const lastSub = Math.ceil((projectPx + viewWidth) / pxPerSub)
-    // Window to the visible band: at high zoom a long project spans thousands of
-    // ticks/labels, almost all off-screen. Horizontal scroll rebuilds the band.
-    const { first: firstSub, last: lastVisibleSub } = visibleSubRange(
-      scrollX.value,
-      viewWidth,
-      pxPerSub,
-      lastSub
-    )
-
-    // Zoomed far out the fine tiers would draw as a solid smear, so tiers
-    // closer than the minimum spacing are suppressed and bars — the anchor
-    // tier — thin by displayed bar number instead. The band loop strides by
-    // the finest tier actually drawn, so a suppressed sub tier can't iterate
-    // thousands of sub-pixel subdivisions per rebuild.
-    const drawSubs = pxPerSub >= MIN_TICK_SPACING_PX
-    const drawBeats = pxPerBeat >= MIN_TICK_SPACING_PX
-    const barCounterStart = project.barCounterStart
-    const barTickStep = barThinningStep(pxPerBar, MIN_BAR_SPACING_PX)
-    const barLabelStep = barThinningStep(pxPerBar, MIN_BAR_LABEL_SPACING_PX)
-    const stride = drawSubs ? 1 : drawBeats ? subsPerBeat.value : subsPerBarNow
-    // Preferences > Timeline > "Show time on the ruler" swaps bar numbers for clock labels; its
-    // labelled ticks replace the bar tier so every tall tick is readable.
-    const timeScale = ui.rulerShowsTime
-    const isLabelledBar = (barIndex: number): boolean =>
-      isBarKept(barIndex, barLabelStep)
-
-    const subTicks = new G()
-    const beatTicks = new G()
-    const barTicks = new G()
-    // Labelled ticks run the full ruler height so each label hangs beside its own tick.
-    const labelTicks = new G()
-
-    for (let s = Math.ceil(firstSub / stride) * stride; s <= lastVisibleSub; s += stride) {
-      const x = headerWidth() + s * pxPerSub + 0.5
-      const barIndex = s / subsPerBarNow
-      const onBar = !timeScale && s % subsPerBarNow === 0
-      if (onBar && isLabelledBar(barIndex)) {
-        labelTicks.moveTo(x, 0).lineTo(x, RULER_HEIGHT - 1)
-        continue
-      }
-      const isBar = onBar && isBarKept(barIndex, barTickStep)
-      const isBeat = drawBeats && s % subsPerBeat.value === 0
-      const tickH = isBar ? 14 : isBeat ? 10 : 5
-      const target = isBar ? barTicks : isBeat ? beatTicks : subTicks
-      if (!isBar && !isBeat && !drawSubs) continue
-      target.moveTo(x, RULER_HEIGHT - tickH).lineTo(x, RULER_HEIGHT - 1)
-    }
-    subTicks.stroke({ color: GRID_SUB, width: 1, alpha: 0.9 })
-    beatTicks.stroke({ color: GRID_BEAT, width: 1, alpha: 0.95 })
-    barTicks.stroke({ color: GRID_BAR, width: 1, alpha: 1.0 })
-    labelTicks.stroke({ color: GRID_BAR, width: 1, alpha: 1.0 })
-    rulerTicks.addChild(subTicks)
-    rulerTicks.addChild(beatTicks)
-    rulerTicks.addChild(barTicks)
-    rulerTicks.addChild(labelTicks)
-
-    // Bar labels: barCounterStart is the first bar's number (default 1; 0 or lower for lead-in).
-    // Zoomed out, labels thin to round bar numbers (see `isBarKept`) so they never cramp.
-    if (!T) return
-    // Labels hang to the right of their tick, so the one at the timeline origin
-    // is never centred under the pinned header corner and clipped.
-    const addLabel = (text: string, x: number): void => {
+    const ticks = new G()
+    for (const { text, x } of labels) {
+      ticks.moveTo(x, 0).lineTo(x, RULER_HEIGHT - 1)
+      if (!T) continue
       const label = new T({
         text,
         style: {
@@ -231,30 +163,78 @@ export function createTimelineRulerRenderer(deps: TimelineRulerRendererDeps) {
       label.y = 0
       rulerTicks.addChild(label)
     }
+    ticks.stroke({ color: GRID_BAR, width: 1, alpha: 1.0 })
+    rulerTicks.addChild(ticks)
+  }
 
-    if (!timeScale) {
-      const firstLabelSub = Math.ceil(firstSub / subsPerBarNow) * subsPerBarNow
-      for (let s = firstLabelSub; s <= lastVisibleSub; s += subsPerBarNow) {
-        const barIndex = s / subsPerBarNow
-        if (!isLabelledBar(barIndex)) continue
-        const x = headerWidth() + s * pxPerSub + 0.5
-        addLabel(String(barIndex + barCounterStart), x)
-      }
-      return
+  /** Bar numbers, thinned to round bars when zoomed out. `barCounterStart` is the first bar's number. */
+  function barLabels(band: GridBand, labelStep: number): { text: string; x: number }[] {
+    const labels: { text: string; x: number }[] = []
+    const firstBar = Math.ceil(band.firstSub / band.subsPerBar / labelStep) * labelStep
+    for (let bar = firstBar; bar * band.subsPerBar <= band.lastSub; bar += labelStep) {
+      labels.push({
+        text: String(bar + project.barCounterStart),
+        x: headerWidth() + bar * band.subsPerBar * band.pxPerSub + 0.5
+      })
     }
+    return labels
+  }
 
+  /** Clock-time labels at round intervals, independent of the bar grid. */
+  function timeLabels(band: GridBand): { text: string; x: number }[] {
+    const labels: { text: string; x: number }[] = []
     const pxPerSec = pxPerSecond.value
     const stepSec = timeLabelStepSeconds(pxPerSec, MIN_TIME_LABEL_SPACING_PX)
-    const firstSec = Math.ceil((firstSub * pxPerSub) / pxPerSec / stepSec) * stepSec
-    const lastSec = (lastVisibleSub * pxPerSub) / pxPerSec
-    const timeTicks = new G()
+    const firstSec = Math.ceil((band.firstSub * band.pxPerSub) / pxPerSec / stepSec) * stepSec
+    const lastSec = (band.lastSub * band.pxPerSub) / pxPerSec
     for (let t = firstSec; t <= lastSec; t += stepSec) {
-      const x = headerWidth() + t * pxPerSec + 0.5
-      timeTicks.moveTo(x, 0).lineTo(x, RULER_HEIGHT - 1)
-      addLabel(formatRulerTime(t), x)
+      labels.push({ text: formatRulerTime(t), x: headerWidth() + t * pxPerSec + 0.5 })
     }
-    timeTicks.stroke({ color: GRID_BAR, width: 1, alpha: 1.0 })
-    rulerTicks.addChild(timeTicks)
+    return labels
+  }
+
+  /** Bar/beat/sub ticks and labels drawn in world coordinates for translate-only scroll. */
+  function drawRulerTicks(width: number): void {
+    const rulerTicks = rulerTicksLayer.value
+    const G = GraphicsCtor.value
+    if (!rulerTicks || !G) return
+
+    if (project.tracks.length === 0) return
+
+    const band = computeGridBand({
+      bpm: transport.bpm,
+      pxPerSecond: pxPerSecond.value,
+      subsPerBeat: subsPerBeat.value,
+      subsPerBar: subsPerBar.value,
+      scrollX: scrollX.value,
+      viewWidth: width - SCROLLBAR_WIDTH - headerWidth(),
+      projectDurationMs: project.durationMs
+    })
+
+    // With "Show time on the ruler" on, clock labels replace the bar tier, so
+    // no bar ticks are drawn. Otherwise labelled bars are drawn by
+    // `drawLabelledTicks` and the remaining kept bars get the tall tick here.
+    const showTime = ui.rulerShowsTime
+    const barTickStep = showTime ? 0 : barThinningStep(band.pxPerBar, MIN_BAR_SPACING_PX)
+    const barLabelStep = barThinningStep(band.pxPerBar, MIN_BAR_LABEL_SPACING_PX)
+
+    const ticks = { bar: new G(), beat: new G(), sub: new G() }
+    const tickHeight = { bar: 14, beat: 10, sub: 5 }
+    for (let s = firstStrideSub(band); s <= band.lastSub; s += band.stride) {
+      const tier = gridTierAt(band, s, barTickStep)
+      if (!tier) continue
+      if (tier === 'bar' && (s / band.subsPerBar) % barLabelStep === 0) continue
+      const x = headerWidth() + s * band.pxPerSub + 0.5
+      ticks[tier].moveTo(x, RULER_HEIGHT - tickHeight[tier]).lineTo(x, RULER_HEIGHT - 1)
+    }
+    ticks.sub.stroke({ color: GRID_SUB, width: 1, alpha: 0.9 })
+    ticks.beat.stroke({ color: GRID_BEAT, width: 1, alpha: 0.95 })
+    ticks.bar.stroke({ color: GRID_BAR, width: 1, alpha: 1.0 })
+    rulerTicks.addChild(ticks.sub)
+    rulerTicks.addChild(ticks.beat)
+    rulerTicks.addChild(ticks.bar)
+
+    drawLabelledTicks(showTime ? timeLabels(band) : barLabels(band, barLabelStep))
   }
 
   return { drawRulerChrome, drawRulerTicks, drawMarkers, drawTimelineSelection, drawHeaderDivider }
