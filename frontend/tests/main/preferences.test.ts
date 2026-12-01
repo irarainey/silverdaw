@@ -19,6 +19,7 @@ const base: UiPrefs = {
   skipButtonTarget: 'timelineEnds',
   waveformDisplayMode: 'summary',
   libraryPanelCollapsed: false,
+  rulerShowsTime: false,
   fileBrowserFolders: []
 }
 
@@ -97,6 +98,11 @@ describe('sanitiseUiPrefs', () => {
     expect(sanitiseUiPrefs({ skipButtonTarget: 'bogus' }, base).skipButtonTarget).toBe('timelineEnds')
     expect(sanitiseUiPrefs({ waveformDisplayMode: 'stereo' }, base).waveformDisplayMode).toBe('stereo')
     expect(sanitiseUiPrefs({ waveformDisplayMode: 'bogus' }, base).waveformDisplayMode).toBe('summary')
+  })
+
+  it('only accepts a boolean ruler time preference', () => {
+    expect(sanitiseUiPrefs({ rulerShowsTime: true }, base).rulerShowsTime).toBe(true)
+    expect(sanitiseUiPrefs({ rulerShowsTime: 'yes' }, base).rulerShowsTime).toBe(false)
   })
 
   it('ignores unknown extra keys', () => {

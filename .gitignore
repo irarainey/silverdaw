@@ -86,3 +86,6 @@ backend/tools/bpm_eval/manifest.csv
 # Playwright Electron e2e artefacts (traces, HTML report)
 frontend/test-results/
 frontend/playwright-report/
+
+# JetBrains IDEs
+.idea/

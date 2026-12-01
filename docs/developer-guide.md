@@ -1506,6 +1506,12 @@ save when at the default `1`, and round-trip through `PROJECT_STATE` and the
 `.silverdaw` file. `barCounterStart` is user-editable from the Project Properties
 dialog; `mixdownStartBar` is edited in the Export Mixdown dialog and changing it
 does not affect `barCounterStart` (and vice versa).
+Zoomed out, the ruler and grid keep the first bar and then every
+power-of-two-th bar counted from it (`1, 3, 5, …`, `1, 5, 9, …`, `1, 9, 17, …`),
+so the spacing is always even and matches four-bar phrase starts. **Preferences ▸ Timeline ▸ Show time on the ruler** (the
+`rulerShowsTime` UI preference, off by default) swaps the bar numbers for
+`mm:ss` / `hh:mm:ss` labels at every zoom. Each label hangs to the right of its
+tick, and only labelled ticks run the full ruler height.
 `CLIP.locked` is an optional boolean (absent == unlocked) that freezes a clip
 against move / trim / split gestures on the timeline; the lock is per-clip,
 not propagated across linked saved clip siblings, and round-trips through

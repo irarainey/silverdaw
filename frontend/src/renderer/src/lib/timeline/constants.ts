@@ -50,7 +50,15 @@ export const ZOOM_WHEEL_NOTCH = 20
 // solid walls when packed tighter than this.
 export const MIN_TICK_SPACING_PX = 5
 export const MIN_BAR_SPACING_PX = 10
+// Bar numbers thin to the same power-of-two bar steps once bars sit closer than
+// the label spacing, so numbers stay uncramped and land on round values.
 export const MIN_BAR_LABEL_SPACING_PX = 40
+// Time-scale labels (View > Time Ruler) reserve room for the widest form,
+// "hh:mm:ss", so long projects never overlap labels.
+export const MIN_TIME_LABEL_SPACING_PX = 72
+// Gap between a labelled ruler tick and its label, which hangs to the right of
+// the tick (so the label at the timeline origin is not clipped by the header).
+export const LABEL_TICK_INSET_PX = 3
 
 // ─── Musical grid ───────────────────────────────────────────────────────────
 // The drawn sub-beat tier follows the selected snap grid, so it is resolved per
