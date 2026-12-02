@@ -1,6 +1,12 @@
 import { ref } from 'vue'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { MAX_PX_PER_SECOND, MIN_PX_PER_SECOND, ZOOM_STEP_FACTOR } from '@/lib/timeline/constants'
+import {
+  MAX_PX_PER_SECOND,
+  MIN_PX_PER_SECOND,
+  ZOOM_PINCH_SENSITIVITY,
+  ZOOM_STEP_FACTOR,
+  ZOOM_WHEEL_NOTCH
+} from '@/lib/timeline/constants'
 import { useTimelineZoom, type TimelineZoomDeps } from '@/lib/timeline/useTimelineZoom'
 
 function makeDeps(overrides: Partial<TimelineZoomDeps> = {}): {
@@ -146,27 +152,35 @@ describe('useTimelineZoom — onWheel', () => {
     expect(setPxPerSecond.mock.calls[0]?.[0]).toBeCloseTo(10 / ZOOM_STEP_FACTOR, 8)
   })
 
-  it('a small pinch delta moves the zoom a matching fraction of a step', () => {
+  it('a small pinch delta moves the zoom by the pinch-scaled fraction of a step', () => {
     const setPxPerSecond = vi.fn((v: number) => v)
     const h = makeDeps({ setPxPerSecond, pxPerSecond: () => 100 })
     const { onWheel } = useTimelineZoom(h.deps)
     onWheel(wheel({ deltaY: -5, ctrlKey: true }))
     const next = setPxPerSecond.mock.calls[0]?.[0] as number
-    // One twentieth of a notch, so one twentieth of the step factor's change.
-    expect(next).toBeGreaterThan(100)
-    expect(next).toBeLessThan(100 * 1.02)
+    const fractionOfNotch = (5 / ZOOM_WHEEL_NOTCH) * ZOOM_PINCH_SENSITIVITY
+    expect(next).toBeCloseTo(100 * Math.pow(ZOOM_STEP_FACTOR, fractionOfNotch), 8)
   })
 
-  it('pinch deltas compose like wheel notches (two half-notches = one step)', () => {
+  it('pinch deltas compose additively, scaled by the pinch sensitivity', () => {
     const h = makeDeps()
     h.deps.setPxPerSecond = (v: number) => {
       h.pxPerSecond.value = v
       return v
     }
     const { onWheel } = useTimelineZoom(h.deps)
-    onWheel(wheel({ deltaY: 50, ctrlKey: true }))
-    onWheel(wheel({ deltaY: 50, ctrlKey: true }))
-    expect(h.pxPerSecond.value).toBeCloseTo(100 / ZOOM_STEP_FACTOR, 8)
+    onWheel(wheel({ deltaY: 10, ctrlKey: true }))
+    onWheel(wheel({ deltaY: 10, ctrlKey: true }))
+    const fractionOfNotch = (20 / ZOOM_WHEEL_NOTCH) * ZOOM_PINCH_SENSITIVITY
+    expect(h.pxPerSecond.value).toBeCloseTo(100 / Math.pow(ZOOM_STEP_FACTOR, fractionOfNotch), 8)
+  })
+
+  it('a full-notch wheel is unaffected by the pinch sensitivity', () => {
+    const setPxPerSecond = vi.fn((v: number) => v)
+    const h = makeDeps({ setPxPerSecond, pxPerSecond: () => 100 })
+    const { onWheel } = useTimelineZoom(h.deps)
+    onWheel(wheel({ deltaY: -ZOOM_WHEEL_NOTCH, ctrlKey: true }))
+    expect(setPxPerSecond.mock.calls[0]?.[0]).toBeCloseTo(100 * ZOOM_STEP_FACTOR, 8)
   })
 })
 

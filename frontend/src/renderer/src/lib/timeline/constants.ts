@@ -41,7 +41,13 @@ export const ZOOM_STEP_FACTOR = 1.2
  * A touchpad pinch arrives as a rapid stream of much smaller deltas, which
  * `zoomTargetForDelta` converts into a proportionally smaller zoom change.
  */
-export const ZOOM_WHEEL_NOTCH = 20
+export const ZOOM_WHEEL_NOTCH = 100
+/**
+ * Extra gain for touchpad pinch, tunable independently of the mouse wheel.
+ * Ctrl+wheel events with a |deltaY| below one notch are treated as pinch and
+ * their delta is multiplied by this. 1 = same speed as the wheel.
+ */
+export const ZOOM_PINCH_SENSITIVITY = 5
 
 // ─── Ruler & grid density ───────────────────────────────────────────────────
 // Below these spacings tiers would draw as a solid smear, so finer tiers are

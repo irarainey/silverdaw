@@ -12,6 +12,7 @@ import type { TimelineZoomRequest } from '@/stores/uiStore'
 import {
   DEFAULT_PX_PER_SECOND,
   SCROLLBAR_WIDTH,
+  ZOOM_PINCH_SENSITIVITY,
   ZOOM_STEP_FACTOR,
   ZOOM_WHEEL_NOTCH
 } from '@/lib/timeline/constants'
@@ -62,10 +63,12 @@ function zoomTargetFor(pxPerSecond: number, direction: 'in' | 'out'): number {
  * pinch move the zoom by a matching fraction of it. Discrete per-event steps
  * here would make a pinch race (every tiny delta applying a whole step).
  * Wheel deltas are pixel-mode (Chromium/Electron); deltas compose additively
- * because of the exponential form.
+ * because of the exponential form. Sub-notch deltas are a touchpad pinch and
+ * get `ZOOM_PINCH_SENSITIVITY` on top, so pinch speed is tuned separately.
  */
 function zoomTargetForDelta(pxPerSecond: number, deltaY: number): number {
-  return pxPerSecond * Math.exp((-deltaY / ZOOM_WHEEL_NOTCH) * Math.log(ZOOM_STEP_FACTOR))
+  const gain = Math.abs(deltaY) < ZOOM_WHEEL_NOTCH ? ZOOM_PINCH_SENSITIVITY : 1
+  return pxPerSecond * Math.exp((-deltaY * gain / ZOOM_WHEEL_NOTCH) * Math.log(ZOOM_STEP_FACTOR))
 }
 
 export function useTimelineZoom(deps: TimelineZoomDeps): TimelineZoom {
