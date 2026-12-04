@@ -6,6 +6,7 @@ const matchProjectTempoOnDrop = defineModel<boolean>('matchProjectTempoOnDrop', 
 const seedProjectTempoFromFirstClip = defineModel<boolean>('seedProjectTempoFromFirstClip', { required: true })
 const alignClipsToGridOnAnalysis = defineModel<boolean>('alignClipsToGridOnAnalysis', { required: true })
 const skipButtonTarget = defineModel<SkipButtonTarget>('skipButtonTarget', { required: true })
+const rulerShowsTime = defineModel<boolean>('rulerShowsTime', { required: true })
 </script>
 
 <template>
@@ -72,6 +73,20 @@ const skipButtonTarget = defineModel<SkipButtonTarget>('skipButtonTarget', { req
           with the timeline's beat grid, so splitting and marker placement stay
           on the beat. Clips with no detected beats (such as simple samples) are
           left where you placed them.
+        </span>
+      </span>
+    </label>
+    <label class="mt-3 flex cursor-pointer items-start gap-3">
+      <input
+        v-model="rulerShowsTime"
+        type="checkbox"
+        class="mt-0.5 h-4 w-4 cursor-pointer accent-sky-500"
+      >
+      <span class="flex-1">
+        <span class="block font-medium text-zinc-200">Show time on the ruler</span>
+        <span class="mt-0.5 block text-zinc-500">
+          Label the timeline ruler with minutes and seconds instead of bar
+          numbers. Bar lines stay on the grid either way.
         </span>
       </span>
     </label>

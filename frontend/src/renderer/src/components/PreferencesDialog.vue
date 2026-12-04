@@ -52,6 +52,7 @@ const {
   alignClipsToGridOnAnalysis,
   cleanupProjectFiles,
   skipButtonTarget,
+  rulerShowsTime,
   waveformDisplayMode,
   brakeDuration,
   brakeCurve,
@@ -229,6 +230,7 @@ function onMidiInputEnabled(identifier: string, enabled: boolean): void {
               v-model:seed-project-tempo-from-first-clip="seedProjectTempoFromFirstClip"
               v-model:align-clips-to-grid-on-analysis="alignClipsToGridOnAnalysis"
               v-model:skip-button-target="skipButtonTarget"
+              v-model:ruler-shows-time="rulerShowsTime"
             />
             <PreferencesEffectsTab
               v-else-if="activeTab === 'effects'"

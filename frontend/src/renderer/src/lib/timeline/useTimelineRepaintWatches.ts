@@ -157,6 +157,11 @@ export function useTimelineRepaintWatches(deps: TimelineRepaintWatchesDeps): voi
     redraw()
   })
 
+  // The ruler's bar-number / time scale is a View menu preference.
+  watch(() => ui.rulerShowsTime, () => {
+    redraw()
+  })
+
   // Header width participates in cached x positions.
   watch(deps.headerWidthRef, () => {
     redraw()

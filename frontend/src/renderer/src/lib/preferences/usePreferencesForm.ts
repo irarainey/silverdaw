@@ -69,6 +69,7 @@ export interface PreferencesForm {
   alignClipsToGridOnAnalysis: Ref<boolean>
   cleanupProjectFiles: Ref<boolean>
   skipButtonTarget: Ref<SkipButtonTarget>
+  rulerShowsTime: Ref<boolean>
   waveformDisplayMode: Ref<WaveformDisplayMode>
   defaultProjectSampleRate: Ref<number>
   defaultProjectDir: Ref<string>
@@ -275,6 +276,7 @@ export function usePreferencesForm(): PreferencesForm {
   const alignClipsToGridOnAnalysis = ref(true)
   const cleanupProjectFiles = ref(false)
   const skipButtonTarget = ref<SkipButtonTarget>('markers')
+  const rulerShowsTime = ref(false)
   const waveformDisplayMode = ref<WaveformDisplayMode>('summary')
   const defaultProjectSampleRate = ref<number>(44100)
   const defaultProjectDir = ref('')
@@ -304,6 +306,7 @@ export function usePreferencesForm(): PreferencesForm {
   const initialAlignClipsToGridOnAnalysis = ref(true)
   const initialCleanupProjectFiles = ref(false)
   const initialSkipButtonTarget = ref<SkipButtonTarget>('markers')
+  const initialRulerShowsTime = ref(false)
   const initialWaveformDisplayMode = ref<WaveformDisplayMode>('summary')
   const initialDefaultProjectSampleRate = ref<number>(44100)
   const initialProjectDir = ref('')
@@ -334,6 +337,7 @@ export function usePreferencesForm(): PreferencesForm {
       alignClipsToGridOnAnalysis.value !== initialAlignClipsToGridOnAnalysis.value ||
       cleanupProjectFiles.value !== initialCleanupProjectFiles.value ||
       skipButtonTarget.value !== initialSkipButtonTarget.value ||
+      rulerShowsTime.value !== initialRulerShowsTime.value ||
       waveformDisplayMode.value !== initialWaveformDisplayMode.value ||
       defaultProjectSampleRate.value !== initialDefaultProjectSampleRate.value ||
       defaultProjectDir.value !== initialProjectDir.value ||
@@ -473,6 +477,7 @@ export function usePreferencesForm(): PreferencesForm {
     alignClipsToGridOnAnalysis.value = ui.alignClipsToGridOnAnalysis
     cleanupProjectFiles.value = ui.cleanupProjectFiles
     skipButtonTarget.value = ui.skipButtonTarget
+    rulerShowsTime.value = ui.rulerShowsTime
     waveformDisplayMode.value = ui.waveformDisplayMode
     defaultProjectSampleRate.value = ui.defaultProjectSampleRate
     initialLoggingEnabled.value = loggingEnabled.value
@@ -486,6 +491,7 @@ export function usePreferencesForm(): PreferencesForm {
     initialAlignClipsToGridOnAnalysis.value = alignClipsToGridOnAnalysis.value
     initialCleanupProjectFiles.value = cleanupProjectFiles.value
     initialSkipButtonTarget.value = skipButtonTarget.value
+    initialRulerShowsTime.value = rulerShowsTime.value
     initialWaveformDisplayMode.value = waveformDisplayMode.value
     initialDefaultProjectSampleRate.value = defaultProjectSampleRate.value
     initialProjectDir.value = defaultProjectDir.value
@@ -593,6 +599,9 @@ export function usePreferencesForm(): PreferencesForm {
     }
     if (skipButtonTarget.value !== initialSkipButtonTarget.value) {
       ui.setSkipButtonTarget(skipButtonTarget.value)
+    }
+    if (rulerShowsTime.value !== initialRulerShowsTime.value) {
+      ui.setRulerShowsTime(rulerShowsTime.value)
     }
     if (waveformDisplayMode.value !== initialWaveformDisplayMode.value) {
       ui.setWaveformDisplayMode(waveformDisplayMode.value)
@@ -751,6 +760,7 @@ export function usePreferencesForm(): PreferencesForm {
     alignClipsToGridOnAnalysis,
     cleanupProjectFiles,
     skipButtonTarget,
+    rulerShowsTime,
     waveformDisplayMode,
     defaultProjectSampleRate,
     defaultProjectDir,
