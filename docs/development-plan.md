@@ -1,6 +1,25 @@
 # Silverdaw — Technical Design & Implementation Plan
 
-Latest designated release: **[1.12.1](#release-acceptance-1121)**.
+Latest release: **[1.13.0](#release-acceptance-1130)**.
+
+## Release acceptance (1.13.0)
+
+The maintainer designated **1.13.0** as the latest release on 2026-12-04. The
+[timeline zoom and ruler guide](developer-guide.md#timeline-zoom-and-ruler)
+covers proportional zoom, fitting long arrangements, fractional status bar
+entry and elapsed-time labels. See the [1.13.0 changelog](../CHANGELOG.md#1130)
+for the full change list.
+
+The frontend lockfile resolves the affected development-tool dependencies to
+`minimatch` 11.0.10, `tar` 8.1.0 and `cross-spawn` 7.1.2. The
+[pnpm workspace configuration](../frontend/pnpm-workspace.yaml) scopes the
+overrides and applies the node-gyp patch for `tar` 8's streaming API. This
+resolves the minimatch finding recorded for 1.10.0 without changing that
+release's historical audit.
+
+On 2026-12-04, **Help ▸ Keyboard Shortcuts** for 1.13 returned HTTP 404.
+The [keyboard and mouse reference](developer-guide.md#keyboard--mouse-reference)
+is available in the repository.
 
 ## Release acceptance (1.12.1)
 
@@ -86,8 +105,9 @@ The confirmation did not itemise a device/sample-rate/plugin/recording matrix,
 native-dialog or installed/Store-upgrade coverage. Those specific checks are
 not newly claimed as passed. Complete-callback/device-xrun measurements and the
 incomplete comparative benchmarks remain evidence gaps; the documented moderate
-development-tooling minimatch finding still needs a separate explicit
-release-risk disposition. Manual listening does not resolve that security item.
+development-tooling minimatch finding had no separate release-risk disposition
+at that checkpoint. The [1.13.0 release](#release-acceptance-1130)
+addresses it in the current dependency tree.
 
 Preparation decision agreed earlier on 2026-11-06: freeze the
 dependency/performance optimisation scope and perform bounded release-candidate
@@ -121,7 +141,7 @@ The historical chopped-reference failure and incomplete attribution limit
 comparative performance claims; they are not alone proof of a product
 defect or a requirement to repeat every benchmark before testing the candidate.
 Preserve all original failures, guards and evidence. The documented minimatch
-technical deferral still requires an explicit release-risk disposition.
+technical deferral was unresolved for 1.10.0.
 
 Preparation checkpoint on 2026-11-06: frontend lint/typecheck and coverage passed
 with **2,472 unit tests across 198 files**; all **36 e2e journeys** passed
@@ -731,8 +751,9 @@ frozen released-project fixture are unchanged. Manual/audio/device/plugin
 acceptance A and packaged acceptance P remain outstanding. No commits,
 tags, distribution assets or releases were created.
 
-Minimatch security close-out review on 2026-11-04: **no compatible dependency
-fix is currently available**. The official
+Minimatch security close-out review on 2026-11-04 (before the
+[1.13.0 release](#release-acceptance-1130)): **no compatible dependency
+fix was available at that checkpoint**. The official
 [GHSA-g3hv-75wg-m249 / CVE-2026-118764](https://github.com/advisories/GHSA-g3hv-75wg-m249)
 and the current registry audit now agree on the affected range
 `>=7.0.0 <11.0.1`. The previously recorded registry-range discrepancy is
@@ -3891,14 +3912,12 @@ playable at every point):
 
 **Goal:** The whole app feels effortless and solid, and we can ship it.
 
-- [x] **Main timeline zoom cap raised to 600 %** (`MAX_PX_PER_SECOND = 600`) so the user can land fine edits without leaving the main view; the Clip Editor still goes to 6400 % for sample-level work.
+- [x] **Main timeline zoom** originally reached 600% in this phase. For the
+  current range and controls, see [Timeline zoom and ruler](developer-guide.md#timeline-zoom-and-ruler).
 - [x] **View-menu zoom controls** — **Zoom In** / **Zoom Out** / **Reset Zoom**
   (`Ctrl +` / `Ctrl -` / `Ctrl 0`, also on the mouse wheel) plus a **Zoom
-  Presets** submenu (20% / 50% / 100% / 200% / 400%). Presets live once in
-  `lib/timeline/zoomPresets.ts` as px-per-second multiples of the zoom step
-  (so they survive snap-to-step) and feed both the menu and its handler. The
-  global shortcut handler owns the keys; `menuShortcuts` skips binding the
-  display-only accelerators to avoid a double-fire.
+  Presets** submenu. The menu and its handler share the absolute levels in
+  `lib/timeline/zoomPresets.ts`.
 - [x] **Track row resize** — drag the bottom edge of any track
   header to change just that track's row height (clamp 120..400 px).
   Persisted with the project and undoable. `TRACK_SET_HEIGHT` bridge

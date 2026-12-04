@@ -4,7 +4,7 @@
 
 ### Added
 
-- The timeline ruler can show bar numbers or elapsed time (`hh:mm:ss`) and
+- The timeline ruler can show bar numbers or elapsed time and
   shows fewer labels as you zoom out.
 
 ### Changed
@@ -15,7 +15,8 @@
 
 ### Fixed
 
-- The status bar shows the full zoom percentage while you edit it.
+- The status bar zoom field fits fractional percentages such as `799.99%`.
+- Confirming the zoom field without changing its text preserves the exact zoom.
 - Updated `tar`, `minimatch`, and `cross-spawn` to fix known vulnerabilities
   in the frontend development tools.
 

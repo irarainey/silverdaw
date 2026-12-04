@@ -1,6 +1,6 @@
 # Project Context — Silverdaw
 
-_Last reviewed: 2026-11-22 · Owner: @irarainey_
+_Last reviewed: 2026-12-04 · Owner: @irarainey_
 
 The small, always-on source of truth. Read this first. It is mostly an index —
 inline only what is `CRITICAL`; open the linked documents only when a task
@@ -84,8 +84,9 @@ known BPM, or **Simple** with no grid at all (ADR 0030,
 Rubber Band's transient and pitch options are now derived from the shift itself
 rather than from the warp mode alone, which changes how an already-released
 project that uses pitch shift sounds (ADR 0031).
-The **latest designated release is [1.12.1](docs/development-plan.md#release-acceptance-1121)**.
-It fixes clip and scratch point editing, scratch playback and Audio Sample Report scrolling.
+The **latest release is [1.13.0](docs/development-plan.md#release-acceptance-1130)**.
+It adds finer timeline zoom and an optional elapsed-time ruler.
+**1.12.1** fixed clip and scratch point editing, scratch playback and Audio Sample Report scrolling.
 **1.12.0** added the offline [Audio Sample Report](docs/developer-guide.md#audio-sample-report)
 and let track automation points share a time without losing independent selection.
 **1.11.0** added aligned individual track exports and selected-range export for
