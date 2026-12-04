@@ -16,6 +16,8 @@
 ### Fixed
 
 - The status bar shows the full zoom percentage while you edit it.
+- Updated `tar`, `minimatch`, and `cross-spawn` to fix known vulnerabilities
+  in the frontend development tools.
 
 ## 1.12.1
 
