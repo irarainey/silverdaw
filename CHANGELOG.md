@@ -13,6 +13,10 @@
 - Keyboard, mouse wheel, and trackpad pinch zoom now scale proportionally to
   the current zoom level.
 
+### Fixed
+
+- The status bar shows the full zoom percentage while you edit it.
+
 ## 1.12.1
 
 ### Fixed

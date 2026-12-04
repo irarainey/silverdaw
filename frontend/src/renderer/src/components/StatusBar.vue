@@ -102,7 +102,7 @@ function zoomIn(): void {
           v-model="draftPercent"
           type="text"
           inputmode="decimal"
-          class="w-9 rounded border border-zinc-700 bg-zinc-950 px-1 py-px text-right font-mono text-xs tabular-nums text-zinc-100 outline-none focus:border-sky-500"
+          class="w-16 rounded border border-zinc-700 bg-zinc-950 px-1 py-px text-right font-mono text-xs tabular-nums text-zinc-100 outline-none focus:border-sky-500"
           @keydown.enter.prevent="commitEdit"
           @keydown.esc.prevent="cancelEdit"
           @blur="commitEdit"
