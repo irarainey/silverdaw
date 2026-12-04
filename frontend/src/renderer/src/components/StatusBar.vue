@@ -6,9 +6,10 @@
 // to reason about. Engine availability is handled invisibly by automatic
 // recovery, and only surfaces as a friendly overlay when action is needed.
 
-import { computed, nextTick, ref } from 'vue'
+import { computed } from 'vue'
 import { useUiStore } from '@/stores/uiStore'
 import { SNAP_GRIDS, SNAP_GRID_LABELS, toSnapGrid } from '@shared/snapGrid'
+import { useTimelineZoomEditor } from '@/lib/timeline/useTimelineZoomEditor'
 import {
   DEFAULT_PX_PER_SECOND,
   MAX_PX_PER_SECOND,
@@ -34,8 +35,10 @@ function onSnapGridChange(e: Event): void {
 // Shown to the nearest whole percent; tooltip carries the raw px/sec. Sub-1%
 // zooms (Ctrl+F fitting a long project to the window) keep one decimal so the
 // readout doesn't round up to a misleading 0%.
-const zoomPercent = computed(() => {
-  const percent = (ui.zoomPxPerSecond / DEFAULT_PX_PER_SECOND) * 100
+const { zoomPercent, editing, draftPercent, inputEl, beginEdit, commitEdit, cancelEdit } =
+  useTimelineZoomEditor()
+const displayZoomPercent = computed(() => {
+  const percent = zoomPercent.value
   return percent >= 1 ? Math.round(percent) : Math.round(percent * 10) / 10
 })
 const zoomTooltip = computed(() => `Timeline zoom — ${ui.zoomPxPerSecond.toFixed(1)} px/s (100% = ${DEFAULT_PX_PER_SECOND} px/s)`)
@@ -53,34 +56,6 @@ function zoomIn(): void {
   ui.requestTimelineZoom('in')
 }
 
-// Inline edit of the zoom percentage. Double-clicking the readout swaps it for
-// a text field; committing converts the percent back to px/sec and routes it
-// through the same clamped zoom request the buttons use.
-const editing = ref(false)
-const draftPercent = ref('')
-const inputEl = ref<HTMLInputElement | null>(null)
-
-async function beginEdit(): Promise<void> {
-  draftPercent.value = String(zoomPercent.value)
-  editing.value = true
-  await nextTick()
-  inputEl.value?.focus()
-  inputEl.value?.select()
-}
-
-function commitEdit(): void {
-  if (!editing.value) return
-  editing.value = false
-  const parsed = Number.parseFloat(draftPercent.value)
-  if (!Number.isFinite(parsed) || parsed <= 0) return
-  const requested = (parsed / 100) * DEFAULT_PX_PER_SECOND
-  const clamped = Math.min(MAX_PX_PER_SECOND, Math.max(MIN_PX_PER_SECOND, requested))
-  ui.requestTimelineZoomTo(clamped)
-}
-
-function cancelEdit(): void {
-  editing.value = false
-}
 </script>
 
 <template>
@@ -126,7 +101,7 @@ function cancelEdit(): void {
           ref="inputEl"
           v-model="draftPercent"
           type="text"
-          inputmode="numeric"
+          inputmode="decimal"
           class="w-9 rounded border border-zinc-700 bg-zinc-950 px-1 py-px text-right font-mono text-xs tabular-nums text-zinc-100 outline-none focus:border-sky-500"
           @keydown.enter.prevent="commitEdit"
           @keydown.esc.prevent="cancelEdit"
@@ -137,7 +112,7 @@ function cancelEdit(): void {
           class="cursor-text font-mono tabular-nums text-zinc-300 hover:text-zinc-100"
           title="Double-click to set the zoom level"
           @dblclick="beginEdit"
-        >{{ zoomPercent }}%</span>
+        >{{ displayZoomPercent }}%</span>
         <button
           type="button"
           data-borderless-button="true"

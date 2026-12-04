@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.13.0
+
+### Added
+
+- The timeline ruler can show bar numbers or elapsed time (`hh:mm:ss`) and
+  shows fewer labels as you zoom out.
+
+### Changed
+
+- Zoom to Fit (`Ctrl+F`) can now zoom out to 0.1% to fit longer projects.
+- Keyboard, mouse wheel, and trackpad pinch zoom now scale proportionally to
+  the current zoom level.
+
 ## 1.12.1
 
 ### Fixed
