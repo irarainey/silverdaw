@@ -17,6 +17,7 @@ design roadmap, see the [Development Plan](development-plan.md).
   - [Catalogue storage](#catalogue-storage)
 - [MIDI controller architecture](#midi-controller-architecture)
 - [Engine resilience and recovery](#engine-resilience-and-recovery)
+- [Audio Sample Report](#audio-sample-report)
 - [Project state model](#project-state-model)
   - [Loop Selection playback](#loop-selection-playback)
 - [Audio formats](#audio-formats)
@@ -45,7 +46,9 @@ design roadmap, see the [Development Plan](development-plan.md).
   - [Dialogs](#dialogs)
   - [Library file browser](#library-file-browser)
   - [Timeline commands](#timeline-commands)
+  - [Timeline zoom and ruler](#timeline-zoom-and-ruler)
   - [Clip Editor](#clip-editor)
+  - [Transport and status bar](#transport-and-status-bar)
   - [Scratch Editor](#scratch-editor-shortcuts)
   - [Record Audio](#record-audio-shortcuts)
   - [Selection model](#selection-model)
@@ -192,8 +195,11 @@ out of monolithic implementation files.
 
 ## Current status and roadmap
 
-The latest designated release is **[1.12.1](development-plan.md#release-acceptance-1121)**.
-It fixes Volume Shape and scratch editing, scratch playback and report scrolling.
+The latest release is **[1.13.0](development-plan.md#release-acceptance-1130)**.
+See [Timeline zoom and ruler](#timeline-zoom-and-ruler)
+for the new controls and the [1.13.0 changelog](../CHANGELOG.md#1130)
+for the development-tool security fixes.
+**1.12.1** fixed Volume Shape and scratch editing, scratch playback and report scrolling.
 **1.12.0** added the [Audio Sample Report](#audio-sample-report) and let users edit
 track automation points independently at the same time position.
 **1.11.0** added aligned per-track audio export and selected-range rendering
@@ -208,8 +214,8 @@ native processing follow-up are implemented. Its historical release record
 retains the 2026-11-06 manual testing/listening sign-off separately. Optimisation
 scope remains frozen, with further work limited to concrete regressions.
 Incomplete benchmark comparisons still limit performance claims; the release
-designation does not confirm unreported device/upgrade checks or resolve the
-documented development-tooling security-risk disposition. See the
+designation does not confirm unreported device/upgrade checks. The minimatch
+finding recorded then was addressed in the 1.13.0 dependency update. See the
 [performance evidence](../frontend/performance/README.md).
 
 Silverdaw currently supports the core arrangement workflow:
@@ -451,8 +457,9 @@ Silverdaw currently supports the core arrangement workflow:
   By default every file starts at 0:00 and has the same length: the end of the last clip
   on the arrangement plus the chosen tail. Muting and soloing are ignored;
   empty tracks are silent. Clip edits, track volume, pan and their automation
-  remain in the audio. **Include track effects** also prints inserts and that
-  track's reverb and delay returns. Master processing and loudness
+  remain in the audio. **Include track effects** is on by default: it renders
+  the track's active inserts (including VST3 plugins) and its reverb and delay
+  returns. Turn it off to omit both. Master processing and loudness
   normalisation are not applied. The folder is published only on success.
 - **Export selected range only** is available in both export dialogs after you
   drag a range on the timeline ruler. It starts unchecked on every open and
@@ -1493,7 +1500,7 @@ to a saved project before rendering, without saving arrangement edits, creating
 an undo entry, or marking the project dirty. This preference-only write keeps
 the file's modification time so it cannot hide an autosave from crash recovery.
 `PROJECT.barCounterStart` is the number shown for the **first** bar on the
-timeline ruler (default `1`); the ruler labels each bar as
+timeline ruler (default `1`); in bar mode, a visible bar label is
 `barIndex + barCounterStart`, so the default shows `1, 2, 3, …` and setting it to
 `0` or lower (down to `-64`) reveals lead-in bars (`0, 1, 2, …`) before bar one —
 useful when a clip has a silent intro and should sit against the timeline start
@@ -1506,12 +1513,9 @@ save when at the default `1`, and round-trip through `PROJECT_STATE` and the
 `.silverdaw` file. `barCounterStart` is user-editable from the Project Properties
 dialog; `mixdownStartBar` is edited in the Export Mixdown dialog and changing it
 does not affect `barCounterStart` (and vice versa).
-Zoomed out, the ruler and grid keep the first bar and then every
-power-of-two-th bar counted from it (`1, 3, 5, …`, `1, 5, 9, …`, `1, 9, 17, …`),
-so the spacing is always even and matches four-bar phrase starts. **Preferences ▸ Timeline ▸ Show time on the ruler** (the
-`rulerShowsTime` UI preference, off by default) swaps the bar numbers for
-`mm:ss` / `hh:mm:ss` labels at every zoom. Each label hangs to the right of its
-tick, and only labelled ticks run the full ruler height.
+Zooming out shows every second, fourth or eighth bar, and so on, counted from
+the first bar (for example `1, 5, 9, …`). The optional
+[elapsed-time ruler](#timeline-zoom-and-ruler) does not change bar numbering.
 `CLIP.locked` is an optional boolean (absent == unlocked) that freezes a clip
 against move / trim / split gestures on the timeline; the lock is per-clip,
 not propagated across linked saved clip siblings, and round-trips through
@@ -2114,8 +2118,7 @@ and loudness-normalisation options.
 
 Waveform peaks (`min, max` float32 pairs) are computed once per source
 file and persisted under `%APPDATA%/Silverdaw/peaks/<hash>.peaks`. The default
-requested resolution is **500 peaks/sec** — enough detail to keep the main
-timeline crisp at 600 % zoom without ballooning the cache. Because peak buckets
+requested resolution is **500 peaks/sec**. Because peak buckets
 contain a whole number of source samples, the backend reports the **actual**
 peak rate it used in `WAVEFORM_READY`; the renderer uses that rate for
 timeline indexing so long clips do not visually drift against beat markers. The
@@ -4711,7 +4714,7 @@ on a left-hand sidebar:
   tempo from first clip** (seed a new project's BPM from the first clip dropped),
   **auto-warp clips to project tempo** (default on, including variable-tempo
   music; governs both the drop and a later project-BPM change), beat-grid
-  alignment after analysis, and the transport **previous /
+  alignment after analysis, **Show time on the ruler**, and the transport **previous /
   next button target**.
 - **Project** — default Save / Open / Import directories, background autosave
   configuration, and **clean up project files on remove** (with a *cannot be
@@ -5156,7 +5159,7 @@ multi-selection and empty-track menus show only actions relevant to that target.
 | Click on **inter-track gap** / below the last track | Deselect both clip and track, and move the playhead to the click position. |
 | **Right-click on an empty track lane** | Open a menu with **Paste** and **Effects ▸ Beat Repeat**. Paste drops the clipboard clip onto that track at the playhead (disabled when the clipboard is empty); Beat Repeat acts at the beat-snapped playhead. Click first to place the playhead where the action should land. |
 | `←` / `→` | Step the playhead one snap-grid line (a relative quarter beat on a Free grid). |
-| `Alt` + `←` / `→` | Step the playhead by one pixel's worth of time (~16.7 ms at default zoom, finer when zoomed in). |
+| `Alt` + `←` / `→` | Step the playhead by one pixel's worth of time (10 ms at 100 px/s, with a 1 ms minimum). |
 | `Shift` + `←` / `→` | Move the **selected** clip one snap-grid step, snapping its first in-window source beat to the grid (the keyboard twin of a plain clip drag; falls back to the clip's left edge when the source has no detected beats). Bump-clamped against neighbours; a burst folds into one undo step. No-op on a locked clip or with no clip selected. |
 | `Shift` + `Alt` + `←` / `→` | Nudge the **selected** clip along the timeline at the finest granularity (1 ms, no snap — the keyboard twin of `Alt`+drag). Bump-clamped against neighbours; a burst of nudges folds into one undo step. No-op on a locked clip or with no clip selected. |
 | `M` | Toggle a marker at the exact playhead position. Markers are shown as emerald downward triangles on the ruler and are saved with the project. |
@@ -5164,13 +5167,13 @@ multi-selection and empty-track menus show only actions relevant to that target.
 | `Ctrl` + `Shift` + `←` / `→` | Skip to the start or end of the project and jump the timeline viewport there. |
 | `Home` / `End` | Skip to the start or end of the project and jump the timeline viewport there (the bare-key twin of `Ctrl` + `Shift` + `←` / `→`). |
 | Mouse wheel | Scroll the track stack vertically. |
-| `Ctrl` + mouse wheel | Zoom the timeline (anchored on the pointer). |
+| `Ctrl` + mouse wheel / trackpad pinch | Zoom proportionally around the pointer. |
 | Two-finger horizontal swipe (trackpad) | Pan left/right. |
 | `Shift` + mouse wheel | Pan left/right. |
-| `Ctrl +` / `Ctrl =` | Zoom in 10% (anchored on the playhead). |
-| `Ctrl -` | Zoom out 10%. |
+| `Ctrl +` / `Ctrl =` | Multiply the current zoom by 1.2, keeping the visible playhead in place (otherwise the centre of the view). |
+| `Ctrl -` | Divide the current zoom by 1.2 about the same point. |
 | `Ctrl 0` | Reset zoom to 100% (100 px/s). |
-| `Ctrl + F` | Zoom to fit — size the whole project to the timeline width and jump the view to the start. |
+| `Ctrl + F` | Zoom to Fit: fit the project to the track area, down to 0.1%, and scroll to the start. |
 | `Space` | Play / pause globally unless a text field or modal dialog is active. With a timeline range armed, playback starts from the range start. Disabled when the playhead is at the end of the project (skip back to start to re-arm). |
 | `Escape` | Clear the timeline range first, including Loop Selection. Then step down through the selection: when a track and clip(s) are selected, the next press clears the clip(s) (and any selected automation point) but keeps the track selected, and a further press clears the track. When only a track is selected, one press clears it. |
 | `K` | Toggle the project metronome. |
@@ -5190,6 +5193,24 @@ multi-selection and empty-track menus show only actions relevant to that target.
 | Double-click a **library tile name** | Inline-rename the library item (same gesture as the project title). |
 | Double-click a **library tile** (off the name) | **Preview** source / stem / sample items (read-only; select a section to Save Selection to Library), or open the editable **Clip Editor** for a saved **clip** item. Use **Show information** from the right-click menu for the read-only info dialog. |
 | Right-click a **library tile** | Open the library tile context menu with **Show information**, **Rename**, **Reanalyse file** (source, stem, and sample items only), **Auto-classify** / **Treat as Music** / **Treat as Simple** (source, stem, and sample items only), **Update Image…** (source, stem, and sample tiles — pick a new cover image, copied into the project as a per-item override), **Remove Image** / **Restore Image** (source, stem, and sample tiles — hides or restores the tile's cover art without deleting the shared image file), **Save as Sample (Music)** / **Save as Sample (Simple)** (clip items only), and **Remove**. Removal is gated only for sources that are still in use by a timeline clip; saved clip removal silently unlinks dependent clips. |
+
+### Timeline zoom and ruler
+
+The main timeline zoom ranges from **0.1% to 800%**; 100% is 100 pixels per
+second. Double-click the status bar percentage to edit it. The readout is
+compact, but the field opens with up to two decimals. For example, an exact
+fit of `0.364%` reads `0.4%` in the bar and `0.36` in the field. Pressing
+`Enter` without changing the text keeps the exact fit. To change the zoom,
+type a percentage and press `Enter` or click away; `Escape` cancels.
+
+The **View** menu offers **Zoom In**, **Zoom Out**, **Reset Zoom**,
+**Zoom to Fit** and **Zoom Presets** (20%, 50%, 100%, 200%, 400%, 800%).
+Presets set an exact level; they do not round to a keyboard zoom step.
+
+By default the ruler shows bar numbers. Turn on **Preferences ▸ Timeline ▸
+Show time on the ruler** to see `mm:ss` instead (`hh:mm:ss` from one hour).
+Labels thin out as you zoom out. This is a user preference
+(`ui.rulerShowsTime`), not a change to the project's beat grid or snapping.
 
 ### Clip Editor
 
@@ -5228,6 +5249,8 @@ and the following set takes over instead:
 | `+` / `-` / `0` | Zoom in / out / reset. |
 | `Esc` | Clear the active playback sub-selection, or close the dialog when no selection remains. |
 
+### Transport and status bar
+
 The transport bar's **previous / next** buttons honour the **Previous / next
 button target** preference (`ui.skipButtonTarget`). With the default
 `timelineEnds`, **previous** rewinds the playhead to the project start (and
@@ -5252,17 +5275,6 @@ surfaces as a focused overlay when the user actually needs to act. The **Pos**,
 **Bar**, **Length**, and **BPM** readouts in the transport bar are greyed out
 until the project has at least one track — empty-project edits to those fields
 would have no visible effect, so we hide the affordance until it's meaningful.
-
-The same zoom commands are reachable from the **View** menu — **Zoom In** (`Ctrl +`),
-**Zoom Out** (`Ctrl -`), **Reset Zoom** (`Ctrl 0`), and a **Zoom Presets** submenu of
-fixed levels (20% / 50% / 100% / 200% / 400% / 800%). In addition, `Ctrl 1`–`Ctrl 8`
-jump straight to 100%–800% zoom (N × 100%); the presets that land on one of those levels
-show the matching accelerator. The View-menu accelerators are display-only
-labels; the keys themselves are handled by App.vue's global shortcut handler, so
-`menuShortcuts` deliberately skips binding them to avoid a double-fire (see
-`GLOBAL_SHORTCUT_ACTIONS`). Presets are defined once in
-`lib/timeline/zoomPresets.ts` (px-per-second values that are exact multiples of the zoom
-step, so they survive the geometry's snap-to-step) and shared by the menu and its handler.
 
 ### Scratch Editor shortcuts
 
@@ -5695,10 +5707,10 @@ reconfigure the Debug cache out from under your dev session.
 
 ## Packaging for Windows
 
-The [1.12.1 release record](development-plan.md#release-acceptance-1121)
-identifies the current release. Building packages
-does not run the quality gates, publish a GitHub release or submit to the
-Microsoft Store. Previous releases' test and manual sign-offs are not evidence
+See the [1.13.0 release record](development-plan.md#release-acceptance-1130).
+Building packages does not run the quality gates,
+publish a GitHub release or submit to the Microsoft Store.
+Previous releases' test and manual sign-offs are not evidence
 for this build.
 
 `scripts/Build-Release.ps1` is the canonical local packaging path. It expects
