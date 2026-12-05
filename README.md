@@ -96,6 +96,11 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
   cut/copy/paste them in one step. Bar numbering starts at 1 by default,
   or you can start it at 0 or lower to leave lead-in bars before bar one for clips
   with a silent intro.
+- **Timeline zoom and ruler.** Press `Ctrl`+`F` to fit a long project, or
+  double-click the status bar percentage to enter a zoom such as `0.36%`.
+  The ruler shows bar numbers by default; turn on **Preferences ▸ Timeline ▸
+  Show time on the ruler** for elapsed time instead. Both scales show fewer
+  labels as you zoom out. See [timeline zoom and ruler](docs/developer-guide.md#timeline-zoom-and-ruler).
 - **Timeline range playback.** Drag the ruler away from the playhead to select
   a section snapped to the timeline grid, to play once or repeat with
   **Loop Selection** (`L`). The
@@ -266,8 +271,10 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
 - **Export individual tracks.** **File ▸ Export Tracks…** (`Ctrl`+`Shift`+`M`)
   writes one stereo file per selected timeline track, named after the track.
   The files share a start and length so they line up when imported together.
-  Choose whether to include track effects; mute, solo and master processing
-  are ignored. Each batch goes into a timestamped folder under the project's
+  **Include track effects** is on by default: it renders active VST3 inserts
+  and that track's reverb and delay returns. Turn it off to export without
+  those effects. Mute, solo and master processing are ignored.
+  Each batch goes into a timestamped folder under the project's
   `export` folder by default. The project remembers your folder and track
   selection. For a one-off export, use the export icon on a track header.
 - **Export a range.** Drag across the timeline ruler, then tick **Export

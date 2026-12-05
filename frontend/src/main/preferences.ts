@@ -41,6 +41,8 @@ export interface UiPrefs {
   skipButtonTarget: SkipButtonTarget
   waveformDisplayMode: WaveformDisplayMode
   libraryPanelCollapsed: boolean
+  /** Ruler shows a clock time scale instead of bar numbers, default false. */
+  rulerShowsTime: boolean
   /** Absolute folders the user added to the library file browser, in display order. */
   fileBrowserFolders: string[]
 }
@@ -326,6 +328,7 @@ export function buildDefaultPrefs(): Preferences {
       skipButtonTarget: 'markers',
       waveformDisplayMode: 'stereo',
       libraryPanelCollapsed: false,
+      rulerShowsTime: false,
       fileBrowserFolders: []
     },
     debug: {
@@ -647,6 +650,7 @@ export function sanitiseUiPrefs(partial: unknown, base: UiPrefs): UiPrefs {
       ? (p.waveformDisplayMode as WaveformDisplayMode)
       : base.waveformDisplayMode,
     libraryPanelCollapsed: boolOr(p.libraryPanelCollapsed, base.libraryPanelCollapsed),
+    rulerShowsTime: boolOr(p.rulerShowsTime, base.rulerShowsTime),
     fileBrowserFolders: sanitiseFileBrowserFolders(p.fileBrowserFolders, base.fileBrowserFolders)
   }
 }

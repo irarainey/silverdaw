@@ -59,6 +59,8 @@ interface UiState {
   skipButtonTarget: SkipButtonTarget
   waveformDisplayMode: WaveformDisplayMode
   libraryPanelCollapsed: boolean
+  /** App preference: ruler shows a clock time scale instead of bar numbers. */
+  rulerShowsTime: boolean
   /** Live timeline zoom mirror (px/sec); per-project zoom is persisted elsewhere. */
   zoomPxPerSecond: number
   timelineScrollRequest: TimelineScrollRequest | null
@@ -105,7 +107,8 @@ const DEFAULTS = {
   defaultProjectSampleRate: 44100,
   skipButtonTarget: 'markers',
   waveformDisplayMode: 'stereo',
-  libraryPanelCollapsed: false
+  libraryPanelCollapsed: false,
+  rulerShowsTime: false
 } as const
 
 const SUPPORTED_PROJECT_SAMPLE_RATES = new Set([44100, 48000])
@@ -137,6 +140,7 @@ let pendingPush: {
   skipButtonTarget?: SkipButtonTarget
   waveformDisplayMode?: WaveformDisplayMode
   libraryPanelCollapsed?: boolean
+  rulerShowsTime?: boolean
 } = {}
 
 interface UiPushPayload {
@@ -152,6 +156,7 @@ interface UiPushPayload {
   skipButtonTarget?: SkipButtonTarget
   waveformDisplayMode?: WaveformDisplayMode
   libraryPanelCollapsed?: boolean
+  rulerShowsTime?: boolean
 }
 
 /** Coalesces resize-driven preference writes into one IPC + disk write. */
@@ -180,6 +185,7 @@ export const useUiStore = defineStore('ui', {
     skipButtonTarget: DEFAULTS.skipButtonTarget,
     waveformDisplayMode: DEFAULTS.waveformDisplayMode,
     libraryPanelCollapsed: DEFAULTS.libraryPanelCollapsed,
+    rulerShowsTime: DEFAULTS.rulerShowsTime,
     zoomPxPerSecond: 100,
     timelineScrollRequest: null,
     timelineZoomRequest: null,
@@ -239,6 +245,8 @@ export const useUiStore = defineStore('ui', {
           typeof saved.libraryPanelCollapsed === 'boolean'
             ? saved.libraryPanelCollapsed
             : DEFAULTS.libraryPanelCollapsed
+        this.rulerShowsTime =
+          typeof saved.rulerShowsTime === 'boolean' ? saved.rulerShowsTime : DEFAULTS.rulerShowsTime
       } catch (err) {
         log.warn('ui', `hydrate failed, using defaults: ${String(err)}`)
       } finally {
@@ -271,6 +279,12 @@ export const useUiStore = defineStore('ui', {
 
     toggleLibraryPanelCollapsed(): void {
       this.setLibraryPanelCollapsed(!this.libraryPanelCollapsed)
+    },
+
+    setRulerShowsTime(value: boolean): void {
+      if (this.rulerShowsTime === value) return
+      this.rulerShowsTime = value
+      if (this.hydrated) schedulePush({ rulerShowsTime: value })
     },
 
     setFollowPlayback(value: boolean): void {

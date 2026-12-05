@@ -98,6 +98,9 @@ export interface UiPreferences {
 
   libraryPanelCollapsed: boolean
 
+  /** Ruler shows a clock time scale instead of bar numbers (View > Time Ruler). */
+  rulerShowsTime: boolean
+
   /** Absolute folders the user added to the library file browser, in display order. */
   fileBrowserFolders: string[]
 }
