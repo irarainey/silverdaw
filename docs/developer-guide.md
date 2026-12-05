@@ -5323,7 +5323,8 @@ dialog only — there is no global record shortcut. See the
 
 ### Selection model
 
-A click selects two things at once: the **selected clip** (thick outline) is the target of
+A click selects two things at once: the **selected clip** (thick border overlaid with a dashed
+outline in a light shade of its palette colour) is the target of
 Cut, Copy, Duplicate, Delete, and Split-at-playhead shortcuts; the **selected track**
 (highlighted row border) is the destination of Paste. Clicking a clip selects both the clip
 and its host track. Clicking an empty area of a track row selects just that track and moves
