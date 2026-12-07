@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.14.0 (Unreleased)
+
+### Fixed
+
+- Dragging a group of clips wider than the visible timeline no longer scrolls
+  the view to the end of the project.
+
 ## 1.13.0
 
 ### Added
