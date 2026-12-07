@@ -5,7 +5,7 @@ if(POLICY CMP0091)
 endif()
 
 project(SilverdawBackend
-    VERSION 1.13.0
+    VERSION 1.14.0
     DESCRIPTION "Silverdaw headless audio backend"
     LANGUAGES C CXX)
 
