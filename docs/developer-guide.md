@@ -5460,11 +5460,14 @@ heard — `isTrackSilenced(track, anySoloed)` in `projectTypes.ts`, i.e. muted o
 load. Substituting the palette at the single point in `timelineTracksRenderer` where it is
 already chosen dims the clip body, its outline, its waveform and its header strip together
 with no change to `clipRenderer` or `clipHeaderRenderer` at all, and costs nothing per
-frame. One exception: the substitution is skipped for selected clips, per clip — a selected
-clip renders at full strength, with its thick selected border, while its unselected
-neighbours on the same silenced track stay dimmed. The selection cue is contrast: a deeper
-dim everywhere except the one clip the user is working on, which reads exactly as it would
-on an unsoloed project. It is deliberately *not* done by lowering the display objects'
+frame. The timeline thus reads as three ordered brightness levels, chosen per clip at that
+single substitution point: full strength on a playing track, **selected** at 75%
+(`SELECTED_TRACK_PALETTE`, blended toward the canvas by `SELECTED_MIX` = 0.25), and
+**silenced** at 50% (`SILENCED_MIX` = 0.5). Selection is its own level, not a special
+combined state: it applies to a clip on any track — regular or silenced — and takes
+precedence over the silenced dim, so a selected clip sits visibly between its silenced
+neighbours and a clip on a playing track: dimmed like the rest of its silent track, but
+findable at a glance. It is deliberately *not* done by lowering the display objects'
 `alpha`: the pooled
 Graphics and Mesh instances are reused across clips and frames on the contract that they
 never carry display props (`acquireGraphics` resets drawing commands only), so a stray

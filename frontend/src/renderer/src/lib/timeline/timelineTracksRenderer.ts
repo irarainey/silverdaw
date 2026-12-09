@@ -6,6 +6,7 @@ import type { Application, Container, Graphics } from 'pixi.js'
 import {
   useProjectStore,
   TRACK_PALETTE,
+  SELECTED_TRACK_PALETTE,
   SILENCED_TRACK_PALETTE,
   isTrackSilenced
 } from '@/stores/projectStore'
@@ -211,20 +212,18 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
     const headerW = headerWidth()
     for (const { track, worldY, rowHeight, clipHeight } of visibleRows) {
       const lanes = ui.automationLanes[track.id] ?? []
-      // A silenced track's clips are painted from the dimmed table so they read
-      // as present-but-not-playing at a glance, matching the track header —
-      // EXCEPT a selected clip, which renders at full strength, as if no other
-      // track were soloed. The exception is per CLIP: unselected neighbours on
-      // the same silenced track stay dimmed. The selection cue on this
-      // timeline is contrast — a deeper dim everywhere except the one clip the
-      // user is working on, whose palette colours (and thick selected border)
-      // stay exactly as bright as on an unsoloed project.
+      // Three brightness levels, one table each: a clip on a playing track at
+      // full strength, a SELECTED clip dimmed to 75% (on ANY track — selection
+      // is its own level and takes precedence, never a special combined
+      // state), and a silenced track's clips dimmed to 50% so they read as
+      // present-but-not-playing, matching the track header.
       const silenced = isTrackSilenced(track, anySoloed)
       for (const clipId of track.clipIds) {
         const clip = project.clips[clipId]
         if (!clip) continue
-        const paletteTable =
-          silenced && !project.isClipSelected(clip.id)
+        const paletteTable = project.isClipSelected(clip.id)
+          ? SELECTED_TRACK_PALETTE
+          : silenced
             ? SILENCED_TRACK_PALETTE
             : TRACK_PALETTE
         const palette =

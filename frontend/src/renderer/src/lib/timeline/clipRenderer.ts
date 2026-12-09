@@ -331,7 +331,7 @@ export function createClipRenderer(ctx: ClipRendererContext) {
 
     // Selected clips use a thicker palette border without masking unresolved red.
     const isSelected = project.isClipSelected(clip.id)
-    const borderWidth = isSelected ? 3 : 1
+    const borderWidth = isSelected ? 3 : 0
     const effectiveBorderAlpha = isSelected ? 1.0 : borderAlpha
 
     const block = acquireGraphics(G)

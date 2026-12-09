@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  SELECTED_TRACK_PALETTE,
   SILENCED_TRACK_PALETTE,
   TRACK_PALETTE,
   isTrackSilenced
@@ -50,6 +51,41 @@ describe('SILENCED_TRACK_PALETTE', () => {
           // and never overshoots past it.
           expect(dimCh[ch]!).toBeGreaterThanOrEqual(Math.min(bg[ch]!, brightCh[ch]!))
           expect(dimCh[ch]!).toBeLessThanOrEqual(Math.max(bg[ch]!, brightCh[ch]!))
+        }
+      }
+    }
+  })
+})
+
+describe('SELECTED_TRACK_PALETTE', () => {
+  it('mirrors the palette entry for entry, keeping ids aligned', () => {
+    expect(SELECTED_TRACK_PALETTE).toHaveLength(TRACK_PALETTE.length)
+    expect(SELECTED_TRACK_PALETTE.map((e) => e.id)).toEqual(TRACK_PALETTE.map((e) => e.id))
+  })
+
+  it('dims every painted colour, but less than the silenced dim', () => {
+    // The three brightness levels must stay ordered — full strength, selected
+    // at 75%, silenced at 50% — so every selected-tier channel lands strictly
+    // between the full palette and the silenced palette.
+    const channels = (c: number): readonly number[] => [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff]
+    for (let i = 0; i < TRACK_PALETTE.length; i++) {
+      const full = TRACK_PALETTE[i]!
+      const silenced = SILENCED_TRACK_PALETTE[i]!
+      const selected = SELECTED_TRACK_PALETTE[i]!
+      for (const key of ['fill', 'border', 'wave'] as const) {
+        const fullCh = channels(full[key])
+        const silencedCh = channels(silenced[key])
+        const selectedCh = channels(selected[key])
+        const total = (c: readonly number[]): number => c[0]! + c[1]! + c[2]!
+        expect(total(selectedCh)).toBeLessThan(total(fullCh))
+        expect(total(selectedCh)).toBeGreaterThan(total(silencedCh))
+        for (let ch = 0; ch < 3; ch++) {
+          expect(selectedCh[ch]!).toBeGreaterThanOrEqual(
+            Math.min(fullCh[ch]!, silencedCh[ch]!)
+          )
+          expect(selectedCh[ch]!).toBeLessThanOrEqual(
+            Math.max(fullCh[ch]!, silencedCh[ch]!)
+          )
         }
       }
     }
