@@ -212,18 +212,25 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
     for (const { track, worldY, rowHeight, clipHeight } of visibleRows) {
       const lanes = ui.automationLanes[track.id] ?? []
       // A silenced track's clips are painted from the dimmed table so they read
-      // as present-but-not-playing at a glance, matching the track header.
-      const paletteTable = isTrackSilenced(track, anySoloed)
-        ? SILENCED_TRACK_PALETTE
-        : TRACK_PALETTE
-      const trackPalette = paletteTable[track.colorIndex % paletteTable.length]!
+      // as present-but-not-playing at a glance, matching the track header —
+      // EXCEPT a selected clip, which renders at full strength, as if no other
+      // track were soloed. The exception is per CLIP: unselected neighbours on
+      // the same silenced track stay dimmed. The selection cue on this
+      // timeline is contrast — a deeper dim everywhere except the one clip the
+      // user is working on, whose palette colours (and thick selected border)
+      // stay exactly as bright as on an unsoloed project.
+      const silenced = isTrackSilenced(track, anySoloed)
       for (const clipId of track.clipIds) {
         const clip = project.clips[clipId]
         if (!clip) continue
+        const paletteTable =
+          silenced && !project.isClipSelected(clip.id)
+            ? SILENCED_TRACK_PALETTE
+            : TRACK_PALETTE
         const palette =
           typeof clip.colorIndex === 'number'
             ? paletteTable[clip.colorIndex % paletteTable.length]!
-            : trackPalette
+            : paletteTable[track.colorIndex % paletteTable.length]!
         clipRenderer.drawClip(clip, worldY, clipHeight, palette, worldLeft, worldRight, track.pan ?? 0)
         ++visibleClipCount
       }

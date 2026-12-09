@@ -270,11 +270,13 @@ export function isTrackSilenced(
 const TIMELINE_BG = { r: 0x09, g: 0x09, b: 0x0b } as const
 /**
  * How far a silenced clip's colours fall back toward the canvas. Tuned by eye:
- * enough that a silent track drops behind the ones still playing at a glance,
- * but short of the point where the clip body stops separating from the canvas
- * and the arrangement looks like it has a hole in it.
+ * deep enough that a silent track drops far behind the ones still playing at
+ * a glance — the selection cue on the timeline is contrast, with a selected
+ * clip exempted from this dimming and rendered at full strength — but short
+ * of the point where the clip body stops separating from the canvas and the
+ * arrangement looks like it has a hole in it.
  */
-const SILENCED_MIX = 0.65
+const SILENCED_MIX = 0.8
 
 function towardBackground(colour: number, amount: number): number {
   const r = Math.round(((colour >> 16) & 0xff) * (1 - amount) + TIMELINE_BG.r * amount)
