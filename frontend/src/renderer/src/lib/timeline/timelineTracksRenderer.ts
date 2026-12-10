@@ -141,6 +141,11 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
     const overscan = horizontalOverscanPx(viewWidth)
     const worldLeft = Math.max(0, scrollX.value + headerWidth() - overscan)
     const worldRight = scrollX.value + rightEdge + overscan
+    // TRUE viewport left edge in the same world coordinates as `absX` —
+    // without the overscan margin. The selected-clip badge anchors here
+    // when a clip's start scrolls off-screen; anchoring to `worldLeft` would
+    // draw it into the overscan zone, off-screen.
+    const viewLeft = scrollX.value + headerWidth()
     const rowLayout = buildTrackRowLayout(tracks, makeLaneHeightOf())
     const visibleRows: {
       track: (typeof tracks)[number]
@@ -230,7 +235,7 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
           typeof clip.colorIndex === 'number'
             ? paletteTable[clip.colorIndex % paletteTable.length]!
             : paletteTable[track.colorIndex % paletteTable.length]!
-        clipRenderer.drawClip(clip, worldY, clipHeight, palette, worldLeft, worldRight, track.pan ?? 0)
+        clipRenderer.drawClip(clip, worldY, clipHeight, palette, worldLeft, worldRight, viewLeft, track.pan ?? 0)
         ++visibleClipCount
       }
       // Overlap hatch sits above the clip blocks; crossfade curves above that.

@@ -16,6 +16,8 @@ export interface TimelineRepaintWatchesDeps {
   clampScroll: () => boolean
   applyScroll: () => void
   horizontalRebuildNeeded: () => boolean
+  /** Instantly hide every selected-clip badge badge (scroll suppression). */
+  hideSelectionBadges: () => void
   scrollX: Ref<number>
   scrollY: Ref<number>
   headerWidthRef: Ref<number>
@@ -55,10 +57,49 @@ export function useTimelineRepaintWatches(deps: TimelineRepaintWatchesDeps): voi
   // (O(1), crisp this frame) and only schedules a coalesced rebuild once it
   // drifts past the overscan threshold — so panning and playback auto-follow
   // stay translate-only per frame instead of rebuilding the scene each tick.
-  watch(deps.scrollX, () => {
-    applyScroll()
-    if (horizontalRebuildNeeded()) redraw()
-  })
+  //
+  // Exception: while any clip is selected, horizontal scroll affects the
+  // selected-clip badge (its clamped position is only correct at rebuild
+  // time). Rebuilding per tick made scrubbing jitter, and rebuilding on a
+  // debounce made the badge jump between stale and clamped positions — so
+  // scrolling HIDES the badge outright instead (`hideSelectionBadges`, an instant
+  // display-object change, no rebuild), and one debounced settle rebuild
+  // after the scroll stops brings it back pinned to the viewport edge. A
+  // band re-centre rebuilds immediately as usual and also re-shows the
+  // badge. With no selection, panning stays translate-only.
+  const SELECTION_BADGE_SETTLE_MS = 150
+  let selectionBadgeSettleTimer: ReturnType<typeof setTimeout> | null = null
+
+  watch(
+    deps.scrollX,
+    (_now, _was, onCleanup) => {
+      onCleanup(() => {
+        if (selectionBadgeSettleTimer !== null) {
+          clearTimeout(selectionBadgeSettleTimer)
+          selectionBadgeSettleTimer = null
+        }
+      })
+      applyScroll()
+      if (horizontalRebuildNeeded()) {
+        // The band re-centre rebuilds with the badge correctly pinned.
+        if (selectionBadgeSettleTimer !== null) {
+          clearTimeout(selectionBadgeSettleTimer)
+          selectionBadgeSettleTimer = null
+        }
+        redraw()
+        return
+      }
+      if (project.selectedClipCount === 0) return
+      // Hide immediately (no rebuild, no per-frame cost beyond the translate),
+      // then let the debounce settle: one rebuild brings the badge back.
+      deps.hideSelectionBadges()
+      if (selectionBadgeSettleTimer !== null) clearTimeout(selectionBadgeSettleTimer)
+      selectionBadgeSettleTimer = setTimeout(() => {
+        selectionBadgeSettleTimer = null
+        redraw()
+      }, SELECTION_BADGE_SETTLE_MS)
+    }
+  )
   watch(deps.scrollY, () => redraw())
   watch(() => ui.selectedAutomationPoint, () => redraw())
 

@@ -5323,7 +5323,8 @@ dialog only — there is no global record shortcut. See the
 
 ### Selection model
 
-A click selects two things at once: the **selected clip** (thick outline) is the target of
+A click selects two things at once: the **selected clip** (thick outline, plus a small
+selection badge in the lower-left corner) is the target of
 Cut, Copy, Duplicate, Delete, and Split-at-playhead shortcuts; the **selected track**
 (highlighted row border) is the destination of Paste. Clicking a clip selects both the clip
 and its host track. Clicking an empty area of a track row selects just that track and moves
@@ -5463,7 +5464,9 @@ with no change to `clipRenderer` or `clipHeaderRenderer` at all, and costs nothi
 frame. The timeline thus reads as three ordered brightness levels, chosen per clip at that
 single substitution point: full strength on a playing track, **selected** at 75%
 (`SELECTED_TRACK_PALETTE`, blended toward the canvas by `SELECTED_MIX` = 0.25), and
-**silenced** at 50% (`SILENCED_MIX` = 0.5). Selection is its own level, not a special
+**silenced** at 50% (`SILENCED_MIX` = 0.5). One exception inside the selected tier: its
+border is not dimmed at all — it takes the palette's undimmed light `wave` shade, so the
+selection pops instead of sinking. Selection is its own level, not a special
 combined state: it applies to a clip on any track — regular or silenced — and takes
 precedence over the silenced dim, so a selected clip sits visibly between its silenced
 neighbours and a clip on a playing track: dimmed like the rest of its silent track, but

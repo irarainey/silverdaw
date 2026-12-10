@@ -58,6 +58,7 @@ describe('useTimelineRepaintWatches', () => {
       clampScroll: vi.fn(() => false),
       applyScroll: vi.fn(),
       horizontalRebuildNeeded: vi.fn(() => false),
+      hideSelectionBadges: vi.fn(),
       scrollX: ref(0),
       scrollY: ref(0),
       headerWidthRef: ref(0)
@@ -158,5 +159,68 @@ describe('useTimelineRepaintWatches', () => {
     project.toggleSolo(trackId)
     await nextTick()
     expect(deps.redraw).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays translate-only on horizontal scroll without a selection', async () => {
+    // horizontalRebuildNeeded is stubbed false: no selection, no drift, so the
+    // scroll must only translate the layers.
+    deps.scrollX.value = 500
+    await nextTick()
+
+    expect(deps.applyScroll).toHaveBeenCalledTimes(1)
+    expect(deps.redraw).not.toHaveBeenCalled()
+    expect(deps.hideSelectionBadges).not.toHaveBeenCalled()
+  })
+
+  it('hides the selection badge on every scroll tick with a selection, without rebuilding', async () => {
+    const project = useProjectStore()
+    const { clipId } = await addTestClip()
+    project.selectClip(clipId)
+    await nextTick()
+    vi.mocked(deps.redraw).mockClear()
+    vi.mocked(deps.applyScroll).mockClear()
+
+    // Two ticks inside the debounce window: the badge hides instantly (no
+    // rebuild — its clamped position would be stale mid-gesture) and no
+    // settle rebuild lands until scrolling stops.
+    deps.scrollX.value = 500
+    await nextTick()
+    deps.scrollX.value = 510
+    await nextTick()
+
+    expect(deps.applyScroll).toHaveBeenCalledTimes(2)
+    expect(deps.hideSelectionBadges).toHaveBeenCalledTimes(2)
+    expect(deps.redraw).not.toHaveBeenCalled()
+  })
+
+  it('settles the badge with one rebuild after scrolling stops', async () => {
+    vi.useFakeTimers()
+    try {
+      const project = useProjectStore()
+      const { clipId } = await addTestClip()
+      project.selectClip(clipId)
+      await nextTick()
+      vi.mocked(deps.redraw).mockClear()
+
+      // Scrub, then stop: nothing rebuilds during the gesture...
+      deps.scrollX.value = 500
+      await nextTick()
+      deps.scrollX.value = 510
+      await nextTick()
+      expect(deps.redraw).not.toHaveBeenCalled()
+
+      // ...the timer resets per tick, so a pause shorter than the settle
+      // window still shows nothing...
+      await vi.advanceTimersByTimeAsync(100)
+      expect(deps.redraw).not.toHaveBeenCalled()
+      deps.scrollX.value = 520
+      await nextTick()
+
+      // ...and one rebuild after the full quiet period pins the badge back.
+      await vi.advanceTimersByTimeAsync(150)
+      expect(deps.redraw).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

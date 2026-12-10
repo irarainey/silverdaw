@@ -63,16 +63,18 @@ describe('SELECTED_TRACK_PALETTE', () => {
     expect(SELECTED_TRACK_PALETTE.map((e) => e.id)).toEqual(TRACK_PALETTE.map((e) => e.id))
   })
 
-  it('dims every painted colour, but less than the silenced dim', () => {
+  it('dims fill and wave, but less than the silenced dim', () => {
     // The three brightness levels must stay ordered — full strength, selected
-    // at 75%, silenced at 50% — so every selected-tier channel lands strictly
-    // between the full palette and the silenced palette.
+    // at 75%, silenced at 50% — so the selected tier's fill and wave channels
+    // land strictly between the full palette and the silenced palette. The
+    // border is exempt: it takes the undimmed light wave shade (see the next
+    // test) so the selection pops rather than dims.
     const channels = (c: number): readonly number[] => [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff]
     for (let i = 0; i < TRACK_PALETTE.length; i++) {
       const full = TRACK_PALETTE[i]!
       const silenced = SILENCED_TRACK_PALETTE[i]!
       const selected = SELECTED_TRACK_PALETTE[i]!
-      for (const key of ['fill', 'border', 'wave'] as const) {
+      for (const key of ['fill', 'wave'] as const) {
         const fullCh = channels(full[key])
         const silencedCh = channels(silenced[key])
         const selectedCh = channels(selected[key])
@@ -88,6 +90,12 @@ describe('SELECTED_TRACK_PALETTE', () => {
           )
         }
       }
+    }
+  })
+
+  it('draws the selected border in the undimmed light wave shade', () => {
+    for (let i = 0; i < TRACK_PALETTE.length; i++) {
+      expect(SELECTED_TRACK_PALETTE[i]!.border).toBe(TRACK_PALETTE[i]!.wave)
     }
   })
 })
