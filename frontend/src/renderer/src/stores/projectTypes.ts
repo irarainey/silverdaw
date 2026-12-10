@@ -274,7 +274,15 @@ const TIMELINE_BG = { r: 0x09, g: 0x09, b: 0x0b } as const
  * but short of the point where the clip body stops separating from the canvas
  * and the arrangement looks like it has a hole in it.
  */
-const SILENCED_MIX = 0.65
+const SILENCED_MIX = 0.5
+/**
+ * How far a SELECTED clip's colours fall back toward the canvas — 75% of full
+ * strength — on ANY track, silenced or not. Selection is its own dimming
+ * level, sitting between a clip at full strength and its silenced neighbours
+ * (SILENCED_MIX); it never combines with them into a special state.
+ * Tuned by eye alongside `SILENCED_MIX`.
+ */
+const SELECTED_MIX = 0.25
 
 function towardBackground(colour: number, amount: number): number {
   const r = Math.round(((colour >> 16) & 0xff) * (1 - amount) + TIMELINE_BG.r * amount)
@@ -301,6 +309,21 @@ export const SILENCED_TRACK_PALETTE: readonly TrackPaletteEntry[] = TRACK_PALETT
     fill: towardBackground(entry.fill, SILENCED_MIX),
     border: towardBackground(entry.border, SILENCED_MIX),
     wave: towardBackground(entry.wave, SILENCED_MIX)
+  })
+)
+
+/**
+ * The selected tier: `SELECTED_MIX` toward the canvas, for a clip the user
+ * has picked — on a regular track or a silenced one alike. Dimming the
+ * selection slightly is what makes the timeline's three brightness levels
+ * read as ordered steps: full strength, selected at 75%, silenced at 50%.
+ */
+export const SELECTED_TRACK_PALETTE: readonly TrackPaletteEntry[] = TRACK_PALETTE.map(
+  (entry) => ({
+    ...entry,
+    fill: towardBackground(entry.fill, SELECTED_MIX),
+    border: towardBackground(entry.wave, 0), // use undimmed wave colour for the highlighted border
+    wave: towardBackground(entry.wave, SELECTED_MIX)
   })
 )
 

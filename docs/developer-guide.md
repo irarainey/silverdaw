@@ -5323,7 +5323,8 @@ dialog only — there is no global record shortcut. See the
 
 ### Selection model
 
-A click selects two things at once: the **selected clip** (thick outline) is the target of
+A click selects two things at once: the **selected clip** (thick outline, plus a small
+selection badge in the lower-left corner) is the target of
 Cut, Copy, Duplicate, Delete, and Split-at-playhead shortcuts; the **selected track**
 (highlighted row border) is the destination of Paste. Clicking a clip selects both the clip
 and its host track. Clicking an empty area of a track row selects just that track and moves
@@ -5460,7 +5461,17 @@ heard — `isTrackSilenced(track, anySoloed)` in `projectTypes.ts`, i.e. muted o
 load. Substituting the palette at the single point in `timelineTracksRenderer` where it is
 already chosen dims the clip body, its outline, its waveform and its header strip together
 with no change to `clipRenderer` or `clipHeaderRenderer` at all, and costs nothing per
-frame. It is deliberately *not* done by lowering the display objects' `alpha`: the pooled
+frame. The timeline thus reads as three ordered brightness levels, chosen per clip at that
+single substitution point: full strength on a playing track, **selected** at 75%
+(`SELECTED_TRACK_PALETTE`, blended toward the canvas by `SELECTED_MIX` = 0.25), and
+**silenced** at 50% (`SILENCED_MIX` = 0.5). One exception inside the selected tier: its
+border is not dimmed at all — it takes the palette's undimmed light `wave` shade, so the
+selection pops instead of sinking. Selection is its own level, not a special
+combined state: it applies to a clip on any track — regular or silenced — and takes
+precedence over the silenced dim, so a selected clip sits visibly between its silenced
+neighbours and a clip on a playing track: dimmed like the rest of its silent track, but
+findable at a glance. It is deliberately *not* done by lowering the display objects'
+`alpha`: the pooled
 Graphics and Mesh instances are reused across clips and frames on the contract that they
 never carry display props (`acquireGraphics` resets drawing commands only), so a stray
 alpha would leak onto an unrelated clip on the next frame — and a translucent clip would

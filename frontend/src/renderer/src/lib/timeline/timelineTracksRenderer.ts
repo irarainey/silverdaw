@@ -6,6 +6,7 @@ import type { Application, Container, Graphics } from 'pixi.js'
 import {
   useProjectStore,
   TRACK_PALETTE,
+  SELECTED_TRACK_PALETTE,
   SILENCED_TRACK_PALETTE,
   isTrackSilenced
 } from '@/stores/projectStore'
@@ -140,6 +141,11 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
     const overscan = horizontalOverscanPx(viewWidth)
     const worldLeft = Math.max(0, scrollX.value + headerWidth() - overscan)
     const worldRight = scrollX.value + rightEdge + overscan
+    // TRUE viewport left edge in the same world coordinates as `absX` —
+    // without the overscan margin. The selected-clip badge anchors here
+    // when a clip's start scrolls off-screen; anchoring to `worldLeft` would
+    // draw it into the overscan zone, off-screen.
+    const viewLeft = scrollX.value + headerWidth()
     const rowLayout = buildTrackRowLayout(tracks, makeLaneHeightOf())
     const visibleRows: {
       track: (typeof tracks)[number]
@@ -211,20 +217,25 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
     const headerW = headerWidth()
     for (const { track, worldY, rowHeight, clipHeight } of visibleRows) {
       const lanes = ui.automationLanes[track.id] ?? []
-      // A silenced track's clips are painted from the dimmed table so they read
-      // as present-but-not-playing at a glance, matching the track header.
-      const paletteTable = isTrackSilenced(track, anySoloed)
-        ? SILENCED_TRACK_PALETTE
-        : TRACK_PALETTE
-      const trackPalette = paletteTable[track.colorIndex % paletteTable.length]!
+      // Three brightness levels, one table each: a clip on a playing track at
+      // full strength, a SELECTED clip dimmed to 75% (on ANY track — selection
+      // is its own level and takes precedence, never a special combined
+      // state), and a silenced track's clips dimmed to 50% so they read as
+      // present-but-not-playing, matching the track header.
+      const silenced = isTrackSilenced(track, anySoloed)
       for (const clipId of track.clipIds) {
         const clip = project.clips[clipId]
         if (!clip) continue
+        const paletteTable = project.isClipSelected(clip.id)
+          ? SELECTED_TRACK_PALETTE
+          : silenced
+            ? SILENCED_TRACK_PALETTE
+            : TRACK_PALETTE
         const palette =
           typeof clip.colorIndex === 'number'
             ? paletteTable[clip.colorIndex % paletteTable.length]!
-            : trackPalette
-        clipRenderer.drawClip(clip, worldY, clipHeight, palette, worldLeft, worldRight, track.pan ?? 0)
+            : paletteTable[track.colorIndex % paletteTable.length]!
+        clipRenderer.drawClip(clip, worldY, clipHeight, palette, worldLeft, worldRight, viewLeft, track.pan ?? 0)
         ++visibleClipCount
       }
       // Overlap hatch sits above the clip blocks; crossfade curves above that.
