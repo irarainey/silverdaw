@@ -5,7 +5,7 @@ vi.mock('@/lib/log', () => ({
   log: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }
 }))
 
-import { startAutosaveManager, stopAutosaveManager } from '@/lib/autosave'
+import { clearAutosaveBucket, startAutosaveManager, stopAutosaveManager } from '@/lib/autosave'
 import { log } from '@/lib/log'
 import { useAppStore } from '@/stores/appStore'
 import { useProjectStore } from '@/stores/projectStore'
@@ -127,6 +127,81 @@ describe('autosave writer', () => {
       ([manifest]) => manifest.projectId === PROJECT_ID
     )
     expect(oldProjectManifests).toHaveLength(0)
+  })
+
+  it('does not send a stale write when the project changes during directory lookup', async () => {
+    const project = armAutosave()
+    project.autosaveAndWait = vi.fn(async () => ({ ok: true }))
+    startAutosaveManager(pinia)
+    expect(resolveAutosaveDir).toHaveBeenCalledWith(PROJECT_ID)
+    project.projectId = 'proj-2'
+    await flush()
+
+    expect(project.autosaveAndWait).toHaveBeenCalledTimes(1)
+    expect(project.autosaveAndWait).toHaveBeenCalledWith('/autosave/proj-2/autosave.silverdaw')
+  })
+
+  it('cancels a pending directory lookup when discarding the dirty project', async () => {
+    const project = armAutosave()
+    project.autosaveAndWait = vi.fn(async () => ({ ok: true }))
+    startAutosaveManager(pinia)
+    await expect(clearAutosaveBucket(PROJECT_ID)).resolves.toBe(true)
+    await flush()
+
+    expect(clearAutosave).toHaveBeenCalledWith(PROJECT_ID)
+    expect(project.autosaveAndWait).not.toHaveBeenCalled()
+    expect(writeAutosaveManifest).not.toHaveBeenCalled()
+  })
+
+  it('drains an outstanding snapshot without publishing it after discard', async () => {
+    const project = armAutosave()
+    let finish!: () => void
+    project.autosaveAndWait = vi.fn(() => new Promise<{ ok: boolean }>((resolve) => {
+      finish = () => resolve({ ok: true })
+    }))
+    startAutosaveManager(pinia)
+    await flush()
+    const clearing = clearAutosaveBucket(PROJECT_ID)
+    expect(clearAutosave).not.toHaveBeenCalled()
+    finish()
+    await expect(clearing).resolves.toBe(true)
+    expect(writeAutosaveManifest).not.toHaveBeenCalled()
+    expect(clearAutosave).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for an already publishing manifest before removing its bucket', async () => {
+    const project = armAutosave()
+    project.autosaveAndWait = vi.fn(async () => ({ ok: true }))
+    let finish!: () => void
+    writeAutosaveManifest.mockImplementationOnce(() => new Promise<boolean>((resolve) => {
+      finish = () => resolve(true)
+    }))
+    startAutosaveManager(pinia)
+    await flush()
+    const clearing = clearAutosaveBucket(PROJECT_ID)
+    expect(clearAutosave).not.toHaveBeenCalled()
+    finish()
+    await expect(clearing).resolves.toBe(true)
+    expect(clearAutosave).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes an immediate snapshot of a fresh edit once the previous save finishes cleanup', async () => {
+    const project = armAutosave()
+    project.isDirty = false
+    project.autosaveAndWait = vi.fn(async () => ({ ok: true }))
+    let finish!: () => void
+    clearAutosave.mockImplementationOnce(() => new Promise<boolean>((resolve) => {
+      finish = () => resolve(true)
+    }))
+    startAutosaveManager(pinia)
+    const cleanup = clearAutosaveBucket(PROJECT_ID)
+    project.isDirty = true
+    await flush()
+    expect(project.autosaveAndWait).not.toHaveBeenCalled()
+    finish()
+    await cleanup
+    await flush()
+    expect(writeAutosaveManifest).toHaveBeenCalledTimes(1)
   })
 
   it('does not write while engine recovery is in flight', async () => {

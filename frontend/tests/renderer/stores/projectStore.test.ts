@@ -116,6 +116,25 @@ describe('projectStore', () => {
     await expect(second).resolves.toEqual({ ok: false, error: 'disk full' })
   })
 
+  it('matches overlapping autosaves to the same bucket by request, not path', async () => {
+    const project = useProjectStore()
+    project.projectSessionId = 'open-project'
+    sendMock.mockReturnValue(true)
+    const path = 'C:\\autosave\\mix.silverdaw'
+    const first = project.autosaveAndWait(path)
+    const second = project.autosaveAndWait(path)
+    const firstId = sendMock.mock.calls[0]![1].requestId
+    const secondId = sendMock.mock.calls[1]![1].requestId
+    expect(sendMock).toHaveBeenCalledWith('PROJECT_AUTOSAVE', expect.objectContaining({
+      projectSessionId: 'open-project', filePath: path, requestId: expect.any(String)
+    }))
+    expect(secondId).not.toBe(firstId)
+    project.notifySaveAck(firstId, true)
+    project.notifySaveAck(secondId, false, 'disk full')
+    await expect(first).resolves.toEqual({ ok: true })
+    await expect(second).resolves.toEqual({ ok: false, error: 'disk full' })
+  })
+
   it('starts from a clean untitled project', () => {
     const project = useProjectStore()
 

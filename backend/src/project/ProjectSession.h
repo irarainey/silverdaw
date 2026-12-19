@@ -21,6 +21,13 @@ struct ProjectSession
         juce::var attributionForSave(const juce::String& destinationId) const;
     };
     PreparedScratch preparedScratch;
+    juce::String projectSessionId = juce::Uuid().toString();
+
+    void adoptProject(const juce::String& path)
+    {
+        currentPath = path;
+        projectSessionId = juce::Uuid().toString();
+    }
 };
 
 juce::StringArray collectClipIds(const ProjectState& projectState);
@@ -35,13 +42,10 @@ juce::File tempArtifactsRoot();
 // unsaved work never lands outside the disposable temp area.
 juce::File projectArtifactsBaseDir(const juce::String& projectPath, const juce::String& subdir);
 
-// Relocate an unsaved project's temporary generated artifacts into its newly
-// saved folder. Failed copies leave the temp workspace and project paths intact.
-// No-op when the temp workspace holds no artifacts. Call before serialising on
-// the first save.
-juce::Result migrateTempArtifactsIntoProject(const juce::String& projectFilePath, AudioEngine& engine,
-                                             ProjectState& projectState, juce::ThreadPool& peakPool,
-                                             const DecodedCache& decodedCache);
+// First save commits the copied artifacts and live paths only once the project file is on disk.
+juce::Result saveProjectWithTempArtifacts(const juce::File& projectFile, const juce::File& tempRoot,
+                                          AudioEngine& engine, ProjectState& projectState,
+                                          juce::ThreadPool& peakPool, const DecodedCache& decodedCache);
 
 // `reset` tells the renderer to discard optimistic local state before applying this snapshot.
 juce::var buildProjectStateEnvelope(const ProjectSession& session, const ProjectState& projectState, bool reset);

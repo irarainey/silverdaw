@@ -841,6 +841,9 @@ export interface ProjectLoadRecoveryPayload {
  *  touching the current path or dirty flag. Playhead and scroll are captured. */
 export interface ProjectAutosavePayload {
   filePath: string
+  requestId: string
+  /** Reject a queued write if the engine has since replaced the project. */
+  projectSessionId?: string
   /** Horizontal scroll captured into the snapshot; omit to leave the saved value untouched. */
   viewScrollX?: number
   /** Horizontal zoom (px/sec) captured into the snapshot; omit to leave the saved value untouched. */

@@ -15,6 +15,7 @@ import { useScratchSessionStore } from '@/stores/scratchSessionStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import * as engineRecovery from '@/lib/engineRecovery'
+import { clearAutosaveBucket } from '@/lib/autosave'
 import { log } from '@/lib/log'
 import type { BridgeInboundHandlers } from '@/lib/bridge/handlerTypes'
 
@@ -85,7 +86,7 @@ export const projectBridgeHandlers: BridgeInboundHandlers<
       // project name so a renamed project shows its new name in Recents).
       window.silverdaw.confirmActiveProject(payload.filePath, project.projectName, false)
       // Explicit save makes the current autosave bucket redundant.
-      if (project.projectId) void window.silverdaw.clearAutosave(project.projectId)
+      if (project.projectId) void clearAutosaveBucket(project.projectId)
       void useAppStore().refreshRecentProjects()
     } else {
       log.warn('bridge', `PROJECT_SAVED failed: ${payload.error ?? 'unknown'}`)
@@ -102,7 +103,7 @@ export const projectBridgeHandlers: BridgeInboundHandlers<
 
   PROJECT_AUTOSAVED: (payload) => {
     // Autosave acks confirm pending manifests without user-visible UI.
-    useProjectStore().notifyAutosaveAck(payload.filePath, payload.ok, payload.error)
+    useProjectStore().notifySaveAck(payload.requestId, payload.ok, payload.error)
     if (!payload.ok) {
       log.warn('bridge', `PROJECT_AUTOSAVED failed: ${payload.error ?? 'unknown'}`)
     } else {

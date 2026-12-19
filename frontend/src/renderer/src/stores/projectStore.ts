@@ -93,6 +93,7 @@ export const useProjectStore = defineStore('project', {
     projectName: DEFAULT_PROJECT_NAME,
     isDirty: false,
     projectId: null,
+    projectSessionId: null,
     pendingRecoveredProjectId: null,
     previousProjectId: null,
     recoveryInFlight: false,
@@ -681,7 +682,7 @@ export const useProjectStore = defineStore('project', {
       return persistence.saveAndWait(this, filePath, isSaveAs)
     },
 
-    /** Resolve any pending saveAndWait on PROJECT_SAVED. */
+    /** Resolve the corresponding explicit or background save. */
     notifySaveAck(requestId: string | undefined, ok: boolean, error?: string): void {
       persistence.notifySaveAck(requestId, ok, error)
     },
@@ -696,10 +697,6 @@ export const useProjectStore = defineStore('project', {
 
     autosaveAndWait(filePath: string): Promise<{ ok: boolean; error?: string }> {
       return persistence.autosaveAndWait(this, filePath)
-    },
-
-    notifyAutosaveAck(filePath: string, ok: boolean, error?: string): void {
-      persistence.notifyAutosaveAck(filePath, ok, error)
     },
 
     requestLoad(filePath: string): void {

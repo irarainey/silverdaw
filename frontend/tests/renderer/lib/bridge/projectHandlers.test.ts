@@ -66,6 +66,15 @@ describe('project bridge handlers', () => {
     expect(notifySaveAck).toHaveBeenCalledWith('save-request-1', false, 'Disk full')
   })
 
+  it('adopts the engine session and routes autosave replies by request ID', () => {
+    const project = useProjectStore()
+    const ack = vi.spyOn(project, 'notifySaveAck')
+    projectBridgeHandlers.PROJECT_STATE({ ...emptySnapshot, projectSessionId: 'session-a', reset: true })
+    expect(project.projectSessionId).toBe('session-a')
+    projectBridgeHandlers.PROJECT_AUTOSAVED({ filePath: 'autosave.silverdaw', requestId: 'tick-1', ok: true })
+    expect(ack).toHaveBeenCalledWith('tick-1', true, undefined)
+  })
+
   it('re-applies backend-scoped preferences only once per bridge connection', () => {
     const audioDevices = useAudioDeviceStore()
     const midiDevices = useMidiDeviceStore()

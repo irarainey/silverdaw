@@ -285,6 +285,7 @@ export type ProjectViewStateSavedPayload = z.infer<typeof ProjectViewStateSavedP
 export const ProjectAutosavedPayloadSchema = z.object({
   filePath: z.string(),
   ok: z.boolean(),
+  requestId: z.string().optional(),
   error: z.string().optional()
 })
 export type ProjectAutosavedPayload = z.infer<typeof ProjectAutosavedPayloadSchema>
@@ -606,6 +607,8 @@ export type ProjectStateLibraryItem = z.infer<typeof ProjectStateLibraryItemSche
 
 export const ProjectStatePayloadSchema = z.object({
   filePath: z.string().nullable(),
+  /** Engine identity of this open project, distinct from its persistent autosave bucket. */
+  projectSessionId: z.string().optional(),
   name: z.string(),
   /** When true, wipe optimistic local state before applying this snapshot. */
   reset: z.boolean().optional(),

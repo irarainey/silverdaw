@@ -504,7 +504,7 @@ void testMigrateTempArtifactsIntoProject()
     const auto projectFile = projectDir.getChildFile("Mix.silverdaw");
 
     // Seed a temp-workspace stem (WAV + sidecar) as if separated before first save.
-    const auto tempRoot = silverdaw::tempArtifactsRoot();
+    const auto tempRoot = makeTempDir("migrate-source");
     const auto tempStemDir = tempRoot.getChildFile("stems").getChildFile("song-stems");
     require(tempStemDir.createDirectory().wasOk(), "temp stem dir should create");
     const auto tempStemWav = tempStemDir.getChildFile("vocals.wav");
@@ -532,12 +532,23 @@ void testMigrateTempArtifactsIntoProject()
     state.replaceTree(project);
 
     silverdaw::AudioEngine engine;
-    engine.initialise({}, {}, nullptr);
+    engine.initialiseGraph();
     juce::ThreadPool pool;
     silverdaw::DecodedCache decodedCache;
 
-    const auto migration = silverdaw::migrateTempArtifactsIntoProject(
-        projectFile.getFullPathName(), engine, state, pool, decodedCache);
+    // Force final replacement to fail after the copies have succeeded.
+    const auto failedDir = makeTempDir("blocked-project");
+    const auto blocked = failedDir.getChildFile("Mix.silverdaw");
+    require(blocked.createDirectory().wasOk(), "block the project file with a directory");
+    const auto failed = saveProjectWithTempArtifacts(blocked, tempRoot, engine, state, pool, decodedCache);
+    require(failed.failed(), "project file replacement must fail");
+    require(tempStemWav.existsAsFile(), "the last autosave must still be able to open the original stem");
+    requireEqual(state.getLibraryItemFilePath("libStem"), tempStemWav.getFullPathName(),
+                 "a failed first save must not rebase live paths");
+    require(!failedDir.getChildFile("stems").exists(), "uncommitted copies must be removed");
+    failedDir.deleteRecursively();
+
+    const auto migration = saveProjectWithTempArtifacts(projectFile, tempRoot, engine, state, pool, decodedCache);
     require(migration.wasOk(), "temp artifact migration should succeed");
 
     const auto movedDir = projectDir.getChildFile("stems").getChildFile("song-stems");
@@ -553,6 +564,10 @@ void testMigrateTempArtifactsIntoProject()
                  "stem playbackFilePath should be rewritten beside the project");
     requireEqual(state.getLibraryItemFilePath("libOutside"), outsideAbs,
                  "external source path should stay absolute through migration");
+    ProjectState reopened;
+    require(ProjectFile::load(projectFile, reopened).ok, "open the retried first save");
+    requireEqual(reopened.getLibraryItemFilePath("libStem"), state.getLibraryItemFilePath("libStem"),
+                 "the saved project must resolve to the same copied stem as the live project");
 
     engine.shutdown();
     projectDir.deleteRecursively();
@@ -565,8 +580,7 @@ void testFailedTempArtifactMigrationKeepsSources()
     const auto blocker = projectDir.getChildFile("stems");
     require(blocker.replaceWithText("not a directory"), "destination blocker should be created");
 
-    const auto tempRoot = silverdaw::tempArtifactsRoot();
-    tempRoot.deleteRecursively();
+    const auto tempRoot = makeTempDir("migrate-failed-source");
     const auto tempStemDir = tempRoot.getChildFile("stems").getChildFile("song-stems");
     require(tempStemDir.createDirectory().wasOk(), "temp stem dir should create");
     const auto tempStemWav = tempStemDir.getChildFile("vocals.wav");
@@ -574,21 +588,56 @@ void testFailedTempArtifactMigrationKeepsSources()
 
     silverdaw::ProjectState state;
     silverdaw::AudioEngine engine;
-    engine.initialise({}, {}, nullptr);
+    engine.initialiseGraph();
     juce::ThreadPool pool;
     silverdaw::DecodedCache decodedCache;
 
-    const auto migration = silverdaw::migrateTempArtifactsIntoProject(
-        projectFile.getFullPathName(), engine, state, pool, decodedCache);
+    const auto migration = saveProjectWithTempArtifacts(projectFile, tempRoot, engine, state, pool, decodedCache);
 
     require(migration.failed(), "blocked artifact destination should fail migration");
     require(tempStemWav.existsAsFile(), "failed migration must keep its source artifact");
     require(blocker.existsAsFile(), "failed migration must leave the destination untouched");
     require(tempRoot.isDirectory(), "failed migration must keep the temp workspace");
 
+    require(blocker.deleteFile(), "remove the first blocker");
+    const auto oldSamples = projectDir.getChildFile("samples");
+    const auto newSamples = tempRoot.getChildFile("samples");
+    require(oldSamples.createDirectory().wasOk() && newSamples.createDirectory().wasOk(), "create sample folders");
+    const auto existing = oldSamples.getChildFile("sample.wav");
+    require(existing.replaceWithText("other project") && newSamples.getChildFile("sample.wav").replaceWithText("new"),
+            "seed colliding samples");
+    const auto collision = saveProjectWithTempArtifacts(projectFile, tempRoot, engine, state, pool, decodedCache);
+    require(collision.failed() && !projectFile.exists(), "a collision must stop the first save");
+    requireEqual(existing.loadFileAsString(), "other project", "never replace another project's sample");
+    require(!projectDir.getChildFile("stems").exists(), "roll back files copied before the collision");
+    require(tempStemWav.existsAsFile(), "leave the temporary stem available for retry");
+
     engine.shutdown();
     tempRoot.deleteRecursively();
     projectDir.deleteRecursively();
+}
+
+void testAutosaveRejectsReplacedProject()
+{
+    const auto dir = makeTempDir("autosave-identity");
+    juce::ScopeGuard cleanup{[&] { dir.deleteRecursively(); }};
+    const auto file = dir.getChildFile("autosave.silverdaw");
+    AudioEngine engine;
+    ProjectState state;
+    ProjectSession session;
+    BridgeServer bridge({}, nullptr);
+    const auto snapshot = buildProjectStateEnvelope(session, state, true);
+    juce::var request(new juce::DynamicObject());
+    request.getDynamicObject()->setProperty("filePath", file.getFullPathName());
+    request.getDynamicObject()->setProperty("projectSessionId", snapshot["projectSessionId"]);
+    request.getDynamicObject()->setProperty("requestId", "first");
+    handleProjectAutosave(request, engine, state, bridge, session);
+    require(file.existsAsFile(), "the current session can autosave");
+    const auto original = file.loadFileAsString();
+    session.adoptProject({});
+    state.setName("Another untitled project");
+    handleProjectAutosave(request, engine, state, bridge, session);
+    requireEqual(file.loadFileAsString(), original, "a queued autosave cannot overwrite a different project's bucket");
 }
 
 void testPeaksCacheRoundTripAndValidation()
@@ -931,6 +980,7 @@ void addPersistenceTests(std::vector<TestCase>& tests)
     tests.push_back({"project artifacts base dir follows the project", testProjectArtifactsBaseDir});
     tests.push_back({"migrate temp artifacts into project folder", testMigrateTempArtifactsIntoProject});
     tests.push_back({"failed artifact migration preserves temp sources", testFailedTempArtifactMigrationKeepsSources});
+    tests.push_back({"autosave rejects a replaced project", testAutosaveRejectsReplacedProject});
     tests.push_back({"PeaksCache round-trip and validation", testPeaksCacheRoundTripAndValidation});
     tests.push_back({"Peak jobs coalesce and fan out", testPeakJobCoordinatorCoalescesAndFansOut});
     tests.push_back({"CLIP_ADD waveform request defaults to enabled", testClipAddWaveformRequestDefaultsToEnabled});

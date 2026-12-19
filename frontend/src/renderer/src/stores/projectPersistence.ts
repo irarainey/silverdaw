@@ -13,7 +13,7 @@ import type { ProjectState } from './projectTypes'
 /** Store fields the persistence handshakes read/write. */
 type PersistenceTarget = Pick<
   ProjectState,
-  'currentFilePath' | 'viewScrollX' | 'viewPxPerSecond' | 'pendingRecoveredProjectId'
+  'currentFilePath' | 'projectSessionId' | 'viewScrollX' | 'viewPxPerSecond' | 'pendingRecoveredProjectId'
 >
 
 type SaveResult = { ok: boolean; error?: string }
@@ -31,9 +31,6 @@ const PENDING_SAVE_TIMEOUT_MS = 10000
 let pendingRecoveryLoadResolver: ((result: SaveResult) => void) | null = null
 let pendingRecoveryLoadTimeout: ReturnType<typeof setTimeout> | null = null
 const PENDING_LOAD_TIMEOUT_MS = 10000
-
-/** Outstanding autosave resolvers keyed by filePath so a project swap can't cross-resolve acks. */
-const pendingAutosaveResolvers = new Map<string, (result: SaveResult) => void>()
 
 /** Save current path; caller owns Save As dialog fallback. */
 export function requestSave(target: PersistenceTarget): boolean {
@@ -62,8 +59,11 @@ export function requestSaveAs(target: PersistenceTarget, filePath: string): void
   }
 }
 
-/** Await PROJECT_SAVED so unsaved-change flows can continue deterministically. */
-export function saveAndWait(target: PersistenceTarget, filePath: string, isSaveAs: boolean): Promise<SaveResult> {
+function sendSaveAndWait(
+  target: PersistenceTarget,
+  filePath: string,
+  command: 'PROJECT_SAVE' | 'PROJECT_SAVE_AS' | 'PROJECT_AUTOSAVE'
+): Promise<SaveResult> {
   const requestId = crypto.randomUUID()
   const promise = new Promise<SaveResult>((resolve) => {
     const timeout = setTimeout(() => {
@@ -78,21 +78,22 @@ export function saveAndWait(target: PersistenceTarget, filePath: string, isSaveA
     viewScrollX: target.viewScrollX ?? undefined,
     viewPxPerSecond: target.viewPxPerSecond ?? undefined
   }
-  const sent = isSaveAs
-    ? sendBridge('PROJECT_SAVE_AS', payload)
-    : sendBridge('PROJECT_SAVE', payload)
-  if (!sent) {
-    const pending = pendingSaveResolvers.get(requestId)
-    if (pending) {
-      clearTimeout(pending.timeout)
-      pendingSaveResolvers.delete(requestId)
-      pending.resolve({ ok: false, error: 'The audio engine isn\'t connected' })
-    }
-  }
+  const sent = command === 'PROJECT_AUTOSAVE'
+    ? sendBridge(command, { ...payload, projectSessionId: target.projectSessionId ?? undefined })
+    : sendBridge(command, payload)
+  if (!sent) notifySaveAck(requestId, false, 'The audio engine isn\'t connected')
   return promise
 }
 
-/** Resolve any pending saveAndWait on PROJECT_SAVED. */
+export function saveAndWait(target: PersistenceTarget, filePath: string, isSaveAs: boolean): Promise<SaveResult> {
+  return sendSaveAndWait(target, filePath, isSaveAs ? 'PROJECT_SAVE_AS' : 'PROJECT_SAVE')
+}
+
+export function autosaveAndWait(target: PersistenceTarget, filePath: string): Promise<SaveResult> {
+  return sendSaveAndWait(target, filePath, 'PROJECT_AUTOSAVE')
+}
+
+/** A late reply must never settle another write to the same file. */
 export function notifySaveAck(requestId: string | undefined, ok: boolean, error?: string): void {
   if (!requestId) return
   const pending = pendingSaveResolvers.get(requestId)
@@ -132,52 +133,6 @@ export function notifyViewStateSaveAck(ok: boolean, error?: string): void {
   if (pendingViewStateSaveResolver) {
     pendingViewStateSaveResolver({ ok, error })
     pendingViewStateSaveResolver = null
-  }
-}
-
-/** Autosave tick with timeout so manifest resolvers cannot leak. */
-export function autosaveAndWait(target: PersistenceTarget, filePath: string): Promise<SaveResult> {
-  // Supersede older ticks for this file so acks cannot resolve the wrong promise.
-  const existing = pendingAutosaveResolvers.get(filePath)
-  if (existing) {
-    existing({ ok: false, error: 'Superseded by a newer autosave' })
-    pendingAutosaveResolvers.delete(filePath)
-  }
-  const promise = new Promise<SaveResult>((resolve) => {
-    pendingAutosaveResolvers.set(filePath, resolve)
-  })
-  const sent = sendBridge('PROJECT_AUTOSAVE', {
-    filePath,
-    viewScrollX: target.viewScrollX ?? undefined,
-    viewPxPerSecond: target.viewPxPerSecond ?? undefined
-  })
-  if (!sent) {
-    pendingAutosaveResolvers.delete(filePath)
-    return Promise.resolve({ ok: false, error: 'The audio engine isn\'t connected' })
-  }
-  // Dropped acks must not leak resolvers.
-  const timeoutId = setTimeout(() => {
-    const r = pendingAutosaveResolvers.get(filePath)
-    if (r) {
-      r({ ok: false, error: 'Autosave timed out' })
-      pendingAutosaveResolvers.delete(filePath)
-    }
-  }, PENDING_SAVE_TIMEOUT_MS)
-  // Bridge dispatch must clear the timeout before resolving.
-  const original = pendingAutosaveResolvers.get(filePath)!
-  const wrapped = (result: SaveResult): void => {
-    clearTimeout(timeoutId)
-    original(result)
-  }
-  pendingAutosaveResolvers.set(filePath, wrapped)
-  return promise
-}
-
-export function notifyAutosaveAck(filePath: string, ok: boolean, error?: string): void {
-  const resolver = pendingAutosaveResolvers.get(filePath)
-  if (resolver) {
-    pendingAutosaveResolvers.delete(filePath)
-    resolver({ ok, error })
   }
 }
 

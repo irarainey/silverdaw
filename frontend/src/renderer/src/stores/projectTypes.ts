@@ -375,6 +375,8 @@ export interface ProjectState {
   /** Stable id bucketing autosave artefacts. Derived from the file path (saved) or a
    *  UUID (untitled); refreshed on PROJECT_STATE reset=true. Null until first snapshot. */
   projectId: string | null
+  /** Engine session owning this snapshot; changes even when reopening the same path. */
+  projectSessionId: string | null
   /** Project id from the recovery manifest while an untitled recovery load is in flight. */
   pendingRecoveredProjectId: string | null
   /** `projectId` before the last Load/New/Save As; lets autosave delete the old bucket safely. */

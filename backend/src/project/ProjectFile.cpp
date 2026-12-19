@@ -36,13 +36,17 @@ juce::String isoTimestampNowUtc()
 // bridge snapshot always hold absolute paths.
 const juce::StringArray kPortablePathKeys{"filePath", "playbackFilePath"};
 
-juce::String toPortablePath(const juce::String& stored, const juce::File& projectDir)
+juce::String toPortablePath(const juce::String& stored, const juce::File& projectDir,
+                            const juce::File& artifactRoot)
 {
     if (stored.isEmpty() || !juce::File::isAbsolutePath(stored))
     {
         return stored;
     }
-    const juce::String rel = juce::File(stored).getRelativePathFrom(projectDir);
+    const juce::File source(stored);
+    if (artifactRoot != juce::File{} && source.isAChildOf(artifactRoot))
+        return source.getRelativePathFrom(artifactRoot);
+    const juce::String rel = source.getRelativePathFrom(projectDir);
     // Cross-drive targets come back absolute; targets that escape the project
     // folder start with ".." — both keep their absolute path.
     if (juce::File::isAbsolutePath(rel) || rel.startsWith(".."))
@@ -75,13 +79,14 @@ bool replaceFileAtomically(const juce::File& tempFile, const juce::File& targetF
 
 // Recursively rewrite portable path properties throughout the serialised project
 // var. `forSave` chooses the direction (absolute→relative vs relative→absolute).
-void rewritePortablePaths(juce::var& node, const juce::File& projectDir, bool forSave)
+void rewritePortablePaths(juce::var& node, const juce::File& projectDir, bool forSave,
+                          const juce::File& artifactRoot = {})
 {
     if (auto* arr = node.getArray())
     {
         for (auto& element : *arr)
         {
-            rewritePortablePaths(element, projectDir, forSave);
+            rewritePortablePaths(element, projectDir, forSave, artifactRoot);
         }
         return;
     }
@@ -100,7 +105,7 @@ void rewritePortablePaths(juce::var& node, const juce::File& projectDir, bool fo
         {
             const juce::String stored = props.getValueAt(i).toString();
             const juce::String converted =
-                forSave ? toPortablePath(stored, projectDir) : fromPortablePath(stored, projectDir);
+                forSave ? toPortablePath(stored, projectDir, artifactRoot) : fromPortablePath(stored, projectDir);
             if (converted != stored)
             {
                 obj->setProperty(name, converted);
@@ -111,7 +116,7 @@ void rewritePortablePaths(juce::var& node, const juce::File& projectDir, bool fo
             // Child objects/arrays are reference-counted, so mutating through this
             // copy updates the shared underlying node in place.
             juce::var child = props.getValueAt(i);
-            rewritePortablePaths(child, projectDir, forSave);
+            rewritePortablePaths(child, projectDir, forSave, artifactRoot);
         }
     }
 }
@@ -175,7 +180,7 @@ juce::Result writeProjectJsonAtomically(const juce::File& file, const juce::var&
 
 } // namespace
 
-juce::Result save(const juce::File& file, const ProjectState& project)
+juce::Result save(const juce::File& file, const ProjectState& project, const juce::File& artifactRoot)
 {
     const auto& projectTree = project.getTree();
     if (!projectTree.isValid())
@@ -202,7 +207,7 @@ juce::Result save(const juce::File& file, const ProjectState& project)
     juce::var portableVar = projectVar;
     {
         const ProjectPerformanceSpan paths(ProjectPerformancePhase::PortablePaths);
-        rewritePortablePaths(portableVar, file.getParentDirectory(), /*forSave=*/true);
+        rewritePortablePaths(portableVar, file.getParentDirectory(), /*forSave=*/true, artifactRoot);
     }
     rootObj->setProperty(kProjectKey, portableVar);
 

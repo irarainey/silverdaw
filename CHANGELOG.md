@@ -19,11 +19,12 @@
   waveforms.
 - Dragging a group of clips wider than the visible timeline no longer scrolls
   the view to the end of the project.
-- Failed first saves preserve temporary audio artifacts and report the save
-  failure.
+- Failed first saves preserve temporary audio and leave recovery paths intact.
+- Saving a new project no longer overwrites another project's generated audio.
 - Discarding unsaved work stops when its autosave cannot be removed.
 - Autosave recovery keeps the last confirmed snapshot when a new save fails.
-- Concurrent save operations receive their own acknowledgements.
+- Delayed autosaves no longer write to a replaced or discarded project.
+- Concurrent saves and autosaves receive their own acknowledgements.
 - Clearing a clip's pinned tempo restores project-tempo playback.
 - Long clips retain their correct timeline length when source and project tempos
   nearly match.

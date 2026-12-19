@@ -6,6 +6,8 @@
 #include "EnginePlaybackPath.h"
 #include "LibraryAnalysis.h"
 #include "Log.h"
+#include "ProjectFile.h"
+#include "ProjectPerformanceTrace.h"
 #include "ProjectSettingsCommands.h"
 #include "ProjectState.h"
 #include "SharedFx.h"
@@ -15,6 +17,7 @@
 #include <optional>
 #include <unordered_map>
 #include <vector>
+#include <windows.h>
 
 namespace silverdaw
 {
@@ -156,6 +159,7 @@ juce::var buildProjectStateEnvelope(const ProjectSession& session, const silverd
 {
     auto* obj = new juce::DynamicObject();
     obj->setProperty("filePath", session.currentPath.isEmpty() ? juce::var() : juce::var(session.currentPath));
+    obj->setProperty("projectSessionId", session.projectSessionId);
     obj->setProperty("name", projectState.getName());
     // Authoritative unsaved-changes flag so incremental rebroadcasts (e.g. a
     // transition create) don't let the renderer drop the project's dirty state.
@@ -538,109 +542,80 @@ juce::File projectArtifactsBaseDir(const juce::String& projectPath, const juce::
 
 namespace
 {
-// Copy every child of `src` into `dest` (created on demand), recursing into
-// subdirectories. Keep the sources until the whole tree is safely in place.
-bool mergeCopyDirectory(const juce::File& src, const juce::File& dest)
+juce::Result copyArtifacts(const juce::File& src, const juce::File& dest, std::vector<juce::File>& created)
 {
-    if (! src.isDirectory()) return true;
-    if (! dest.isDirectory() && ! dest.createDirectory().wasOk()) return false;
-    bool ok = true;
+    if (!dest.isDirectory())
+    {
+        const auto result = dest.createDirectory();
+        if (result.failed()) return result;
+        created.push_back(dest);
+    }
     for (const auto& child : src.findChildFiles(juce::File::findFilesAndDirectories, false))
     {
         const auto target = dest.getChildFile(child.getFileName());
         if (child.isDirectory())
         {
-            ok = mergeCopyDirectory(child, target) && ok;
+            const auto result = copyArtifacts(child, target, created);
+            if (result.failed()) return result;
         }
         else
         {
-            const auto token = juce::Uuid().toString();
-            const auto staged = target.getSiblingFile(target.getFileName() + "." + token + ".migration");
-            const auto backup = target.getSiblingFile(target.getFileName() + "." + token + ".backup");
-            if (! child.copyFileTo(staged))
-            {
-                staged.deleteFile();
-                ok = false;
-                continue;
-            }
-
-            const bool hadTarget = target.existsAsFile();
-            if (hadTarget && ! target.moveFileTo(backup))
-            {
-                staged.deleteFile();
-                ok = false;
-                continue;
-            }
-            if (! staged.moveFileTo(target))
-            {
-                if (hadTarget && ! backup.moveFileTo(target))
-                {
-                    silverdaw::log::error(
-                        "project", "could not restore artifact destination; backup remains at " +
-                                       backup.getFullPathName());
-                }
-                staged.deleteFile();
-                ok = false;
-                continue;
-            }
-            if (hadTarget) backup.deleteFile();
+            // MoveFileW never replaces another project's file, even if it appears during the copy.
+            juce::TemporaryFile staged(target);
+            if (!child.copyFileTo(staged.getFile()))
+                return juce::Result::fail("Could not copy generated file: " + child.getFullPathName());
+            if (!MoveFileW(staged.getFile().getFullPathName().toWideCharPointer(),
+                           target.getFullPathName().toWideCharPointer()))
+                return juce::Result::fail("Could not create " + target.getFullPathName()
+                                          + " without overwriting existing files. Choose another folder.");
+            created.push_back(target);
         }
     }
-    return ok;
+    return juce::Result::ok();
 }
 } // namespace
 
-juce::Result migrateTempArtifactsIntoProject(const juce::String& projectFilePath, AudioEngine& engine,
-                                             ProjectState& projectState, juce::ThreadPool& peakPool,
-                                             const DecodedCache& decodedCache)
+juce::Result saveProjectWithTempArtifacts(const juce::File& projectFile, const juce::File& tempRoot,
+                                          AudioEngine& engine, ProjectState& projectState,
+                                          juce::ThreadPool& peakPool, const DecodedCache& decodedCache)
 {
     static const char* kCategories[] = {"stems", "samples", "channels", "scratches", "recordings"};
+    const auto projectDir = projectFile.getParentDirectory();
+    if (projectDir == tempRoot || projectDir.isAChildOf(tempRoot))
+        return juce::Result::fail("Choose a project folder outside the temporary workspace.");
 
-    const auto tempRoot = tempArtifactsRoot();
-    const auto projectDir = juce::File(projectFilePath).getParentDirectory();
-    if (! tempRoot.isDirectory() || projectDir.getFullPathName().isEmpty())
-        return juce::Result::ok();
-
-    const bool hasArtifacts = std::any_of(std::begin(kCategories), std::end(kCategories),
-                                          [&](const char* c) { return tempRoot.getChildFile(c).isDirectory(); });
-    if (! hasArtifacts)
-    {
-        // Stray empty workspace from a prior session: nothing to relocate, just clear it.
-        tempRoot.deleteRecursively();
-        return juce::Result::ok();
-    }
-
-    // The engine holds open readers on the temp WAVs; release them before the move.
-    engine.stop();
-    for (const auto& id : collectClipIds(projectState))
-        engine.removeClip(id);
-
-    bool copiedAll = true;
+    ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::MigrateArtifacts);
+    std::vector<juce::File> created;
+    juce::ScopeGuard rollback{[&] {
+        // Remove only this attempt's files and newly created, now-empty directories.
+        for (auto it = created.rbegin(); it != created.rend(); ++it)
+            if (!it->deleteFile())
+                log::warn("project", "could not roll back artifact: " + it->getFullPathName());
+    }};
     for (const auto* category : kCategories)
     {
         const auto src = tempRoot.getChildFile(category);
-        if (src.isDirectory() && ! mergeCopyDirectory(src, projectDir.getChildFile(category)))
-        {
-            silverdaw::log::warn("project", juce::String("temp artifact copy incomplete for ") + category);
-            copiedAll = false;
-        }
+        if (!src.isDirectory()) continue;
+        const auto copied = copyArtifacts(src, projectDir.getChildFile(category), created);
+        if (copied.failed()) return copied;
     }
 
-    if (! copiedAll)
-    {
-        // The source files are still intact; restore their live readers and let
-        // the save fail so the user can choose another destination or retry.
-        rebuildEngineFromProject(engine, projectState, peakPool, decodedCache);
-        return juce::Result::fail("Could not copy generated artifacts into the project folder");
-    }
+    ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::SaveFile);
+    if (created.empty()) return ProjectFile::save(projectFile, projectState);
+    const auto saved = ProjectFile::save(projectFile, projectState, tempRoot);
+    if (saved.failed()) return saved;
+    created.clear();
 
+    const double playheadMs = engine.getPositionMs();
+    engine.stop();
+    for (const auto& id : collectClipIds(projectState))
+        engine.removeClip(id);
     const int rewritten = projectState.rebaseArtifactPaths(tempRoot, projectDir);
-
-    // Re-open the relocated clip sources from their new project-folder paths.
     rebuildEngineFromProject(engine, projectState, peakPool, decodedCache);
+    if (playheadMs > 0.0) engine.setPositionMs(playheadMs);
 
-    // Remove originals only after the copies and path rewrite have succeeded.
-    tempRoot.deleteRecursively();
+    if (!tempRoot.deleteRecursively())
+        log::warn("project", "could not clear migrated temporary artifacts: " + tempRoot.getFullPathName());
 
     silverdaw::log::info("project", "migrated temp artifacts into project dir; rewrote " +
                                         juce::String(rewritten) + " path(s)");
