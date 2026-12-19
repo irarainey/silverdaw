@@ -121,6 +121,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Set up LAME (MP3 encoder/decoder)
+        uses: ./.github/actions/setup-lame
+
       # The FetchContent dependencies (JUCE, Rubber Band, ONNX Runtime and the
       # rest) are a large download that changes only when CMakeLists.txt pins a
       # new revision, which is exactly the cache key.
@@ -136,11 +139,6 @@ jobs:
           path: backend/build/_deps
           key: cmake-deps-vs-windows-2022-${{ hashFiles('backend/CMakeLists.txt') }}
           restore-keys: cmake-deps-vs-windows-2022-
-
-      # lame.exe is not in the repository, and CMake copies it next to the
-      # backend at build time.
-      - name: Fetch LAME (MP3 encoder/decoder)
-        run: pwsh -NoProfile -File scripts/Fetch-Lame.ps1
 
       # Visual Studio generator, matching .vscode/settings.json and the
       # developer guide. CMake locates MSVC itself for this generator, so no
@@ -213,6 +211,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Set up LAME (MP3 encoder/decoder)
+        uses: ./.github/actions/setup-lame
+
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -234,9 +235,6 @@ jobs:
           path: backend/build-release/_deps
           key: cmake-deps-ninja-windows-2022-${{ hashFiles('backend/CMakeLists.txt') }}
           restore-keys: cmake-deps-ninja-windows-2022-
-
-      - name: Fetch LAME (MP3 encoder/decoder)
-        run: pwsh -NoProfile -File scripts/Fetch-Lame.ps1
 
       # clang-tidy reads compile_commands.json, which only the Ninja generator
       # emits — hence a second tree, and hence the developer shell, since Ninja
