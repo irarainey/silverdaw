@@ -6122,7 +6122,9 @@ reuse a tree configured by a different generator).
 Six details are worth knowing before changing it:
 
 - **The LAME runtime files are not in the repository**, so both C++ jobs run
-  `scripts/Fetch-Lame.ps1` first. It installs the hash-pinned LAME 4.0 bundle,
+  `scripts/Fetch-Lame.ps1` first. It retries connection failures, timeouts
+  and HTTP 408, 429 or 5xx responses up to twice. A checksum mismatch fails
+  immediately. The script installs the hash-pinned LAME 4.0 bundle,
   including `libmpg123-0.dll`; CMake requires and copies both files beside the
   backend and test executable. The native MP3 regressions exercise the real
   encoder and decoder, not a JUCE fallback.

@@ -131,7 +131,23 @@ try {
     $prev = $ProgressPreference
     $ProgressPreference = 'SilentlyContinue'
     try {
-        Invoke-WebRequest -Uri $Url -OutFile $dlPath -UseBasicParsing
+        # Invoke-WebRequest's built-in retries don't cover connection failures.
+        $maxAttempts = 3
+        for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            try {
+                Invoke-WebRequest -Uri $Url -OutFile $dlPath -UseBasicParsing -TimeoutSec 60
+                break
+            } catch [System.Net.Http.HttpRequestException], [System.Threading.Tasks.TaskCanceledException] {
+                if ($attempt -eq $maxAttempts) { throw }
+                if ($_.Exception -is [Microsoft.PowerShell.Commands.HttpResponseException]) {
+                    $status = [int]$_.Exception.Response.StatusCode
+                    if ($status -lt 500 -and $status -notin 408, 429) { throw }
+                }
+                $delay = 3 * $attempt
+                Write-Warning "LAME download attempt $attempt failed: $($_.Exception.Message) Retrying in $delay seconds."
+                Start-Sleep -Seconds $delay
+            }
+        }
     } finally {
         $ProgressPreference = $prev
     }
