@@ -383,17 +383,10 @@ export async function reanalyseLibraryItem(itemId: string): Promise<void> {
   const notifications = useNotificationsStore()
   const item = library.getItem(itemId)
   if (!item) return
-  const alreadyAnalysing = library.imports.some(
-    (entry) =>
-      entry.libraryItemId === item.id &&
-      (entry.stage === 'decoding' ||
-        entry.stage === 'detectingTempo' ||
-        entry.stage === 'detectingBeats')
-  )
-  if (alreadyAnalysing) return
+  if (library.imports.some((entry) => entry.libraryItemId === item.id)) return
 
   library.beginImportBatch(1)
-  const importEntryId = library.beginImport(item.fileName)
+  const importEntryId = library.beginImport(item.fileName, item.id)
 
   try {
     const opened = await window.silverdaw.readAudioFile(item.filePath)
@@ -410,15 +403,7 @@ export async function reanalyseLibraryItem(itemId: string): Promise<void> {
       : null
     const enrichedMetadata = withRedetectedKey(identity ? { ...metadata, ...identity } : metadata, detectedKey)
 
-    library.setItemAudioDetails(item.id, decoded.durationMs, trueSampleRate, decoded.channelCount)
-    library.setItemPeaks(item.id, decoded.peaks, trueSampleRate, decoded.peaksPerSecond)
-    library.setItemChannelPeaks(item.id, decoded.channelPeaks, decoded.peaksPerSecond)
-    library.setItemKey(item.id, enrichedMetadata?.key)
-    library.setItemMetadata(item.id, enrichedMetadata)
-    library.clearItemAnalysis(item.id)
-    library.markImportAnalyzing(importEntryId, item.id)
-
-    sendBridge('LIBRARY_REANALYSE', {
+    const sent = sendBridge('LIBRARY_REANALYSE', {
       itemId: item.id,
       filePath: item.filePath,
       fileName: item.fileName,
@@ -428,6 +413,14 @@ export async function reanalyseLibraryItem(itemId: string): Promise<void> {
       playbackFilePath,
       key: enrichedMetadata?.key ?? ''
     })
+    if (!sent) throw new Error('The audio engine did not accept the reanalysis request.')
+
+    library.markImportAnalyzing(importEntryId, item.id)
+    library.setItemAudioDetails(item.id, decoded.durationMs, trueSampleRate, decoded.channelCount)
+    library.setItemPeaks(item.id, decoded.peaks, trueSampleRate, decoded.peaksPerSecond)
+    library.setItemChannelPeaks(item.id, decoded.channelPeaks, decoded.peaksPerSecond)
+    library.setItemKey(item.id, enrichedMetadata?.key)
+    library.setItemMetadata(item.id, enrichedMetadata)
   } catch (err) {
     log.error('import', `reanalyse failed for ${item.filePath}: ${String(err)}`)
     library.finishImport(importEntryId, 'failed')

@@ -1222,7 +1222,10 @@ void testTempoCorrectionKeepsTheOwnersGridPhaseWhenNoneIsGiven()
     require(state.addLibraryItem("src", "C:\\audio\\song.wav", "song.wav", 268094.0, 44100, 2),
             "source should add");
     require(state.setLibraryItemBpm("src", 98.80), "detected BPM should apply");
-    require(state.setLibraryItemBeatAnchor("src", 0.317), "the import should carry a grid phase");
+    silverdaw::handleLibraryItemCorrectTempo(correctTempoPayload("src", 100.0, -1.317), engine,
+                                             state, bridge);
+    requireNear(state.getLibraryItemBpm("src"), 100.0, 1e-9, "signed phase must allow correction");
+    requireNear(state.getLibraryItemBeatAnchorSec("src"), -1.317, 1e-9, "signed phase should persist");
     require(state.addLibraryItem("drums", "C:\\audio\\drums.wav", "drums.wav", 268094.0, 44100, 2,
                                  {}, {}, "stem", {}, "src"),
             "drums stem should add");
@@ -1234,7 +1237,7 @@ void testTempoCorrectionKeepsTheOwnersGridPhaseWhenNoneIsGiven()
     silverdaw::handleLibraryItemCorrectTempo(juce::var(obj), engine, state, bridge);
 
     requireNear(state.getLibraryItemBpm("src"), 102.76, 1e-9, "the tempo should still be corrected");
-    requireNear(state.getLibraryItemBeatAnchorSec("src"), 0.317, 1e-9,
+    requireNear(state.getLibraryItemBeatAnchorSec("src"), -1.317, 1e-9,
                 "omitting the phase must leave the owner's grid phase exactly where it was");
 }
 
@@ -1251,16 +1254,11 @@ void testTempoCorrectionRejectsAnUnusableGridPhase()
     require(state.setLibraryItemBpm("src", 98.80), "detected BPM should apply");
     require(state.setLibraryItemBeatAnchor("src", 0.317), "the import should carry a grid phase");
 
-    silverdaw::handleLibraryItemCorrectTempo(correctTempoPayload("src", 102.76, -1.0), engine,
-                                             state, bridge);
-    requireNear(state.getLibraryItemBpm("src"), 98.80, 1e-9,
-                "a negative grid phase should be rejected before anything is written");
-
     silverdaw::handleLibraryItemCorrectTempo(
         correctTempoPayload("src", 102.76, std::numeric_limits<double>::quiet_NaN()), engine, state,
         bridge);
     requireNear(state.getLibraryItemBpm("src"), 98.80, 1e-9,
-                "a grid phase that is not a number should be rejected too");
+                "a grid phase that is not a number should be rejected");
     requireNear(state.getLibraryItemBeatAnchorSec("src"), 0.317, 1e-9,
                 "a rejected correction must leave the grid phase alone");
 }
@@ -1978,6 +1976,23 @@ void testFirstClipSeedsProjectBpm()
     require(state.isBpmSeeded(), "seeding should set the bpmSeeded flag");
 }
 
+void testOnlyPlacedTempoCanSeed()
+{
+    silverdaw::ProjectState state;
+    auto bridge = makeSilentBridge();
+    require(state.addLibraryItem("placed", "C:\\audio\\placed.wav", "placed.wav", 4000.0),
+            "placed item should add");
+    require(state.addTrack("t") && state.addClip("t", "c", "placed", 0.0, 4000.0), "place clip");
+    require(state.addLibraryItem("other", "C:\\audio\\other.wav"), "library-only item should add");
+    require(state.setLibraryItemBpm("other", 140.0), "other tempo should apply");
+    silverdaw::maybeSeedProjectBpmFor("other", state, bridge);
+    require(!state.isBpmSeeded(), "an unrelated library import cannot claim the first seed");
+    require(state.setLibraryItemBpm("placed", 118.0), "detected tempo should apply");
+    require(state.setLibraryItemMusicalBeats("placed", 8), "musical length should apply");
+    silverdaw::maybeSeedProjectBpmFor("placed", state, bridge);
+    requireNear(state.getBpm(), 120.0, 1e-6, "the placed musical length must outrank detection");
+}
+
 void testLowConfidenceFirstClipSeeds()
 {
     silverdaw::ProjectState state;
@@ -2662,6 +2677,7 @@ void addProjectStateTests(std::vector<TestCase>& tests)
     tests.push_back({"ProjectState clip transitions: derive, serialise, invariants, reconcile", testProjectStateClipTransitions});
     tests.push_back({"ProjectState bpmSeeded flag persists across save/load", testProjectStateBpmSeededRoundTrip});
     tests.push_back({"First on-track clip seeds project BPM", testFirstClipSeedsProjectBpm});
+    tests.push_back({"Only the placed clip's resolved tempo can seed", testOnlyPlacedTempoCanSeed});
     tests.push_back({"Low-confidence first clip still seeds project BPM", testLowConfidenceFirstClipSeeds});
     tests.push_back({"Pre-existing library BPMs do not block the first seed", testStemBpmsDoNotBlockFirstSeed});
     tests.push_back({"Seeded project BPM is not overridden by later clips", testSeededProjectIsNotReSeeded});

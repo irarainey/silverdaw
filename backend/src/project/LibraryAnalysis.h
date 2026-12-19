@@ -60,7 +60,7 @@ void ensureBpmDetection(const juce::String& filePath, AudioEngine& engine, Proje
 void inheritAnalysisFromSource(const juce::String& itemId, const juce::String& sourceItemId,
                                AudioEngine& engine, ProjectState& projectState, BridgeServer& bridge);
 
-// Force a re-analysis of `itemId`, clearing any prior result first.
+// Keep the current grid until reanalysis supplies a replacement.
 void forceLibraryItemAnalysis(const juce::String& itemId, const juce::String& filePath, AudioEngine& engine,
                               ProjectState& projectState, BridgeServer& bridge, juce::ThreadPool& peakPool,
                               const DecodedCache& decodedCache);

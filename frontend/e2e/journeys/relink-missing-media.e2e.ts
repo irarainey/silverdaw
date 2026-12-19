@@ -48,7 +48,7 @@ test('a project whose audio has moved can be relinked and stays relinked', async
   const chosenPath = join(projectsDir, `${PROJECT_NAME}.silverdaw`)
   const projectFile = join(projectsDir, PROJECT_NAME, `${PROJECT_NAME}.silverdaw`)
 
-  const originalWav = createToneWav({ fileName: AUDIO_FILE, seconds: 2 })
+  const originalWav = createToneWav({ fileName: AUDIO_FILE, seconds: 2, pulseBpm: 120 })
 
   // ── Build a project that references audio outside its own folder ──────────
   const first = await launchApp()

@@ -38,7 +38,7 @@ test('importing onto a track leaves the source file byte-identical', async ({ la
   const projectFolder = join(projectsDir, PROJECT_NAME)
   const projectFile = join(projectFolder, `${PROJECT_NAME}.silverdaw`)
 
-  const wavPath = createToneWav({ fileName: AUDIO_FILE, seconds: 2 })
+  const wavPath = createToneWav({ fileName: AUDIO_FILE, seconds: 2, pulseBpm: 120 })
   const originalHash = sha256(wavPath)
 
   const app = await launchApp()

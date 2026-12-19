@@ -113,7 +113,7 @@ double ProjectState::getLibraryItemBeatAnchorSec(const juce::String& itemId) con
         const auto item = library.getChild(i);
         if (item.getProperty(kId).toString() != itemId) continue;
         const double anchor = static_cast<double>(item.getProperty(kBeatAnchorSec, 0.0));
-        return std::isfinite(anchor) && anchor >= 0.0 ? anchor : 0.0;
+        return std::isfinite(anchor) ? anchor : 0.0;
     }
     return 0.0;
 }

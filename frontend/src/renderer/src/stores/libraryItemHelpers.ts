@@ -207,6 +207,15 @@ export function libraryItemSourceBpm(
   return resolveTempoOwner(item, byId).bpm
 }
 
+/** A saved clip shares the audio file's analysis until it owns a grid of its own. */
+export function libraryItemAnalysisSource(
+  item: LibraryItem,
+  byId: Readonly<Record<string, LibraryItem>>
+): LibraryItem {
+  const owner = resolveTempoOwner(item, byId)
+  return owner.reason === 'inheritedBpm' && owner.ownerItemId ? byId[owner.ownerItemId] ?? item : item
+}
+
 /**
  * Tempo implied by an item's recorded musical length, or `undefined` when it has none.
  *

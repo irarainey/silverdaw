@@ -16,6 +16,15 @@ describe('audio peak helpers', () => {
 })
 
 describe('audio key detection', () => {
+  it.each([44_100, 48_000])('rejects the high-frequency mirror of a C chord at %i Hz', (rate) => {
+    const chord = (mirror: boolean) => Float32Array.from({ length: 2 * rate }, (_, i) =>
+      [261.63, 329.63, 392].reduce((sum, note) =>
+        sum + Math.sin(2 * Math.PI * (mirror ? rate / 4 - note : note) * i / rate) / 3, 0)
+    )
+    expect(detectMusicalKey([chord(false)], rate)).toBe('C major')
+    expect(detectMusicalKey([chord(true)], rate)).toBeUndefined()
+  })
+
   it('returns the best key for moderately close candidates', () => {
     const sampleRate = 11_025
     const seconds = 8

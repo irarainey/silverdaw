@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useLibraryStore, libraryItemDisplayName } from '@/stores/libraryStore'
 import { useProjectStore } from '@/stores/projectStore'
+import { resolveSourceBeatGrid } from '@/lib/clip/sourceBeatGrid'
 
 const sendMock = vi.hoisted(() => vi.fn())
 
@@ -850,6 +851,7 @@ describe('libraryStore', () => {
     })
     sendMock.mockClear()
 
+    library.setItemAnalysis(sourceId, 120, 0.1, [0.1, 0.6], false, undefined, false, false)
     const id1 = library.addLibraryClipFromSelection(sourceId!, 1_000, 2_000, 'My slice')
     const id2 = library.addLibraryClipFromSelection(sourceId!, 1_000, 2_000, 'My slice')
 
@@ -862,6 +864,8 @@ describe('libraryStore', () => {
       durationMs: 2_000,
       derivedFrom: { sourceItemId: sourceId, inMs: 1_000, durationMs: 2_000 }
     })
+    library.setItemAnalysis(sourceId, 100, 0.2, [0.2, 0.8], false, undefined, false, false)
+    expect(resolveSourceBeatGrid(saved!, library.byId)).toEqual({ bpm: 100, anchorMs: 200, spacingMs: 600 })
   })
 
   it('updates a library-clip trim window when no timeline clips reference it', () => {
@@ -1537,7 +1541,23 @@ describe('libraryStore', () => {
     expect(library.editorHiResPeaks).toBeNull()
   })
 
-  it('refuses analysis for a one-shot, clearing anything an older project carried', () => {
+  it('keeps the last grid and finishes progress when reanalysis returns no tempo', () => {
+    const library = useLibraryStore()
+    const id = library.addItem({
+      filePath: 'C:\\audio\\loop.wav', fileName: 'loop.wav', durationMs: 4000,
+      sampleRate: 44100, channelCount: 1, peaks: new Float32Array()
+    })
+    library.setItemAnalysis(id, 120, -0.2, [0.3, 0.8], true, undefined, true, false)
+    library.markImportAnalyzing(library.beginImport('loop.wav'), id)
+    library.setItemAnalysis(id, 0, 0, [], false)
+    expect(library.byId[id]).toMatchObject({
+      bpm: 120, beatAnchorSec: -0.2, beats: [0.3, 0.8], variableTempo: true, lowConfidence: true
+    })
+    vi.runAllTimers()
+    expect(library.imports).toHaveLength(0)
+  })
+
+  it('finishes one-shot analysis without keeping a grid', () => {
     const library = useLibraryStore()
     const id = library.addItem({
       filePath: 'C:\\audio\\legacy-oneshot.wav',
@@ -1550,13 +1570,14 @@ describe('libraryStore', () => {
     const item = library.byId[id]!
     item.audioType = 'simple'
 
-    // A project saved before one-shots were barred from holding a tempo replays its
-    // persisted grid through setItemAnalysis on load.
+    library.markImportAnalyzing(library.beginImport(item.fileName), id)
     library.setItemAnalysis(id, 120, 0.25, [0.25, 0.75], false, undefined, false, false)
 
     expect(item.bpm).toBeUndefined()
     expect(item.beats).toBeUndefined()
     expect(item.beatAnchorSec).toBeUndefined()
+    vi.runAllTimers()
+    expect(library.imports).toHaveLength(0)
   })
 
   it('refuses analysis for an item inheriting a simple classification', () => {

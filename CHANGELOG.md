@@ -14,6 +14,7 @@
   light border and name bar.
 - Zoom to Fit in the Clip Editor processes fewer waveform peaks after zooming in.
 - Redrawing Beat Repeat badges takes less work on tracks with many clips.
+- Musical key detection runs in the background during import and reanalysis.
 - Scrolling the timeline skips off-screen clips and overlap shading beyond the
   redraw area.
 - Track faders now adjust volume after effects in new projects and keep their
@@ -33,6 +34,18 @@
 - A failed autosave write no longer hides the previous recovery copy.
 - Delayed autosaves no longer write to a replaced or discarded project.
 - Concurrent saves and autosaves receive their own acknowledgements.
+- The initial project tempo now comes from a clip on the timeline, not an
+  unrelated library import.
+- Tempo detection skips leading silence and no longer assigns a BPM to
+  silence or isolated hits.
+- The variable-tempo warning now covers sustained tempo changes after the
+  first minute.
+- High frequencies no longer register as lower notes during key detection.
+- Saved library clips now follow their source's beat markers and snapping
+  grid after reanalysis.
+- **Edit BPM** now accepts beat-grid origins before the start of the audio.
+- Failed reanalysis keeps the previous tempo and beat grid.
+- Reanalysing a Simple sample no longer leaves keyboard shortcuts blocked.
 - Clearing a tempo pin restores project-tempo playback for timeline and saved
   library clips.
 - Long clips retain their correct timeline length when source and project tempos

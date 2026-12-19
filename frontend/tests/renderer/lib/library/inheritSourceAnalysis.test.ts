@@ -85,13 +85,15 @@ describe('inheritSourceAnalysis', () => {
     // A saved clip or an older stem often stores no BPM of its own and resolves one
     // through its parent. Reading the raw field left everything separated from such
     // an item with no grid at all.
-    const parent = { id: 'parent', bpm: 90 }
+    const parent = { id: 'parent', bpm: 90, beatAnchorSec: 0.2, beats: [0.2, 0.87], variableTempo: true }
     const source = { id: 'src', derivedFrom: { sourceItemId: 'parent' } }
     const { library, setItemAnalysis } = makeLibrary(8000, { parent, src: source })
     inheritSourceAnalysis(library, 'stem-1', source as never, 0)
     const args = setItemAnalysis.mock.calls[0] as SetItemAnalysisArgs
     expect(args[1]).toBe(90)
-    expect(args[3].length).toBeGreaterThan(0)
+    expect(args[2]).toBe(0.2)
+    expect(args[3]).toEqual(parent.beats)
+    expect(args[4]).toBe(true)
   })
 
   it('passes on nothing from a one-shot source', () => {

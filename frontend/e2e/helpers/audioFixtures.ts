@@ -19,6 +19,7 @@ export interface ToneOptions {
   seconds?: number
   sampleRate?: number
   frequencyHz?: number
+  chordHz?: readonly number[]
   channels?: number
   /**
    * Peak amplitude as a fraction of full scale, clamped to 0–1. Zero writes
@@ -29,6 +30,8 @@ export interface ToneOptions {
   /** Optional second harmonic, amplitude modulation and edge fades. */
   harmonicGain?: number
   modulationHz?: number
+  /** Repeated attacks for journeys that require a detectable tempo. */
+  pulseBpm?: number
   fadeMs?: number
 }
 
@@ -53,10 +56,12 @@ export function writeToneWav(filePath: string, options: ToneOptions = {}): void 
     seconds = 2,
     sampleRate = 44_100,
     frequencyHz = 440,
+    chordHz,
     channels = 2,
     amplitude = 0.5,
     harmonicGain = 0,
     modulationHz = 0,
+    pulseBpm = 0,
     fadeMs = 0
   } = options
 
@@ -65,6 +70,7 @@ export function writeToneWav(filePath: string, options: ToneOptions = {}): void 
   const frameCount = Math.floor(seconds * sampleRate)
   const harmonic = Math.min(Math.max(harmonicGain, 0), 1)
   const fadeFrames = Math.max(0, (fadeMs * sampleRate) / 1000)
+  const pulseFrames = pulseBpm > 0 ? 60 * sampleRate / pulseBpm : 0
   const dataBytes = frameCount * channels * BYTES_PER_SAMPLE
   const buffer = Buffer.alloc(44 + dataBytes)
 
@@ -87,8 +93,9 @@ export function writeToneWav(filePath: string, options: ToneOptions = {}): void 
   // turn an assertion about levels into a false negative.
   for (let frame = 0; frame < frameCount; frame++) {
     const phase = (2 * Math.PI * frequencyHz * frame) / sampleRate
-    const carrier =
-      harmonic > 0
+    const carrier = chordHz?.length
+      ? chordHz.reduce((sum, hz) => sum + Math.sin(2 * Math.PI * hz * frame / sampleRate), 0) / chordHz.length
+      : harmonic > 0
         ? (Math.sin(phase) + harmonic * Math.sin(2 * phase)) / (1 + harmonic)
         : Math.sin(phase)
     const modulation =
@@ -97,7 +104,8 @@ export function writeToneWav(filePath: string, options: ToneOptions = {}): void 
         : 1
     const fade =
       fadeFrames > 0 ? Math.min(1, frame / fadeFrames, (frameCount - 1 - frame) / fadeFrames) : 1
-    const value = Math.round(carrier * modulation * fade * FULL_SCALE * peak)
+    const pulse = pulseFrames > 0 ? 0.4 + 0.6 * Math.exp(-30 * (frame % pulseFrames) / sampleRate) : 1
+    const value = Math.round(carrier * modulation * pulse * fade * FULL_SCALE * peak)
     for (let channel = 0; channel < channels; channel++) {
       buffer.writeInt16LE(value, 44 + (frame * channels + channel) * BYTES_PER_SAMPLE)
     }

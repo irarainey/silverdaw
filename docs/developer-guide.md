@@ -2210,9 +2210,11 @@ waveform to align it (see [BPM and beat detection](#bpm-and-beat-detection)).
 
 ### Key detection
 
-Key detection runs in the renderer immediately after Web Audio decodes the file.
+Key detection runs in a renderer Web Worker after Web Audio decoding and any
+playback transcode. The renderer transfers the standalone PCM to the worker.
 `detectMusicalKey` in [`audioDecode.ts`](../frontend/src/renderer/src/lib/audioDecode.ts)
-downmixes up to the first 120 seconds, builds a chroma profile with Goertzel
+downmixes up to the first 120 seconds, low-pass filters before downsampling,
+rejects negligible remaining energy, builds a chroma profile with Goertzel
 magnitude sampling, and compares that profile against major/minor key templates.
 If the top candidate is not clearly ahead of the next candidate, the key is left
 unset. Detected keys use display casing such as `Bb minor`, are merged into the
@@ -2245,21 +2247,25 @@ runs on the same `juce::ThreadPool` that produces peaks — kicked off from both
 `LIBRARY_ADD` and `CLIP_ADD` dispatch handlers (whichever arrives first wins; the
 helper `ensureBpmDetection` is idempotent and won't re-analyse a file the library
 already has a BPM for). The library tile context menu can also send
-`LIBRARY_REANALYSE`, which clears the current tempo/beat fields, recreates the
-decoded-WAV cache, and reruns detection from the current source file. Worker thread
+`LIBRARY_REANALYSE`, which recreates the decoded-WAV cache and reruns detection
+from the current source file. The previous grid stays in effect until a new
+tempo is available. An empty analysis ends progress without erasing that grid.
+Worker thread
 → decode the file via JUCE → downmix to mono → resample to 44.1 kHz with
 libsamplerate (all shared with every other estimator via
 [`BpmAudioLoader`](../backend/src/dsp/BpmAudioLoader.h), so they judge byte-identical
 audio) → **condition the audio with a zero-phase percussive emphasis**
 ([`PercussiveEmphasis`](../backend/src/dsp/PercussiveEmphasis.h)) → feed BTrack
 frame-by-frame at hop=256 (~5.8 ms steps) recording every
-`beatDueInCurrentFrame()` event. **BTrack itself only tracks the first 60 seconds**
+`beatDueInCurrentFrame()` event. **BTrack tracks up to 60 seconds from the first
+audible sample**, keeping beat times relative to the start of the file
 (`kBeatTrackingSeconds`) — it is the expensive, causal part and a bounded prefix gives a
 robust octave/tempo *seed* without risking octave-wander on long, variable material. The
 **onset-detection-function (ODF) period/phase refinement described below spans the whole
 decoded track** (bounded only by the generous `kMaxAnalysisSeconds` ceiling), so the final
 period is fit over the entire piece rather than extrapolated from the opening minute.
-Estimates outside `[40, 240]` BPM are dropped as implausible.
+Silence, fewer than three tracked beats, fewer than three separate onset peaks
+in the tracking window, or an estimate outside `[40, 240]` BPM yield no tempo.
 
 The conditioning step emphasises the kick band (below ~180 Hz) and the snare/hat band
 (above ~4 kHz) and attenuates the mid to 0.10, raising onset contrast on dense material
@@ -2308,9 +2314,11 @@ pins the period far more tightly than a 60 s fit, which is what stops the rigid 
 from drifting late→early across a long track (adopted only when it stays within 5 % of
 BTrack's octave, so a spurious fit can't hijack the tempo). This keeps the project grid
 we later seed lined up with the source's beats from the first beat to the last. A
-`variableTempo` flag is also computed by checking the spread of per-beat tempo samples
-(after a short settling period) — if it's > 5 % of the mean, the library tile shows the
-amber `~ BPM` warning badge.
+`variableTempo` flag triggers the library tile's amber `~ BPM` warning when the
+post-settling spread of per-beat tempo samples exceeds 5 % of the mean. After
+the tracking window, the detector also checks the onset function in overlapping
+10-second windows. Two consecutive windows with a strong, consistent pulse
+away from the fitted period trigger the same warning without changing the grid.
 
 Each of those points is the estimated **onset start**, not the ODF peak
 (`estimateOnsetStartFrames`). The peak marks where the spectrum is changing fastest,
@@ -2346,10 +2354,9 @@ message thread to write `bpm`, `beats`, `beatAnchorSec`, `variableTempo`, `lowCo
 and the decoded playback cache path onto the matching `LIBRARY > ITEM` node and broadcast
 `LIBRARY_ITEM_ANALYSIS { itemId, bpm, beatAnchorSec, beats, variableTempo, lowConfidence,
 playbackFilePath }`. The project BPM is seeded once, from the first musical clip
-placed **on a track**: the seed fires only when at least one clip is on a track
-and `ProjectState::isBpmSeeded()` is still false (the flag — not a count of
-analysed library items — is the authoritative once-only signal, and derived stems
-inherit a BPM without ever seeding), **and** the app-level `ui.seedProjectTempoFromFirstClip`
+placed **on a track**: the item must be on the timeline or own the tempo of
+a placed clip. The seed uses that clip's resolved BPM, including its musical
+length. `ProjectState::isBpmSeeded()` must still be false, **and** the app-level `ui.seedProjectTempoFromFirstClip`
 preference (default on, mirrored to the backend via `PROJECT_SET_SEED_TEMPO_PREF`)
 is enabled — with it off the seed is skipped entirely and the project BPM stays put.
 Once seeded a `PROJECT_BPM_APPLIED { bpm, bpmSeeded }`
@@ -2733,6 +2740,7 @@ Specifically the analysis is flagged when *both* of these hold:
 - **poor fit**: `relResidual > 0.08` OR `keptFraction < 0.6`, AND
 - **non-musical signature**: `variableTempo` is true OR `keptFraction < 0.5`.
 
+An estimate without a usable beat fit is always flagged.
 A **partly decoded file also forces the flag on its own**, whatever the fit
 looked like. `BpmAudioLoader` sets `truncated` when it could not read the file to
 the end, and the estimate then describes only the part that was readable, so it

@@ -53,6 +53,13 @@ BpmAnalysis BpmDetector::analyse(const juce::File& audioFile, juce::AudioFormatM
     if (decoded.status == BpmDecodeStatus::TimedOut) return abortTimedOut("decode");
     if (!decoded.ok()) return result;
 
+    const auto audible = [](float sample) { return std::abs(sample) > kPercussiveSilenceFloor; };
+    const auto first = std::find_if(decoded.mono.begin(), decoded.mono.end(), audible);
+    if (first == decoded.mono.end()) return result;
+    const auto last = std::find_if(decoded.mono.rbegin(), decoded.mono.rend(), audible).base();
+    const auto startFrame = static_cast<size_t>(first - decoded.mono.begin()) / kHopSize * kHopSize;
+    const auto endFrame = static_cast<size_t>(last - decoded.mono.begin());
+
     const double sourceSampleRate = decoded.sourceSampleRate;
     // Onset-strength conditioning: keep the kick and snare/hat bands and discard
     // the mid, where sustained guitar, pad and vocal energy contributes to the
@@ -67,14 +74,11 @@ BpmAnalysis BpmDetector::analyse(const juce::File& audioFile, juce::AudioFormatM
     std::vector<double> hopBuffer(static_cast<size_t>(kHopSize), 0.0);
     std::vector<double> beatTimes;
     std::vector<double> tempoSamples;
-    const size_t totalFrames = resampled.size();
-    // BTrack runs on a bounded prefix (robust, cost-controlled octave/tempo
-    // seed); the ODF-based period/phase refinement below spans the whole decoded
-    // track, so the fitted period reflects the entire piece, not just the opening.
-    const size_t beatTrackFrames =
-        std::min(totalFrames, static_cast<size_t>(kBeatTrackingSeconds * kAnalysisSampleRate));
+    // Spend the bounded seed window on audio, keeping timestamps in file coordinates.
+    const size_t trackingEnd =
+        std::min(endFrame, startFrame + static_cast<size_t>(kBeatTrackingSeconds * kAnalysisSampleRate));
     size_t hopIndex = 0;
-    for (size_t pos = 0; pos + static_cast<size_t>(kHopSize) <= beatTrackFrames;
+    for (size_t pos = startFrame; pos + static_cast<size_t>(kHopSize) <= trackingEnd;
          pos += static_cast<size_t>(kHopSize), ++hopIndex)
     {
         // BTrack is the causal tracker; check ~every 4096 hops (~24 s @ 256 hop).
@@ -92,6 +96,8 @@ BpmAnalysis BpmDetector::analyse(const juce::File& audioFile, juce::AudioFormatM
         }
     }
 
+    // The tracker predicts beats even in silence and starts with a default tempo.
+    if (beatTimes.size() < 3) return result;
     const double bpm = bt.getCurrentTempoEstimate();
     silverdaw::log::info("bpm",
                         "BTrack running estimate " + audioFile.getFileName() + ": " +
@@ -154,17 +160,14 @@ BpmAnalysis BpmDetector::analyse(const juce::File& audioFile, juce::AudioFormatM
     // defines grid phase so the rendered beat grid sits on the onset instead of
     // consistently late. Re-measure if kOdfFrame or kOdfHop change.
     constexpr double kOdfGroupDelayFrames = 0.53;
-    std::vector<double> odf;
-    double envRate = 0.0;
-    if (!resampled.empty() && beatTimes.size() >= 6 && baselineKept > 0)
+    if (timedOut()) return abortTimedOut("odf");
+    constexpr double envRate = kAnalysisSampleRate / kOdfHop;
+    auto odf = bpm_detail::computeOdf(resampled, kOdfHop);
+    odf = subtractMovingMedianFloor(odf, envRate, (derivedBpm > 0.0) ? (60.0 / derivedBpm) : 0.5);
+    if (!bpm_detail::hasRepeatedOnsets(odf, envRate, startFrame / kOdfHop, trackingEnd / kOdfHop))
+        return result;
+    if (baselineKept > 0)
     {
-        if (timedOut()) return abortTimedOut("odf");
-        envRate = kAnalysisSampleRate / static_cast<double>(kOdfHop);
-        odf = bpm_detail::computeOdf(resampled, kOdfHop);
-        // Strip the slow sub-onset energy floor (sustained vocals/horns/pads in a
-        // full mix) so the autocorrelation, median-phase and ODF-peak-LSQ stages
-        // key off true transients. Window sized from the seed tempo (~2 beats).
-        odf = subtractMovingMedianFloor(odf, envRate, (derivedBpm > 0.0) ? (60.0 / derivedBpm) : 0.5);
         if (odf.size() >= 64)
         {
             const double btrackPeriodSec = (derivedBpm > 0.0) ? (60.0 / derivedBpm) : 0.5;
@@ -408,12 +411,12 @@ BpmAnalysis BpmDetector::analyse(const juce::File& audioFile, juce::AudioFormatM
     bool variable = false;
     if (tempoSamples.size() >= kSettlingBeats + kMinSamplesForStabilityCheck)
     {
-        const auto first = tempoSamples.begin() + static_cast<std::ptrdiff_t>(kSettlingBeats);
-        const double sum = std::accumulate(first, tempoSamples.end(), 0.0);
-        const double count = static_cast<double>(std::distance(first, tempoSamples.end()));
+        const auto settled = tempoSamples.begin() + static_cast<std::ptrdiff_t>(kSettlingBeats);
+        const double sum = std::accumulate(settled, tempoSamples.end(), 0.0);
+        const double count = static_cast<double>(std::distance(settled, tempoSamples.end()));
         const double mean = count > 0 ? sum / count : 0.0;
-        const double minV = *std::min_element(first, tempoSamples.end());
-        const double maxV = *std::max_element(first, tempoSamples.end());
+        const double minV = *std::min_element(settled, tempoSamples.end());
+        const double maxV = *std::max_element(settled, tempoSamples.end());
         if (mean > 0.0 && (maxV - minV) / mean > kStabilityThreshold)
         {
             variable = true;
@@ -424,6 +427,10 @@ BpmAnalysis BpmDetector::analyse(const juce::File& audioFile, juce::AudioFormatM
         }
     }
 
+    if (!variable && trackingEnd < endFrame)
+        variable = bpm_detail::hasTempoChange(odf, envRate, trackingEnd / kOdfHop,
+                                               60.0 / derivedBpm, kStabilityThreshold);
+    if (timedOut()) return abortTimedOut("grid fit");
     result.bpm = derivedBpm;
     result.beatAnchorSec = anchorSec;
     result.beatTimesSec = std::move(beatTimes);
@@ -441,7 +448,7 @@ BpmAnalysis BpmDetector::analyse(const juce::File& audioFile, juce::AudioFormatM
     // A truncated decode is flagged regardless of how well the fit came out: the estimate
     // describes only the part of the file that could be read, so it may simply be wrong
     // about the rest and the user is entitled to know the number is provisional.
-    result.lowConfidence = (poorFit && (variable || keptFraction < 0.5)) || decoded.truncated;
+    result.lowConfidence = baselineKept == 0 || (poorFit && (variable || keptFraction < 0.5)) || decoded.truncated;
     silverdaw::log::info("bpm", "estimated " + audioFile.getFileName() + " -> " +
                                     juce::String(derivedBpm, 4) + " BPM" + (variable ? " (variable)" : "") +
                                     (result.lowConfidence ? " (low-confidence)" : "") +

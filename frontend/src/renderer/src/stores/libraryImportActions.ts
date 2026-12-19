@@ -42,7 +42,7 @@ export const importActions = {
     /** Records backend analysis and advances matching import progress. `align`
      *  is off for authoritative snapshot applies (project load, undo/redo): the
      *  clips are already where they belong, so re-aligning would fight an undo or
-     *  dirty a freshly-loaded project. New imports and manual-tempo echoes align. */
+     *  dirty a freshly-loaded project. Manual tempo echoes also skip alignment. */
     setItemAnalysis(
       itemId: string,
       bpm: number,
@@ -54,7 +54,12 @@ export const importActions = {
       align: boolean = true
     ): void {
       const item = this.items.find((i) => i.id === itemId)
-      if (!item) return
+      const entry = this.imports.find((e) => e.libraryItemId === itemId && e.stage === 'detectingTempo')
+      if (!item) {
+        if (entry) this.finishImport(entry.id, 'failed')
+        return
+      }
+      if (playbackFilePath?.trim()) item.decodedCacheFilePath = playbackFilePath
       // A one-shot has no pulse, so it may not hold a tempo grid — the same rule the
       // backend enforces on every tempo writer. Applies to an inherited classification
       // too, and clears anything a project saved before this rule still carries.
@@ -64,19 +69,22 @@ export const importActions = {
         item.beats = undefined
         item.variableTempo = undefined
         item.lowConfidence = undefined
-        item.decodedCacheFilePath = playbackFilePath?.trim() ? playbackFilePath : undefined
         useProjectStore().timelineRevision++
+        if (entry) this.finishImport(entry.id, 'done')
+        return
+      }
+      // Zero means detection finished without a replacement, not a request to erase a grid.
+      if (bpm <= 0) {
+        if (entry) this.finishImport(entry.id, item.bpm ? 'failed' : 'done')
         return
       }
       // Keep full-precision BPM; display rounding would drift in beat math.
-      item.bpm = bpm > 0 ? bpm : undefined
+      item.bpm = bpm
       item.beatAnchorSec = beats.length > 0 ? beatAnchorSec : undefined
       item.beats = beats.length > 0 ? beats.slice() : undefined
       item.variableTempo = variableTempo || undefined
       // Backend hint refreshes on reanalysis; explicit `audioType` still wins.
       item.lowConfidence = lowConfidence === true ? true : undefined
-      // Keep backend decoded-WAV cache path separate from renderer clip-add paths.
-      item.decodedCacheFilePath = playbackFilePath?.trim() ? playbackFilePath : undefined
       // One unconditional repaint is cheaper than searching for matching clips.
       useProjectStore().timelineRevision++
       // Beat-align this item's placed clips to the project bar grid once beats are
@@ -94,7 +102,7 @@ export const importActions = {
       // dropping the import. Don't fold it into the import's group — it fires
       // asynchronously once analysis returns, so doing so would mean holding an
       // undo group open across arbitrary background work.
-      if (bpm > 0 && align && useUiStore().alignClipsToGridOnAnalysis) {
+      if (align && useUiStore().alignClipsToGridOnAnalysis) {
         this.alignItemClipsToGrid(itemId)
         gridAlignPendingItemIds.add(itemId)
         // Don't let this linger and reflow clips on an unrelated future manual BPM
@@ -102,8 +110,7 @@ export const importActions = {
         setTimeout(() => gridAlignPendingItemIds.delete(itemId), 1500)
       }
       // Split the single backend analysis pass into clearer visible stages.
-      const entry = this.imports.find((e) => e.libraryItemId === itemId)
-      if (entry && entry.stage !== 'done' && entry.stage !== 'failed') {
+      if (entry) {
         const project = useProjectStore()
         const pendingAutoWarpClips = Object.values(project.clips).filter(
           (clip: Clip) => clip.libraryItemId === itemId && clip.pendingAutoWarp === true
@@ -148,9 +155,9 @@ export const importActions = {
     },
 
     /** Begins renderer-local import progress tracking. */
-    beginImport(fileName: string): string {
+    beginImport(fileName: string, libraryItemId?: string): string {
       const id = crypto.randomUUID()
-      this.imports.push({ id, fileName, stage: 'decoding' })
+      this.imports.push({ id, fileName, libraryItemId, stage: 'decoding' })
       return id
     },
 

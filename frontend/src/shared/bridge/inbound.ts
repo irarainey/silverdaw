@@ -822,7 +822,7 @@ export const SampleSavedPayloadSchema = z.discriminatedUnion('ok', [
 ])
 export type SampleSavedPayload = z.infer<typeof SampleSavedPayloadSchema>
 
-/** BPM/beat detection result; `beats` are source seconds, `variableTempo` skips BPM seeding. */
+/** Beats use source seconds. A zero BPM completes detection without replacing the grid. */
 export const LibraryItemAnalysisPayloadSchema = z.object({
   itemId: z.string(),
   bpm: z.number(),
@@ -837,8 +837,7 @@ export const LibraryItemAnalysisPayloadSchema = z.object({
   lowConfidence: z.boolean().optional(),
   /** Decoded PCM cache path reused for clip playback. */
   playbackFilePath: z.string().optional(),
-  /** Tempo detection was aborted by the analysis timeout; the grid is empty and
-   *  the user is prompted to reanalyse manually. */
+  /** Detection timed out; prompt the user to retry without invalidating any prior grid. */
   timedOut: z.boolean().optional(),
   /** Set when this analysis is a user-driven manual tempo (not automatic detection),
    *  so the renderer skips auto-aligning placed clips on this echo — manual grid

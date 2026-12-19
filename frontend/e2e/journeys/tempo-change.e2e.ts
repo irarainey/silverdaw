@@ -76,7 +76,7 @@ test('a tempo change warps and retimes what is already placed', async ({ launchA
   const projectsDir = makeTrackedTempDir('projects')
   const chosenPath = join(projectsDir, `${PROJECT_NAME}.silverdaw`)
   const projectFile = join(projectsDir, PROJECT_NAME, `${PROJECT_NAME}.silverdaw`)
-  const wavPath = createToneWav({ fileName: AUDIO_FILE, seconds: 2 })
+  const wavPath = createToneWav({ fileName: AUDIO_FILE, seconds: 2, pulseBpm: 120 })
 
   const first = await launchApp()
   const { page } = first

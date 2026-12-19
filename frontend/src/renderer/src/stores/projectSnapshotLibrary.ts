@@ -196,22 +196,6 @@ export function applyProjectLibrary(
         mediaRefreshes.push({ itemId: libId, filePath: item.filePath, mediaId: item.mediaId })
       }
     }
-    for (const item of library.items) {
-      if (item.kind !== 'clip' || item.bpm !== undefined) continue
-      const sourceId = item.derivedFrom?.sourceItemId
-      if (!sourceId) continue
-      const source = library.byId[sourceId]
-      if (!source || typeof source.bpm !== 'number' || source.bpm <= 0) continue
-      library.setItemAnalysis(
-        item.id,
-        source.bpm,
-        source.beatAnchorSec ?? source.beats?.[0] ?? 0,
-        source.beats ?? [],
-        source.variableTempo === true,
-        source.decodedCacheFilePath,
-        source.lowConfidence === true
-      )
-    }
   }
   return mediaRefreshes
 }

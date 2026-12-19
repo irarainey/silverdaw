@@ -34,9 +34,7 @@ std::set<juce::String> bpmJobsInFlight;
 //
 // This matters more than an ordinary race because the automatic path writes DERIVED,
 // non-dirtying, non-undoable metadata: a correction lost this way could not be
-// recovered with undo, because nothing was ever pushed onto the undo stack. The
-// no-tempo-found arm is the sharpest case of all, since it clears the item's analysis
-// outright and would leave the item with no tempo at all.
+// recovered with undo, because nothing was ever pushed onto the undo stack.
 std::map<juce::String, std::uint64_t> tempoAuthorityGenerations;
 
 // Reads the item's current tempo authority generation. Absent means zero: an item
@@ -195,91 +193,21 @@ void maybeSeedProjectBpmFor(const juce::String& itemId, ProjectState& projectSta
                              "seed skipped for itemId=" + itemId + " (seed-from-first-clip preference off)");
         return;
     }
-    const auto& tree = projectState.getTree();
-    // Seeding only makes sense once the analysed item has a stored BPM.
-    const auto library = tree.getChildWithName(juce::Identifier{"LIBRARY"});
-    if (!library.isValid())
-    {
-        silverdaw::log::info("bpmjob", "seed skipped (no library tree)");
-        return;
-    }
+    if (projectState.isBpmSeeded() || itemId.isEmpty()) return;
+
+    // A drop names the placed item; late detection may name its tempo owner instead.
     double itemBpm = 0.0;
-    bool itemFound = false;
-    bool itemLowConfidence = false;
-    juce::String itemAudioType;
-    for (int i = 0; i < library.getNumChildren(); ++i)
-    {
-        const auto item = library.getChild(i);
-        if (item.getProperty(juce::Identifier{"id"}).toString() == itemId)
+    projectState.forEachWarpClip(
+        [&](const ProjectState::WarpClipInfo& clip)
         {
-            itemFound = true;
-            if (!item.hasProperty(juce::Identifier{"bpm"}))
-            {
-                silverdaw::log::info("bpmjob",
-                                     "seed skipped for itemId=" + itemId + " (item has no BPM yet)");
-                return;
-            }
-            itemBpm = static_cast<double>(item.getProperty(juce::Identifier{"bpm"}, 0.0));
-            itemLowConfidence = static_cast<bool>(item.getProperty(juce::Identifier{"lowConfidence"}, false));
-            itemAudioType = item.getProperty(juce::Identifier{"audioType"}, juce::var("")).toString();
-            break;
-        }
-    }
-    if (!itemFound)
+            if (itemBpm > 0.0) return;
+            const auto owner = projectState.resolveTempoOwner(clip.libraryItemId);
+            if (clip.libraryItemId == itemId || owner.ownerItemId == itemId)
+                itemBpm = owner.bpm;
+        });
+    if (!std::isfinite(itemBpm) || itemBpm <= 0.0)
     {
-        silverdaw::log::info("bpmjob", "seed skipped — itemId=" + itemId + " not in library tree");
-        return;
-    }
-    if (itemBpm <= 0.0)
-    {
-        silverdaw::log::info("bpmjob", "seed skipped for itemId=" + itemId + " (itemBpm=0)");
-        return;
-    }
-    // Only an explicit user "simple" classification blocks tempo seeding. A
-    // low-confidence auto-detection still seeds: the very first musical clip on
-    // a track should establish the project tempo (the seeded flag below ensures
-    // this only fires once), rather than leaving the default because the
-    // detector was merely unsure.
-    if (itemAudioType == "simple")
-    {
-        silverdaw::log::info(
-            "bpmjob",
-            "seed skipped for itemId=" + itemId
-                + " (user-classified as simple — lowConfidence="
-                + (itemLowConfidence ? "true" : "false") + ")");
-        return;
-    }
-
-    // Gate 1: at least one clip must be on a track. Library-only imports don't seed.
-    int totalClips = 0;
-    for (int t = 0; t < tree.getNumChildren(); ++t)
-    {
-        const auto track = tree.getChild(t);
-        if (!track.hasType(juce::Identifier{"TRACK"})) continue;
-        for (int c = 0; c < track.getNumChildren(); ++c)
-        {
-            if (track.getChild(c).hasType(juce::Identifier{"CLIP"}))
-            {
-                ++totalClips;
-            }
-        }
-    }
-    if (totalClips < 1)
-    {
-        silverdaw::log::info("bpmjob", "seed skipped for itemId=" + itemId + " (no clips on tracks yet)");
-        return;
-    }
-
-    // Gate 2: only seed once. The project tempo is established by the first
-    // musical clip placed on a track; later clips (and derived stems, which
-    // inherit a BPM without ever seeding) must not override it. The flag is the
-    // authoritative signal — counting library items with a BPM mis-fired when
-    // stems were separated from a library-only source before any clip was
-    // dropped, leaving the project stuck at the default tempo.
-    if (projectState.isBpmSeeded())
-    {
-        silverdaw::log::info("bpmjob",
-                             "seed skipped for itemId=" + itemId + " (project BPM already seeded)");
+        silverdaw::log::info("bpmjob", "no placed clip with a tempo from itemId=" + itemId);
         return;
     }
 
@@ -460,22 +388,15 @@ void runBpmDetection(const juce::String& itemId, const juce::File& filePath,
         juce::MessageManager::callAsync(
             [itemId, cachedPath, didTimeOut, startGeneration, &projectState, &bridge]
             {
-                // The sharpest case of a superseded result: clearing the analysis of an
-                // item the user has since given a tempo by hand would leave it with no
-                // tempo at all, and no undo entry to get it back. Still publish the
-                // playback path — the decoded WAV is a fact about the file, not about
-                // its tempo, and the import UI is waiting on it.
+                // An empty result completes progress without replacing the current grid.
+                if (cachedPath.isNotEmpty())
+                    projectState.setLibraryItemPlaybackPath(itemId, cachedPath);
                 if (tempoDetectionResultIsStale(itemId, startGeneration))
                 {
                     silverdaw::log::info("bpmjob", "discarded empty analysis for itemId=" + itemId
                                                        + " — tempo was set by hand while detecting");
-                    if (cachedPath.isNotEmpty())
-                        projectState.setLibraryItemPlaybackPath(itemId, cachedPath);
                     return;
                 }
-                projectState.clearLibraryItemAnalysis(itemId);
-                if (cachedPath.isNotEmpty())
-                    projectState.setLibraryItemPlaybackPath(itemId, cachedPath);
                 auto* p = new juce::DynamicObject();
                 p->setProperty("itemId", itemId);
                 p->setProperty("bpm", 0.0);
@@ -665,14 +586,18 @@ void inheritAnalysisFromSource(const juce::String& itemId, const juce::String& s
 
     // Resolved, not raw (ADR 0024): a source may hold its tempo only through its own
     // parent, and a one-shot must pass nothing on.
-    const double bpm = projectState.getLibraryItemBpm(sourceItemId);
+    const auto owner = projectState.resolveTempoOwner(sourceItemId);
+    const double bpm = owner.bpm;
+    const auto grid = owner.reason == ProjectState::TempoReason::inheritedBpm
+                          ? library.getChildWithProperty(juce::Identifier{"id"}, owner.ownerItemId)
+                          : source;
     const double beatAnchorSec =
-        static_cast<double>(source.getProperty(juce::Identifier{"beatAnchorSec"}, 0.0)) - windowStartSec;
-    const bool variableTempo = static_cast<bool>(source.getProperty(juce::Identifier{"variableTempo"}, false));
+        static_cast<double>(grid.getProperty(juce::Identifier{"beatAnchorSec"}, 0.0)) - windowStartSec;
+    const bool variableTempo = static_cast<bool>(grid.getProperty(juce::Identifier{"variableTempo"}, false));
     const juce::String key = source.getProperty(juce::Identifier{"key"}, juce::String{}).toString();
 
     std::vector<double> beats;
-    if (const auto beatsVar = source.getProperty(juce::Identifier{"beats"}); beatsVar.isArray())
+    if (const auto beatsVar = grid.getProperty(juce::Identifier{"beats"}); beatsVar.isArray())
     {
         if (auto* arr = beatsVar.getArray())
         {
@@ -746,7 +671,6 @@ void forceLibraryItemAnalysis(const juce::String& itemId, const juce::String& fi
         const auto it = tempoAuthorityGenerations.find(itemId);
         startGeneration = it == tempoAuthorityGenerations.end() ? 0 : it->second;
     }
-    projectState.clearLibraryItemAnalysis(itemId);
     peakPool.addJob(
         [itemId, file = juce::File(filePath), startGeneration, &engine, &projectState, &bridge,
          &decodedCache]

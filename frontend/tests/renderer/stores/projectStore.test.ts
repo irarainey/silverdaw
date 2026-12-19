@@ -4,6 +4,7 @@ import { useLibraryStore } from '@/stores/libraryStore'
 import { DEFAULT_PROJECT_NAME, DEFAULT_TRACK_LENGTH_MS, useProjectStore } from '@/stores/projectStore'
 import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
+import { resolveSourceBeatGrid } from '@/lib/clip/sourceBeatGrid'
 
 const sendMock = vi.hoisted(() => vi.fn())
 
@@ -1646,6 +1647,10 @@ describe('projectStore', () => {
     })
     expect(sendMock).not.toHaveBeenCalledWith('LIBRARY_ADD', expect.anything())
     expect(sendMock).toHaveBeenCalledWith('WAVEFORM_REQUEST', { clipId: 'c1' })
+    library.setItemAnalysis('l7', 100, 0.2, [0.2, 0.8], false, undefined, false, false)
+    expect(resolveSourceBeatGrid(library.byId.l8!, library.byId)).toEqual({
+      bpm: 100, spacingMs: 600, anchorMs: 200
+    })
   })
 
   it('does not request peaks for a snapshot clip when its library item already has them', () => {

@@ -28,6 +28,8 @@ const {
   warpedBpm,
   bpmLabel,
   bpmIsVariable,
+  originalBpm,
+  analysisItem,
   bpmPillClass,
   canEditBpm,
   keyLabel,
@@ -211,7 +213,7 @@ const {
                     footer button is Close.
                   -->
                   <span
-                    v-if="warpedBpm ?? item.bpm"
+                    v-if="warpedBpm ?? originalBpm"
                     class="inline-flex items-center gap-1.5"
                   >
                     <span
@@ -221,7 +223,7 @@ const {
                       <span
                         v-if="bpmIsVariable"
                         class="mr-0.5"
-                      >~</span>{{ (warpedBpm ?? item.bpm)?.toFixed(2) }} BPM
+                      >~</span>{{ (warpedBpm ?? originalBpm)?.toFixed(2) }} BPM
                     </span>
                     <button
                       v-if="canEditBpm"
@@ -258,7 +260,7 @@ const {
                   Beat markers
                 </dt>
                 <dd v-if="item.kind !== 'clip'">
-                  {{ item.beats?.length ?? 0 }}
+                  {{ analysisItem?.beats?.length ?? 0 }}
                 </dd>
                 <dt
                   v-if="item.kind !== 'clip'"

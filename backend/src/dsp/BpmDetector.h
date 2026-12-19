@@ -16,7 +16,7 @@ struct BpmAnalysis
     double beatAnchorSec = 0.0;
     /** Raw detections may contain outliers; render/snap use `bpm` + `beatAnchorSec`. */
     std::vector<double> beatTimesSec;
-    /** Suppresses project-BPM seeding when BTrack's post-settling tempo spread is high. */
+    /** The tracker or later onset windows disagree with a constant tempo. */
     bool variableTempo = false;
     /** Marks likely non-rhythmic detections; the renderer can override via `audioType`. */
     bool lowConfidence = false;
@@ -36,7 +36,7 @@ class BpmDetector
     /** Anything outside the musical plausibility window is reported as no tempo. */
     static constexpr double kMinPlausibleBpm = 40.0;
     static constexpr double kMaxPlausibleBpm = 240.0;
-    /** BTrack (the expensive causal tracker) runs on this bounded prefix for a
+    /** BTrack runs on this bounded prefix from the first audible sample for a
         robust octave/tempo seed; extending it risks octave-wander on long,
         variable material and adds cost without improving the seed. */
     static constexpr double kBeatTrackingSeconds = 60.0;

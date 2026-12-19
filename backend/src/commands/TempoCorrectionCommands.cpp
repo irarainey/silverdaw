@@ -107,7 +107,7 @@ void handleLibraryItemCorrectTempo(const juce::var& payload, AudioEngine& engine
             return;
         }
         const double requested = static_cast<double>(anchorVar);
-        if (!std::isfinite(requested) || requested < 0.0)
+        if (!std::isfinite(requested))
         {
             broadcastFailure(bridge, itemId, "That beat position is not a valid time.");
             return;

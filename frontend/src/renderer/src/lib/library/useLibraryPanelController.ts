@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useLibraryStore, libraryItemDisplayName, libraryItemIsSimple, libraryItemIsSample, type LibraryItem } from '@/stores/libraryStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useProjectStore } from '@/stores/projectStore'
+import { libraryItemSourceBpm } from '@/stores/libraryItemHelpers'
 import { openAndImportAudioFilesIntoLibrary } from '@/lib/importAudio'
 import { log } from '@/lib/log'
 import { keyBadgeClass } from '@/lib/keyBadge'
@@ -212,10 +213,7 @@ export function useLibraryPanelController(props: Readonly<LibraryPanelProps>, em
 
   function libraryClipEffectiveBpm(item: LibraryItem): number | undefined {
     if (item.kind !== 'clip' || item.warpEnabled !== true) return undefined
-    const source = item.derivedFrom?.sourceItemId
-      ? library.byId[item.derivedFrom?.sourceItemId]
-      : undefined
-    const sourceBpm = item.bpm ?? source?.bpm
+    const sourceBpm = libraryItemSourceBpm(item, library.byId)
     if (typeof sourceBpm !== 'number' || sourceBpm <= 0) return undefined
     const ratio = effectiveTempoRatio({
       tempoRatio: item.tempoRatio,

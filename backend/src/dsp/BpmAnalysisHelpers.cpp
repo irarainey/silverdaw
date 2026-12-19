@@ -93,6 +93,62 @@ std::vector<double> computeOdf(const std::vector<float>& signal, int envHop)
     return values;
 }
 
+bool hasRepeatedOnsets(const std::vector<double>& odf, double envRate, size_t start, size_t end)
+{
+    end = std::min(end, odf.size());
+    if (start >= end) return false;
+    const double peak = *std::max_element(odf.begin() + static_cast<std::ptrdiff_t>(start),
+                                          odf.begin() + static_cast<std::ptrdiff_t>(end));
+    // Separate attacks, not adjacent frames of one hit or its quiet decay.
+    const auto spacing = static_cast<size_t>(0.2 * envRate);
+    int attacks = 0;
+    for (size_t i = std::max<size_t>(start, 1); i + 1 < end; ++i)
+    {
+        if (odf[i] <= peak * 0.01 || odf[i] <= odf[i - 1] || odf[i] < odf[i + 1]) continue;
+        if (++attacks >= 3) return true;
+        i += spacing;
+    }
+    return false;
+}
+
+// Require two consecutive windows with a strong new pulse, not just a quiet break
+// or a syncopated passage that still supports the original period.
+bool hasTempoChange(const std::vector<double>& odf, double envRate, size_t start,
+                    double periodSec, double tolerance)
+{
+    const auto window = static_cast<size_t>(10.0 * envRate);
+    const double expected = periodSec * envRate;
+    const auto minLag = static_cast<size_t>(expected / std::sqrt(2.0));
+    const auto maxLag = static_cast<size_t>(expected * std::sqrt(2.0));
+    if (minLag == 0 || maxLag >= window) return false;
+    double previous = 0.0;
+    for (; start + window <= odf.size(); start += window / 2)
+    {
+        const auto begin = odf.begin() + static_cast<std::ptrdiff_t>(start);
+        const auto end = begin + static_cast<std::ptrdiff_t>(window);
+        const double energy = std::inner_product(begin, end, begin, 0.0);
+        double best = 0.0;
+        double onGrid = 0.0;
+        double lagFrames = 0.0;
+        for (size_t lag = minLag; lag <= maxLag && energy > 0.0; ++lag)
+        {
+            const double score = std::inner_product(begin + static_cast<std::ptrdiff_t>(lag), end, begin, 0.0);
+            const auto frames = static_cast<double>(lag);
+            if (std::abs(frames - expected) <= expected * tolerance)
+                onGrid = std::max(onGrid, score);
+            if (score > best)
+            {
+                best = score;
+                lagFrames = frames;
+            }
+        }
+        const bool changed = best > energy * 0.35 && best > onGrid * 1.5;
+        if (changed && std::abs(lagFrames - previous) <= previous * tolerance) return true;
+        previous = changed ? lagFrames : 0.0;
+    }
+    return false;
+}
+
 // Rayleigh weighting keeps autocorrelation near BTrack's octave instead of latching onto half-time.
 double autocorrPreferredLag(const std::vector<double>& odf, int minLag, int maxLag, double preferredLag)
 {
