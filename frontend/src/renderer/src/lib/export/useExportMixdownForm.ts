@@ -8,6 +8,7 @@ import { useNotificationsStore } from '@/stores/notificationsStore'
 import { send as sendBridge } from '@/lib/bridgeService'
 import { beginMixdown, clearMixdownState } from '@/lib/mixdownState'
 import { exportSampleRate } from './exportSampleRate'
+import { parseRequiredExportNumber } from './parseRequiredExportNumber'
 import { flushExportPreferences, mergeExportSettings, readProjectExportSettings } from './projectExportSettings'
 import { formatTime, parseTime, msPerSubBeat, DEFAULT_SUBS_PER_BEAT, DEFAULT_BEATS_PER_BAR } from '@/lib/musicTime'
 import { effectiveClipDurationMs } from '@/stores/projectStore'
@@ -120,8 +121,8 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
     () => draftSampleRate.value === 44100 || draftSampleRate.value === 48000
   )
   const customLoudnessActive = computed<boolean>(() => draftLoudnessPreset.value === 'custom')
-  const customTargetLufs = computed<number>(() => Number(draftCustomTargetText.value.trim()))
-  const customCeilingDbtp = computed<number>(() => Number(draftCustomCeilingText.value.trim()))
+  const customTargetLufs = computed(() => parseRequiredExportNumber(draftCustomTargetText.value))
+  const customCeilingDbtp = computed(() => parseRequiredExportNumber(draftCustomCeilingText.value))
   const customTargetValid = computed<boolean>(() => {
     const n = customTargetLufs.value
     return Number.isFinite(n) && n >= -30 && n <= -6

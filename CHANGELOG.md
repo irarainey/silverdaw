@@ -18,6 +18,8 @@
   redraw area.
 - Track faders now adjust volume after effects in new projects and keep their
   original position before effects in existing projects.
+- The custom loudness fields in Export Mixdown now use the same spinner arrows
+  as Export Tracks.
 
 ### Fixed
 
@@ -64,6 +66,9 @@
 - Gain, pan and send automation stay aligned with the audio when plugins
   introduce delay.
 - Crusher Bits automation now uses whole-bit steps for editing and pasting.
+- Editing **Target LUFS** or **Ceiling dBTP** no longer closes Export Mixdown
+  or prevents it from reopening.
+- Export Mixdown no longer treats a blank loudness ceiling as 0 dBTP.
 
 ## 1.13.0
 

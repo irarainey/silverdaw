@@ -88,6 +88,10 @@ describe('useExportMixdownForm', () => {
     expect(f.customTargetValid.value).toBe(true)
     expect(f.customCeilingValid.value).toBe(true)
     expect(f.loudnessValid.value).toBe(true)
+    f.draftCustomCeilingText.value = ''
+    expect(f.loudnessValid.value).toBe(false)
+    f.draftCustomCeilingText.value = '0'
+    expect(f.loudnessValid.value).toBe(true)
     f.draftCustomTargetText.value = '-2'
     expect(f.customTargetValid.value).toBe(false)
     expect(f.loudnessValid.value).toBe(false)
