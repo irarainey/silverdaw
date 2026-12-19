@@ -67,11 +67,10 @@ class OffsetSource : public juce::PositionableAudioSource
     void setClipWindowAtomic(juce::int64 offset, juce::int64 in, juce::int64 duration)
     {
         const juce::int64 off = juce::jmax(static_cast<juce::int64>(0), offset);
-        const juce::int64 inS = juce::jmax(static_cast<juce::int64>(0), in);
         const juce::int64 dur = juce::jmax(static_cast<juce::int64>(0), duration);
         beginWindowWrite();
         offsetSamples.store(off, std::memory_order_relaxed);
-        inSourceSamples.store(inS, std::memory_order_relaxed);
+        inSourceSamples.store(in, std::memory_order_relaxed);
         clipDurationSamples.store(dur, std::memory_order_relaxed);
         endWindowWrite();
     }

@@ -12,7 +12,7 @@ import {
   PEAKS_PER_SECOND
 } from '@/stores/projectStore'
 import { useLibraryStore, libraryItemSourceBpm } from '@/stores/libraryStore'
-import { clipTimelineBeatSpacingMs, firstSourceBeatMsAtOrAfter, resolveClipBeatGrid } from '@/lib/clip/sourceBeatGrid'
+import { clipTimelineBeatSpacingMs, firstPlaybackBeatOffsetMs, resolveClipBeatGrid } from '@/lib/clip/sourceBeatGrid'
 import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
 import { pickPeaksLod } from '@/lib/peaksLod'
@@ -301,22 +301,23 @@ export function createClipRenderer(ctx: ClipRendererContext) {
     palette: (typeof TRACK_PALETTE)[number],
     worldLeft: number,
     worldRight: number,
-    trackPan: number
+    trackPan: number,
+    hasBeatRepeat = false
   ): void {
     const tracksL = tracksLayer.value
     const G = GraphicsCtor.value
     if (!tracksL || !G) return
 
     const absX = headerWidth() + (clip.startMs / 1000) * pxPerSecond.value
-    const libItem = clip.libraryItemId
-      ? library.byId[clip.libraryItemId]
-      : library.items.find((i) => i.filePath === clip.filePath)
     const effectiveDurMs = effectiveClipDurationMs(clip)
     const w = (effectiveDurMs / 1000) * pxPerSecond.value
     const warpRatio = isClipTempoWarpActive(clip) ? effectiveClipTempoRatio(clip) : 1
 
     // Cull beyond one viewport margin so translate-only scroll stays smooth.
     if (w <= 0 || absX + w < worldLeft || absX > worldRight) return
+    const libItem = clip.libraryItemId
+      ? library.byId[clip.libraryItemId]
+      : library.items.find((i) => i.filePath === clip.filePath)
 
     const padding = CLIP_VERTICAL_PADDING
     const innerY = rowWorldY + padding
@@ -339,8 +340,6 @@ export function createClipRenderer(ctx: ClipRendererContext) {
     clipHitRegions.push({ clipId: clip.id, x: absX, y: innerY, w, h: innerH })
 
     // Map each pixel column to its source peak window for zoom-stable timing.
-    const baseLibPeaks = libItem?.peaks
-    const baseLibPps = libItem?.peaksPerSecond
     const baseLibLod = libItem?.peaksLod
     // Saved clips usually borrow the source file's LOD pyramid.
     let sourceLodOwner = libItem
@@ -352,8 +351,14 @@ export function createClipRenderer(ctx: ClipRendererContext) {
       }
     }
     // Pick an LOD so each pixel column covers roughly 1-2 peaks.
+    const baseLibPeaks = sourceLodOwner?.peaks
+    const baseLibPps = sourceLodOwner?.peaksPerSecond
     let peaks: Float32Array = clip.peaks
     let peaksPerSecond = clip.peaksPerSecond ?? baseLibPps ?? PEAKS_PER_SECOND
+    if (!peaks.length && baseLibPeaks?.length) {
+      peaks = baseLibPeaks
+      peaksPerSecond = baseLibPps ?? PEAKS_PER_SECOND
+    }
     const lod = sourceLodOwner?.peaksLod ?? (baseLibLod ?? undefined)
     if (lod && lod.length > 0 && pxPerSecond.value > 0) {
       // Warped clips need LOD selection in source-time pixels, not timeline pixels.
@@ -363,10 +368,6 @@ export function createClipRenderer(ctx: ClipRendererContext) {
         peaks = picked.peaks
         peaksPerSecond = picked.peaksPerSecond
       }
-    } else if (baseLibPeaks && baseLibPeaks.length >= 4 && clip.peaks.length === 0) {
-      // Fall back to source raw peaks until clip peaks land.
-      peaks = baseLibPeaks
-      peaksPerSecond = baseLibPps ?? PEAKS_PER_SECOND
     }
     // Stereo mode needs per-channel peaks and enough height for two lanes.
     const channelSourceItem =
@@ -539,10 +540,9 @@ export function createClipRenderer(ctx: ClipRendererContext) {
     // alignment can never disagree about where the beats are.
     const grid = libItem ? resolveClipBeatGrid(clip, library) : null
     const markerSourceBpm = libItem ? libraryItemSourceBpm(libItem, library.byId) : undefined
-    if (grid && w > 0) {
+    const firstOffsetMs = grid && firstPlaybackBeatOffsetMs(clip, grid)
+    if (grid && firstOffsetMs !== null && w > 0) {
       const pxPerMs = pxPerSecond.value / 1000
-      const inMs = clip.inMs
-      const firstBeatMs = firstSourceBeatMsAtOrAfter(grid, inMs)
       const minMarkerSpacingPx = 4
       // Dedicated, stable pooled Graphics (see `markerGraphicsPool`): avoids both
       // the shared-pool slot-shift that corrupted Pixi's batcher (markers silently
@@ -563,9 +563,6 @@ export function createClipRenderer(ctx: ClipRendererContext) {
         pxPerBeat > 0 ? Math.max(1, Math.ceil(minMarkerSpacingPx / pxPerBeat)) : 1
       const beatStride = 2 ** Math.ceil(Math.log2(minStride))
       const stepMs = beatSpacingMs * beatStride
-      // Phase still comes from the source grid: the first in-window beat, projected
-      // onto the timeline through the warp the clip is actually playing at.
-      const firstOffsetMs = (firstBeatMs - inMs) / warpRatio
       // Exclusive end: a beat landing exactly on the clip's out point belongs to
       // whatever follows, and drawing it would put a marker on the neighbour's
       // first pixel. A non-positive step would spin forever on an off-screen
@@ -599,7 +596,7 @@ export function createClipRenderer(ctx: ClipRendererContext) {
       }
     }
 
-    drawClipHeader(clip, absX, innerY, w, colours, libItem, markerSourceBpm)
+    drawClipHeader(clip, absX, innerY, w, colours, libItem, markerSourceBpm, hasBeatRepeat)
   }
 
   return {

@@ -183,6 +183,7 @@ export interface LibraryState {
   currentDragItemId: string | null
   /** One multi-MB high-resolution peaks payload for the Clip Editor. */
   editorHiResPeaks: EditorHiResPeaks | null
+  editorPeaksRequest: import('@shared/bridge-protocol').ClipEditorPeaksRequestPayload | null
   /** Stereo peak data kept outside `LibraryItem` so summary paths stay untouched. */
   channelPeaksByItemId: Record<string, ItemChannelPeaks>
 }

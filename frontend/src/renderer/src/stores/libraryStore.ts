@@ -71,6 +71,7 @@ export const useLibraryStore = defineStore('library', {
     imports: [],
     currentDragItemId: null,
     editorHiResPeaks: null,
+    editorPeaksRequest: null,
     channelPeaksByItemId: {}
   }),
 
@@ -123,7 +124,7 @@ export const useLibraryStore = defineStore('library', {
       this.items = []
       this.imports = []
       this.channelPeaksByItemId = {}
-      this.editorHiResPeaks = null
+      this.setEditorHiResPeaks(null)
       log.info('library', 'cleared')
     },
 

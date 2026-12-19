@@ -45,10 +45,10 @@ function makeHarness() {
     canApplyCrop: () => canApply.value,
     captureCropSnapshot,
     restoreCropSnapshot,
-    cropViewInMs,
-    cropViewDurationMs,
-    selectionInMs: () => selectionInMs.value,
-    selectionDurationMs: () => selectionDurationMs.value,
+    snapCropViewToSelection: () => {
+      cropViewInMs.value = selectionInMs.value
+      cropViewDurationMs.value = selectionDurationMs.value
+    },
     resetZoom,
     redraw,
     reloadPreview
@@ -94,16 +94,6 @@ describe('useClipEditorCropHistory', () => {
     expect(h.reloadPreview).toHaveBeenCalledTimes(1)
     expect(h.history.canUndoCrop.value).toBe(true)
     expect(h.history.canRedoCrop.value).toBe(false)
-  })
-
-  it('onApplyCrop clamps negative selection bounds to zero', () => {
-    h.selectionInMs.value = -50
-    h.selectionDurationMs.value = -10
-
-    h.history.onApplyCrop()
-
-    expect(h.cropViewInMs.value).toBe(0)
-    expect(h.cropViewDurationMs.value).toBe(0)
   })
 
   it('onApplyCrop is a no-op when canApplyCrop is false', () => {

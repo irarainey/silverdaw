@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { applySampleSaved, loadPeaksFromCache, parsePeaksCacheBuffer } from '@/lib/bridge/peaksCache'
+import { applySampleSaved, loadEditorPeaksFromCache, loadPeaksFromCache, parsePeaksCacheBuffer } from '@/lib/bridge/peaksCache'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useProjectStore } from '@/stores/projectStore'
 import type { Clip } from '@/stores/projectTypes'
@@ -116,6 +116,27 @@ describe('loadPeaksFromCache', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('discards late editor reads after a target switch or close', async () => {
+    const library = useLibraryStore()
+    const ready = { libraryItemId: 'a', peaksPerSecond: 2000, sampleRate: 48000,
+      cachePath: 'C:\\a.peaks', peakCount: 1, laneCount: 1 }
+    let finish!: (buffer: ArrayBuffer) => void
+    readPeaksCacheFile.mockReturnValueOnce(new Promise<ArrayBuffer>((resolve) => { finish = resolve }))
+    library.editorPeaksRequest = ready
+    const late = loadEditorPeaksFromCache(ready)
+    const next = { ...ready, libraryItemId: 'b', cachePath: 'C:\\b.peaks' }
+    library.editorPeaksRequest = next
+    readPeaksCacheFile.mockResolvedValue(makePeaksCache([[-1, 1]]))
+    await loadEditorPeaksFromCache(next)
+    finish(makePeaksCache([[0, 0]]))
+    await late
+    expect(library.editorHiResPeaks?.libraryItemId).toBe('b')
+    library.setEditorHiResPeaks(null)
+    await loadEditorPeaksFromCache(next)
+    expect(library.editorHiResPeaks).toBeNull()
+    expect(readPeaksCacheFile).toHaveBeenCalledTimes(2)
   })
 
   it('mirrors a saved sample immediately and replaces its source window on scratch re-bake', async () => {

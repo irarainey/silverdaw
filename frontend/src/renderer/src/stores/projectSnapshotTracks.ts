@@ -189,7 +189,7 @@ export function applyProjectTracks(target: SnapshotTarget, snapshot: ProjectStat
       const existing = target.clips[c.id]
       if (existing) {
         existing.startMs = offset
-        existing.inMs = Math.max(0, c.inMs ?? 0)
+        existing.inMs = c.inMs ?? 0
         existing.durationMs = Math.max(0, c.durationMs)
         existing.unresolved = c.unresolved === true
         // Relinked library items must refresh existing clip path/name caches.
@@ -216,6 +216,8 @@ export function applyProjectTracks(target: SnapshotTarget, snapshot: ProjectStat
         existing.pendingAutoWarp =
           c.pendingAutoWarp === true && existing.warpEnabled !== true ? true : undefined
         existing.locked = c.locked === true ? true : undefined
+        existing.reversed = c.reversed === true ? true : undefined
+        existing.beatOffsetMs = c.beatOffsetMs
         if (existing.peaks.length === 0) clipsNeedingPeaks.push(c.id)
         continue
       }
@@ -229,7 +231,7 @@ export function applyProjectTracks(target: SnapshotTarget, snapshot: ProjectStat
         playbackFilePath: libItem.playbackFilePath,
         fileName,
         startMs: offset,
-        inMs: Math.max(0, c.inMs ?? 0),
+        inMs: c.inMs ?? 0,
         durationMs: Math.max(0, c.durationMs),
         sampleRate: libItem.sampleRate,
         channelCount: libItem.channelCount,

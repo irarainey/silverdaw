@@ -3,7 +3,7 @@
 // onto a supplied Pixi layer using pooled graphics/text from the composable.
 
 import type { Container, Graphics, Text } from 'pixi.js'
-import { pickPeaksLod } from '@/lib/peaksLod'
+import { PEAKS_LOD_TARGET_PER_PIXEL, pickPeaksLod } from '@/lib/peaksLod'
 import { envelopeGainAtMs } from '@/lib/envelope'
 import { overlayGainToY, volumeOverlayLanes, volumeTimeToSourceMs } from '@/lib/clipEditor/volumeOverlay'
 import { horizontalOverscanPx } from '@/lib/timeline/timelineWindow'
@@ -126,14 +126,15 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
   function drawWaveform(layer: Container, src: LibraryItem, g: SceneGeometry): void {
     const sourceTotal = deps.sourceDurationMs()
     const hiRes = deps.editorHiResPeaks()
-    const usingHiRes = hiRes && hiRes.libraryItemId === src.id && hiRes.peaks.length >= 2
     const canvasPxPerSourceSec = g.worldPxPerMs * 1000
+    const detail = hiRes?.libraryItemId === src.id && hiRes.peaks.length >= 2 ? hiRes : null
+    const targetRate = canvasPxPerSourceSec * PEAKS_LOD_TARGET_PER_PIXEL
 
     let peaks: Float32Array
     let peaksPerSec: number
-    if (usingHiRes) {
-      peaks = hiRes!.peaks
-      peaksPerSec = hiRes!.peaksPerSecond
+    if (detail && (!src.peaks.length || (src.peaksPerSecond ?? 0) < targetRate)) {
+      peaks = detail.peaks
+      peaksPerSec = detail.peaksPerSecond
     } else if (src.peaksLod && src.peaksLod.length > 0 && canvasPxPerSourceSec > 0) {
       const picked = pickPeaksLod(src.peaksLod, canvasPxPerSourceSec)
       peaks = picked.peaks
@@ -145,12 +146,12 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
 
     const channelSourceId =
       src.kind === 'clip' ? src.derivedFrom?.sourceItemId : src.id
-    const hiResChannels =
-      usingHiRes && hiRes!.channels.length === 2 ? hiRes!.channels : undefined
     const channelEntry = channelSourceId
       ? deps.channelPeaksByItemId()[channelSourceId]
       : undefined
-    const stereoAvailable = !!hiResChannels || (!!channelEntry && channelEntry.channels.length === 2)
+    const stereoDetail = detail?.channels.length === 2 &&
+      (channelEntry?.channels.length !== 2 || channelEntry.peaksPerSecond < targetRate) ? detail : null
+    const stereoAvailable = !!stereoDetail || channelEntry?.channels.length === 2
     const wantStereo =
       deps.waveformDisplayMode() === 'stereo' &&
       stereoAvailable &&
@@ -166,9 +167,9 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
       for (let ch = 0; ch < 2; ch++) {
         let lanePeaks: Float32Array
         let lanePps: number
-        if (hiResChannels) {
-          lanePeaks = hiResChannels[ch]!
-          lanePps = hiRes!.peaksPerSecond
+        if (stereoDetail) {
+          lanePeaks = stereoDetail.channels[ch]!
+          lanePps = stereoDetail.peaksPerSecond
         } else {
           lanePeaks = channelEntry!.channels[ch]!
           lanePps = channelEntry!.peaksPerSecond
@@ -217,8 +218,12 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
       // window matches the timeline; reversed clips read the window back-to-front.
       const edgeA = reversed ? g.viewEnd - px * msPerWorldPx : g.viewIn + px * msPerWorldPx
       const edgeB = reversed ? g.viewEnd - (px + 1) * msPerWorldPx : g.viewIn + (px + 1) * msPerWorldPx
-      const loMs = Math.min(edgeA, edgeB)
-      const hiMs = Math.max(edgeA, edgeB)
+      const loMs = Math.max(0, g.viewIn, Math.min(edgeA, edgeB))
+      const hiMs = Math.min(sourceTotal, g.viewEnd, Math.max(edgeA, edgeB))
+      if (hiMs <= loMs) {
+        merger.breakRun(px)
+        continue
+      }
 
       let min = 0
       let max = 0

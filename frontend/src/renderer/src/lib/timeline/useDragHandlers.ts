@@ -12,7 +12,7 @@ import { send as sendBridge } from '@/lib/bridgeService'
 import { log } from '@/lib/log'
 import {
   effectiveClipDurationMs,
-  sourceDeltaMsFromTimeline,
+  trimClipEdge,
   timelineDeltaMsFromSource
 } from '@/lib/clip/clipTiming'
 import { clipAnchorOffsetMs } from '@/lib/clip/sourceBeatGrid'
@@ -26,9 +26,6 @@ import { flatCurve, insertBreakpoint, moveBreakpoint, removeBreakpoint, type Bre
 import { RULER_HEIGHT, SCROLLBAR_HEIGHT } from './constants'
 import type { GridGeometry } from './useGridGeometry'
 import { createTimelineQueries } from './timelineQueries'
-
-/** Minimum clip length, ms. A trim drag can't shrink below this. */
-const MIN_CLIP_MS = 50
 
 /** Pixel threshold between click-to-seek and actual drag. */
 const DRAG_THRESHOLD_PX = 3
@@ -898,44 +895,16 @@ export function useDragHandlers(opts: DragHandlersOptions): DragHandlers {
     // Edge trims snap in timeline time, then write source-time fields through warp ratio.
     const ratio = isClipTempoWarpActive(clip) ? effectiveClipTempoRatio(clip) : 1
 
-    if (trimEdge === 'left') {
-      const rawLeftMs = trimOrigStartMs + (pointerMs - trimPointerStartMs)
-      const targetLeftMs = snapTimelineMs(rawLeftMs, e.altKey)
-      const deltaTimelineMs = targetLeftMs - trimOrigStartMs
-      const deltaSourceMs = sourceDeltaMsFromTimeline(deltaTimelineMs, ratio)
-      // Left trim moves `startMs` in timeline time and adjusts `inMs`/`durationMs` in source time.
-      const minDeltaSrc = -trimOrigInMs
-      const maxDeltaSrc = trimOrigDurationMs - MIN_CLIP_MS
-      const clampedSrc = Math.max(minDeltaSrc, Math.min(maxDeltaSrc, deltaSourceMs))
-      // Derive the edge back from the clamped SOURCE delta rather than reusing
-      // `targetLeftMs`, so a trim stopped by the start of the source or the minimum clip
-      // length still lands where its audio actually ends up. Unclamped, this returns
-      // exactly `targetLeftMs`, so a snapped edge sits on the line it snapped to.
-      const newStartMs = trimOrigStartMs + timelineDeltaMsFromSource(clampedSrc, ratio)
-      const newInMs = trimOrigInMs + clampedSrc
-      const newDurationMs = trimOrigDurationMs - clampedSrc
-      if (
-        newStartMs === clip.startMs &&
-        newInMs === clip.inMs &&
-        newDurationMs === clip.durationMs
-      ) {
-        return
-      }
-      project.trimClip(clip.id, newStartMs, newInMs, newDurationMs)
-    } else {
-      const origRightMs = trimOrigStartMs + timelineDeltaMsFromSource(trimOrigDurationMs, ratio)
-      const rawRightMs = origRightMs + (pointerMs - trimPointerStartMs)
-      const targetRightMs = snapTimelineMs(rawRightMs, e.altKey)
-      const deltaTimelineMs = targetRightMs - origRightMs
-      const deltaSourceMs = sourceDeltaMsFromTimeline(deltaTimelineMs, ratio)
-      // Right trim changes only source-time `durationMs`.
-      const minDeltaSrc = MIN_CLIP_MS - trimOrigDurationMs
-      const maxDeltaSrc = trimSourceDurationMs - (trimOrigInMs + trimOrigDurationMs)
-      const clampedSrc = Math.max(minDeltaSrc, Math.min(maxDeltaSrc, deltaSourceMs))
-      const newDurationMs = trimOrigDurationMs + clampedSrc
-      if (newDurationMs === clip.durationMs) return
-      project.trimClip(clip.id, trimOrigStartMs, trimOrigInMs, newDurationMs)
-    }
+    const edgeMs = trimEdge === 'left'
+      ? trimOrigStartMs
+      : trimOrigStartMs + timelineDeltaMsFromSource(trimOrigDurationMs, ratio)
+    const targetMs = snapTimelineMs(edgeMs + (pointerMs - trimPointerStartMs), e.altKey)
+    const next = trimClipEdge(
+      trimEdge, targetMs - edgeMs, ratio, clip.reversed === true,
+      trimOrigStartMs, trimOrigInMs, trimOrigDurationMs, trimSourceDurationMs
+    )
+    if (next.startMs === clip.startMs && next.inMs === clip.inMs && next.durationMs === clip.durationMs) return
+    project.trimClip(clip.id, next.startMs, next.inMs, next.durationMs)
     onClipMoved()
   }
 

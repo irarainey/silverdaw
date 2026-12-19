@@ -12,6 +12,7 @@
 // `clipEditorWaveformPasses`.
 import type { Graphics, Text } from 'pixi.js'
 import { send as sendBridge } from '@/lib/bridgeService'
+import { useLibraryStore } from '@/stores/libraryStore'
 import { createRedrawScheduler } from '@/lib/timeline/useRedrawScheduler'
 import { exceedsRebuildThreshold } from '@/lib/timeline/timelineWindow'
 import { createWaveMeshBuilder } from '@/lib/clipEditor/clipEditorWaveMesh'
@@ -32,7 +33,7 @@ const EDITOR_HI_RES_PEAKS_PER_SECOND = 2000
 const EDITOR_HI_RES_ZOOM_THRESHOLD = 4
 
 export function useClipEditorWaveform(deps: ClipEditorWaveformDeps): ClipEditorWaveform {
-  let lastHiResRequestKey = ''
+  const library = useLibraryStore()
   // Horizontal scroll position (world px) the current band was built at; NaN
   // until the first draw, which forces the initial rebuild.
   let lastBuiltScrollPx = Number.NaN
@@ -100,7 +101,7 @@ export function useClipEditorWaveform(deps: ClipEditorWaveformDeps): ClipEditorW
   }
 
   function resetHiResRequestKey(): void {
-    lastHiResRequestKey = ''
+    library.setEditorHiResPeaks(null)
   }
 
   function ensureEditorHiResPeaks(): void {
@@ -112,13 +113,13 @@ export function useClipEditorWaveform(deps: ClipEditorWaveformDeps): ClipEditorW
         existing.peaksPerSecond >= EDITOR_HI_RES_PEAKS_PER_SECOND) {
       return
     }
-    const key = `${src.id}:${EDITOR_HI_RES_PEAKS_PER_SECOND}`
-    if (key === lastHiResRequestKey) return
-    lastHiResRequestKey = key
-    sendBridge('CLIP_EDITOR_PEAKS_REQUEST', {
+    if (library.editorPeaksRequest?.libraryItemId === src.id) return
+    const request = {
       libraryItemId: src.id,
       peaksPerSecond: EDITOR_HI_RES_PEAKS_PER_SECOND
-    })
+    }
+    library.editorPeaksRequest = request
+    sendBridge('CLIP_EDITOR_PEAKS_REQUEST', request)
   }
 
   /** Current scene geometry derived from reactive viewport state. */

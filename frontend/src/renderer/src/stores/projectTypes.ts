@@ -313,6 +313,7 @@ export const SILENCED_TRACK_PALETTE: readonly TrackPaletteEntry[] = TRACK_PALETT
 
 /** Snapshot of a clip's reproducible state, used by Cut / Copy / Paste. */
 export interface ClipboardEntry {
+  reversed?: boolean
   sourceTrackId: string
   /** Source clip's `startMs`; paste lands at the playhead. */
   sourceStartMs: number

@@ -40,7 +40,7 @@ bool AudioEngine::loadPreview(const juce::File& filePath, double inMs, double du
     preview.sampleRate = reader->sampleRate > 0.0 ? reader->sampleRate : 44100.0;
     preview.sourceDurationMs =
         (static_cast<double>(reader->lengthInSamples) / preview.sampleRate) * 1000.0;
-    preview.inMs = juce::jmax(0.0, juce::jmin(inMs, preview.sourceDurationMs));
+    preview.inMs = juce::jmin(inMs, preview.sourceDurationMs);
     const double remaining = juce::jmax(0.0, preview.sourceDurationMs - preview.inMs);
     preview.durationMs = durationMs > 0.0 ? juce::jmin(durationMs, remaining) : remaining;
 

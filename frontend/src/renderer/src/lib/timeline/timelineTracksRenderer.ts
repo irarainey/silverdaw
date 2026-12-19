@@ -24,6 +24,7 @@ import {
   TRACK_HEADER_BG
 } from './constants'
 import { buildTrackRowLayout } from './trackLayout'
+import { createTrackClipIndex } from './trackClipIndex'
 import { drawAutomationLane } from './automationLaneRenderer'
 import { makeLaneHeightOf } from '@/lib/automation/laneLayout'
 import type { GridGeometry } from './useGridGeometry'
@@ -62,6 +63,7 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
     clipRenderer
   } = deps
   const { pxPerSecond, headerWidth, subsPerBeat, subsPerBar } = geometry
+  const clipsInBand = createTrackClipIndex(() => project.clips, () => transport.bpm)
 
   /** Full-height grid lines in world coordinates for translate-only scroll. */
   function drawGrid(width: number): void {
@@ -209,6 +211,8 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
     const ui = useUiStore()
     const anySoloed = project.anySoloed
     const headerW = headerWidth()
+    const leftMs = ((worldLeft - headerW) * 1000) / pxPerSecond.value
+    const rightMs = ((worldRight - headerW) * 1000) / pxPerSecond.value
     for (const { track, worldY, rowHeight, clipHeight } of visibleRows) {
       const lanes = ui.automationLanes[track.id] ?? []
       // A silenced track's clips are painted from the dimmed table so they read
@@ -217,26 +221,27 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
         ? SILENCED_TRACK_PALETTE
         : TRACK_PALETTE
       const trackPalette = paletteTable[track.colorIndex % paletteTable.length]!
-      for (const clipId of track.clipIds) {
-        const clip = project.clips[clipId]
-        if (!clip) continue
+      const { paintOrder, byStart, repeatOwners } = clipsInBand(track, leftMs, rightMs)
+      for (const clip of paintOrder) {
         const palette =
           typeof clip.colorIndex === 'number'
             ? paletteTable[clip.colorIndex % paletteTable.length]!
             : trackPalette
-        clipRenderer.drawClip(clip, worldY, clipHeight, palette, worldLeft, worldRight, track.pan ?? 0)
+        clipRenderer.drawClip(
+          clip, worldY, clipHeight, palette, worldLeft, worldRight, track.pan ?? 0, repeatOwners.has(clip.id)
+        )
         ++visibleClipCount
       }
       // Overlap hatch sits above the clip blocks; crossfade curves above that.
-      clipRenderer.drawClipOverlaps(track, worldY, clipHeight, worldLeft, worldRight)
+      clipRenderer.drawClipOverlaps(byStart, worldY, clipHeight, worldLeft, worldRight)
       // Crossfade overlays sit above both partner clips.
       clipRenderer.drawTrackTransitions(track, worldY, clipHeight, worldLeft, worldRight)
       // Beat Repeat regions sit above the source clips they capture from.
       clipRenderer.drawTrackBeatRepeats(track, worldY, clipHeight, worldLeft, worldRight)
       // Turntable-brake tail overlay sits above the clip body.
-      clipRenderer.drawClipBrakes(track, worldY, clipHeight, worldLeft, worldRight)
+      clipRenderer.drawClipBrakes(paintOrder, worldY, clipHeight, worldLeft, worldRight)
       // Turntable-backspin tail overlay (reverse rewind) sits above the clip body.
-      clipRenderer.drawClipBackspins(track, worldY, clipHeight, worldLeft, worldRight)
+      clipRenderer.drawClipBackspins(paintOrder, worldY, clipHeight, worldLeft, worldRight)
       // Automation lanes occupy the reserved strips below the clips when shown.
       if (lanes.length > 0 && rowHeight > clipHeight) {
         const tracks = tracksLayer.value

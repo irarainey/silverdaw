@@ -12,6 +12,10 @@
   explicit choices for ruler labels.
 - Selected clips now show a dark waveform on a lighter fill with a matching
   light border and name bar.
+- Zoom to Fit in the Clip Editor processes fewer waveform peaks after zooming in.
+- Redrawing Beat Repeat badges takes less work on tracks with many clips.
+- Scrolling the timeline skips off-screen clips and overlap shading beyond the
+  redraw area.
 
 ### Fixed
 
@@ -33,6 +37,16 @@
 - Paused previews stay at the same point in the source after tempo edits.
 - Saved library clips keep following the project tempo after a pin is cleared.
 - Simple sample exports and Scratch match timeline timing for small tempo changes.
+- Trimming a reversed clip on the timeline or in the Clip Editor keeps the
+  audio shown in the selection.
+- Beat markers, snapping and grid slices follow the audio on reversed clips.
+- Pasted clips retain their reversed playback setting.
+- Leading silence from beat-grid adjustments now matches playback and the
+  waveform, including after reopening a project.
+- Timeline and Clip Editor waveforms appear as soon as their peaks finish
+  loading.
+- Switching clips or closing the Clip Editor discards late high-resolution
+  waveform results.
 
 ## 1.13.0
 

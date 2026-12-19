@@ -8,6 +8,8 @@ import { useBackspinSettingsStore } from '@/stores/backspinSettingsStore'
 import { effectiveClipDurationMs, useProjectStore } from '@/stores/projectStore'
 import { useLibraryStore, libraryItemWarpSourceBpm, type LibraryItem } from '@/stores/libraryStore'
 import { isWarpActive } from '@/lib/warp'
+import { mirrorWindowMs } from '@/lib/clip/clipTiming'
+import { playbackBeatGrid } from '@/lib/clip/sourceBeatGrid'
 import { useClipEditorTarget } from '@/lib/clipEditor/useClipEditorTarget'
 import { useClipEditorViewport } from '@/lib/clipEditor/useClipEditorViewport'
 import { useClipEditorWarpDraft } from '@/lib/clipEditor/useClipEditorWarpDraft'
@@ -75,23 +77,16 @@ export function useClipEditorController(
 
   // Draft warp + pitch state reseeded on each target switch.
   const warpDraft = useClipEditorWarpDraft(warpSourceBpm)
+  const reverseDraft = useClipEditorReverseDraft()
   // Manual-tempo fallback: pin a BPM + slide the grid to align it.
   const beatGrid = useClipEditorBeatGrid({
+    reversed: () => reverseDraft.reversed.value,
     sourceItem: () => sourceItem.value,
     // Only a plain timeline clip owns its grid phase; library items and linked/saved
     // clips are shared by design, so they keep the item-wide anchor.
     phaseClip: () => (editsSingleTimelineClip.value ? timelineClip.value : null)
   })
 
-  // The beat grid the *waveform* shows and snaps to. The source preview draws none:
-  // that window previews the original file and chooses a section of it, and it is the
-  // one mode that carries no Beat grid module, so the grid cannot be corrected from
-  // there. Markers that can be seen but not corrected read as a statement about the
-  // file rather than something the user is meant to work with, so they are left out
-  // entirely rather than shown inert.
-  const visibleBeatGrid = computed(() =>
-    editsExistingClip.value ? beatGrid.resolvedGrid.value : null
-  )
   const {
     draftTempoEnabled,
     draftMode,
@@ -120,7 +115,6 @@ export function useClipEditorController(
   })
 
   // Draft reverse-playback flag; Save commits, Cancel discards.
-  const reverseDraft = useClipEditorReverseDraft()
   const { hasChanged: hasReverseChanged, initialise: initialiseReverseDraft } = reverseDraft
 
   // Draft turntable-effect flags (brake / backspin); Save commits, Cancel discards.
@@ -183,6 +177,7 @@ export function useClipEditorController(
 
   // Viewport math and bounds live in `useClipEditorViewport`.
   const viewport = useClipEditorViewport({
+    reversed: reverseDraft.reversed,
     editorItem,
     editsExistingClip,
     timelineClip,
@@ -208,6 +203,7 @@ export function useClipEditorController(
     visibleEndMs,
     zoomPercent,
     selectionEndMs,
+    selectionSourceInMs,
     hasPlaybackSelection,
     playbackStartMs,
     playbackEndMs,
@@ -218,6 +214,16 @@ export function useClipEditorController(
     zoomToFit
   } = viewport
   void _basePxPerMs
+
+  const visibleBeatGrid = computed(() => {
+    const grid = editsExistingClip.value ? beatGrid.resolvedGrid.value : null
+    return grid && playbackBeatGrid(grid, viewInMs.value, viewEndMs.value, reverseActive.value)
+  })
+  function sourceAnchorSec(anchorSec: number): number {
+    return reverseActive.value
+      ? mirrorWindowMs(anchorSec * 1000, viewInMs.value, viewEndMs.value) / 1000
+      : anchorSec
+  }
 
   // Volume-region edit mode + selection gate/reset actions live in a focused unit.
   const {
@@ -260,16 +266,22 @@ export function useClipEditorController(
 
   function onGenerateSliceGrid(): void {
     reseedSliceWindow()
-    sliceDraft.generateToGrid(beatGrid.resolvedGrid.value)
+    sliceDraft.generateToGrid(visibleBeatGrid.value)
     if (sliceDraft.markers.value.length === 0) {
       notifications.pushInfo('No beat grid available to slice on — drag markers by hand.')
     }
   }
 
+  function sourceSliceMarkers(): number[] {
+    const markers = sliceDraft.committedMarkers()
+    if (!reverseActive.value) return markers
+    return markers.map((ms) => mirrorWindowMs(ms, viewInMs.value, viewEndMs.value)).reverse()
+  }
+
   function onSliceToTimeline(): void {
     const clip = timelineClip.value
     if (!clip) return
-    const markers = sliceDraft.committedMarkers()
+    const markers = sourceSliceMarkers()
     if (markers.length === 0) {
       notifications.pushError('Add slice markers first — drag on the waveform or generate a grid.')
       return
@@ -284,7 +296,7 @@ export function useClipEditorController(
   function onSliceToSamples(): void {
     const clip = timelineClip.value
     if (!clip) return
-    const markers = sliceDraft.committedMarkers()
+    const markers = sourceSliceMarkers()
     if (markers.length === 0) {
       notifications.pushError('Add slice markers first — drag on the waveform or generate a grid.')
       return
@@ -305,9 +317,9 @@ export function useClipEditorController(
     timelineClip: () => timelineClip.value,
     editorItem: () => editorItem.value,
     sourceItem: () => sourceItem.value,
-    selectionInMs: () => selectionInMs.value,
+    selectionInMs: () => selectionSourceInMs.value,
     selectionDurationMs: () => selectionDurationMs.value,
-    selectionEndMs: () => selectionEndMs.value,
+    selectionEndMs: () => selectionSourceInMs.value + selectionDurationMs.value,
     cropViewInMs: () => cropViewInMs.value,
     cropViewDurationMs: () => cropViewDurationMs.value,
     draftTempoEnabled: () => draftTempoEnabled.value,
@@ -391,7 +403,6 @@ export function useClipEditorController(
         loopEnabled.value = false
         resetHiResRequestKey()
         resetCropHistory()
-        library.setEditorHiResPeaks(null)
         await nextTick()
         const host = waveformHost.value
         if (host) {
@@ -412,7 +423,6 @@ export function useClipEditorController(
         clearPreviewEnvelopeUpdateTimer()
         preview.unload()
         resetPreviewLoadKey()
-        library.setEditorHiResPeaks(null)
         resetHiResRequestKey()
         resetCropHistory()
         unmountScene()
@@ -444,7 +454,6 @@ export function useClipEditorController(
       initialiseDjEffectDraft(timelineClip.value)
       resetHiResRequestKey()
       resetCropHistory()
-      library.setEditorHiResPeaks(null)
       drawWaveform()
       loadPreviewForView()
     }
@@ -616,6 +625,9 @@ export function useClipEditorController(
       canvasCssWidth,
       () => ui.zoomPxPerSecond,
       () => ui.waveformDisplayMode,
+      () => sourceItem.value?.peaks,
+      () => sourceItem.value?.peaksLod,
+      () => sourceItem.value && library.channelPeaksByItemId[sourceItem.value.id],
       () => library.editorHiResPeaks
     ],
     () => {
@@ -675,6 +687,7 @@ export function useClipEditorController(
 
   onBeforeUnmount(() => {
     ui.clipEditorOpen = false
+    resetHiResRequestKey()
     beatGrid.discardIfUncommitted()
     stopPlayheadRaf()
     clearPreviewWarpUpdateTimer()
@@ -738,7 +751,9 @@ export function useClipEditorController(
     canvasCssWidth
   })
 
-  watch(zoom, () => ensureEditorHiResPeaks())
+  watch(zoom, () => {
+    if (props.open) ensureEditorHiResPeaks()
+  })
 
   const {
     clearEnvelopeFocus,
@@ -777,8 +792,8 @@ export function useClipEditorController(
     sourceBeatGrid: () => visibleBeatGrid.value,
     zoom: () => zoom.value,
     gridAlignActive: () => beatGrid.alignActive.value,
-    previewGridAnchorSec: (anchorSec: number) => beatGrid.previewAnchorSec(anchorSec),
-    commitGridAnchorSec: (anchorSec: number) => beatGrid.commitAnchorSec(anchorSec),
+    previewGridAnchorSec: (anchorSec: number) => beatGrid.previewAnchorSec(sourceAnchorSec(anchorSec)),
+    commitGridAnchorSec: (anchorSec: number) => beatGrid.commitAnchorSec(sourceAnchorSec(anchorSec)),
     setZoomAnchored
   })
   onBeforeUnmount(clearEnvelopeFocus)
@@ -810,10 +825,7 @@ export function useClipEditorController(
       canApplyCrop: () => canApplyCrop.value,
       captureCropSnapshot: () => viewport.captureCropSnapshot(),
       restoreCropSnapshot: (snap) => viewport.restoreCropSnapshot(snap),
-      cropViewInMs,
-      cropViewDurationMs,
-      selectionInMs: () => selectionInMs.value,
-      selectionDurationMs: () => selectionDurationMs.value,
+      snapCropViewToSelection: viewport.snapCropViewToSelection,
       resetZoom,
       redraw: () => drawWaveform(),
       reloadPreview: () => loadPreviewForView()
@@ -824,9 +836,8 @@ export function useClipEditorController(
   // project; the grid values are re-sent whenever the clip's tempo/anchor changes or the preview
   // (re)loads so the backend always clicks on the visible beats.
   const clipMetronomeEnabled = computed(() => project.clipEditorMetronomeEnabled)
-  const currentGridBpm = (): number => sourceItem.value?.bpm ?? 0
-  const currentGridAnchorSec = (): number =>
-    sourceItem.value?.beatAnchorSec ?? sourceItem.value?.beats?.[0] ?? 0
+  const currentGridBpm = (): number => visibleBeatGrid.value?.bpm ?? 0
+  const currentGridAnchorSec = (): number => (visibleBeatGrid.value?.anchorMs ?? 0) / 1000
 
   function onToggleClipMetronome(): void {
     project.setClipEditorMetronomeEnabled(
@@ -839,7 +850,7 @@ export function useClipEditorController(
   // Keep the backend's click grid in sync with the clip's live tempo/anchor (and push once on
   // open so the backend has the grid + persisted enabled state before the first preview play).
   watch(
-    [() => sourceItem.value?.bpm, () => sourceItem.value?.beatAnchorSec, () => sourceItem.value?.beats?.[0]],
+    [currentGridBpm, currentGridAnchorSec],
     () => project.pushClipEditorMetronomeGrid(currentGridBpm(), currentGridAnchorSec()),
     { immediate: true }
   )
@@ -862,7 +873,7 @@ export function useClipEditorController(
     sourceBpm: () => warpSourceBpm.value,
     projectBpm: () => transport.bpm,
     canApplyCrop: () => canApplyCrop.value,
-    selectionInMs: () => selectionInMs.value,
+    selectionInMs: () => selectionSourceInMs.value,
     selectionDurationMs: () => selectionDurationMs.value,
     cropViewInMs: () => cropViewInMs.value,
     cropViewDurationMs: () => cropViewDurationMs.value,

@@ -188,7 +188,7 @@ export const clipEditActions = {
       // leaves the remaining left coordinates valid (O(N), not the O(N²) / N file
       // open storm a left→right roll would cause). One undo step for the whole chop.
       const positions = markersSourceMs
-        .map((m) => clip.startMs + (m - clip.inMs) / ratio)
+        .map((m) => clip.startMs + (clip.reversed ? clip.inMs + clip.durationMs - m : m - clip.inMs) / ratio)
         .filter((t) => t > clip.startMs + 1 && t < clipEnd - 1)
         .sort((a, b) => b - a)
         .slice(0, MAX_SLICES)

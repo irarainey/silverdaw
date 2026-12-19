@@ -20,6 +20,7 @@ import { resolveLibraryItemMediaId } from '@/stores/libraryStore'
 import { clipHasCompleteWaveformData } from '@/stores/project-waveform-state'
 import { readSharedPeaksCacheFile } from './shared-peaks-cache-read'
 import type {
+  ClipEditorPeaksReadyPayload,
   RecordingReadyPayload,
   SampleSavedPayload,
   ScratchSourcePeaksReadyPayload,
@@ -392,28 +393,28 @@ export async function applySampleSaved(payload: SampleSavedPayload): Promise<voi
   log.info('bridge', `SAMPLE_SAVED itemId=${payload.itemId} file=${payload.fileName}`)
 }
 
-export async function loadEditorPeaksFromCache(payload: {
-  libraryItemId: string
-  cachePath: string
-  peakCount: number
-  peaksPerSecond: number
-  sampleRate: number
-}): Promise<void> {
+export async function loadEditorPeaksFromCache(payload: ClipEditorPeaksReadyPayload): Promise<void> {
   const { libraryItemId, cachePath, peakCount, peaksPerSecond, sampleRate } = payload
+  const library = useLibraryStore()
+  const request = library.editorPeaksRequest
+  if (!request || request.libraryItemId !== libraryItemId) return
   let buffer: ArrayBuffer | null
   try {
     buffer = await window.silverdaw.readPeaksCacheFile(cachePath)
   } catch (err) {
+    if (library.editorPeaksRequest === request) library.editorPeaksRequest = null
     log.warn('bridge', `CLIP_EDITOR_PEAKS_READY read failed libId=${libraryItemId}: ${String(err)}`)
     return
   }
+  if (library.editorPeaksRequest !== request) return
+  library.editorPeaksRequest = null
   const parsed = parsePeaksCacheBuffer(
     buffer,
     peakCount,
     `CLIP_EDITOR_PEAKS_READY libId=${libraryItemId}`
   )
   if (!parsed) return
-  useLibraryStore().setEditorHiResPeaks({
+  library.setEditorHiResPeaks({
     libraryItemId,
     peaksPerSecond,
     sampleRate,

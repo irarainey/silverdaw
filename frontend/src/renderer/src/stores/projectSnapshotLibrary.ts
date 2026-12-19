@@ -4,6 +4,7 @@
 import { decodeAudioToPeaks } from '@/lib/audioDecode'
 import { log } from '@/lib/log'
 import { useLibraryStore } from '@/stores/libraryStore'
+import { useProjectStore } from '@/stores/projectStore'
 import { getProjectMedia, getItemCover } from '@/lib/library/projectMedia'
 import type { ProjectStatePayload } from '@shared/bridge-protocol'
 import type { AudioMetadata } from '@shared/types'
@@ -20,7 +21,7 @@ export async function refreshLibraryItemMedia(
   itemId: string,
   filePath: string,
   mediaId?: string,
-  peaksExpectedFromBackend = false
+  peakSource: 'standalone' | 'backend' | 'fallback' = 'standalone'
 ): Promise<void> {
   const library = useLibraryStore()
   try {
@@ -53,7 +54,7 @@ export async function refreshLibraryItemMedia(
   // no waveform in the library or clip editor after a project reload.
   const needsDetails = item.durationMs <= 0
   const needsPeaks = item.peaks.length === 0
-  if (!needsDetails && (!needsPeaks || peaksExpectedFromBackend)) return
+  if (!needsDetails && (!needsPeaks || peakSource === 'backend')) return
 
   try {
     const opened = await window.silverdaw.readAudioFile(filePath)
@@ -66,7 +67,7 @@ export async function refreshLibraryItemMedia(
     }
     // Re-check inside the async gap: a concurrent WAVEFORM_READY route may have
     // filled the peaks while we were decoding, so don't clobber them.
-    if (library.getItem(itemId)?.peaks.length === 0) {
+    if (library.getItem(itemId) === item && item.peaks.length === 0) {
       library.setItemPeaks(itemId, decoded.peaks, decoded.sampleRate, decoded.peaksPerSecond)
       // Populate the stereo display map from the renderer-side decode so the
       // L/R lanes are available without waiting for a backend WAVEFORM_READY.
@@ -74,6 +75,7 @@ export async function refreshLibraryItemMedia(
       if (decoded.peaksPerSecond > 0) {
         library.setItemChannelPeaks(itemId, decoded.channelPeaks ?? [], decoded.peaksPerSecond)
       }
+      if (peakSource !== 'standalone') useProjectStore().timelineRevision++
     }
   } catch (err) {
     log.warn('library', `readAudioFile/decode failed for ${filePath}: ${String(err)}`)
@@ -223,7 +225,7 @@ export function refreshProjectLibraryMedia(
       refresh.itemId,
       refresh.filePath,
       refresh.mediaId,
-      backendPeakFilePaths.has(filePathKey(refresh.filePath))
+      backendPeakFilePaths.has(filePathKey(refresh.filePath)) ? 'backend' : 'standalone'
     )
   }
 }
@@ -233,6 +235,6 @@ export function refreshLibraryPeaksForPath(filePath: string): void {
   const pathKey = filePathKey(filePath)
   for (const item of library.items) {
     if (item.kind === 'clip' || item.peaks.length > 0 || filePathKey(item.filePath) !== pathKey) continue
-    void refreshLibraryItemMedia(item.id, item.filePath, item.mediaId)
+    void refreshLibraryItemMedia(item.id, item.filePath, item.mediaId, 'fallback')
   }
 }

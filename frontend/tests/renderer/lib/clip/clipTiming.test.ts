@@ -5,8 +5,22 @@ import {
   isClipTempoWarpActive,
   findClipSlot,
   sourceDeltaMsFromTimeline,
+  trimClipEdge,
   timelineDeltaMsFromSource
 } from '@/lib/clip/clipTiming'
+
+describe('trimClipEdge', () => {
+  it('trims opposite source edges on reversed warped clips', () => {
+    expect(trimClipEdge('left', 200, 2, true, 500, 100, 1000, 2000))
+      .toEqual({ startMs: 700, inMs: 100, durationMs: 600 })
+    expect(trimClipEdge('right', -200, 2, true, 500, 100, 1000, 2000))
+      .toEqual({ startMs: 500, inMs: 500, durationMs: 600 })
+    expect(trimClipEdge('right', 200, 2, true, 500, 100, 1000, 2000))
+      .toEqual({ startMs: 500, inMs: 0, durationMs: 1100 })
+    expect(trimClipEdge('left', -200, 2, true, 500, 100, 1000, 1200))
+      .toEqual({ startMs: 450, inMs: 100, durationMs: 1100 })
+  })
+})
 
 describe('effectiveClipDurationMs', () => {
   it('falls back to source durationMs when no warp footprint', () => {

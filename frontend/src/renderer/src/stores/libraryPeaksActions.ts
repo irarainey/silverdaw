@@ -72,15 +72,8 @@ export const peaksActions = {
     },
 
     /** `null` clears the multi-MB Clip Editor peaks payload for GC. */
-    setEditorHiResPeaks(
-      payload: {
-        libraryItemId: string
-        peaksPerSecond: number
-        sampleRate: number
-        peaks: Float32Array
-        channels: Float32Array[]
-      } | null
-    ): void {
+    setEditorHiResPeaks(payload: LibraryState['editorHiResPeaks']): void {
+      this.editorPeaksRequest = null
       this.editorHiResPeaks = payload
     },
 } satisfies Record<string, (this: PeaksThis, ...args: never[]) => unknown> &

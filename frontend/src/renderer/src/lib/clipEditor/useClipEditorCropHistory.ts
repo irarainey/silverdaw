@@ -4,17 +4,14 @@
 // project-wide UndoManager and gets its own undo step there. This stack is
 // scoped to the dialog so closing it discards any uncommitted crops — the
 // library entry hasn't been touched.
-import { ref, computed, type ComputedRef, type Ref } from 'vue'
+import { ref, computed, type ComputedRef } from 'vue'
 import type { CropSnapshot } from '@/lib/clipEditor/useClipEditorViewport'
 
 export interface ClipEditorCropHistoryDeps {
   canApplyCrop: () => boolean
   captureCropSnapshot: () => CropSnapshot
   restoreCropSnapshot: (snap: CropSnapshot) => void
-  cropViewInMs: Ref<number>
-  cropViewDurationMs: Ref<number>
-  selectionInMs: () => number
-  selectionDurationMs: () => number
+  snapCropViewToSelection: () => void
   resetZoom: () => void
   redraw: () => void
   reloadPreview: () => void
@@ -53,8 +50,7 @@ export function useClipEditorCropHistory(
     if (!deps.canApplyCrop()) return
     cropUndoStack.value.push(deps.captureCropSnapshot())
     cropRedoStack.value = []
-    deps.cropViewInMs.value = Math.max(0, deps.selectionInMs())
-    deps.cropViewDurationMs.value = Math.max(0, deps.selectionDurationMs())
+    deps.snapCropViewToSelection()
     deps.resetZoom()
     deps.redraw()
     deps.reloadPreview()

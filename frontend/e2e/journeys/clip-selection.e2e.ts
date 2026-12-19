@@ -1,8 +1,48 @@
+import { join } from 'node:path'
 import { expect, test } from '../fixtures/silverdaw'
-import { stubOpenDialog } from '../helpers/dialogs'
+import { createToneWav } from '../helpers/audioFixtures'
+import { stubOpenDialog, stubSaveDialog } from '../helpers/dialogs'
+import { invokeMenuItem } from '../helpers/menu'
+import { findNode, readProjectDocument } from '../helpers/projectDocument'
 import { copyProjectFixtureWithClips } from '../helpers/projectFixtures'
-import { waitForStartupReady } from '../helpers/startup'
-import { firstTrackPoint } from '../helpers/timeline'
+import { startNewProject, waitForStartupReady } from '../helpers/startup'
+import { makeTrackedTempDir } from '../helpers/tempDirs'
+import { firstTrackPoint, openClipEditorOnFirstTrack } from '../helpers/timeline'
+
+test('trimming the left part of a reversed waveform saves the source tail', async ({ silverdaw }) => {
+  const { page, electronApp } = silverdaw
+  const fileName = 'reversed.wav'
+  const source = createToneWav({ fileName, channels: 1, seconds: 4, amplitude: 0 })
+  await startNewProject(page)
+  await page.getByRole('button', { name: 'Add Track' }).click()
+  await stubOpenDialog(electronApp, [source])
+  await page.getByTitle('Import audio file...').click()
+  await expect(page.getByTitle('Track already has a clip')).toBeDisabled()
+  await expect(page.locator('main canvas')).toBeVisible()
+  await openClipEditorOnFirstTrack(page, 50)
+  const editor = page.getByRole('dialog', { name: fileName })
+  await editor.getByRole('button', { name: 'Reverse', exact: true }).click()
+  const box = await editor.locator('canvas').boundingBox()
+  if (!box) throw new Error('Missing clip waveform')
+  const y = box.y + box.height / 2
+  await page.mouse.move(box.x + box.width * 0.1, y)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * 0.3, y, { steps: 8 })
+  await page.mouse.up()
+  await editor.getByRole('button', { name: 'Trim', exact: true }).click()
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(editor).toBeHidden()
+  const directory = makeTrackedTempDir('reverse-trim')
+  await stubSaveDialog(electronApp, join(directory, 'Reversed.silverdaw'))
+  await invokeMenuItem(page, 'File', 'Save As')
+  await expect.poll(() => {
+    const project = readProjectDocument(join(directory, 'Reversed', 'Reversed.silverdaw'))
+    const clip = project && findNode(project, 'CLIP')
+    if (!clip) return null
+    // Allow for integer pointer coordinates on a fractional-width canvas.
+    return [Math.round(Number(clip.inMs) / 100), Math.round(Number(clip.durationMs) / 100)]
+  }).toEqual([28, 8])
+})
 
 test('the status bar counts a clip range and updates as clips are toggled', async ({ silverdaw }) => {
   const { page, electronApp } = silverdaw

@@ -377,6 +377,9 @@ void testOffsetSourceSilencesWindowOverhangingSourceStart()
     source.setClipDurationSamples(kTotal);
     require(source.getInSourceSamples() == -kOverhang,
             "a negative in-point must survive the setter rather than being clamped to zero");
+    source.setClipWindowAtomic(0, 0, kTotal);
+    source.setClipWindowAtomic(0, -kOverhang, kTotal);
+    require(source.getInSourceSamples() == -kOverhang, "live trim must preserve leading silence");
     source.prepareToPlay(kTotal, 48000.0);
 
     juce::AudioBuffer<float> out(1, kTotal);
