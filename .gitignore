@@ -1,6 +1,7 @@
 # Project-local reference material
 .ref/
 CODEBASE_REVIEW.md
+.local/
 
 # Node / pnpm
 node_modules/
