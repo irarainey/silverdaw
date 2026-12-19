@@ -6089,17 +6089,13 @@ repo); the `pwsh` and `scripts/` gates run from the workspace root.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs the gates above on pushes to any branch except
-`main`, on pull requests, and on demand (**Actions ▸ CI ▸ Run workflow**), so a
-regression is caught before it reaches `main`. A merge to `main` does not re-run
-them: main is only reachable through a pull request that already passed, so a
-post-merge run would re-answer a settled question. Runs are grouped per ref with
-`cancel-in-progress`, because a newer commit makes the previous answer
-irrelevant.
+`.github/workflows/ci.yml` runs when a pull request opens, reopens or receives
+new commits, including pull requests from forks. The `pull_request` event
+already covers updates to the source branch, so there is no separate `push`
+run. A newer run cancels an older one on the same ref.
 
-The `pull_request` trigger covers pull requests from forks, whose pushes never
-reach this repository. For a branch here that already has a pull request open,
-that means two runs per push — the price of covering outside contributions.
+To check a branch before opening a pull request, select it under
+**Actions ▸ CI ▸ Run workflow**. Merging to `main` does not trigger another run.
 
 Every job runs on `windows-2022`. Silverdaw is Windows-x64 only, so a green
 result anywhere else would be false signal — and the image is pinned rather

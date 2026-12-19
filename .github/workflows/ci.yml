@@ -1,16 +1,7 @@
 # Silverdaw CI gate.
 #
-# Runs on pushes to any branch except main, on pull requests, and on demand.
-# A merge to main deliberately does NOT re-run it: main is only reachable
-# through a pull request that already went green, so a post-merge run
-# re-answers a settled question and costs Windows runner minutes for signal
-# nobody acts on.
-#
-# The `pull_request` trigger earns its place on top of `push` by covering pull
-# requests from forks, whose pushes never reach this repository. For a branch
-# in this repository with an open pull request it does mean two runs per push;
-# that is the accepted price of covering outside contributions. Narrow it to
-# `types: [opened, reopened, ready_for_review]` if that ever outweighs it.
+# A push to an open PR already triggers pull_request (synchronize), including
+# for forks. Use workflow_dispatch to check a branch before opening a PR.
 #
 # Every job runs on Windows because Silverdaw
 # is a Windows-x64-only product (CONTEXT.md): a green build on another platform
@@ -39,8 +30,6 @@
 name: CI
 
 on:
-  push:
-    branches-ignore: ["main"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -49,9 +38,7 @@ on:
         type: boolean
         default: true
 
-# A newer commit makes the previous run's answer irrelevant. Push and pull
-# request runs group separately because `github.ref` differs between them
-# (`refs/heads/<branch>` vs the PR's merge ref).
+# Supersede older runs on the same PR or manually selected ref.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
