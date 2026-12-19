@@ -6151,6 +6151,11 @@ Six details are worth knowing before changing it:
 - **A runner has no sound hardware.** `scripts/Install-VirtualAudioDevice.ps1`
   installs Scream, an open-source virtual sound card, giving JUCE a WASAPI
   endpoint to open so the audio callback — and therefore the playhead — runs.
+  The script starts Audio Endpoint Builder before Windows Audio and retries
+  stopped services. After installation it waits up to 60 seconds for a healthy
+  playback endpoint, not just a driver. If both services are running but the
+  endpoint is still missing after 15 seconds, it tries one Windows Audio
+  restart. A timeout reports service and device states and fails the job.
   It keeps Scream's own driver signature, which is timestamped and so still
   verifies as valid despite the signing certificate having expired in 2023, and
   adds that publisher to `TrustedPublisher` so the install is non-interactive.

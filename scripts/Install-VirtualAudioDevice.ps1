@@ -77,26 +77,61 @@ GitHub Actions sets CI=true. Pass -AllowLocal to override.
 
 function Write-Step { param([string] $Message) Write-Host "==> $Message" -ForegroundColor Cyan }
 
-# A render endpoint that is present and started. `Get-PnpDevice` is used rather
-# than enumerating MMDevice endpoints because it needs no COM interop and
-# reports the driver state, which is what actually fails here.
-function Test-AudioEndpoint {
-    $devices = Get-PnpDevice -Class 'MEDIA' -Status 'OK' -ErrorAction SilentlyContinue
-    return ($null -ne $devices) -and (@($devices).Count -gt 0)
+$audioServices = 'AudioEndpointBuilder', 'Audiosrv'
+
+function Get-RenderEndpoint {
+    # A healthy MEDIA driver can precede its endpoint. MMDevice 0.0.0 is
+    # playback; a microphone (0.0.1) cannot drive the transport.
+    Get-PnpDevice -Class AudioEndpoint -PresentOnly -Status OK -ErrorAction SilentlyContinue |
+        Where-Object { $_.InstanceId -like 'SWD\MMDEVAPI\{0.0.0.*' }
 }
 
-if (-not $Force -and (Test-AudioEndpoint)) {
+function Wait-AudioReady([switch] $RequireEndpoint) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $restartAttempted = $false
+    while ($timer.Elapsed.TotalSeconds -lt 60) {
+        $running = $true
+        foreach ($name in $audioServices) {
+            $status = (Get-Service -Name $name).Status
+            if ($status -eq 'Running') { continue }
+            # Let pending transitions finish before issuing another command.
+            if ($status -eq 'Stopped') {
+                Start-Service -Name $name -ErrorAction SilentlyContinue -ErrorVariable startFailure
+                if ($startFailure) { Write-Warning "Starting $name failed: $startFailure" }
+            }
+            $running = $false
+            break
+        }
+        if ($running) {
+            if (-not $RequireEndpoint -or (Get-RenderEndpoint)) { return }
+            # Restarting during driver discovery can leave Windows Audio stopped.
+            if (-not $restartAttempted -and $timer.Elapsed.TotalSeconds -ge 15) {
+                $restartAttempted = $true
+                Write-Step 'No playback endpoint yet; restarting Windows Audio once'
+                Restart-Service -Name Audiosrv -ErrorAction SilentlyContinue -ErrorVariable restartFailure
+                if ($restartFailure) { Write-Warning "Restarting Windows Audio failed: $restartFailure" }
+            }
+        }
+        Start-Sleep -Seconds 2
+    }
+
+    Get-Service -Name $audioServices | Format-Table -AutoSize Name, Status
+    Get-PnpDevice -Class MEDIA, AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue |
+        Format-Table -AutoSize Class, FriendlyName, Status, Problem
+    throw 'Windows audio did not become ready within 60 seconds. See service and device states above.'
+}
+
+Write-Step 'Starting the Windows Audio services'
+foreach ($name in $audioServices) {
+    if ((Get-Service -Name $name).StartType -eq 'Disabled') {
+        Set-Service -Name $name -StartupType Automatic
+    }
+}
+Wait-AudioReady
+
+if (-not $Force -and (Get-RenderEndpoint)) {
     Write-Step 'An audio device is already present and healthy; nothing to do.'
     exit 0
-}
-
-# The audio service is stopped on a stock runner image. Without it the driver
-# installs but no endpoint is ever published, which fails much later and much
-# less legibly.
-Write-Step 'Starting the Windows Audio services'
-foreach ($service in 'audiosrv', 'AudioEndpointBuilder') {
-    Set-Service -Name $service -StartupType Automatic
-    if ((Get-Service -Name $service).Status -ne 'Running') { Start-Service -Name $service }
 }
 
 $workDir = Join-Path ([System.IO.Path]::GetTempPath()) 'silverdaw-virtual-audio'
@@ -163,16 +198,7 @@ try {
 # The endpoint is published asynchronously once the audio service notices the
 # new driver, so a bare check straight after install races it.
 Write-Step 'Waiting for the endpoint to appear'
-Restart-Service -Name 'audiosrv' -Force
-$deadline = (Get-Date).AddSeconds(60)
-while ((Get-Date) -lt $deadline) {
-    if (Test-AudioEndpoint) { break }
-    Start-Sleep -Seconds 2
-}
-
-if (-not (Test-AudioEndpoint)) {
-    throw 'The virtual audio device installed but no healthy endpoint appeared.'
-}
+Wait-AudioReady -RequireEndpoint
 
 Write-Step 'Virtual audio device ready'
-Get-PnpDevice -Class 'MEDIA' -Status 'OK' | Format-Table -AutoSize FriendlyName, Status
+Get-RenderEndpoint | Format-Table -AutoSize FriendlyName, Status
