@@ -70,12 +70,14 @@ void PluginSlot::watchEditorChanges()
 }
 
 // Processor notifications may come from the audio thread.
-void PluginSlot::audioProcessorParameterChanged(juce::AudioProcessor*, int, float)
+void PluginSlot::audioProcessorParameterChanged(juce::AudioProcessor* /*processor*/,
+                                                int /*parameterIndex*/, float /*newValue*/)
 {
     edited.store(true, std::memory_order_release);
 }
 
-void PluginSlot::audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails& change)
+void PluginSlot::audioProcessorChanged(juce::AudioProcessor* /*processor*/,
+                                       const ChangeDetails& change)
 {
     if (change.programChanged || change.nonParameterStateChanged)
         edited.store(true, std::memory_order_release);

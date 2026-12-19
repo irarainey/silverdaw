@@ -45,7 +45,7 @@ class PluginSlot final : private juce::AudioProcessorListener
 public:
     PluginSlot(PluginSlotDescriptor slotDescriptor,
                std::unique_ptr<juce::AudioPluginInstance> pluginInstance);
-    ~PluginSlot();
+    ~PluginSlot() override;
 
     PluginSlot(const PluginSlot&) = delete;
     PluginSlot& operator=(const PluginSlot&) = delete;
@@ -93,8 +93,9 @@ public:
     bool consumeEdit() noexcept { return edited.exchange(false, std::memory_order_acquire); }
 
 private:
-    void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override;
-    void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails&) override;
+    void audioProcessorParameterChanged(juce::AudioProcessor* processor, int parameterIndex,
+                                        float newValue) override;
+    void audioProcessorChanged(juce::AudioProcessor* processor, const ChangeDetails& change) override;
 
     std::atomic<bool> edited{false};
     bool watchingEditor = false;
