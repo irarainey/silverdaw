@@ -211,7 +211,7 @@ export function createTimelineRulerRenderer(deps: TimelineRulerRendererDeps) {
       projectDurationMs: project.durationMs
     })
 
-    // With "Show time on the ruler" on, clock labels replace the bar tier, so
+    // With elapsed time selected, clock labels replace the bar tier, so
     // no bar ticks are drawn. Otherwise labelled bars are drawn by
     // `drawLabelledTicks` and the remaining kept bars get the tall tick here.
     const showTime = ui.rulerShowsTime

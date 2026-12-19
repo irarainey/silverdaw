@@ -4715,7 +4715,7 @@ on a left-hand sidebar:
   tempo from first clip** (seed a new project's BPM from the first clip dropped),
   **auto-warp clips to project tempo** (default on, including variable-tempo
   music; governs both the drop and a later project-BPM change), beat-grid
-  alignment after analysis, **Show time on the ruler**, and the transport **previous /
+  alignment after analysis, **Ruler labels**, and the transport **previous /
   next button target**.
 - **Project** — default Save / Open / Import directories, background autosave
   configuration, and **clean up project files on remove** (with a *cannot be
@@ -5208,8 +5208,8 @@ The **View** menu offers **Zoom In**, **Zoom Out**, **Reset Zoom**,
 **Zoom to Fit** and **Zoom Presets** (20%, 50%, 100%, 200%, 400%, 800%).
 Presets set an exact level; they do not round to a keyboard zoom step.
 
-By default the ruler shows bar numbers. Turn on **Preferences ▸ Timeline ▸
-Show time on the ruler** to see `mm:ss` instead (`hh:mm:ss` from one hour).
+Under **Preferences ▸ Timeline ▸ Ruler labels**, choose **Bar numbers** (the
+default) or **Elapsed time** (`mm:ss`, or `hh:mm:ss` from one hour).
 Labels thin out as you zoom out. This is a user preference
 (`ui.rulerShowsTime`), not a change to the project's beat grid or snapping.
 

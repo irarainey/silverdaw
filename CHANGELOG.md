@@ -8,6 +8,8 @@
 
 ### Changed
 
+- Timeline preferences now offer **Bar numbers** and **Elapsed time** as
+  explicit choices for ruler labels.
 - Selected clips now show a dark waveform on a lighter fill with a matching
   light border and name bar.
 

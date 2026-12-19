@@ -7,6 +7,11 @@ const seedProjectTempoFromFirstClip = defineModel<boolean>('seedProjectTempoFrom
 const alignClipsToGridOnAnalysis = defineModel<boolean>('alignClipsToGridOnAnalysis', { required: true })
 const skipButtonTarget = defineModel<SkipButtonTarget>('skipButtonTarget', { required: true })
 const rulerShowsTime = defineModel<boolean>('rulerShowsTime', { required: true })
+
+const rulerLabelOptions = [
+  { showTime: false, label: 'Bar numbers', description: 'Follow the beat grid' },
+  { showTime: true, label: 'Elapsed time', description: 'Minutes and seconds from the start' }
+]
 </script>
 
 <template>
@@ -76,20 +81,33 @@ const rulerShowsTime = defineModel<boolean>('rulerShowsTime', { required: true }
         </span>
       </span>
     </label>
-    <label class="mt-3 flex cursor-pointer items-start gap-3">
-      <input
-        v-model="rulerShowsTime"
-        type="checkbox"
-        class="mt-0.5 h-4 w-4 cursor-pointer accent-sky-500"
-      >
-      <span class="flex-1">
-        <span class="block font-medium text-zinc-200">Show time on the ruler</span>
-        <span class="mt-0.5 block text-zinc-500">
-          Label the timeline ruler with minutes and seconds instead of bar
-          numbers. Bar lines stay on the grid either way.
-        </span>
-      </span>
-    </label>
+    <fieldset class="mt-4">
+      <legend class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+        Ruler labels
+      </legend>
+      <p class="mb-3 text-zinc-500">
+        Choose what the timeline ruler shows. Bar lines stay on the grid either way.
+      </p>
+      <div class="space-y-2">
+        <label
+          v-for="option in rulerLabelOptions"
+          :key="option.label"
+          class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
+        >
+          <input
+            v-model="rulerShowsTime"
+            type="radio"
+            name="ruler-labels"
+            :value="option.showTime"
+            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
+          >
+          <span class="min-w-0 flex-1 truncate leading-tight">
+            <span class="font-medium text-zinc-200">{{ option.label }}</span>
+            <span class="text-zinc-500"> — {{ option.description }}</span>
+          </span>
+        </label>
+      </div>
+    </fieldset>
     <div class="mt-4">
       <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
         Previous / next buttons
