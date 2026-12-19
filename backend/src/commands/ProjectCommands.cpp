@@ -149,6 +149,8 @@ void handleProjectSave(const juce::var& payload, silverdaw::AudioEngine& engine,
         p->setProperty("filePath", filePath);
         p->setProperty("ok", false);
         p->setProperty("error", juce::String("No project path; use Save As first"));
+        const auto requestId = tryGetRequiredString(payload, "requestId");
+        if (requestId) p->setProperty("requestId", *requestId);
         bridge.broadcast("PROJECT_SAVED", juce::var(p));
         return;
     }
@@ -171,12 +173,26 @@ void handleProjectSave(const juce::var& payload, silverdaw::AudioEngine& engine,
     if (wasUnsaved)
     {
         ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::MigrateArtifacts);
-        // Moves temp Stems/Samples beside the project, rebases paths, and rebuilds
+        // Copies temp artifacts beside the project, rebases paths, and rebuilds
         // the engine (which resets the transport); restore the user's playhead after.
-        silverdaw::migrateTempArtifactsIntoProject(filePath, engine, projectState, peakPool, decodedCache);
+        const auto migration = silverdaw::migrateTempArtifactsIntoProject(
+            filePath, engine, projectState, peakPool, decodedCache);
         if (playheadMs > 0.0)
         {
             engine.setPositionMs(playheadMs);
+        }
+        if (migration.failed())
+        {
+            auto* p = new juce::DynamicObject();
+            p->setProperty("filePath", filePath);
+            p->setProperty("ok", false);
+            p->setProperty("error", migration.getErrorMessage());
+            const auto requestId = tryGetRequiredString(payload, "requestId");
+            if (requestId) p->setProperty("requestId", *requestId);
+            bridge.broadcast("PROJECT_SAVED", juce::var(p));
+            silverdaw::log::warn("project", "PROJECT_SAVE artifact migration failed: " +
+                                                 migration.getErrorMessage());
+            return;
         }
     }
 
@@ -209,6 +225,8 @@ void handleProjectSave(const juce::var& payload, silverdaw::AudioEngine& engine,
     auto* p = new juce::DynamicObject();
     p->setProperty("filePath", filePath);
     p->setProperty("ok", result.wasOk());
+    const auto requestId = tryGetRequiredString(payload, "requestId");
+    if (requestId) p->setProperty("requestId", *requestId);
     if (!result.wasOk())
     {
         p->setProperty("error", result.getErrorMessage());

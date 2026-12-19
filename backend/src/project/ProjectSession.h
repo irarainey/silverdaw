@@ -36,13 +36,12 @@ juce::File tempArtifactsRoot();
 juce::File projectArtifactsBaseDir(const juce::String& projectPath, const juce::String& subdir);
 
 // Relocate an unsaved project's temporary generated artifacts into its newly
-// saved folder: move the temp Stems/Samples trees beside the project file,
-// rewrite the project's absolute paths to the new locations, rebuild the engine
-// from those paths, and purge the temp workspace. No-op when the temp workspace
-// holds no artifacts. Call before serialising on the first save.
-void migrateTempArtifactsIntoProject(const juce::String& projectFilePath, AudioEngine& engine,
-                                     ProjectState& projectState, juce::ThreadPool& peakPool,
-                                     const DecodedCache& decodedCache);
+// saved folder. Failed copies leave the temp workspace and project paths intact.
+// No-op when the temp workspace holds no artifacts. Call before serialising on
+// the first save.
+juce::Result migrateTempArtifactsIntoProject(const juce::String& projectFilePath, AudioEngine& engine,
+                                             ProjectState& projectState, juce::ThreadPool& peakPool,
+                                             const DecodedCache& decodedCache);
 
 // `reset` tells the renderer to discard optimistic local state before applying this snapshot.
 juce::var buildProjectStateEnvelope(const ProjectSession& session, const ProjectState& projectState, bool reset);

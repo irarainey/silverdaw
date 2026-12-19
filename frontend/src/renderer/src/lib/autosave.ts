@@ -1,5 +1,6 @@
 // Background autosave writer: ticks while enabled, dirty, and assigned a projectId.
-// Writes pending/confirmed manifests so crash recovery can ignore partial saves.
+// Publishes a completed manifest only after the backend's atomic project write
+// succeeds, preserving the previous recoverable snapshot during a new tick.
 // Startup recovery reads buckets elsewhere; this module owns writes and cleanup.
 
 import type { Pinia } from 'pinia'
@@ -42,22 +43,8 @@ async function performTick(): Promise<void> {
     return
   }
 
-  // Mark pending before saving so recovery skips partial writes.
   const originalPath = project.currentFilePath
   const projectName = project.projectName
-  const startedIso = new Date().toISOString()
-  const manifestOk = await window.silverdaw.writeAutosaveManifest({
-    projectId,
-    originalPath,
-    projectName,
-    savedAtIso: startedIso,
-    pending: true
-  })
-  if (!manifestOk) {
-    log.warn('autosave', `writeAutosaveManifest(pending) failed for ${projectId}`)
-    return
-  }
-
   // `autosaveAndWait` resolves on PROJECT_AUTOSAVED.
   const result = await project.autosaveAndWait(dirInfo.filePath)
   if (!result.ok) {
@@ -70,13 +57,17 @@ async function performTick(): Promise<void> {
     log.debug('autosave', `discarding manifest update for replaced project ${projectId}`)
     return
   }
-  await window.silverdaw.writeAutosaveManifest({
+  const confirmed = await window.silverdaw.writeAutosaveManifest({
     projectId,
     originalPath,
     projectName,
     savedAtIso: new Date().toISOString(),
     pending: false
   })
+  if (!confirmed) {
+    log.warn('autosave', `writeAutosaveManifest(confirmed) failed for ${projectId}`)
+    return
+  }
   log.debug('autosave', `tick ok project=${projectId} path=${dirInfo.filePath}`)
 }
 
@@ -136,9 +127,9 @@ export function startAutosaveManager(piniaInstance: Pinia): void {
 }
 
 /** Delete the autosave bucket after a successful explicit save. */
-export async function clearAutosaveBucket(projectId: string | null): Promise<void> {
-  if (!projectId) return
-  await window.silverdaw.clearAutosave(projectId)
+export async function clearAutosaveBucket(projectId: string | null): Promise<boolean> {
+  if (!projectId) return true
+  return window.silverdaw.clearAutosave(projectId)
 }
 
 /** Tear down the autosave manager. */

@@ -91,6 +91,31 @@ describe('projectStore', () => {
     await expect(retry).resolves.toEqual({ ok: true })
   })
 
+  it('correlates concurrent saves with their own acknowledgements', async () => {
+    const project = useProjectStore()
+    sendMock.mockReturnValue(true)
+
+    const first = project.saveAndWait('C:\\projects\\first.silverdaw', false)
+    const firstRequestId = sendMock.mock.calls[0]![1].requestId as string
+    const second = project.saveAndWait('C:\\projects\\second.silverdaw', true)
+    const secondRequestId = sendMock.mock.calls[1]![1].requestId as string
+    const firstResolved = vi.fn()
+    const secondResolved = vi.fn()
+    void first.then(firstResolved)
+    void second.then(secondResolved)
+
+    project.notifySaveAck(firstRequestId, true)
+    await expect(first).resolves.toEqual({ ok: true })
+    await Promise.resolve()
+    expect(firstResolved).toHaveBeenCalledWith({ ok: true })
+    expect(secondResolved).not.toHaveBeenCalled()
+
+    project.notifySaveAck(firstRequestId, false, 'stale acknowledgement')
+    expect(secondResolved).not.toHaveBeenCalled()
+    project.notifySaveAck(secondRequestId, false, 'disk full')
+    await expect(second).resolves.toEqual({ ok: false, error: 'disk full' })
+  })
+
   it('starts from a clean untitled project', () => {
     const project = useProjectStore()
 

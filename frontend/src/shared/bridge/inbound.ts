@@ -679,6 +679,7 @@ export type ProjectStatePayload = z.infer<typeof ProjectStatePayloadSchema>
 export const ProjectSavedPayloadSchema = z.object({
   filePath: z.string(),
   ok: z.boolean(),
+  requestId: z.string().optional(),
   error: z.string().optional()
 })
 export type ProjectSavedPayload = z.infer<typeof ProjectSavedPayloadSchema>

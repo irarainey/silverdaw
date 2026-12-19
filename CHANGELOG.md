@@ -19,6 +19,11 @@
   waveforms.
 - Dragging a group of clips wider than the visible timeline no longer scrolls
   the view to the end of the project.
+- Failed first saves preserve temporary audio artifacts and report the save
+  failure.
+- Discarding unsaved work stops when its autosave cannot be removed.
+- Autosave recovery keeps the last confirmed snapshot when a new save fails.
+- Concurrent save operations receive their own acknowledgements.
 
 ## 1.13.0
 

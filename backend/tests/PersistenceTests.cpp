@@ -536,8 +536,9 @@ void testMigrateTempArtifactsIntoProject()
     juce::ThreadPool pool;
     silverdaw::DecodedCache decodedCache;
 
-    silverdaw::migrateTempArtifactsIntoProject(projectFile.getFullPathName(), engine, state, pool,
-                                               decodedCache);
+    const auto migration = silverdaw::migrateTempArtifactsIntoProject(
+        projectFile.getFullPathName(), engine, state, pool, decodedCache);
+    require(migration.wasOk(), "temp artifact migration should succeed");
 
     const auto movedDir = projectDir.getChildFile("stems").getChildFile("song-stems");
     require(movedDir.getChildFile("vocals.wav").existsAsFile(), "stem WAV should move beside the project");
@@ -554,6 +555,39 @@ void testMigrateTempArtifactsIntoProject()
                  "external source path should stay absolute through migration");
 
     engine.shutdown();
+    projectDir.deleteRecursively();
+}
+
+void testFailedTempArtifactMigrationKeepsSources()
+{
+    const auto projectDir = makeTempDir("migrate-project-failure");
+    const auto projectFile = projectDir.getChildFile("Mix.silverdaw");
+    const auto blocker = projectDir.getChildFile("stems");
+    require(blocker.replaceWithText("not a directory"), "destination blocker should be created");
+
+    const auto tempRoot = silverdaw::tempArtifactsRoot();
+    tempRoot.deleteRecursively();
+    const auto tempStemDir = tempRoot.getChildFile("stems").getChildFile("song-stems");
+    require(tempStemDir.createDirectory().wasOk(), "temp stem dir should create");
+    const auto tempStemWav = tempStemDir.getChildFile("vocals.wav");
+    require(tempStemWav.replaceWithText("placeholder stem audio"), "temp stem file should write");
+
+    silverdaw::ProjectState state;
+    silverdaw::AudioEngine engine;
+    engine.initialise({}, {}, nullptr);
+    juce::ThreadPool pool;
+    silverdaw::DecodedCache decodedCache;
+
+    const auto migration = silverdaw::migrateTempArtifactsIntoProject(
+        projectFile.getFullPathName(), engine, state, pool, decodedCache);
+
+    require(migration.failed(), "blocked artifact destination should fail migration");
+    require(tempStemWav.existsAsFile(), "failed migration must keep its source artifact");
+    require(blocker.existsAsFile(), "failed migration must leave the destination untouched");
+    require(tempRoot.isDirectory(), "failed migration must keep the temp workspace");
+
+    engine.shutdown();
+    tempRoot.deleteRecursively();
     projectDir.deleteRecursively();
 }
 
@@ -896,6 +930,7 @@ void addPersistenceTests(std::vector<TestCase>& tests)
     tests.push_back({"ProjectFile portable relative paths", testProjectFilePortablePaths});
     tests.push_back({"project artifacts base dir follows the project", testProjectArtifactsBaseDir});
     tests.push_back({"migrate temp artifacts into project folder", testMigrateTempArtifactsIntoProject});
+    tests.push_back({"failed artifact migration preserves temp sources", testFailedTempArtifactMigrationKeepsSources});
     tests.push_back({"PeaksCache round-trip and validation", testPeaksCacheRoundTripAndValidation});
     tests.push_back({"Peak jobs coalesce and fan out", testPeakJobCoordinatorCoalescesAndFansOut});
     tests.push_back({"CLIP_ADD waveform request defaults to enabled", testClipAddWaveformRequestDefaultsToEnabled});

@@ -682,8 +682,8 @@ export const useProjectStore = defineStore('project', {
     },
 
     /** Resolve any pending saveAndWait on PROJECT_SAVED. */
-    notifySaveAck(ok: boolean, error?: string): void {
-      persistence.notifySaveAck(ok, error)
+    notifySaveAck(requestId: string | undefined, ok: boolean, error?: string): void {
+      persistence.notifySaveAck(requestId, ok, error)
     },
 
     saveViewStateAndWait(options?: persistence.ViewStateSaveOptions): Promise<{ ok: boolean; error?: string }> {

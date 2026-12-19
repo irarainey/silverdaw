@@ -18,11 +18,15 @@ type PersistenceTarget = Pick<
 
 type SaveResult = { ok: boolean; error?: string }
 
-// Single in-flight resolver per concern; module-level because Promise resolvers
-// aren't serialisable into Pinia's proxy.
-let pendingSaveResolver: ((result: SaveResult) => void) | null = null
+// In-flight resolvers live outside Pinia because Promise resolvers aren't
+// serialisable into its reactive proxy.
+interface PendingSave {
+  resolve: (result: SaveResult) => void
+  timeout: ReturnType<typeof setTimeout>
+}
+
+const pendingSaveResolvers = new Map<string, PendingSave>()
 let pendingViewStateSaveResolver: ((result: SaveResult) => void) | null = null
-let pendingSaveTimeout: ReturnType<typeof setTimeout> | null = null
 const PENDING_SAVE_TIMEOUT_MS = 10000
 let pendingRecoveryLoadResolver: ((result: SaveResult) => void) | null = null
 let pendingRecoveryLoadTimeout: ReturnType<typeof setTimeout> | null = null
@@ -60,53 +64,42 @@ export function requestSaveAs(target: PersistenceTarget, filePath: string): void
 
 /** Await PROJECT_SAVED so unsaved-change flows can continue deterministically. */
 export function saveAndWait(target: PersistenceTarget, filePath: string, isSaveAs: boolean): Promise<SaveResult> {
-  // Supersede stale waits so backend restarts cannot block the UI forever.
-  if (pendingSaveResolver) pendingSaveResolver({ ok: false, error: 'Superseded by a newer save' })
-  if (pendingSaveTimeout) {
-    clearTimeout(pendingSaveTimeout)
-    pendingSaveTimeout = null
-  }
+  const requestId = crypto.randomUUID()
   const promise = new Promise<SaveResult>((resolve) => {
-    pendingSaveResolver = resolve
-    pendingSaveTimeout = setTimeout(() => {
-      pendingSaveTimeout = null
-      if (!pendingSaveResolver) return
-      pendingSaveResolver({ ok: false, error: 'Timed out waiting for the audio engine to save' })
-      pendingSaveResolver = null
+    const timeout = setTimeout(() => {
+      pendingSaveResolvers.delete(requestId)
+      resolve({ ok: false, error: 'Timed out waiting for the audio engine to save' })
     }, PENDING_SAVE_TIMEOUT_MS)
+    pendingSaveResolvers.set(requestId, { resolve, timeout })
   })
+  const payload = {
+    filePath,
+    requestId,
+    viewScrollX: target.viewScrollX ?? undefined,
+    viewPxPerSecond: target.viewPxPerSecond ?? undefined
+  }
   const sent = isSaveAs
-    ? sendBridge('PROJECT_SAVE_AS', {
-        filePath,
-        viewScrollX: target.viewScrollX ?? undefined,
-        viewPxPerSecond: target.viewPxPerSecond ?? undefined
-      })
-    : sendBridge('PROJECT_SAVE', {
-        filePath,
-        viewScrollX: target.viewScrollX ?? undefined,
-        viewPxPerSecond: target.viewPxPerSecond ?? undefined
-      })
+    ? sendBridge('PROJECT_SAVE_AS', payload)
+    : sendBridge('PROJECT_SAVE', payload)
   if (!sent) {
-    if (pendingSaveTimeout) {
-      clearTimeout(pendingSaveTimeout)
-      pendingSaveTimeout = null
+    const pending = pendingSaveResolvers.get(requestId)
+    if (pending) {
+      clearTimeout(pending.timeout)
+      pendingSaveResolvers.delete(requestId)
+      pending.resolve({ ok: false, error: 'The audio engine isn\'t connected' })
     }
-    pendingSaveResolver?.({ ok: false, error: 'The audio engine isn\'t connected' })
-    pendingSaveResolver = null
   }
   return promise
 }
 
 /** Resolve any pending saveAndWait on PROJECT_SAVED. */
-export function notifySaveAck(ok: boolean, error?: string): void {
-  if (pendingSaveTimeout) {
-    clearTimeout(pendingSaveTimeout)
-    pendingSaveTimeout = null
-  }
-  if (pendingSaveResolver) {
-    pendingSaveResolver({ ok, error })
-    pendingSaveResolver = null
-  }
+export function notifySaveAck(requestId: string | undefined, ok: boolean, error?: string): void {
+  if (!requestId) return
+  const pending = pendingSaveResolvers.get(requestId)
+  if (!pending) return
+  clearTimeout(pending.timeout)
+  pendingSaveResolvers.delete(requestId)
+  pending.resolve({ ok, error })
 }
 
 export type ViewStateSaveOptions = Pick<ProjectSaveViewStatePayload, 'exportPreferencesOnly'>

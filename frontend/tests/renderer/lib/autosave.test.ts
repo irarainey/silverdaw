@@ -6,6 +6,7 @@ vi.mock('@/lib/log', () => ({
 }))
 
 import { startAutosaveManager, stopAutosaveManager } from '@/lib/autosave'
+import { log } from '@/lib/log'
 import { useAppStore } from '@/stores/appStore'
 import { useProjectStore } from '@/stores/projectStore'
 
@@ -64,7 +65,7 @@ describe('autosave writer', () => {
     delete globalThis.window
   })
 
-  it('marks the bucket pending before writing and confirms it after', async () => {
+  it('publishes the completed manifest only after the snapshot succeeds', async () => {
     const project = armAutosave()
     const autosaveAndWait = vi.fn(() => Promise.resolve({ ok: true }))
     project.autosaveAndWait = autosaveAndWait
@@ -72,31 +73,37 @@ describe('autosave writer', () => {
     startAutosaveManager(pinia)
     await flush()
 
-    // Ordering is the entire point: recovery skips pending buckets, so the flag has
-    // to be on disk *before* the write starts. Confirming first would leave a crash
-    // mid-write looking like a complete autosave.
-    expect(writeAutosaveManifest).toHaveBeenCalledTimes(2)
-    expect(writeAutosaveManifest.mock.calls[0]![0]).toMatchObject({ pending: true })
-    expect(writeAutosaveManifest.mock.calls[1]![0]).toMatchObject({ pending: false })
-
-    const pendingWriteOrder = writeAutosaveManifest.mock.invocationCallOrder[0]!
+    expect(writeAutosaveManifest).toHaveBeenCalledTimes(1)
+    expect(writeAutosaveManifest.mock.calls[0]![0]).toMatchObject({ pending: false })
     const saveOrder = autosaveAndWait.mock.invocationCallOrder[0]!
-    const confirmOrder = writeAutosaveManifest.mock.invocationCallOrder[1]!
-    expect(pendingWriteOrder).toBeLessThan(saveOrder)
-    expect(saveOrder).toBeLessThan(confirmOrder)
+    const manifestOrder = writeAutosaveManifest.mock.invocationCallOrder[0]!
+    expect(saveOrder).toBeLessThan(manifestOrder)
   })
 
-  it('leaves the bucket pending when the engine fails to write it', async () => {
+  it('does not publish a manifest when the engine fails to write the snapshot', async () => {
     const project = armAutosave()
     project.autosaveAndWait = vi.fn(() => Promise.resolve({ ok: false, error: 'engine gone' }))
 
     startAutosaveManager(pinia)
     await flush()
 
-    // No confirmation, so recovery will ignore this bucket — which is correct: the
-    // file it points at was never successfully written.
-    expect(writeAutosaveManifest).toHaveBeenCalledTimes(1)
-    expect(writeAutosaveManifest.mock.calls[0]![0]).toMatchObject({ pending: true })
+    expect(writeAutosaveManifest).not.toHaveBeenCalled()
+  })
+
+  it('reports a failed manifest confirmation instead of claiming the tick succeeded', async () => {
+    const project = armAutosave()
+    project.autosaveAndWait = vi.fn(() => Promise.resolve({ ok: true }))
+    vi.clearAllMocks()
+    writeAutosaveManifest.mockResolvedValueOnce(false)
+
+    startAutosaveManager(pinia)
+    await flush()
+
+    expect(log.warn).toHaveBeenCalledWith(
+      'autosave',
+      expect.stringContaining('writeAutosaveManifest(confirmed) failed')
+    )
+    expect(log.debug).not.toHaveBeenCalledWith('autosave', expect.stringContaining('tick ok'))
   })
 
   it('does not confirm a bucket the project no longer owns', async () => {
@@ -116,14 +123,10 @@ describe('autosave writer', () => {
     // expected and fine. The guarantee is narrower and is the one that matters:
     // nothing ever confirms a bucket under the old project's identity, because
     // recovery would then offer the new project's data as the old project's.
-    const confirmedOldProject = writeAutosaveManifest.mock.calls.filter(
-      ([manifest]) => manifest.projectId === PROJECT_ID && !manifest.pending
+    const oldProjectManifests = writeAutosaveManifest.mock.calls.filter(
+      ([manifest]) => manifest.projectId === PROJECT_ID
     )
-    expect(confirmedOldProject).toHaveLength(0)
-    expect(writeAutosaveManifest.mock.calls[0]![0]).toMatchObject({
-      projectId: PROJECT_ID,
-      pending: true
-    })
+    expect(oldProjectManifests).toHaveLength(0)
   })
 
   it('does not write while engine recovery is in flight', async () => {

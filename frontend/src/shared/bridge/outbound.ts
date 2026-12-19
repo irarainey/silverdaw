@@ -782,6 +782,8 @@ export interface WaveformRequestPayload {
 /** Save the project; omit `filePath` to use the loaded path. First save needs PROJECT_SAVE_AS. */
 export interface ProjectSavePayload {
   filePath?: string
+  /** Correlates this save's acknowledgement with its caller. */
+  requestId?: string
   /** Latest horizontal scroll position from the renderer, flushed before save. */
   viewScrollX?: number
   /** Latest horizontal zoom (px/sec) from the renderer, flushed before save. */
@@ -790,6 +792,8 @@ export interface ProjectSavePayload {
 
 export interface ProjectSaveAsPayload {
   filePath: string
+  /** Correlates this save's acknowledgement with its caller. */
+  requestId?: string
   /** Latest horizontal scroll position from the renderer, flushed before save. */
   viewScrollX?: number
   /** Latest horizontal zoom (px/sec) from the renderer, flushed before save. */

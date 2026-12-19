@@ -93,14 +93,23 @@ export function useUnsavedChangesGuard(): UnsavedChangesGuard {
   }
 
   async function onUnsavedPromptDiscard(): Promise<void> {
-    unsavedPromptOpen.value = false
-    const next = pendingAfterDiscard
-    pendingAfterDiscard = null
     // Await autosave cleanup before close/exit can terminate IPC.
     const projectId = project.projectId
     if (projectId) {
-      await clearAutosaveBucket(projectId)
+      try {
+        const cleared = await clearAutosaveBucket(projectId)
+        if (!cleared) {
+          throw new Error('The autosave bucket could not be removed')
+        }
+      } catch (err) {
+        log.warn('project', `autosave discard failed for ${projectId}: ${String(err)}`)
+        notifications.pushError('Could not discard autosaved work. The project remains open.')
+        return
+      }
     }
+    unsavedPromptOpen.value = false
+    const next = pendingAfterDiscard
+    pendingAfterDiscard = null
     if (next) runDeferred(next)
   }
 

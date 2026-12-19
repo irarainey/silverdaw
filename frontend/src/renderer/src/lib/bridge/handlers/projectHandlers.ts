@@ -78,7 +78,7 @@ export const projectBridgeHandlers: BridgeInboundHandlers<
     const notifications = useNotificationsStore()
     const project = useProjectStore()
     // Unblock any saveAndWait caller.
-    project.notifySaveAck(payload.ok, payload.error)
+    project.notifySaveAck(payload.requestId, payload.ok, payload.error)
     if (payload.ok) {
       log.info('bridge', `PROJECT_SAVED path=${payload.filePath}`)
       // Main persists last project path and updates the MRU (with the current
