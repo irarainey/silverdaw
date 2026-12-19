@@ -1,6 +1,14 @@
 # Silverdaw — Technical Design & Implementation Plan
 
-Latest release: **[1.13.0](#release-acceptance-1130)**.
+Latest release: **[1.14.0](#release-acceptance-1140)**.
+
+## Release acceptance (1.14.0)
+
+The maintainer designated **1.14.0** as the current release on 2026-12-19.
+The [1.14.0 changelog](../CHANGELOG.md#1140) covers clip selection, project
+saving and recovery, warping, waveform rendering, effects, automation and
+export. Track faders now adjust volume after effects in new projects.
+Existing projects retain their original pre-effects fader position.
 
 ## Release acceptance (1.13.0)
 

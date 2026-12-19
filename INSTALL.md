@@ -1,6 +1,6 @@
 # Installing Silverdaw
 
-Latest release: **[1.13.0](CHANGELOG.md#1130)**.
+Latest release: **[1.14.0](CHANGELOG.md#1140)**.
 
 Silverdaw is a Windows desktop application (Windows 10 version 1809 or later, or
 Windows 11, 64-bit). There are two ways to install it. The **Microsoft Store**

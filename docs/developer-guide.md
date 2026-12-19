@@ -195,10 +195,11 @@ out of monolithic implementation files.
 
 ## Current status and roadmap
 
-The latest release is **[1.13.0](development-plan.md#release-acceptance-1130)**.
-See [Timeline zoom and ruler](#timeline-zoom-and-ruler)
-for the new controls and the [1.13.0 changelog](../CHANGELOG.md#1130)
-for the development-tool security fixes.
+The latest release is **[1.14.0](development-plan.md#release-acceptance-1140)**.
+See the [1.14.0 changelog](../CHANGELOG.md#1140) for changes to clip selection,
+project recovery, rendering, effects, automation and export.
+**1.13.0** added [timeline zoom and ruler controls](#timeline-zoom-and-ruler)
+and fixed development-tool security issues.
 **1.12.1** fixed Volume Shape and scratch editing, scratch playback and report scrolling.
 **1.12.0** added the [Audio Sample Report](#audio-sample-report) and let users edit
 track automation points independently at the same time position.
@@ -5727,7 +5728,7 @@ reconfigure the Debug cache out from under your dev session.
 
 ## Packaging for Windows
 
-See the [1.13.0 release record](development-plan.md#release-acceptance-1130).
+See the [1.14.0 release record](development-plan.md#release-acceptance-1140).
 Building packages does not run the quality gates,
 publish a GitHub release or submit to the Microsoft Store.
 Previous releases' test and manual sign-offs are not evidence

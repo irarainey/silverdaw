@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.14.0 (Unreleased)
+## 1.14.0
 
 ### Added
 
