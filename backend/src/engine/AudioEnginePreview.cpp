@@ -154,28 +154,26 @@ bool AudioEngine::setPreviewWarp(std::optional<bool> enabled,
 {
     if (preview.offsetSource == nullptr) return false;
     const bool wantEnabled = enabled.value_or(preview.warp != nullptr);
+    const double oldRatio = preview.warp ? preview.warp->getTempoRatio() : 1.0;
+    const bool stopped = !isPreviewPlaying();
+    const double sourcePositionMs = stopped ? getPreviewPositionMs() : 0.0;
+    const juce::String requestedMode = mode.has_value() ? *mode : preview.warpMode;
     if (!wantEnabled)
     {
         preview.offsetSource->setWarpProcessor(nullptr);
         if (preview.warp != nullptr) preview.retiredWarps.push_back(std::move(preview.warp));
-        updatePreviewMetronomeMapping();
-        reclaimRetiredPreviewSnapshots();
-        return true;
     }
-    const int channels =
-        preview.readerSource ? static_cast<int>(preview.readerSource->getAudioFormatReader()->numChannels) : 2;
-    if (!WarpProcessor::supportsChannelCount(channels))
+    else if (preview.warp == nullptr || requestedMode != preview.warpMode)
     {
-        silverdaw::log::warn(
-            "engine",
-            "preview warp rejected: source has " + juce::String(channels) + " channels");
-        return false;
-    }
-
-    const juce::String requestedMode = mode.has_value() ? *mode : preview.warpMode;
-    const bool needRebuild = (preview.warp == nullptr) || (requestedMode != preview.warpMode);
-    if (needRebuild)
-    {
+        const int channels =
+            preview.readerSource ? static_cast<int>(preview.readerSource->getAudioFormatReader()->numChannels) : 2;
+        if (!WarpProcessor::supportsChannelCount(channels))
+        {
+            silverdaw::log::warn(
+                "engine",
+                "preview warp rejected: source has " + juce::String(channels) + " channels");
+            return false;
+        }
         const auto& dm = deviceManager.getAudioDeviceSetup();
         auto wp = makeWarpProcessor(channels, preview.sampleRate,
                                     static_cast<int>(dm.bufferSize), requestedMode,
@@ -186,11 +184,8 @@ bool AudioEngine::setPreviewWarp(std::optional<bool> enabled,
         preview.offsetSource->setWarpProcessor(preview.warp.get());
         if (oldWarp != nullptr) preview.retiredWarps.push_back(std::move(oldWarp));
         preview.offsetSource->requestWarpReseek();
-        updatePreviewMetronomeMapping();
-        reclaimRetiredPreviewSnapshots();
-        return true;
     }
-    if (auto* w = preview.warp.get())
+    else if (auto* w = preview.warp.get())
     {
         if (tempoRatio.has_value() && *tempoRatio > 0.0) w->setTempoRatio(*tempoRatio);
         if (semitones.has_value() || cents.has_value())
@@ -202,6 +197,9 @@ bool AudioEngine::setPreviewWarp(std::optional<bool> enabled,
     }
     updatePreviewMetronomeMapping();
     reclaimRetiredPreviewSnapshots();
+    // Rebuilding preserves transport seconds, not the source position shown in the editor.
+    const double newRatio = preview.warp ? preview.warp->getTempoRatio() : 1.0;
+    if (stopped && oldRatio != newRatio) setPreviewPositionMs(sourcePositionMs);
     return true;
 }
 

@@ -224,6 +224,16 @@ void testStoppedPreviewWarpUpdateFlushesReadAhead()
     require(engine.previewReadAheadRebuildCountForTest() == rebuildsBeforePitchEdit + 1,
             "a stopped preview must flush cached audio after a same-mode warp edit");
 
+    engine.setPreviewPositionMs(400.0);
+    require(engine.setPreviewWarp(true, juce::String("rhythmic"), 2.0, 5.0, 0.0),
+            "same-mode tempo edit should apply");
+    requireNear(engine.getPreviewPositionMs(), 400.0, 0.25, "changing tempo preserves the source position");
+    require(engine.setPreviewWarp(true, juce::String("tonal"), 0.5, 5.0, 0.0),
+            "a mode change should rebuild the preview warp");
+    requireNear(engine.getPreviewPositionMs(), 400.0, 0.25, "rebuilding preserves the source position");
+    require(engine.setPreviewWarp(false, {}, {}, {}, {}), "preview warp should turn off");
+    requireNear(engine.getPreviewPositionMs(), 400.0, 0.25, "disabling warp preserves the source position");
+
     engine.unloadPreview();
     engine.shutdown();
     dir.deleteRecursively();

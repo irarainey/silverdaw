@@ -25,4 +25,11 @@ inline bool warpChangesTimingForSamples(std::int64_t sourceSamples,
     return warpChangesTiming(durationMs, ratio);
 }
 
+inline double effectiveWarpRatioForSamples(std::int64_t sourceSamples,
+                                           double sampleRate,
+                                           double ratio) noexcept
+{
+    return warpChangesTimingForSamples(sourceSamples, sampleRate, ratio) ? ratio : 1.0;
+}
+
 } // namespace silverdaw

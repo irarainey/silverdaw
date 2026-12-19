@@ -85,7 +85,7 @@ juce::var makeSessionControlPayload(const juce::String& sessionId, const juce::S
     return juce::var(obj);
 }
 
-juce::File writeRampWav(const juce::File& directory, double sampleRate)
+juce::File writeRampWav(const juce::File& directory, double sampleRate, int seconds = 1)
 {
     const auto file = directory.getChildFile("source.wav");
     juce::WavAudioFormat wav;
@@ -97,7 +97,7 @@ juce::File writeRampWav(const juce::File& directory, double sampleRate)
                              .withBitsPerSample(32);
     std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream, options));
     require(writer != nullptr, "scratch source writer should create");
-    juce::AudioBuffer<float> audio(1, static_cast<int>(sampleRate));
+    juce::AudioBuffer<float> audio(1, static_cast<int>(sampleRate * seconds));
     for (int sample = 0; sample < audio.getNumSamples(); ++sample)
     {
         audio.setSample(0, sample,
@@ -323,7 +323,7 @@ void testScratchSessionLifecycleAndOwnership()
 void testScratchSourcePreparationCache()
 {
     const auto directory = makeTempDir("scratch-preparation");
-    const auto sourceFile = writeRampWav(directory, 48000.0);
+    const auto sourceFile = writeRampWav(directory, 48000.0, 12);
     AudioEngine engine;
     engine.initialiseGraph();
 
@@ -377,6 +377,22 @@ void testScratchSourcePreparationCache()
             "scratch preparation should bake the effective tempo ratio");
     require(warped.cacheFile != first.cacheFile,
             "transform changes should invalidate the prepared scratch cache");
+
+    settings.tempoRatio = 1.002;
+    scratch::PreparedSource shortClip;
+    require(scratch::prepareSourceToCache(
+                settings, directory.getChildFile("cache"), engine, shortClip, error)
+                && shortClip.audio->getNumSamples() == 9600,
+            "sub-millisecond drift should not change the prepared window length");
+
+    settings.inMs = 0.0;
+    settings.durationMs = 12000.0;
+    settings.tempoRatio = 1.00009;
+    scratch::PreparedSource longClip;
+    require(scratch::prepareSourceToCache(
+                settings, directory.getChildFile("cache"), engine, longClip, error)
+                && longClip.audio->getNumSamples() == static_cast<int>(std::ceil(576000.0 / settings.tempoRatio)),
+            "near-unity warp should change the length of a sufficiently long scratch source");
     directory.deleteRecursively();
 }
 

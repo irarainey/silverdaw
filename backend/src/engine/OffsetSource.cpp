@@ -105,13 +105,9 @@ void OffsetSource::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         const bool backspinActive = backspin != nullptr && !backspin->isEmpty() && !rev;
         const bool brakeActive = !backspinActive && brake != nullptr && !brake->isEmpty() && !rev;
         const bool tailActive = backspinActive || brakeActive;
-        const double rateScale =
-            w != nullptr
-                && warpChangesTimingForSamples(sourceDur,
-                                               cachedSampleRate.load(std::memory_order_relaxed),
-                                               w->getTempoRatio())
-                ? w->getTempoRatio()
-                : 1.0;
+        const double ratio = w != nullptr ? w->getTempoRatio() : 1.0;
+        const double rateScale = effectiveWarpRatioForSamples(
+            sourceDur, cachedSampleRate.load(std::memory_order_relaxed), ratio);
 
         float* planes[kMaxWarpChannels] = {nullptr};
         const int numCh = juce::jmin(audible.buffer->getNumChannels(), kMaxWarpChannels);
@@ -125,12 +121,13 @@ void OffsetSource::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         const auto warpInto = [&](int cnt) {
             if (w == nullptr || cnt <= 0) return;
             const bool forceReseek = warpReseekRequested.exchange(false, std::memory_order_acq_rel);
-            if (forceReseek || lastBlockEnded || audibleStart != lastAudibleEnd)
+            // A contiguous timeline block can map to a different source position after a tempo edit.
+            if (forceReseek || lastBlockEnded || audibleStart != lastAudibleEnd || ratio != lastWarpRatio)
             {
-                const double ratio = w->getTempoRatio();
                 const juce::int64 warpedSourcePos =
                     inSrc + static_cast<juce::int64>(static_cast<double>(audibleStart - clipStart) * ratio);
                 w->seekSource(warpedSourcePos);
+                lastWarpRatio = ratio;
             }
             pullThroughWarp(*w, *audible.buffer, audible.startSample, cnt, rev, inSrc, sourceDur);
         };

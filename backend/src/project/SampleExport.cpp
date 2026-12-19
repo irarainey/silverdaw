@@ -11,6 +11,7 @@
 #include "ProjectSession.h"
 #include "ProjectState.h"
 #include "WarpProcessor.h"
+#include "WarpTiming.h"
 #include "Waveform.h"
 #include "WaveformCommands.h"
 
@@ -109,18 +110,11 @@ struct SampleWarpOptions
     double cents = 0.0;
 };
 
-bool rendersWarped(const std::optional<SampleWarpOptions>& warp)
-{
-    return warp && warp->enabled &&
-           (std::abs(warp->tempoRatio - 1.0) > 1e-4 ||
-            std::abs(silverdaw::warpPitchScale(warp->semitones, warp->cents) - 1.0) > 1e-4);
-}
-
 bool writeSourceWindowToWav(const juce::File& sourceFile, const juce::File& outputFile,
                             double inMs, double durationMs, silverdaw::AudioEngine& engine,
                             double& outDurationMs, double& outSampleRate, int& outChannels,
                             juce::String& error, const std::optional<SampleWarpOptions>& warpOptions = std::nullopt,
-                            int duplicateChannel = -1, bool* usedRequestedRatio = nullptr)
+                            int duplicateChannel = -1, std::optional<double>* renderedRatio = nullptr)
 {
     std::unique_ptr<juce::AudioFormatReader> reader(engine.getFormatManager().createReaderFor(sourceFile));
     if (reader == nullptr)
@@ -152,7 +146,12 @@ bool writeSourceWindowToWav(const juce::File& sourceFile, const juce::File& outp
         return false;
     }
 
-    const bool renderWarped = rendersWarped(warpOptions);
+    const double ratio = warpOptions && warpOptions->enabled
+        ? effectiveWarpRatioForSamples(samplesToWrite, reader->sampleRate, warpOptions->tempoRatio) : 1.0;
+    const double pitchScale = warpOptions && warpOptions->enabled
+        ? warpPitchScale(warpOptions->semitones, warpOptions->cents) : 1.0;
+    const bool renderWarped = ratio != 1.0 || std::abs(pitchScale - 1.0) > 1.0e-4;
+    if (renderedRatio != nullptr) *renderedRatio = ratio;
     if (renderWarped && !silverdaw::WarpProcessor::supportsChannelCount(outChannels))
     {
         error = "Warped export supports audio with up to "
@@ -191,19 +190,17 @@ bool writeSourceWindowToWav(const juce::File& sourceFile, const juce::File& outp
     std::vector<float*> outputPtrs(static_cast<std::size_t>(outChannels));
     if (renderWarped)
     {
-        const double pitchScale = silverdaw::warpPitchScale(
-            warpOptions->semitones, warpOptions->cents);
         silverdaw::WarpProcessor warp(outChannels, reader->sampleRate,
                                       sampleWarpModeOptions(warpOptions->mode),
                                       pitchScale);
         warp.prepareToPlay(kBlock);
-        warp.setTempoRatio(warpOptions->tempoRatio);
-        if (usedRequestedRatio != nullptr)
-            *usedRequestedRatio = warp.getTempoRatio() == warpOptions->tempoRatio;
+        warp.setTempoRatio(ratio);
+        if (renderedRatio != nullptr && warp.getTempoRatio() != ratio)
+            renderedRatio->reset();
         warp.seekSource(startSample);
 
         const auto outSamples = silverdaw::WarpProcessor::timelineSamplesForSourceSamples(
-            samplesToWrite, warpOptions->tempoRatio);
+            samplesToWrite, ratio);
         juce::int64 written = 0;
         const auto sourceEnd = startSample + samplesToWrite;
         while (written < outSamples)
@@ -264,9 +261,9 @@ void saveWindowAsSampleAsync(const juce::String& clipId, const juce::String& lib
                              int batchIndex = -1, int batchTotal = -1)
 {
     const auto& parentId = libraryItemId.isNotEmpty() ? libraryItemId : sourceItemId;
-    const double ratio = rendersWarped(warpOptions) ? warpOptions->tempoRatio : 1.0;
+    // Snapshot the parent now; the worker resolves the ratio from the available audio.
     const auto attribution = projectState.deriveAttribution(
-        parentId, juce::jmax(0.0, inMs), durationMs > 0.0 ? durationMs : -1.0, ratio);
+        parentId, juce::jmax(0.0, inMs), durationMs > 0.0 ? durationMs : -1.0, 1.0);
     const auto sampleMediaId = projectState.getLibraryItemMediaId(parentId);
     peakPool.addJob(
         [clipId, libraryItemId, newItemId, sampleName, destination, sourceFile, inMs, durationMs,
@@ -280,10 +277,10 @@ void saveWindowAsSampleAsync(const juce::String& clipId, const juce::String& lib
             double sampleRate = 0.0;
             int channels = 0;
             juce::String error;
-            bool usedRequestedRatio = true;
+            std::optional<double> renderedRatio;
             const bool ok = writeSourceWindowToWav(sourceFile, stagedWav, inMs, durationMs, engine,
                                                    actualDurationMs, sampleRate, channels, error, warpOptions,
-                                                   -1, &usedRequestedRatio);
+                                                   -1, &renderedRatio);
             silverdaw::waveform::PeaksResult peaks;
             std::shared_ptr<juce::TemporaryFile> stagedPeaks;
             if (ok)
@@ -301,7 +298,7 @@ void saveWindowAsSampleAsync(const juce::String& clipId, const juce::String& lib
             juce::MessageManager::callAsync(
                 [clipId, libraryItemId, newItemId, safeName, destination, staged, actualDurationMs, sampleRate, channels,
                  error, peaks = std::move(peaks), stagedPeaks, inMs, durationMs, audioType, sourceItemId, sampleMediaId,
-                 attribution, usedRequestedRatio, batchIndex, batchTotal, &engine, &projectState, &bridge, &cache]
+                 attribution, renderedRatio, batchIndex, batchTotal, &engine, &projectState, &bridge, &cache]
                 {
                     auto* obj = new juce::DynamicObject();
                     if (batchTotal > 0)
@@ -360,8 +357,14 @@ void saveWindowAsSampleAsync(const juce::String& clipId, const juce::String& lib
                                                 sourceItemId, {}, isMusic ? inMs : -1.0, -1.0, -1, sampleMediaId);
                     // The stretcher can clamp an extreme ratio even though the WAV length uses
                     // the requested ratio. In that case only its containing source window is known.
-                    if (!usedRequestedRatio && attribution.isObject())
-                        attribution.getDynamicObject()->removeProperty("ratio");
+                    if (attribution.hasProperty("ratio"))
+                    {
+                        auto& snapshot = *attribution.getDynamicObject();
+                        if (renderedRatio)
+                            snapshot.setProperty("ratio", static_cast<double>(attribution["ratio"]) * *renderedRatio);
+                        else
+                            snapshot.removeProperty("ratio");
+                    }
                     if (projectState.setLibraryItemAttribution(newItemId, attribution))
                         obj->setProperty("attribution", attribution);
                     if (isMusic)
@@ -450,13 +453,7 @@ void handleClipSaveAsSample(const juce::var& payload, silverdaw::AudioEngine& en
                     SampleWarpOptions opts;
                     opts.enabled = info.warpEnabled;
                     opts.mode = info.warpMode;
-                    opts.tempoRatio = info.tempoRatioPinned ? info.tempoRatio : 1.0;
-                    if (info.warpEnabled && !info.tempoRatioPinned)
-                    {
-                        const auto sourceBpm = projectState.getLibraryItemBpm(info.libraryItemId);
-                        const auto projectBpm = projectState.getBpm();
-                        if (sourceBpm > 0.0 && projectBpm > 0.0) opts.tempoRatio = projectBpm / sourceBpm;
-                    }
+                    opts.tempoRatio = projectState.getClipEffectiveTiming(clipId).tempoRatio;
                     opts.semitones = info.semitones;
                     opts.cents = info.cents;
                     sampleWarp = opts;

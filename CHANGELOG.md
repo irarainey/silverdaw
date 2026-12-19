@@ -28,6 +28,10 @@
 - Long clips retain their correct timeline length when source and project tempos
   nearly match.
 - Clip Editor previews apply pitch and tempo changes after being paused.
+- Changing a clip's tempo during playback keeps its audio aligned with the timeline.
+- Paused previews stay at the same point in the source after tempo edits.
+- Saved library clips keep following the project tempo after a pin is cleared.
+- Simple sample exports and Scratch match timeline timing for small tempo changes.
 
 ## 1.13.0
 

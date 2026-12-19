@@ -174,7 +174,8 @@ export interface LibraryAddPayload {
   /** Saved-clip default warp (kind === 'clip'); copied onto a clip on drop (not a live link). */
   warpEnabled?: boolean
   warpMode?: ClipWarpMode
-  tempoRatio?: number
+  /** Omit to preserve the saved pin; null restores project-tempo following. */
+  tempoRatio?: number | null
   semitones?: number
   cents?: number
 }

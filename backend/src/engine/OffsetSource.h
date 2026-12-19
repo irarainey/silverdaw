@@ -220,6 +220,7 @@ class OffsetSource : public juce::PositionableAudioSource
     std::atomic<bool> warpReseekRequested{false};
     std::atomic<bool> reversed{false};
     juce::int64 lastAudibleEnd{std::numeric_limits<juce::int64>::min()};
+    double lastWarpRatio{1.0};
     std::atomic<juce::int64> lastBlockEndPosition{-1};
     bool lastBlockEnded{true};
     std::atomic<int> cachedBlockSize{0};

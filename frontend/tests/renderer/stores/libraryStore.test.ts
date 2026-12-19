@@ -1322,6 +1322,41 @@ describe('libraryStore', () => {
     )
   })
 
+  it.each(['updateLibraryClipEdit', 'updateLibraryClipWarp'] as const)(
+    '%s sends an explicit pin clear but omits the ratio for pitch-only edits',
+    (action) => {
+      const library = useLibraryStore()
+      const savedId = library.addItem({
+        kind: 'clip',
+        filePath: 'C:\\audio\\source.wav',
+        fileName: 'source.wav',
+        durationMs: 2_000,
+        sampleRate: 48_000,
+        channelCount: 2,
+        peaks: new Float32Array([0, 1]),
+        derivedFrom: { sourceItemId: 'source', inMs: 0, durationMs: 2_000 },
+        warpEnabled: true,
+        tempoRatio: 2,
+        fromSnapshot: true
+      })
+      const wirePayload = (): unknown => {
+        const call = sendMock.mock.calls.find(([type]) => type === 'LIBRARY_ADD')
+        expect(call).toBeDefined()
+        return JSON.parse(JSON.stringify(call?.[1]))
+      }
+
+      sendMock.mockClear()
+      library[action](savedId, { semitones: 2 })
+      expect(wirePayload()).not.toHaveProperty('tempoRatio')
+      expect(library.items.find((item) => item.id === savedId)?.tempoRatio).toBe(2)
+
+      sendMock.mockClear()
+      library[action](savedId, { tempoRatio: null })
+      expect(wirePayload()).toMatchObject({ itemId: savedId, tempoRatio: null })
+      expect(library.items.find((item) => item.id === savedId)?.tempoRatio).toBeUndefined()
+    }
+  )
+
   it('refuses a library-clip editor save when new warp timing would collide', () => {
     const library = useLibraryStore()
     const project = useProjectStore()

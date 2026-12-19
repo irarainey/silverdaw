@@ -99,7 +99,7 @@ export const libraryClipActions = {
           sourceDurationMs: existing.derivedFrom?.durationMs,
           warpEnabled: existing.warpEnabled,
           warpMode: existing.warpMode,
-          tempoRatio: existing.tempoRatio,
+          tempoRatio: existing.tempoRatio ?? null,
           semitones: existing.semitones,
           cents: existing.cents
         })
@@ -418,7 +418,7 @@ export const libraryClipActions = {
           collapsed: item.collapsed,
           warpEnabled: item.warpEnabled,
           warpMode: item.warpMode,
-          tempoRatio: item.tempoRatio,
+          tempoRatio: patch.tempoRatio,
           semitones: item.semitones,
           cents: item.cents
         })
@@ -588,7 +588,7 @@ export const libraryClipActions = {
           collapsed: item.collapsed,
           warpEnabled: item.warpEnabled,
           warpMode: item.warpMode,
-          tempoRatio: item.tempoRatio,
+          tempoRatio: patch.tempoRatio,
           semitones: item.semitones,
           cents: item.cents
         })
