@@ -1,12 +1,11 @@
 <script setup lang="ts">
-// Application status bar. Lives at the bottom edge of the window and
-// surfaces low-priority ambient state — currently just the timeline zoom.
 // The backend (audio engine) connection is intentionally NOT shown here:
 // the front/back split is an implementation detail the user shouldn't have
 // to reason about. Engine availability is handled invisibly by automatic
 // recovery, and only surfaces as a friendly overlay when action is needed.
 
 import { computed } from 'vue'
+import { useProjectStore } from '@/stores/projectStore'
 import { useUiStore } from '@/stores/uiStore'
 import { SNAP_GRIDS, SNAP_GRID_LABELS, toSnapGrid } from '@shared/snapGrid'
 import { useTimelineZoomEditor } from '@/lib/timeline/useTimelineZoomEditor'
@@ -16,6 +15,7 @@ import {
   MIN_PX_PER_SECOND
 } from '@/lib/timeline/constants'
 
+const project = useProjectStore()
 const ui = useUiStore()
 
 // Snap grid. A dense native select suits the status bar; the radio-card pattern
@@ -171,6 +171,13 @@ function zoomIn(): void {
       </span>
     </div>
 
-    <div />
+    <span
+      role="status"
+      class="text-zinc-300"
+    >
+      <template v-if="project.selectedClipCount > 1">
+        <span class="font-mono tabular-nums">{{ project.selectedClipCount }}</span> clips selected
+      </template>
+    </span>
   </footer>
 </template>

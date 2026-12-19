@@ -2773,8 +2773,9 @@ the item falls back to music.
 
 ### Beat markers and source-beat snap
 
-The renderer overlays faint white vertical lines on every clip at the source's
-detected beats. The markers are **synthesised on a rigid beat grid** anchored on the
+The renderer draws beat markers above the waveform and border, inside the clip
+edges. The lines are faint white except over a light selected border, where they
+are dark for contrast. The markers are **synthesised on a rigid beat grid** anchored on the
 regression-derived `beatAnchorSec` (older projects fall back to `beats[0]`) and spaced by
 `60 / sourceBPM`, not on each raw detected position. This makes them survive a split /
 duplicate / trim without drifting — both halves of a split clip share one coordinate
@@ -4714,7 +4715,7 @@ on a left-hand sidebar:
   tempo from first clip** (seed a new project's BPM from the first clip dropped),
   **auto-warp clips to project tempo** (default on, including variable-tempo
   music; governs both the drop and a later project-BPM change), beat-grid
-  alignment after analysis, **Show time on the ruler**, and the transport **previous /
+  alignment after analysis, **Ruler labels**, and the transport **previous /
   next button target**.
 - **Project** — default Save / Open / Import directories, background autosave
   configuration, and **clean up project files on remove** (with a *cannot be
@@ -5179,14 +5180,14 @@ multi-selection and empty-track menus show only actions relevant to that target.
 | `K` | Toggle the project metronome. |
 | `L` | Toggle **Loop Selection** for the active timeline range (the keyboard twin of the transport loop button). No-op when no range is selected. |
 | `Shift + M` / `Shift + S` | Mute / solo the selected track (bare `M` / `S` are Marker / Split, so the track-mix twins take `Shift`). No-op when no track is selected. **Ctrl-clicking** a track's on-screen **Solo** button while another track is soloed switches the solo straight to that track (solos it and unsolos the other) in one undo step — no need to unsolo first. |
-| `S` | Split every clip whose timeline window straddles the playhead into two at that position. |
-| `D` / `Ctrl + D` | Duplicate the selected clip. Repeated duplicates from the same source append after the last duplicate in that track until there is no free slot, then a toast is shown. |
-| `Delete` / `Backspace` | Delete the selected clip. |
+| `S` | Split the clip under the playhead on the selected track. |
+| `D` / `Ctrl + D` | Duplicate the selected clips. Repeatedly duplicating a single clip appends copies after its last duplicate until there is no free slot, then a toast is shown. |
+| `Delete` / `Backspace` | Delete the selected clips. |
 | `Ctrl + Shift + T` | Trim the project length down to the end of the last clip. |
-| `Ctrl + X` / `Ctrl + C` | Cut / copy the selected clip into the local clipboard. |
-| `Ctrl + V` | Paste the clipboard clip to the selected track at the playhead. A toast appears if the selected track has no space at that position. |
+| `Ctrl + X` / `Ctrl + C` | Cut or copy the selected clips to the local clipboard. |
+| `Ctrl + V` | Paste at the playhead starting on the selected track. A toast appears if the clips do not fit. |
 | `Ctrl + Z` / `Ctrl + Y` | Undo / redo any project-mutating edit (clip / track / library / marker / BPM / length / rename / master volume). Drag streams coalesce within 500 ms into one step, and compound ops (split / duplicate / paste) fold into a single undo step. |
-| `Ctrl + L` | Toggle the **lock** flag on the selected clip. Locked clips refuse drag-move, edge-trim and Split-at-playhead, and show a padlock badge in their title strip. Per-clip — linked saved clip siblings stay independently lockable. |
+| `Ctrl + L` | Lock all selected clips, or unlock them if all are already locked. Locked clips show a padlock and cannot be dragged, edge-trimmed or split. Other placements of a linked clip keep their own lock state. |
 | **Right-click on a clip** | Open the nested context menu described above. Cut and Copy select the right-clicked clip and its track first; Paste needs a clip on the clipboard and lands on this clip's track at the playhead, mirroring the Edit menu / Ctrl+X·C·V behaviour. **Edit ▸ Split at Playhead** changes label when the clip is locked but stays clickable so the store guard can surface a toast. **Transform ▸ Chop to Grid** offers whole bar / 1/2 bar / 1/4 / 1/8 / 1/16 for eligible unlocked, unlinked clips with a known tempo. **Effects** keeps Reverse, Brake, and Backspin mutually exclusive and checkmarks the active one. **Transform ▸ Warp / Pitch** open transactional dialogs; **Library ▸ Save as Sample…** opens the Music / Simple choice. Shows direct **Relink** at the top when the clip is unresolved. |
 | Double-click on a **clip body** (off the title strip) | Open the **Clip Editor** for that timeline clip. Trim, warp and pitch are held as a draft until **Save**; **Cancel** discards. Save scope follows the linked/unlinked state of the clip — see the [Clip Editor](#clip-editor) section. |
 | Double-click on a **clip title strip** (top of the clip block) | Inline-rename the clip. Enter commits, Escape cancels, clicking outside also commits. The name is shown on the clip and used as the default name when the clip is saved to the library. |
@@ -5207,8 +5208,8 @@ The **View** menu offers **Zoom In**, **Zoom Out**, **Reset Zoom**,
 **Zoom to Fit** and **Zoom Presets** (20%, 50%, 100%, 200%, 400%, 800%).
 Presets set an exact level; they do not round to a keyboard zoom step.
 
-By default the ruler shows bar numbers. Turn on **Preferences ▸ Timeline ▸
-Show time on the ruler** to see `mm:ss` instead (`hh:mm:ss` from one hour).
+Under **Preferences ▸ Timeline ▸ Ruler labels**, choose **Bar numbers** (the
+default) or **Elapsed time** (`mm:ss`, or `hh:mm:ss` from one hour).
 Labels thin out as you zoom out. This is a user preference
 (`ui.rulerShowsTime`), not a change to the project's beat grid or snapping.
 
@@ -5266,10 +5267,15 @@ always reachable in one step.
 The status bar shows the current zoom level (e.g. `🔍 150%`) and the snap-grid
 dropdown (see [Timeline snap grid](#timeline-snap-grid)). Both are labelled by a
 glyph rather than a word — a magnifier and a grid — with the name carried by the
-hover tooltip, so the strip stays 24px tall. It deliberately does
-**not** show backend / audio-engine connection status: the front-end/back-end
-split is an implementation detail the user shouldn't have to reason about, so
-engine availability is handled invisibly by automatic recovery (see
+hover tooltip, so the strip stays 24px tall.
+
+With two or more [clips selected](#selection-model), the status bar shows the
+total (for example, `3 clips selected`), including clips outside the viewport.
+The count clears when fewer than two clips remain selected. Selecting a time
+range on the ruler does not count the clips inside it.
+
+The status bar does **not** show engine connection status. The engine
+recovers automatically (see
 [Engine resilience and recovery](#engine-resilience-and-recovery)) and only
 surfaces as a focused overlay when the user actually needs to act. The **Pos**,
 **Bar**, **Length**, and **BPM** readouts in the transport bar are greyed out
@@ -5323,35 +5329,52 @@ dialog only — there is no global record shortcut. See the
 
 ### Selection model
 
-A click selects two things at once: the **selected clip** (thick outline) is the target of
-Cut, Copy, Duplicate, Delete, and Split-at-playhead shortcuts; the **selected track**
-(highlighted row border) is the destination of Paste. Clicking a clip selects both the clip
-and its host track. Clicking an empty area of a track row selects just that track and moves
-the playhead to the click position (drag to scrub); clicking between tracks clears both and
-likewise moves the playhead — so the playhead can be placed anywhere on the timeline, not
-just on the ruler.
+Clicking a clip selects both the clip and its track. Cut, Copy, Duplicate and
+Delete act on the **selected clips**. The **selected track** determines where
+`Ctrl+V` pastes and which clip under the playhead `S` splits. Clicking an empty
+part of a track selects just that track. Clicking between tracks clears both
+selections. Either click moves the playhead; drag to scrub.
 
-Copy/paste is target-driven: copy a clip, place the playhead where it should land, then
-paste onto a track. Keyboard `Ctrl+V` pastes onto the **selected** track; the clip and empty
-track-lane right-click menus paste onto the **right-clicked** track (selecting it first). The
-new clip always lands at the playhead. Overlap rules are evaluated only on that destination;
-the source-track's clips don't constrain placement.
+The clip and empty-lane context menus select the right-clicked track before
+pasting. Paste aligns the clip's musical anchor with the playhead, clamping
+the start to zero if necessary. Only overlaps on the destination track matter.
 
 Adding a track selects it automatically, so a clip paste, the mute/solo shortcuts, and the
 Track FX rack all target the new track without a further click. The selected-track outline is
 drawn in the track's own palette colour and extends continuously across both the timeline row
 and its header panel.
 
-**Multi-selection.** Shift-click builds a same-track range and Ctrl-click toggles clips across
-tracks; the store keeps a `selectedClipIds` set alongside the single anchor clip. When more than
-one clip is selected, Delete / Ctrl+L / Duplicate / Copy / Cut and the dedicated context menu act
-on the whole set (each as one undo step), a body-drag moves the group by a uniform delta (near
-the viewport edge the timeline auto-scrolls to keep the group's leading clip edge in view; a
-selection **wider** than the viewport follows the cursor instead, so the view only slides while
-the pointer sits in an edge zone rather than running to the end of the timeline), and
-Paste drops the whole group at the playhead starting on the selected track — keeping each clip's
-relative timing and track offset, rejected wholesale if any clip wouldn't fit. Selection is
-renderer-only (never serialised), so it needs no migration.
+**Clip appearance.** Selection reverses the contrast of the waveform and fill
+without changing the clip's hue. A light name bar and border keep the selection
+visible even when peaks cover most of the fill. Muted tracks and tracks excluded
+by solo stay dim. Missing media keeps its grey fill and red border.
+
+`clipRenderer` draws the border inside the clip, above the waveform and below
+the [beat markers](#beat-markers-and-source-beat-snap). Adjacent clips cannot
+cover each other's edges. The border is normally 1 px, or 3 px when selected.
+On narrow clips it thins to leave at least one waveform pixel. If the clip is
+less than 3 px wide, the border becomes translucent so the waveform shows through.
+
+**Multi-selection.** Shift-click selects a range on the anchor's track.
+Ctrl-click toggles individual clips across tracks. The renderer keeps the set
+in `selectedClipIds` and the range anchor in `selectedClipId`. Neither is saved
+with the project. The [status bar](#transport-and-status-bar) reads the set's
+size through `selectedClipCount`, not the number of visible clips.
+
+`discardClip` removes an ID from the set when a clip or its track is deleted
+or the engine rejects a clip addition. If the anchor disappears, the first
+remaining selected clip becomes the anchor, or `null` if the set is empty.
+
+Group edits, including `Ctrl+L` and the dedicated context menu actions, use
+one undo step per edit. Dragging a clip body moves the group by the same
+distance. Near the viewport edge, the timeline scrolls to keep the group's
+leading clip edge in view. If the group is wider than the viewport, the view
+follows the pointer only while it stays in an edge zone.
+
+Paste aligns the earliest clip's musical anchor with the playhead and places
+the group's top row on the selected track. It preserves relative timing and
+track offsets. If there are too few tracks below the destination, the extra
+rows share the last track. Any overlap on a track rejects the entire paste.
 
 ### Track effect automation
 
@@ -5452,26 +5475,20 @@ This reduces resource retention, not a demonstrated FPS improvement. The
 [performance evidence](../frontend/performance/README.md) records the separate
 ordinary workloads and instrumented memory diagnostics.
 
-**Silenced tracks are dimmed at the palette, not the alpha.** A track that cannot be
-heard — `isTrackSilenced(track, anySoloed)` in `projectTypes.ts`, i.e. muted outright
-*or* held back while another track is soloed — has its clips drawn from
-`SILENCED_TRACK_PALETTE` instead of `TRACK_PALETTE`. That table is `TRACK_PALETTE` with
-`fill` / `border` / `wave` blended toward the canvas background, computed once at module
-load. Substituting the palette at the single point in `timelineTracksRenderer` where it is
-already chosen dims the clip body, its outline, its waveform and its header strip together
-with no change to `clipRenderer` or `clipHeaderRenderer` at all, and costs nothing per
-frame. It is deliberately *not* done by lowering the display objects' `alpha`: the pooled
-Graphics and Mesh instances are reused across clips and frames on the contract that they
-never carry display props (`acquireGraphics` resets drawing commands only), so a stray
-alpha would leak onto an unrelated clip on the next frame — and a translucent clip would
-let the beat grid show through, reading as a rendering fault rather than a muted track.
-The clip name stays white and the badges keep their own colours: a muted clip still has to
-be identifiable while arranging. `isTrackSilenced` is shared with the track header's own
-dimming and the Scratch Editor's backing-track list, so the three cannot disagree about
-what is audible. Because neither `toggleMute` nor `toggleSolo` changes the arrangement,
-neither bumps `timelineRevision`; `useTimelineRepaintWatches` therefore carries a dedicated
-watch on the tracks' mute/solo flags, without which the dimming would not appear until some
-unrelated edit forced a rebuild.
+**Silenced tracks use dimmed colours, not reduced opacity.** `projectTypes.ts`
+precomputes normal and selected colours for each `TRACK_PALETTE` entry.
+`SILENCED_TRACK_PALETTE` blends both variants towards the canvas background.
+This avoids changing the opacity of pooled objects or letting more of the
+timeline grid show through.
+
+`timelineTracksRenderer` chooses the palette using `isTrackSilenced` before
+applying any per-clip colour override. `clipRenderer` then picks the selected
+variant from that same palette. The name is dark on a light selected bar and
+white on a dimmed or unselected bar. Badges keep their own colours.
+
+The track header and Scratch Editor backing-track list also use
+`isTrackSilenced`. `useTimelineRepaintWatches` watches mute and solo directly
+because neither changes `timelineRevision`.
 
 **The ruler is not in world space.** Clip hit regions are stored at absolute world
 coordinates, so a pointer is mapped by adding `scrollX` / `scrollY` — but the ruler
@@ -6072,17 +6089,13 @@ repo); the `pwsh` and `scripts/` gates run from the workspace root.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs the gates above on pushes to any branch except
-`main`, on pull requests, and on demand (**Actions ▸ CI ▸ Run workflow**), so a
-regression is caught before it reaches `main`. A merge to `main` does not re-run
-them: main is only reachable through a pull request that already passed, so a
-post-merge run would re-answer a settled question. Runs are grouped per ref with
-`cancel-in-progress`, because a newer commit makes the previous answer
-irrelevant.
+`.github/workflows/ci.yml` runs when a pull request opens, reopens or receives
+new commits, including pull requests from forks. The `pull_request` event
+already covers updates to the source branch, so there is no separate `push`
+run. A newer run cancels an older one on the same ref.
 
-The `pull_request` trigger covers pull requests from forks, whose pushes never
-reach this repository. For a branch here that already has a pull request open,
-that means two runs per push — the price of covering outside contributions.
+To check a branch before opening a pull request, select it under
+**Actions ▸ CI ▸ Run workflow**. Merging to `main` does not trigger another run.
 
 Every job runs on `windows-2022`. Silverdaw is Windows-x64 only, so a green
 result anywhere else would be false signal — and the image is pinned rather
@@ -6104,8 +6117,14 @@ reuse a tree configured by a different generator).
 
 Six details are worth knowing before changing it:
 
-- **The LAME runtime files are not in the repository**, so both C++ jobs run
-  `scripts/Fetch-Lame.ps1` first. It installs the hash-pinned LAME 4.0 bundle,
+- **The LAME runtime files are not in the repository.** Both C++ jobs run
+  `.github/actions/setup-lame` after checkout. They share a ZIP cache keyed
+  by `scripts/Fetch-Lame.ps1`, which contains the SHA-256 pin. Each runner
+  verifies the archive before extraction and checks the staged runtime.
+  On a cache miss, a successful download is cached immediately. If a runner
+  cannot reach RareWares after retries, it checks once more for the other
+  job's cached download. A checksum mismatch fails immediately.
+  The script installs the hash-pinned LAME 4.0 bundle,
   including `libmpg123-0.dll`; CMake requires and copies both files beside the
   backend and test executable. The native MP3 regressions exercise the real
   encoder and decoder, not a JUCE fallback.
@@ -6132,6 +6151,11 @@ Six details are worth knowing before changing it:
 - **A runner has no sound hardware.** `scripts/Install-VirtualAudioDevice.ps1`
   installs Scream, an open-source virtual sound card, giving JUCE a WASAPI
   endpoint to open so the audio callback — and therefore the playhead — runs.
+  The script starts Audio Endpoint Builder before Windows Audio and retries
+  stopped services. After installation it waits up to 60 seconds for a healthy
+  playback endpoint, not just a driver. If both services are running but the
+  endpoint is still missing after 15 seconds, it tries one Windows Audio
+  restart. A timeout reports service and device states and fails the job.
   It keeps Scream's own driver signature, which is timestamped and so still
   verifies as valid despite the signing certificate having expired in 2023, and
   adds that publisher to `TrustedPublisher` so the install is non-interactive.

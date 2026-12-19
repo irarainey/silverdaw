@@ -66,6 +66,7 @@ import { useLibraryStore, libraryItemSourceBpm } from './libraryStore'
 export type {
   Clip,
   ClipboardEntry,
+  ClipColours,
   Marker,
   ProjectDelayState,
   ProjectReverbState,

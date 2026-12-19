@@ -2,10 +2,7 @@
 //
 // The timeline is a PixiJS canvas with no DOM, so a journey that needs the
 // playhead somewhere other than the origin, or a range selected, has to drive
-// real pointer input. Only the ruler is used, and only with the two gestures a
-// user has there: a plain press seeks, and a drag draws a range
-// (`lib/timeline/useTimelineRangeSelection.ts`). Neither synthesises
-// drag-and-drop, and nothing is read back from the canvas — every assertion
+// real pointer input. Nothing is read back from the canvas — every assertion
 // around these calls is DOM state or the saved project document.
 
 import { type Page } from '@playwright/test'
@@ -60,14 +57,12 @@ export async function dragRulerRange(page: Page, fromPx: number, toPx: number): 
   await page.mouse.up()
 }
 
-/**
- * Opens the Clip Editor on a clip in the first track by double-clicking it, the
- * gesture a user uses. The clip has no DOM, so the point is addressed the same way as
- * the ruler gestures above — from the divider box — and the caller asserts on the
- * dialog that appears rather than on anything read back from the canvas.
- */
-export async function openClipEditorOnFirstTrack(page: Page, offsetPx: number): Promise<void> {
+export async function firstTrackPoint(page: Page, offsetPx: number): Promise<{ x: number; y: number }> {
   const { firstContentX, rulerY } = await rulerGeometry(page)
-  const laneY = rulerY - RULER_HEIGHT / 2 + RULER_HEIGHT + TRACK_HEIGHT / 2
-  await page.mouse.dblclick(firstContentX + offsetPx, laneY)
+  return { x: firstContentX + offsetPx, y: rulerY + RULER_HEIGHT / 2 + TRACK_HEIGHT / 2 }
+}
+
+export async function openClipEditorOnFirstTrack(page: Page, offsetPx: number): Promise<void> {
+  const { x, y } = await firstTrackPoint(page, offsetPx)
+  await page.mouse.dblclick(x, y)
 }

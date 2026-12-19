@@ -8,21 +8,13 @@ import { createToneWav } from '../helpers/audioFixtures'
 import { stubOpenDialog, stubSaveDialog } from '../helpers/dialogs'
 import { invokeMenuItem } from '../helpers/menu'
 import { findNode, type ProjectNode } from '../helpers/projectDocument'
-import { copyProjectFixture } from '../helpers/projectFixtures'
+import { copyProjectFixtureWithClips } from '../helpers/projectFixtures'
 import { startNewProject, waitForStartupReady } from '../helpers/startup'
 import { makeTrackedTempDir } from '../helpers/tempDirs'
 
 test('a long Audio Sample Report scrolls independently and exports its final row', async ({ silverdaw }) => {
   const { page, electronApp } = silverdaw
-  const projectFile = copyProjectFixture()
-  const doc = JSON.parse(readFileSync(projectFile, 'utf8')) as { project: ProjectNode }
-  if (!doc.project.$children) throw new Error('Missing fixture project children')
-  const clips = Array.from({ length: 80 }, (_, i) => ({
-    $type: 'CLIP', id: `clip-${i}`, libraryItemId: 'l1', clipName: `Passage ${i + 1}`,
-    offsetMs: i * 200, durationMs: 200, inMs: 0
-  }))
-  doc.project.$children.push({ $type: 'TRACK', id: 'track', name: 'Arrangement', gain: 1, $children: clips })
-  writeFileSync(projectFile, JSON.stringify(doc))
+  const projectFile = copyProjectFixtureWithClips(80, 200)
 
   await waitForStartupReady(page)
   await stubOpenDialog(electronApp, [projectFile])

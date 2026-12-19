@@ -159,4 +159,23 @@ describe('useTimelineRepaintWatches', () => {
     await nextTick()
     expect(deps.redraw).toHaveBeenCalledTimes(1)
   })
+
+  it('keeps scrolling translate-only within the drawn band even with a selection', async () => {
+    vi.useFakeTimers()
+    try {
+      const project = useProjectStore()
+      const { clipId } = await addTestClip()
+      project.selectClip(clipId)
+      await nextTick()
+      vi.mocked(deps.redraw).mockClear()
+
+      deps.scrollX.value = 500
+      await nextTick()
+      await vi.runAllTimersAsync()
+      expect(deps.applyScroll).toHaveBeenCalledTimes(1)
+      expect(deps.redraw).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

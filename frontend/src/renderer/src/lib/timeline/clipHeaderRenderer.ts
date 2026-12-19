@@ -7,7 +7,7 @@ import {
   isClipTempoWarpActive,
   useProjectStore,
   type Clip,
-  type TrackPaletteEntry
+  type ClipColours
 } from '@/stores/projectStore'
 import {
   beatRepeatRegionsForClip,
@@ -16,6 +16,7 @@ import {
 import { libraryItemDisplayName, libraryItemShowsLinkBadge, type LibraryItem } from '@/stores/libraryStore'
 import { useTransportStore } from '@/stores/transportStore'
 import { isWarpPending } from '@/lib/warp'
+import { BG } from './constants'
 
 type PooledGraphics = InstanceType<NonNullable<typeof Graphics>>
 
@@ -37,7 +38,7 @@ export function createClipHeaderRenderer(deps: ClipHeaderRendererDeps) {
     clipX: number,
     clipInnerY: number,
     clipW: number,
-    palette: TrackPaletteEntry,
+    palette: ClipColours,
     libItem: LibraryItem | undefined,
     headerSourceBpm: number | undefined
   ): void {
@@ -135,8 +136,8 @@ export function createClipHeaderRenderer(deps: ClipHeaderRendererDeps) {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: FONT_SIZE,
         fontWeight: '600',
-        fill: 0xffffff,
-        stroke: { color: 0x09090b, width: 2 }
+        fill: palette.darkLabel ? BG : 0xffffff,
+        stroke: palette.darkLabel ? undefined : { color: BG, width: 2 }
       }
     })
     if (label.width > maxTextW) {

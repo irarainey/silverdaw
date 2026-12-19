@@ -43,6 +43,10 @@
     extract. Without this option exactly one lame.exe must exist in the
     archive. Its decoder DLL must be in the same directory.
 
+.PARAMETER ArchivePath
+    Reuse a cached ZIP or save a verified download here. The same SHA-256
+    and staged runtime checks apply to both sources.
+
 .EXAMPLE
     # Standard one-shot fetch.
     pwsh scripts\Fetch-Lame.ps1
@@ -66,7 +70,8 @@ param(
     [ValidatePattern('^[0-9a-fA-F]{64}$')]
     [string]$Sha256,
     [switch]$Force,
-    [string]$ZipEntry
+    [string]$ZipEntry,
+    [string]$ArchivePath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -119,21 +124,46 @@ if ((Test-Path -LiteralPath $LameExe -PathType Leaf) -and
     Write-Host "Refreshing old LAME installation: $version" -ForegroundColor Yellow
 }
 
-# Validate both staged files before replacing the installed runtime.
-$tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("silverdaw-lame-" + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $tempRoot | Out-Null
-try {
-    $dlPath = Join-Path $tempRoot 'lame-bundle.zip'
-
+function Save-LameArchive([string]$Destination) {
     Write-Host "Downloading $Url" -ForegroundColor Cyan
     # Invoke-WebRequest honours $ProgressPreference; silence the verbose
     # progress bar so CI logs stay readable.
     $prev = $ProgressPreference
     $ProgressPreference = 'SilentlyContinue'
     try {
-        Invoke-WebRequest -Uri $Url -OutFile $dlPath -UseBasicParsing
+        # Invoke-WebRequest's built-in retries don't cover connection failures.
+        $maxAttempts = 3
+        for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            try {
+                Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -TimeoutSec 60
+                break
+            } catch [System.Net.Http.HttpRequestException], [System.Threading.Tasks.TaskCanceledException] {
+                if ($attempt -eq $maxAttempts) { throw }
+                if ($_.Exception -is [Microsoft.PowerShell.Commands.HttpResponseException]) {
+                    $status = [int]$_.Exception.Response.StatusCode
+                    if ($status -lt 500 -and $status -notin 408, 429) { throw }
+                }
+                $delay = 3 * $attempt
+                Write-Warning "LAME download attempt $attempt failed: $($_.Exception.Message) Retrying in $delay seconds."
+                Start-Sleep -Seconds $delay
+            }
+        }
     } finally {
         $ProgressPreference = $prev
+    }
+}
+
+# Validate both staged files before replacing the installed runtime.
+$tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("silverdaw-lame-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tempRoot | Out-Null
+try {
+    $dlPath = Join-Path $tempRoot 'lame-bundle.zip'
+    $fromCache = $ArchivePath -and (Test-Path -LiteralPath $ArchivePath -PathType Leaf)
+    if ($fromCache) {
+        Write-Host "Verifying cached LAME archive: $ArchivePath" -ForegroundColor Cyan
+        Copy-Item -LiteralPath $ArchivePath -Destination $dlPath
+    } else {
+        Save-LameArchive $dlPath
     }
 
     $actual = (Get-FileHash -LiteralPath $dlPath -Algorithm SHA256).Hash
@@ -166,6 +196,9 @@ try {
     $version = Get-LameVersion $sourceExe
     if ($version -notmatch $ExpectedVersionPattern) {
         throw "Expected LAME 4.0; got: $version"
+    }
+    if ($ArchivePath -and -not $fromCache) {
+        Copy-Item -LiteralPath $dlPath -Destination $ArchivePath
     }
     Copy-Item -LiteralPath $sourceDll -Destination $DecoderDll -Force
     Copy-Item -LiteralPath $sourceExe -Destination $LameExe -Force

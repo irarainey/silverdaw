@@ -74,8 +74,8 @@ Assertions target what a user can observe — DOM state, files on disk, and the
 saved project document — rather than internal stores. That constraint is what
 keeps the tier honest: it cannot pass by agreeing with the implementation.
 
-The timeline is a PixiJS canvas with no DOM, so clip-level state is verified
-indirectly through the saved `.silverdaw` file instead of by reading pixels
+The timeline is a PixiJS canvas with no DOM for individual clips. Check
+persisted clip state through the saved `.silverdaw` file rather than pixels
 (`helpers/projectDocument.ts` addresses nodes by `$type`, since nesting is by
 container).
 Placing a clip is reachable without touching the canvas: the track header's
@@ -90,6 +90,11 @@ example, `helpers/timeline.ts` seeks or selects a range on the ruler and
 double-clicks a clip to open its editor. It locates these targets from the
 header-resize divider so a resized column cannot move a gesture into the
 headers. The sample-import journey also drags out a region in the clip editor.
+
+Clip selection is not saved. `clip-selection.e2e.ts` uses `firstTrackPoint`
+to Shift-click a range and Ctrl-click individual clips. It checks the status
+bar count, including that it clears when only one clip remains selected or
+the selected track is removed.
 
 The range-export journey in `export-mixdown.e2e.ts` compares both the mixdown
 and each exported track's WAV length with the selected range saved in the

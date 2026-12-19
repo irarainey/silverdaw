@@ -3,7 +3,20 @@ import type {
   ProjectStatePluginSlot,
   ProjectStateTransition
 } from '@shared/bridge-protocol'
-import type { BeatRepeatRegion, TrackPluginSlot, Transition } from './projectTypes'
+import type { BeatRepeatRegion, ProjectState, TrackPluginSlot, Transition } from './projectTypes'
+
+/** Drop the clip and its local references without sending another removal command. */
+export function discardClip(state: ProjectState, clipId: string): void {
+  delete state.clips[clipId]
+  state.selectedClipIds.delete(clipId)
+  if (state.selectedClipId === clipId) {
+    state.selectedClipId = state.selectedClipIds.values().next().value ?? null
+  }
+  delete state.duplicateTailBySource[clipId]
+  for (const [sourceId, tailId] of Object.entries(state.duplicateTailBySource)) {
+    if (tailId === clipId) delete state.duplicateTailBySource[sourceId]
+  }
+}
 
 /**
  * Stable `projectId` from an absolute path, used to bucket autosave artefacts.

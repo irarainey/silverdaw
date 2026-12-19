@@ -14,10 +14,11 @@
 // stores its path relative to that folder (ProjectFile.cpp `kPortablePathKeys`) and
 // the fixture carries no machine-specific absolute path.
 
-import { cpSync } from 'node:fs'
+import { cpSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeTrackedTempDir } from './tempDirs'
+import type { ProjectNode } from './projectDocument'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -50,4 +51,18 @@ export function copyProjectFixture(): string {
     recursive: true
   })
   return join(projectDir, `${FIXTURE_PROJECT_NAME}.silverdaw`)
+}
+
+/** Add consecutive clips to a private copy, leaving the frozen fixture untouched. */
+export function copyProjectFixtureWithClips(count: number, durationMs: number): string {
+  const projectFile = copyProjectFixture()
+  const doc = JSON.parse(readFileSync(projectFile, 'utf8')) as { project: ProjectNode }
+  if (!doc.project.$children) throw new Error('Missing fixture project children')
+  const clips = Array.from({ length: count }, (_, i) => ({
+    $type: 'CLIP', id: `clip-${i}`, libraryItemId: 'l1', clipName: `Passage ${i + 1}`,
+    offsetMs: i * durationMs, durationMs, inMs: 0
+  }))
+  doc.project.$children.push({ $type: 'TRACK', id: 'track', name: 'Arrangement', gain: 1, $children: clips })
+  writeFileSync(projectFile, JSON.stringify(doc))
+  return projectFile
 }

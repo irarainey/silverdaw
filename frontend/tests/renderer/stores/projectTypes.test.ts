@@ -28,6 +28,22 @@ describe('isTrackSilenced', () => {
 })
 
 describe('SILENCED_TRACK_PALETTE', () => {
+  it('keeps the tinted edge lighter than the inverted body and dims all three selected colours', () => {
+    const brightness = (rgb: number): number =>
+      0.2126 * (rgb >> 16) + 0.7152 * ((rgb >> 8) & 255) + 0.0722 * (rgb & 255)
+    for (const [i, entry] of TRACK_PALETTE.entries()) {
+      const bright = entry.selected
+      const dim = SILENCED_TRACK_PALETTE[i]!.selected
+      for (const state of [bright, dim]) {
+        expect(brightness(state.border)).toBeGreaterThan(brightness(state.fill))
+        expect(brightness(state.fill)).toBeGreaterThan(brightness(state.wave))
+      }
+      for (const key of ['fill', 'wave', 'border'] as const) {
+        expect(brightness(dim[key])).toBeLessThan(brightness(bright[key]))
+      }
+    }
+  })
+
   it('mirrors the palette entry for entry, keeping ids aligned', () => {
     expect(SILENCED_TRACK_PALETTE).toHaveLength(TRACK_PALETTE.length)
     expect(SILENCED_TRACK_PALETTE.map((e) => e.id)).toEqual(TRACK_PALETTE.map((e) => e.id))

@@ -140,6 +140,36 @@ describe('projectStore — multi-clip selection', () => {
     expect(project.selectedClipId).toBe(b)
   })
 
+  it('keeps the surviving selection and replaces the anchor when its track is removed', () => {
+    const project = useProjectStore()
+    const kept = project.addTrack()
+    const removed = project.addTrack()
+    const [a, b] = addClips(project, kept, 2)
+    const [c, d] = addClips(project, removed, 2)
+    project.selectClip(a!)
+    project.toggleClipSelection(b!)
+    project.toggleClipSelection(c!)
+    project.toggleClipSelection(d!)
+
+    project.removeTrack(removed)
+    expect([...project.selectedClipIds]).toEqual([a, b])
+    expect(project.selectedClipId).toBe(a)
+    project.removeClip(a!)
+    expect(project.selectedClipCount).toBe(1)
+    expect(project.selectedClipId).toBe(b)
+  })
+
+  it('drops a rejected clip from the selection without losing the remaining clip', () => {
+    const project = useProjectStore()
+    const track = project.addTrack()
+    const [a, b] = addClips(project, track, 2)
+    project.selectClip(a!)
+    project.toggleClipSelection(b!)
+    project.confirmClipAdd(track, b!, false, 'Rejected')
+    expect([...project.selectedClipIds]).toEqual([a])
+    expect(project.selectedClipId).toBe(a)
+  })
+
   it('deleteSelectedClips removes every selected clip as one undo step and clears selection', () => {
     const project = useProjectStore()
     const track = project.addTrack()

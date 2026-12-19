@@ -26,7 +26,7 @@ const CHOSEN_INTERVAL = 45
 interface PreferencesDocument {
   autosave?: { intervalSeconds?: number }
   toasts?: { enabled?: boolean }
-  ui?: { waveformDisplayMode?: string; followPlayback?: boolean }
+  ui?: { waveformDisplayMode?: string; followPlayback?: boolean; rulerShowsTime?: boolean }
 }
 
 const readPreferences = (userDataDir: string): PreferencesDocument =>
@@ -64,6 +64,10 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
   const followPlayback = dialog.getByRole('checkbox', { name: 'Follow playback' })
   await expect(followPlayback).toBeChecked()
   await followPlayback.uncheck()
+  const bars = dialog.getByRole('radio', { name: 'Bar numbers' })
+  await expect(bars).toBeChecked()
+  await dialog.getByRole('radio', { name: 'Elapsed time' }).check()
+  await expect(bars).not.toBeChecked()
 
   await dialog.getByRole('tab', { name: 'Project' }).click()
   const interval = dialog.locator('#autosave-interval')
@@ -91,6 +95,7 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
   expect(saved.ui?.waveformDisplayMode).toBe('summary')
   expect(saved.toasts?.enabled).toBe(false)
   expect(saved.ui?.followPlayback).toBe(false)
+  expect(saved.ui?.rulerShowsTime).toBe(true)
 
   const profile = first.userDataDir
   await closeSilverdaw(first, { keepProfile: true })
@@ -110,6 +115,10 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
 
   await reopened.getByRole('tab', { name: 'Timeline' }).click()
   await expect(reopened.getByRole('checkbox', { name: 'Follow playback' })).not.toBeChecked()
+  const elapsed = reopened.getByRole('radio', { name: 'Elapsed time' })
+  await expect(elapsed).toBeChecked()
+  await reopened.getByRole('radio', { name: 'Bar numbers' }).check()
+  await expect(elapsed).not.toBeChecked()
 
   await reopened.getByRole('tab', { name: 'Project' }).click()
   await expect(reopened.locator('#autosave-interval')).toHaveValue(String(CHOSEN_INTERVAL))
@@ -118,5 +127,7 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
   // quietly normalises the file would defeat the whole point of persisting it.
   await reopened.getByRole('button', { name: 'Cancel' }).click()
   await expect(reopened).toBeHidden()
-  expect(readPreferences(profile).autosave?.intervalSeconds).toBe(CHOSEN_INTERVAL)
+  const afterCancel = readPreferences(profile)
+  expect(afterCancel.ui?.rulerShowsTime).toBe(true)
+  expect(afterCancel.autosave?.intervalSeconds).toBe(CHOSEN_INTERVAL)
 })
