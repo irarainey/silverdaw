@@ -276,8 +276,10 @@ juce::var buildSoftReplaceProjectStateEnvelope(const ProjectSession& session,
 }
 
 void captureTrackPluginStates(silverdaw::AudioEngine& engine,
-                              silverdaw::ProjectState& projectState)
+                              silverdaw::ProjectState& projectState,
+                              const juce::String& onlyTrack, const juce::String& onlySlot)
 {
+    if (engine.consumePluginEdits()) projectState.markPluginEdited();
     const auto& root = projectState.getTree();
     for (int t = 0; t < root.getNumChildren(); ++t)
     {
@@ -285,8 +287,10 @@ void captureTrackPluginStates(silverdaw::AudioEngine& engine,
         if (!track.hasType(juce::Identifier{"TRACK"})) continue;
 
         const auto trackId = track.getProperty("id").toString();
+        if (onlyTrack.isNotEmpty() && onlyTrack != trackId) continue;
         for (const auto& slot : projectState.getTrackPlugins(trackId))
         {
+            if (onlySlot.isNotEmpty() && onlySlot != slot.slotId) continue;
             const auto chunk = engine.getTrackPluginState(trackId, slot.slotId);
             // An unresolved slot has nothing live to read, so leave its saved chunk alone.
             if (chunk.isEmpty()) continue;
@@ -295,6 +299,7 @@ void captureTrackPluginStates(silverdaw::AudioEngine& engine,
                                              silverdaw::plugins::encodeStateChunk(chunk));
         }
     }
+    if (onlyTrack.isEmpty() && onlySlot.isEmpty()) projectState.pluginStatesCaptured();
 }
 
 void syncEngineProjectSettings(silverdaw::AudioEngine& engine, silverdaw::ProjectState& projectState)
@@ -330,6 +335,7 @@ void rebuildEngineFromProject(silverdaw::AudioEngine& engine, silverdaw::Project
                               juce::ThreadPool& peakPool, const silverdaw::DecodedCache& decodedCache)
 {
     const auto& root = projectState.getTree();
+    engine.setPostFxTrackGain(projectState.usesPostFxTrackGain());
     int rebuilt = 0;
     int failed = 0;
     // Open every clip's audio reader up front, in parallel, BEFORE the serial attach loop below.

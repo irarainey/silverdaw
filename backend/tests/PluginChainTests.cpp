@@ -4,6 +4,7 @@
 
 #include "TestRegistry.h"
 
+#include "BusGraph.h"
 #include "PluginChain.h"
 #include "PluginPlayHead.h"
 
@@ -36,11 +37,12 @@ public:
         if (auto* host = getPlayHead())
             lastPosition = host->getPosition();
 
+        lastInput = buffer.getSample(0, 0);
         buffer.applyGain(gain);
         blocksProcessed++;
     }
 
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override { return tailSeconds; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
 
@@ -77,6 +79,8 @@ public:
     }
 
     juce::MemoryBlock state;
+    float lastInput = 0.0F;
+    double tailSeconds = 0.0;
     int blocksProcessed = 0;
     int prepareCalls = 0;
     juce::Optional<juce::AudioPlayHead::PositionInfo> lastPosition;
@@ -110,6 +114,115 @@ float runChain(plugins::PluginChain& chain, float value, int sampleIndex = -1,
 
 constexpr double kRate = 44100.0;
 constexpr int kBlock = 64;
+
+class StereoSource final : public juce::AudioSource
+{
+public:
+    void prepareToPlay(int, double) override {}
+    void releaseResources() override {}
+    void getNextAudioBlock(const juce::AudioSourceChannelInfo& info) override
+    {
+        for (int ch = 0; ch < 2; ++ch)
+            juce::FloatVectorOperations::fill(info.buffer->getWritePointer(ch, info.startSample),
+                                              0.25F, info.numSamples);
+    }
+};
+
+void testPluginEditorNotifications()
+{
+    plugins::PluginChain chain;
+    auto instance = std::make_unique<FakeGainPlugin>(1.0F);
+    auto* plugin = instance.get();
+    chain.addSlot(std::make_unique<plugins::PluginSlot>(makeDescriptor("edit"), std::move(instance)));
+    chain.findSlot("edit")->watchEditorChanges();
+    plugin->updateHostDisplay(juce::AudioProcessorListener::ChangeDetails{}.withNonParameterStateChanged(true));
+    require(chain.consumeEdits() && !chain.consumeEdits(), "plugin edits should reach the message thread once");
+}
+
+void testActiveInsertTails()
+{
+    plugins::PluginChain chain;
+    for (const auto* id : {"first", "second"})
+    {
+        auto plugin = std::make_unique<FakeGainPlugin>(1.0F);
+        plugin->tailSeconds = 0.75;
+        chain.addSlot(std::make_unique<plugins::PluginSlot>(makeDescriptor(id), std::move(plugin)));
+    }
+    requireNear(chain.getTailSeconds(), 1.5, 1.0e-6, "serial effects drain in sequence");
+    chain.setSlotBypassed("first", true);
+    requireNear(chain.getTailSeconds(), 0.75, 1.0e-6, "bypassed effects must not extend a mixdown");
+}
+
+void testAlignedAutomationAndPluginClock()
+{
+    std::atomic<juce::int64> position{0};
+    const std::atomic<double> rate{48000.0};
+    const std::atomic<bool> playing{true};
+    plugins::PluginPlayHead playHead;
+    playHead.setTransportSources(&position, &rate, &playing);
+    StereoSource source;
+    TrackAutomationSnapshot automation;
+    const auto pan = static_cast<int>(AutomationParam::pan);
+    automation.has[pan] = true;
+    automation.curves[pan].addPoint(0, -1);
+    automation.curves[pan].addPoint(5, 1);
+    automation.curves[pan].finalise();
+    BusGraph graph;
+    graph.prepareToPlay(1024, rate.load());
+    graph.setTimelineSamplesSource(&position);
+    graph.setPluginPlayHead(&playHead);
+    auto instance = std::make_unique<FakeGainPlugin>(0.0F, 512);
+    auto* plugin = instance.get();
+    graph.mutateTrackPlugins("slow", [&](plugins::PluginChain& chain) {
+        chain.addSlot(std::make_unique<plugins::PluginSlot>(makeDescriptor("sync"), std::move(instance)));
+    });
+    graph.attachClip("slow", "slow-clip", &source);
+    graph.setTrackAutomationPtr("dry", &automation);
+    graph.setTrackFader("dry", 0.5F);
+    graph.attachClip("dry", "dry-clip", &source);
+    juce::AudioBuffer<float> buffer(2, 1024);
+    graph.getNextAudioBlock({&buffer, 0, 1024});
+    require(plugin->blocksProcessed == 4 && plugin->lastPosition.hasValue()
+                && plugin->lastPosition->getTimeInSamples().orFallback(-1) == 768,
+            "each plugin call must see its own sub-block start");
+    require(buffer.getMagnitude(0, 512) == 0.0F, "no dry audio should escape during priming");
+    requireNear(buffer.getSample(0, 512), 0.125 * std::sqrt(2.0), 1.0e-5,
+                "first aligned sample must have its full level and original pan");
+    requireNear(buffer.getMagnitude(1, 512, 256), 0.0, 1.0e-5, "pan must follow delayed content");
+    position.store(0);
+    graph.getNextAudioBlock({&buffer, 0, 256});
+    requireNear(buffer.getMagnitude(1, 0, 256), 0.0, 1.0e-5, "seek snaps pan immediately");
+    position.store(480);
+    graph.getNextAudioBlock({&buffer, 0, 256});
+    requireNear(buffer.getMagnitude(0, 0, 256), 0.0, 1.0e-5, "pre-roll cannot read pan before a seek");
+    require(graph.setTrackPluginBypassed("slow", "sync", true) && graph.getLatencyCompensationSamples() == 0,
+            "a bypassed plugin cannot delay the rest of the mix");
+    require(graph.setTrackPluginBypassed("slow", "sync", false) && graph.getLatencyCompensationSamples() == 512,
+            "reinstating an insert restores its alignment");
+    graph.clear();
+    require(graph.getLatencyCompensationSamples() == 0 && graph.getTrackPlugins("slow") == nullptr,
+            "replacing the project must retire inserts and alignment");
+}
+
+void testFaderAndPanAtStart()
+{
+    StereoSource source;
+    BusGraph graph;
+    graph.prepareToPlay(kBlock, kRate);
+    auto instance = std::make_unique<FakeGainPlugin>(2.0F);
+    auto* plugin = instance.get();
+    graph.mutateTrackPlugins("track", [&](plugins::PluginChain& chain) {
+        chain.addSlot(std::make_unique<plugins::PluginSlot>(makeDescriptor("gain"), std::move(instance)));
+    });
+    graph.setTrackFader("track", 0.5F);
+    graph.setTrackPan("track", -1.0F);
+    graph.attachClip("track", "clip", &source);
+    juce::AudioBuffer<float> buffer(2, kBlock);
+    graph.getNextAudioBlock({&buffer, 0, kBlock});
+    requireNear(plugin->lastInput, 0.25, 1.0e-6, "the fader must not drive inserts");
+    requireNear(buffer.getSample(0, 0), 0.25 * std::sqrt(2.0), 1.0e-5, "apply fader once after inserts");
+    requireNear(buffer.getMagnitude(1, 0, kBlock), 0.0, 1.0e-5, "hard pan from the first sample");
+}
 
 // Nothing may reach the audio thread until it is published, and slots must then run in the
 // order the user arranged them.
@@ -301,6 +414,10 @@ void testDetachedSlotsSurviveAChainRebuild()
 
 void addPluginChainTests(std::vector<TestCase>& tests)
 {
+    tests.push_back({"PluginChain reports editor changes", testPluginEditorNotifications});
+    tests.push_back({"PluginChain counts only active insert tails", testActiveInsertTails});
+    tests.push_back({"PluginChain aligns automation and sub-block clocks", testAlignedAutomationAndPluginClock});
+    tests.push_back({"PluginChain fader and pan apply after inserts from the first sample", testFaderAndPanAtStart});
     tests.push_back({"PluginChain runs its slots in order once published", testChainRunsSlotsInOrder});
     tests.push_back({"PluginChain removes a slot from the audio path", testRemovedSlotLeavesTheAudioPath});
     tests.push_back({"PluginChain passes audio through an unresolved slot", testUnresolvedSlotPassesAudioThrough});

@@ -3,6 +3,7 @@
 #include "Log.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace silverdaw::plugins
 {
@@ -55,7 +56,30 @@ PluginSlot::PluginSlot(PluginSlotDescriptor slotDescriptor,
     wetGain = descriptor.bypassed ? 0.0F : 1.0F;
 }
 
-PluginSlot::~PluginSlot() { release(); }
+PluginSlot::~PluginSlot()
+{
+    if (watchingEditor) instance->removeListener(this);
+    release();
+}
+
+void PluginSlot::watchEditorChanges()
+{
+    if (instance == nullptr || watchingEditor) return;
+    instance->addListener(this);
+    watchingEditor = true;
+}
+
+// Processor notifications may come from the audio thread.
+void PluginSlot::audioProcessorParameterChanged(juce::AudioProcessor*, int, float)
+{
+    edited.store(true, std::memory_order_release);
+}
+
+void PluginSlot::audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails& change)
+{
+    if (change.programChanged || change.nonParameterStateChanged)
+        edited.store(true, std::memory_order_release);
+}
 
 void PluginSlot::prepare(double sampleRate, int maxBlockSize)
 {
@@ -190,7 +214,7 @@ void PluginSlot::process(juce::AudioBuffer<float>& buffer, int startSample,
 
 int PluginSlot::getLatencySamples() const noexcept
 {
-    return instance != nullptr ? juce::jmax(0, instance->getLatencySamples()) : 0;
+    return instance != nullptr && !descriptor.bypassed ? juce::jmax(0, instance->getLatencySamples()) : 0;
 }
 
 juce::MemoryBlock PluginSlot::getStateChunk() const
@@ -297,6 +321,13 @@ bool PluginChain::setSlotBypassed(const juce::String& slotId, bool shouldBypass)
     return true;
 }
 
+bool PluginChain::consumeEdits() noexcept
+{
+    bool edited = false;
+    for (auto& slot : slots) edited |= slot->consumeEdit();
+    return edited;
+}
+
 void PluginChain::prepare(double sampleRate, int maxBlockSize)
 {
     preparedRate = sampleRate;
@@ -358,11 +389,25 @@ std::vector<PluginSlotDescriptor> PluginChain::getDescriptors() const
 
 int PluginChain::getLatencySamples() const noexcept
 {
-    int total = 0;
+    juce::int64 total = 0;
     for (const auto& slot : slots)
         total += slot->getLatencySamples();
 
-    return total;
+    return static_cast<int>(std::min<juce::int64>(total, std::numeric_limits<int>::max()));
+}
+
+double PluginChain::getTailSeconds() const
+{
+    double seconds = 0.0;
+    for (const auto& slot : slots)
+    {
+        auto* instance = slot->getInstance();
+        if (instance == nullptr || slot->getDescriptor().bypassed) continue;
+        const auto tail = instance->getTailLengthSeconds();
+        // An infinite tail is bounded by the exporter's maximum render duration.
+        if (tail > 0.0) seconds += tail;
+    }
+    return seconds;
 }
 
 } // namespace silverdaw::plugins

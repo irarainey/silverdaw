@@ -278,6 +278,7 @@ void handleTrackRemovePlugin(const juce::var& payload, AudioEngine& engine,
     const auto ref = readSlotRef(payload);
     if (!ref.valid) return;
 
+    captureTrackPluginStates(engine, projectState, ref.trackId, ref.slotId);
     engine.removeTrackPlugin(ref.trackId, ref.slotId);
     if (!projectState.removeTrackPlugin(ref.trackId, ref.slotId)) return;
 

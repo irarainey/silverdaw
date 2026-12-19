@@ -12,7 +12,7 @@ import {
   AUTOMATION_HANDLE_RADIUS_PX
 } from './constants'
 import type { AutomationParamId, AutomationPoint } from '@shared/bridge-protocol'
-import { valueToFraction, automationDescriptor } from '@/lib/automation/automationParams'
+import { valueToFraction, fractionToValue } from '@/lib/automation/automationParams'
 
 export const LANE_PX = AUTOMATION_LANE_HEIGHT
 
@@ -46,9 +46,7 @@ export function laneYToValue(
   top: number,
   laneHeight = LANE_PX
 ): number {
-  const frac = 1 - Math.min(1, Math.max(0, (y - top - PAD) / (laneHeight - 2 * PAD)))
-  const d = automationDescriptor(paramId)
-  return d.min + frac * (d.max - d.min)
+  return fractionToValue(paramId, 1 - (y - top - PAD) / (laneHeight - 2 * PAD))
 }
 
 export function automationHandleAt(

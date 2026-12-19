@@ -296,7 +296,7 @@ export const trackActions = {
       if (!track) return
       const d = AUTOMATION_PARAMS[paramId]
       if (!d) return
-      const cleaned = sanitizeBreakpoints(points, { min: d.min, max: d.max })
+      const cleaned = sanitizeBreakpoints(points, d)
 
       // A curve that has settled flat at the track's resting (static) value is a
       // no-op overlay — drop it so the lane/indicator clears and the static
@@ -400,7 +400,7 @@ export const trackActions = {
       const base = track.automation?.[paramId] && track.automation[paramId]!.length >= 2
         ? track.automation[paramId]!
         : flatCurve(track.lengthMs, trackStaticAutomationValue(track, paramId))
-      const { points } = insertBreakpoint(base, timeMs, value, { min: d.min, max: d.max }, 'set')
+      const { points } = insertBreakpoint(base, timeMs, value, d, 'set')
       runInUndoGroup('Set automation point', () => {
         this.setTrackAutomation(trackId, paramId, points)
       })
@@ -416,7 +416,7 @@ export const trackActions = {
       const p = pts[index]!
       let value = p.value + dValue
       if (dValue !== 0 && (p.value - d.defaultValue) * (value - d.defaultValue) < 0) value = d.defaultValue
-      const next = moveBreakpoint(pts, index, p.timeMs + dTimeMs, value, { min: d.min, max: d.max })
+      const next = moveBreakpoint(pts, index, p.timeMs + dTimeMs, value, d)
       this.setTrackAutomation(trackId, paramId, next.points)
       if (next.index !== index) useUiStore().setSelectedAutomationPoint({ trackId, paramId, index: next.index })
     },

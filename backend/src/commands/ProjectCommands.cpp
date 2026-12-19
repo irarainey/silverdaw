@@ -33,8 +33,8 @@ void handleProjectNew(silverdaw::AudioEngine& engine, silverdaw::ProjectState& p
         engine.removeClip(id);
     }
 
-    juce::ValueTree fresh(juce::Identifier{"PROJECT"});
-    fresh.setProperty(juce::Identifier{"name"}, silverdaw::ProjectState::kDefaultName, nullptr);
+    engine.clearProjectEffects();
+    auto fresh = ProjectState::newProjectTree();
     // A brand-new empty project opens slightly below unity so a first mix has
     // headroom; opened/loaded projects keep their own stored master volume.
     fresh.setProperty(juce::Identifier{"masterVolume"},
@@ -96,6 +96,7 @@ void handleProjectLoad(const juce::var& payload, silverdaw::AudioEngine& engine,
     {
         engine.removeClip(id);
     }
+    engine.clearProjectEffects();
     ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::RebuildEngine);
     silverdaw::rebuildEngineFromProject(engine, projectState, peakPool, decodedCache);
     // Legacy projects predate the bpmSeeded flag; if the loaded project already
@@ -392,6 +393,7 @@ void handleProjectLoadRecovery(const juce::var& payload, silverdaw::AudioEngine&
     {
         engine.removeClip(id);
     }
+    engine.clearProjectEffects();
     ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::RebuildEngine);
     silverdaw::rebuildEngineFromProject(engine, projectState, peakPool, decodedCache);
     // Recovered legacy autosaves: treat existing on-track content as an

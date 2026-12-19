@@ -43,7 +43,7 @@ public:
         saturation.reset();
         bitCrusher.reset();
         if (auto* i = inserts.load(std::memory_order_acquire)) i->resetInserts();
-        levelGain = targetLevelGain.load(std::memory_order_relaxed);
+        levelGain = targetLevelGain.load(std::memory_order_relaxed) * fader.load(std::memory_order_relaxed);
         levelSnapRequested.store(false, std::memory_order_relaxed);
     }
 
@@ -114,7 +114,7 @@ public:
     }
 
     /** Processes only the active buffer region; identity params remain sample-transparent. */
-    void process(juce::AudioBuffer<float>& buffer, int startSample, int numSamples) noexcept
+    void processEffects(juce::AudioBuffer<float>& buffer, int startSample, int numSamples) noexcept
     {
         tone.process(buffer, startSample, numSamples);
         leveler.process(buffer, startSample, numSamples);
@@ -125,8 +125,16 @@ public:
         // so a plugin cannot change what mute, solo or a send amount means (ADR 0025).
         if (auto* i = inserts.load(std::memory_order_acquire))
             i->processInserts(buffer, startSample, numSamples);
-        const float target = targetLevelGain.load(std::memory_order_relaxed);
-        if (levelSnapRequested.exchange(false, std::memory_order_acquire))
+    }
+
+    void setFader(float gain) noexcept { fader.store(gain, std::memory_order_relaxed); }
+
+    void processLevel(juce::AudioBuffer<float>& buffer, int startSample, int numSamples,
+                      bool discontinuity) noexcept
+    {
+        const float target = targetLevelGain.load(std::memory_order_relaxed)
+                             * fader.load(std::memory_order_relaxed);
+        if (levelSnapRequested.exchange(false, std::memory_order_acquire) || discontinuity)
             levelGain = target;
         if (levelGain != target)
         {
@@ -152,6 +160,7 @@ private:
     Saturation saturation;
     BitCrusher bitCrusher;
     float levelGain = 1.0F;
+    std::atomic<float> fader{1.0F};
     std::atomic<InsertProcessor*> inserts{nullptr};
     std::atomic<float> targetLevelGain{1.0F};
     std::atomic<bool> levelSnapRequested{false};

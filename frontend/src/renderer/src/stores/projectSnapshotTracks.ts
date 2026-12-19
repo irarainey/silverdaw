@@ -30,7 +30,7 @@ function hydrateAutomation(
   for (const lane of lanes) {
     const descriptor = AUTOMATION_PARAMS[lane.paramId as AutomationParamId]
     if (!descriptor) continue
-    const pts = sanitizeBreakpoints(lane.points, { min: descriptor.min, max: descriptor.max })
+    const pts = sanitizeBreakpoints(lane.points, descriptor)
     if (pts.length >= 2) out[lane.paramId as AutomationParamId] = pts
   }
   return Object.keys(out).length > 0 ? out : undefined

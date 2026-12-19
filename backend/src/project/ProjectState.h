@@ -22,6 +22,8 @@ class ProjectState : public juce::ValueTree::Listener
   public:
     /** Default name applied to a freshly-constructed project. */
     static const juce::String kDefaultName;
+    static juce::ValueTree newProjectTree();
+    bool usesPostFxTrackGain() const;
 
     /** Master volume applied to a brand-new empty project: -10 dB
         (10^(-10/20)). Opened / loaded projects keep their own stored value
@@ -82,6 +84,9 @@ class ProjectState : public juce::ValueTree::Listener
 
     // Crash recovery marks dirty because autosave is not a real save target.
     void markDirty();
+    void markPluginEdited();
+    bool hasPendingPluginEdits() const noexcept { return pluginEdited; }
+    void pluginStatesCaptured() noexcept { pluginEdited = false; }
 
     /** Register a callback fired on every dirty-flag transition. */
     void setDirtyChangedCallback(DirtyChangedCallback callback);
@@ -868,6 +873,7 @@ class ProjectState : public juce::ValueTree::Listener
     struct UndoChangeSet
     {
         juce::StringArray clipIds;
+        juce::StringArray removedTrackIds;
         bool needsFullRebuild = false;
     };
     const UndoChangeSet& lastUndoChangeSet() const noexcept { return lastUndoChangeSet_; }
@@ -916,6 +922,7 @@ class ProjectState : public juce::ValueTree::Listener
     static juce::var readItemAttribution(const juce::ValueTree& item, const LegacyRecordingIds& legacyIds);
     juce::UndoManager undoManager;
     bool dirty{false};
+    bool pluginEdited{false};
     // Runtime-only: resolves a plugin identifier against the installed catalogue. Never
     // serialised, because which plugins exist is a property of the machine, not the project.
     std::function<bool(const juce::String&)> pluginAvailabilityProbe;

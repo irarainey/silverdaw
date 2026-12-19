@@ -234,7 +234,7 @@ export function useDragHandlers(opts: DragHandlersOptions): DragHandlers {
     if (nearest >= 0) {
       autoPointIndex = nearest
     } else {
-      const r = insertBreakpoint(points, ms, value, { min: d.min, max: d.max })
+      const r = insertBreakpoint(points, ms, value, d)
       points = r.points
       autoPointIndex = r.index
     }
@@ -281,7 +281,7 @@ export function useDragHandlers(opts: DragHandlersOptions): DragHandlers {
     const ms = pointerToRawMsClamped(e.clientX) ?? 0
     const value = laneYToValue(autoParam, worldY + autoGrabYPx, laneRegion.top, laneRegion.lane.heightPx)
     const d = AUTOMATION_PARAMS[autoParam]
-    const next = moveBreakpoint(autoStartPoints, autoPointIndex, ms + autoGrabMs, value, { min: d.min, max: d.max })
+    const next = moveBreakpoint(autoStartPoints, autoPointIndex, ms + autoGrabMs, value, d)
     autoLastPoints = next.points
     project.setTrackAutomation(autoTrackId, autoParam, next.points, { gestureId: autoGestureId })
     if (ui.selectedAutomationPoint && ui.selectedAutomationPoint.index !== next.index) {

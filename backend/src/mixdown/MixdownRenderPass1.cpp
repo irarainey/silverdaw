@@ -34,6 +34,7 @@ using mixdown_graph::OfflineClip;
 namespace
 {
 constexpr int kProgressMinIntervalMs = 50;
+constexpr double kMaxTailSeconds = 60.0;
 
 Pass1Result fail(MixdownFailureCode code, const juce::String& message)
 {
@@ -111,6 +112,7 @@ Pass1Result runPass1(const MixdownSnapshot& snapshot,
                                     trackSnap.bitCrusherMix, /*snap*/ true);
         busGraph.setTrackSends(trackSnap.id, trackSnap.reverbSend, trackSnap.delaySend);
         busGraph.setTrackPan(trackSnap.id, trackSnap.pan);
+        if (snapshot.postFxTrackGain) busGraph.setTrackFader(trackSnap.id, trackSnap.gain);
         if (!trackSnap.plugins.empty())
         {
             // The export instantiates its own plugin copies from the same saved state, so a
@@ -184,9 +186,12 @@ Pass1Result runPass1(const MixdownSnapshot& snapshot,
 
     const auto window = options.exactOutputWindow();
     const int64_t alignmentFrames = busGraph.getLatencyCompensationSamples();
+    const double projectFramesPerMs = snapshot.projectSampleRate / 1000.0;
+    int64_t lastInsertFrame = 0;
     for (const auto& track : snapshot.tracks)
     {
         const auto firstClip = clips.size();
+        const float inputGain = snapshot.postFxTrackGain ? 1.0F : track.gain;
         const auto lastInputFrame = options.outputFrameRange
             ? std::optional{lastTrackInputFrame(track, busGraph, finalResampler.lastInputFrameForOutput(window->getEnd() - 1))}
             : std::nullopt;
@@ -196,20 +201,33 @@ Pass1Result runPass1(const MixdownSnapshot& snapshot,
                 return fail(MixdownFailureCode::Cancelled, "Cancelled.");
             if (lastInputFrame && startsAfterInputFrame(clip, *lastInputFrame, snapshot.projectSampleRate)) continue;
             juce::String err;
-            auto built = buildOfflineClip(clip, track.id, track.gain, snapshot.projectSampleRate, formatManager, err);
+            auto built = buildOfflineClip(clip, track.id, inputGain, snapshot.projectSampleRate, formatManager, err);
             if (built == nullptr)
                 return fail(MixdownFailureCode::Decode, "Could not open source for clip " + clip.id + ": " + err);
             clips.push_back(std::move(built));
             const auto& cp = clips.back();
             busGraph.attachClip(cp->trackId, cp->id, cp->summingSource.get());
         }
-        // Keep the track's inserts running on silence, even if its only clip is in the future.
-        if (clips.size() > firstClip) clips.back()->keepTrackAlive = window.has_value();
+        // Keep one source per track until aligned audio and insert tails have drained.
+        if (clips.size() > firstClip)
+        {
+            clips.back()->keepTrackAlive = true;
+            if (const auto* chain = busGraph.getTrackPlugins(track.id); !window && chain != nullptr)
+            {
+                const auto seconds = std::min(kMaxTailSeconds, chain->getTailSeconds());
+                if (seconds > 0.0)
+                {
+                    const auto tail = static_cast<int64_t>(std::ceil(seconds * snapshot.projectSampleRate));
+                    for (auto i = firstClip; i < clips.size(); ++i)
+                        lastInsertFrame = std::max<int64_t>(lastInsertFrame,
+                            clips[i]->timelineEndFrames + clips[i]->tailFrames + tail);
+                }
+            }
+        }
         else if (!track.clips.empty())
             busGraph.attachClip(track.id, track.clips.front().id, &silentSource);
     }
 
-    const double projectFramesPerMs = snapshot.projectSampleRate / 1000.0;
     int64_t totalProjectFrames =
         static_cast<int64_t>(std::round(options.lengthMs * projectFramesPerMs));
     int64_t maxTailFrames = 0;
@@ -223,10 +241,11 @@ Pass1Result runPass1(const MixdownSnapshot& snapshot,
     const double sharedFxTailSeconds = juce::jmax(8.0, audibleDelayTailSeconds);
     const int64_t sharedFxMaxTailFrames = static_cast<int64_t>(
         std::ceil(sharedFxTailSeconds * static_cast<double>(snapshot.projectSampleRate)));
-    const double clampedTailSeconds = juce::jlimit(0.0, 60.0, options.tailSeconds);
+    const double clampedTailSeconds = juce::jlimit(0.0, kMaxTailSeconds, options.tailSeconds);
     const int64_t userTailFrames = static_cast<int64_t>(
         std::round(clampedTailSeconds * static_cast<double>(snapshot.projectSampleRate)));
-    totalProjectFrames += maxTailFrames + sharedFxMaxTailFrames + userTailFrames;
+    totalProjectFrames = std::max(totalProjectFrames + maxTailFrames + userTailFrames,
+                                  lastInsertFrame) + sharedFxMaxTailFrames;
     // Every track leaves the graph aligned by this much, so shift the whole render window to
     // match: the extra head is discarded and the extra tail keeps the true end audible (ADR 0026).
     totalProjectFrames += alignmentFrames;

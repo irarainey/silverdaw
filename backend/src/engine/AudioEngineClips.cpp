@@ -133,7 +133,7 @@ bool AudioEngine::addClip(const juce::String& trackId, const juce::String& clipI
                                       0,       // read-ahead handled by our owned bufferingSource
                                       nullptr, // ditto — no extra reader thread
                                       track->sampleRate, track->numChannels);
-    track->transportSource->setGain(juce::jlimit(kMinTrackGain, kMaxTrackGain, initialGain));
+    applyTrackGain(*track, initialGain);
 
     if (isTrackAudible(trackId))
         track->transportSource->start();
@@ -258,6 +258,15 @@ bool AudioEngine::moveClipToTrack(const juce::String& clipId,
     return true;
 }
 
+void AudioEngine::applyTrackGain(Track& track, float gain)
+{
+    const float clamped = juce::jlimit(kMinTrackGain, kMaxTrackGain, gain);
+    if (postFxTrackGain)
+        busGraph.setTrackFader(track.trackId, clamped);
+    else
+        track.transportSource->setGain(clamped);
+}
+
 bool AudioEngine::setClipGain(const juce::String& clipId, float gain)
 {
     auto it = tracks.find(clipId);
@@ -269,7 +278,7 @@ bool AudioEngine::setClipGain(const juce::String& clipId, float gain)
 
     if (it->second->transportSource != nullptr)
     {
-        it->second->transportSource->setGain(juce::jlimit(kMinTrackGain, kMaxTrackGain, gain));
+        applyTrackGain(*it->second, gain);
     }
     silverdaw::log::debug("engine", "setClipGain id=" + clipId + " gain=" + juce::String(gain));
     return true;

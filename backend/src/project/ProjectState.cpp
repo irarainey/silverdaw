@@ -121,12 +121,25 @@ const juce::Identifier ProjectState::kDelayMix{"delayMix"};
 
 const juce::String ProjectState::kDefaultName{"Untitled"};
 
-ProjectState::ProjectState() : root(kProject)
+juce::ValueTree ProjectState::newProjectTree()
 {
-    // Initialise before listener attach so defaults don't count as user edits.
-    root.setProperty(kName, kDefaultName, nullptr);
-    root.appendChild(juce::ValueTree(kLibrary), nullptr);
-    root.appendChild(juce::ValueTree(kMarkers), nullptr);
+    juce::ValueTree tree(kProject);
+    tree.setProperty(kName, kDefaultName, nullptr);
+    tree.setProperty("postFxTrackGain", true, nullptr);
+    tree.appendChild(juce::ValueTree(kLibrary), nullptr);
+    tree.appendChild(juce::ValueTree(kMarkers), nullptr);
+    return tree;
+}
+
+bool ProjectState::usesPostFxTrackGain() const
+{
+    // Projects predating this flag drove the effects with the track fader.
+    const auto value = root.getProperty("postFxTrackGain", false);
+    return value.isBool() && static_cast<bool>(value);
+}
+
+ProjectState::ProjectState() : root(newProjectTree())
+{
     cleanSnapshot = root.createCopy();
     root.addListener(this);
 }
@@ -138,6 +151,7 @@ ProjectState::~ProjectState()
 
 void ProjectState::markClean()
 {
+    pluginEdited = false;
     // Snapshot the new baseline so later net-zero edits can return to clean.
     cleanSnapshot = root.createCopy();
     if (dirty) setDirty(false);
@@ -183,6 +197,13 @@ void ProjectState::markDirty()
     if (!dirty) setDirty(true);
 }
 
+void ProjectState::markPluginEdited()
+{
+    // Until save, the live plugin state isn't part of the tree compared on undo.
+    pluginEdited = true;
+    markDirty();
+}
+
 void ProjectState::setDirtyChangedCallback(DirtyChangedCallback callback)
 {
     onDirtyChanged = std::move(callback);
@@ -207,7 +228,7 @@ void ProjectState::recomputeDirty()
         setDirty(true);
         return;
     }
-    const bool actuallyDirty = !root.isEquivalentTo(cleanSnapshot);
+    const bool actuallyDirty = pluginEdited || !root.isEquivalentTo(cleanSnapshot);
     setDirty(actuallyDirty);
 }
 
@@ -287,10 +308,15 @@ void ProjectState::valueTreeChildAdded(juce::ValueTree& /*parent*/, juce::ValueT
     recomputeDirty();
 }
 
-void ProjectState::valueTreeChildRemoved(juce::ValueTree& /*parent*/, juce::ValueTree& /*child*/,
+void ProjectState::valueTreeChildRemoved(juce::ValueTree& /*parent*/, juce::ValueTree& child,
                                          int /*index*/)
 {
-    if (recordingChangeSet_ != nullptr) recordingChangeSet_->needsFullRebuild = true;
+    if (recordingChangeSet_ != nullptr)
+    {
+        recordingChangeSet_->needsFullRebuild = true;
+        if (child.hasType(kTrack))
+            recordingChangeSet_->removedTrackIds.addIfNotAlreadyThere(child.getProperty(kId).toString());
+    }
     if (suppressDirtyDepth > 0) return;
     recomputeDirty();
 }

@@ -3,11 +3,21 @@ import {
   valueToFraction,
   fractionToValue,
   automationDescriptor,
+  automationStep,
   translateAutomationCurve
 } from '@/lib/automation/automationParams'
 import { laneRegion, valueToLaneY, laneYToValue, LANE_PX } from '@/lib/timeline/automationLaneRenderer'
 
 describe('automation descriptors', () => {
+  it('uses whole bits for pointer edits, paste and fine nudges', () => {
+    expect(automationStep('bitCrusherBits', true)).toBe(1)
+    expect(automationStep('bitCrusherBits')).toBe(1)
+    expect(automationStep('pan', true)).toBeCloseTo(0.02)
+    expect(laneYToValue('bitCrusherBits', LANE_PX / 2, 0)).toBe(9)
+    expect(translateAutomationCurve([{ timeMs: 0, value: 0 }], 'pan', 'bitCrusherBits'))
+      .toEqual([{ timeMs: 0, value: 9 }])
+  })
+
   it('filter centre maps to mid lane; ends clamp', () => {
     expect(valueToFraction('filter', 0)).toBeCloseTo(0.5, 6)
     expect(valueToFraction('filter', -1)).toBe(0)

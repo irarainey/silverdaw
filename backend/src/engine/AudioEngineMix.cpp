@@ -139,6 +139,7 @@ void AudioEngine::retireTrackFxState(const juce::String& trackId)
     for (const auto& descriptor : getTrackPluginSlots(trackId))
         closeTrackPluginEditor(descriptor.slotId);
 
+    clearAllTrackAutomation(trackId);
     busGraph.retireTrackFxState(trackId);
 }
 
@@ -190,28 +191,8 @@ void AudioEngine::setTrackAutomation(const juce::String& trackId, const juce::St
 
     if (!next->hasAny())
     {
-        busGraph.setTrackAutomationPtr(trackId, nullptr);
-        if (auto it = automationCurrent.find(trackId); it != automationCurrent.end())
-        {
-            if (it->second)
-            {
-                for (int i = 0; i < TrackAutomationSnapshot::kNumParams; ++i)
-                    if (it->second->has[i])
-                        busGraph.restoreAutomationParam(trackId, static_cast<AutomationParam>(i));
-                retiredAutomation.push_back(std::move(it->second));
-            }
-            automationCurrent.erase(it);
-        }
+        clearAllTrackAutomation(trackId);
         return;
-    }
-
-    // Any param that had a lane but no longer does must snap back to neutral, or the
-    // chain would hold its last automated value (stuck filter/level after a clear).
-    if (auto it = automationCurrent.find(trackId); it != automationCurrent.end() && it->second)
-    {
-        for (int i = 0; i < TrackAutomationSnapshot::kNumParams; ++i)
-            if (it->second->has[i] && !next->has[i])
-                busGraph.restoreAutomationParam(trackId, static_cast<AutomationParam>(i));
     }
 
     busGraph.setTrackAutomationPtr(trackId, next.get());
@@ -233,14 +214,7 @@ void AudioEngine::clearAllTrackAutomation(const juce::String& trackId)
     if (it == automationCurrent.end()) return; // already clear — nothing published for this track
 
     busGraph.setTrackAutomationPtr(trackId, nullptr);
-    if (it->second)
-    {
-        // Snap each previously-automated param to neutral so the chain doesn't hold its last value.
-        for (int i = 0; i < TrackAutomationSnapshot::kNumParams; ++i)
-            if (it->second->has[i])
-                busGraph.restoreAutomationParam(trackId, static_cast<AutomationParam>(i));
-        retiredAutomation.push_back(std::move(it->second));
-    }
+    if (it->second) retiredAutomation.push_back(std::move(it->second));
     automationCurrent.erase(it);
 }
 

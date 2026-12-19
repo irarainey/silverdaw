@@ -12,7 +12,7 @@ import type { usePreviewStore } from '@/stores/previewStore'
 import { send as sendBridge } from '@/lib/bridgeService'
 import { clipFirstBeatOffsetMs } from '@/lib/clip/sourceBeatGrid'
 import { runInUndoGroup } from '@/lib/undo/undoGroup'
-import { AUTOMATION_PARAMS } from '@/lib/automation/automationParams'
+import { automationStep } from '@/lib/automation/automationParams'
 import { DEFAULT_PX_PER_SECOND } from '@/lib/timeline/constants'
 import { startMsForAlignedBeat, stepToGridMs } from '@/lib/musicTime'
 import { SELECTION_KEYS, ownsSelectionKeys } from '@/lib/selectionKeys'
@@ -321,9 +321,8 @@ export function useAppKeyboardShortcuts(deps: AppKeyboardShortcutsDeps): AppKeyb
       e.preventDefault()
       e.stopPropagation()
       const { trackId, paramId, index } = ui.selectedAutomationPoint
-      const range = AUTOMATION_PARAMS[paramId].max - AUTOMATION_PARAMS[paramId].min
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-        const step = range * (e.shiftKey ? 0.01 : 0.05) * (e.key === 'ArrowUp' ? 1 : -1)
+        const step = automationStep(paramId, e.shiftKey) * (e.key === 'ArrowUp' ? 1 : -1)
         project.nudgeAutomationPoint(trackId, paramId, index, 0, step)
       } else {
         const dt = (e.altKey ? 1 : 5) * (e.key === 'ArrowLeft' ? -1 : 1)

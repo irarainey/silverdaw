@@ -8,6 +8,7 @@ import { automationLaneOffset } from '@/lib/automation/automationLanes'
 import {
   AUTOMATABLE_PARAM_IDS,
   AUTOMATION_PARAMS,
+  automationStep,
   translateAutomationCurve
 } from '@/lib/automation/automationParams'
 import { sampleBreakpoints } from '@/lib/automation/breakpoints'
@@ -67,7 +68,7 @@ function laneScale(param: AutomationParamId): { min: string; cur: string; max: s
 
 function nudgeLane(param: AutomationParamId, dir: 1 | -1): void {
   const d = AUTOMATION_PARAMS[param]
-  const step = (d.max - d.min) * 0.05 * dir
+  const step = automationStep(param) * dir
   const current = laneScale(param).curVal
   const delta = (current - d.defaultValue) * (current + step - d.defaultValue) < 0
     ? d.defaultValue - current
