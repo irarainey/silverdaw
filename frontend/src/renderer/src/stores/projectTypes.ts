@@ -219,19 +219,26 @@ export function newTrackLengthMs(tracks: readonly Track[]): number {
  */
 export const MAX_TRACK_VOLUME = MAX_TRACK_GAIN_LINEAR
 
-/**
- * Fixed 16-entry palette presented in the track-header colour picker. Each
- * entry bundles three shades of one hue (fill = clip body, border = outline,
- * wave = waveform peaks). Values are 0x-prefixed because PixiJS Graphics
- * consumes that form; hues roughly follow the Tailwind palette.
- */
-export interface TrackPaletteEntry {
-  readonly id: string
-  readonly cssHex: string
+export interface ClipColours {
   readonly fill: number
   readonly border: number
   readonly wave: number
+  readonly darkLabel: boolean
 }
+
+export interface TrackPaletteEntry extends ClipColours {
+  readonly id: string
+  readonly cssHex: string
+  readonly selected: ClipColours
+}
+
+function mixColour(from: number, to: number, amount: number): number {
+  const channel = (shift: number): number =>
+    Math.round(((from >> shift) & 0xff) * (1 - amount) + ((to >> shift) & 0xff) * amount)
+  return (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/** Fixed track picker colours, with both clip states computed once per hue. */
 export const TRACK_PALETTE: readonly TrackPaletteEntry[] = [
   { id: 'blue', cssHex: '#3b82f6', fill: 0x1e3a8a, border: 0x3b82f6, wave: 0x93c5fd },
   { id: 'red', cssHex: '#ef4444', fill: 0x7f1d1d, border: 0xef4444, wave: 0xfca5a5 },
@@ -249,7 +256,17 @@ export const TRACK_PALETTE: readonly TrackPaletteEntry[] = [
   { id: 'pink', cssHex: '#ec4899', fill: 0x831843, border: 0xec4899, wave: 0xf9a8d4 },
   { id: 'rose', cssHex: '#f43f5e', fill: 0x881337, border: 0xf43f5e, wave: 0xfda4af },
   { id: 'zinc', cssHex: '#a1a1aa', fill: 0x3f3f46, border: 0xa1a1aa, wave: 0xd4d4d8 }
-] as const
+].map((entry) => ({
+  ...entry,
+  darkLabel: false,
+  // Dense waveforms can cover almost all the inverted fill. Tint the edge and name too.
+  selected: {
+    fill: mixColour(entry.wave, 0xffffff, 0.16),
+    wave: mixColour(entry.fill, entry.border, 0.2),
+    border: mixColour(entry.wave, 0xffffff, 0.55),
+    darkLabel: true
+  }
+}))
 
 /**
  * True when a track produces no sound: either it is muted outright, or some other
@@ -267,63 +284,30 @@ export function isTrackSilenced(
 }
 
 /** Timeline canvas background (zinc-950); silenced clips are mixed toward it. */
-const TIMELINE_BG = { r: 0x09, g: 0x09, b: 0x0b } as const
+const TIMELINE_BG = 0x09090b
 /**
  * How far a silenced clip's colours fall back toward the canvas. Tuned by eye:
  * enough that a silent track drops behind the ones still playing at a glance,
  * but short of the point where the clip body stops separating from the canvas
  * and the arrangement looks like it has a hole in it.
  */
-const SILENCED_MIX = 0.5
-/**
- * How far a SELECTED clip's colours fall back toward the canvas — 75% of full
- * strength — on ANY track, silenced or not. Selection is its own dimming
- * level, sitting between a clip at full strength and its silenced neighbours
- * (SILENCED_MIX); it never combines with them into a special state.
- * Tuned by eye alongside `SILENCED_MIX`.
- */
-const SELECTED_MIX = 0.25
+const SILENCED_MIX = 0.65
 
-function towardBackground(colour: number, amount: number): number {
-  const r = Math.round(((colour >> 16) & 0xff) * (1 - amount) + TIMELINE_BG.r * amount)
-  const g = Math.round(((colour >> 8) & 0xff) * (1 - amount) + TIMELINE_BG.g * amount)
-  const b = Math.round((colour & 0xff) * (1 - amount) + TIMELINE_BG.b * amount)
-  return (r << 16) | (g << 8) | b
+function silencedColours(colours: ClipColours): ClipColours {
+  return {
+    fill: mixColour(colours.fill, TIMELINE_BG, SILENCED_MIX),
+    border: mixColour(colours.border, TIMELINE_BG, SILENCED_MIX),
+    wave: mixColour(colours.wave, TIMELINE_BG, SILENCED_MIX),
+    darkLabel: false
+  }
 }
 
-/**
- * `TRACK_PALETTE` blended toward the timeline background, for clips on a track
- * that cannot be heard. Sinking the colours rather than lowering the display
- * object's alpha keeps the clip opaque, so it still occludes the grid behind it
- * and reads as a solid object that is simply not playing — and it costs nothing
- * per frame, since the whole table is computed once at module load.
- *
- * Only the three painted colours are darkened. The clip name stays white on the
- * (darkened) header strip and the lock / warp / reverse badges keep their own
- * colours: a muted clip still has to be readable, and losing the badges would
- * hide state the user needs while arranging.
- */
+/** Dim both states without reducing opacity or darkening the label on a dim header. */
 export const SILENCED_TRACK_PALETTE: readonly TrackPaletteEntry[] = TRACK_PALETTE.map(
   (entry) => ({
     ...entry,
-    fill: towardBackground(entry.fill, SILENCED_MIX),
-    border: towardBackground(entry.border, SILENCED_MIX),
-    wave: towardBackground(entry.wave, SILENCED_MIX)
-  })
-)
-
-/**
- * The selected tier: `SELECTED_MIX` toward the canvas, for a clip the user
- * has picked — on a regular track or a silenced one alike. Dimming the
- * selection slightly is what makes the timeline's three brightness levels
- * read as ordered steps: full strength, selected at 75%, silenced at 50%.
- */
-export const SELECTED_TRACK_PALETTE: readonly TrackPaletteEntry[] = TRACK_PALETTE.map(
-  (entry) => ({
-    ...entry,
-    fill: towardBackground(entry.fill, SELECTED_MIX),
-    border: towardBackground(entry.wave, 0), // use undimmed wave colour for the highlighted border
-    wave: towardBackground(entry.wave, SELECTED_MIX)
+    ...silencedColours(entry),
+    selected: silencedColours(entry.selected)
   })
 )
 

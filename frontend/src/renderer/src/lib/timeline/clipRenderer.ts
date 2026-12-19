@@ -24,8 +24,7 @@ import {
   visibleColumnRange,
   createWaveformRunMerger
 } from './waveformColumn'
-import { CLIP_VERTICAL_PADDING } from './constants'
-import { drawSelectionBadge, SELECTED_BADGE } from './selectionBadge'
+import { BG, CLIP_VERTICAL_PADDING } from './constants'
 import { createClipHeaderRenderer } from './clipHeaderRenderer'
 import { createClipDecorationsRenderer } from './clipDecorationsRenderer'
 import type { ClipHitRegion } from './useDragHandlers'
@@ -34,6 +33,7 @@ import type { TimelineSceneResources } from './timeline-scene-resources'
 
 /** Minimum px height per stacked stereo lane. */
 const MIN_STEREO_LANE_HEIGHT = 18
+const CLIP_CORNER_RADIUS = 4
 
 export interface ClipRendererContext {
   sceneResources: TimelineSceneResources
@@ -76,16 +76,6 @@ export function createClipRenderer(ctx: ClipRendererContext) {
   // `new Graphics()` leak) and never repurposed (no batcher corruption).
   const markerGraphicsPool: PooledGraphics[] = []
   let markerCursor = 0
-  // Dedicated, stable pooled Graphics for the selected-clip badge — same
-  // stable-instance reasoning as `markerGraphicsPool` (a conditional drawing
-  // must not have its slot repurposed), with one extra contract: the badge
-  // is the only clip element whose VISIBILITY is toggled live. Scroll
-  // suppression (see `hideSelectionBadges`) clears and hides these instances
-  // between rebuilds, so every badge draw must reset `visible = true` and
-  // nothing else may draw from this pool — a reused Graphics carrying
-  // `visible = false` would silently paint nothing.
-  const selectionBadgePool: PooledGraphics[] = []
-  let selectionBadgeCursor = 0
   // Scene ownership disposes both attached and detached pool members on rebuild.
   // A new layer must never reuse those destroyed instances.
   let pooledLayer: Container | null = null
@@ -110,13 +100,11 @@ export function createClipRenderer(ctx: ClipRendererContext) {
       graphicsPool.length = 0
       meshPool.length = 0
       markerGraphicsPool.length = 0
-      selectionBadgePool.length = 0
       pooledLayer = layer
     }
     poolCursor = 0
     meshCursor = 0
     markerCursor = 0
-    selectionBadgeCursor = 0
     frameColumns = 0
     frameLanes = 0
     frameRects = 0
@@ -171,37 +159,6 @@ export function createClipRenderer(ctx: ClipRendererContext) {
     markerGraphicsPool[markerCursor] = created
     markerCursor++
     return created
-  }
-
-  // Selection-badge allocator: stable instances from the dedicated pool (see the
-  // pool's comment — these are the only pooled Graphics that carry a display
-  // prop, so every draw must set `visible = true` explicitly).
-  function acquireSelectionBadgeGraphics(G: NonNullable<typeof GraphicsCtor.value>): PooledGraphics {
-    const existing = selectionBadgePool[selectionBadgeCursor]
-    if (existing) {
-      existing.clear()
-      existing.visible = true
-      selectionBadgeCursor++
-      return existing
-    }
-    const created = ctx.sceneResources.retain(new G())
-    selectionBadgePool[selectionBadgeCursor] = created
-    selectionBadgeCursor++
-    return created
-  }
-
-  // Instantly hide every selection badge, between rebuilds. Horizontal
-  // scrolling with a selection suppresses the badge: its clamped position is
-  // only correct at rebuild time, so during a scrub the badge hides outright
-  // (clear geometry + `visible = false`) and the debounce's settle rebuild
-  // brings it back pinned to the viewport edge. Clearing the geometry as well
-  // as hiding keeps a stale badge from ever flashing through a subsequent
-  // rebuild that no longer draws one.
-  function hideSelectionBadges(): void {
-    for (const badge of selectionBadgePool) {
-      badge.clear()
-      badge.visible = false
-    }
   }
 
   // Non-hot decoration/header passes share the pooled Graphics allocator but live
@@ -344,7 +301,6 @@ export function createClipRenderer(ctx: ClipRendererContext) {
     palette: (typeof TRACK_PALETTE)[number],
     worldLeft: number,
     worldRight: number,
-    viewLeft: number,
     trackPan: number
   ): void {
     const tracksL = tracksLayer.value
@@ -360,30 +316,23 @@ export function createClipRenderer(ctx: ClipRendererContext) {
     const warpRatio = isClipTempoWarpActive(clip) ? effectiveClipTempoRatio(clip) : 1
 
     // Cull beyond one viewport margin so translate-only scroll stays smooth.
-    if (absX + w < worldLeft || absX > worldRight) return
+    if (w <= 0 || absX + w < worldLeft || absX > worldRight) return
 
     const padding = CLIP_VERTICAL_PADDING
     const innerY = rowWorldY + padding
     const innerH = rowHeight - padding * 2
     const midY = innerY + innerH / 2
 
-    // Unresolved clips render muted with a red warning border.
-    const fillColour = clip.unresolved ? 0x3f3f46 : palette.fill // zinc-700 vs palette
-    const borderColour = clip.unresolved ? 0xef4444 : palette.border // red-500 vs palette
-    const waveColour = clip.unresolved ? 0x71717a : palette.wave // zinc-500 vs palette
-    const fillAlpha = clip.unresolved ? 0.5 : 0.85
-    const borderAlpha = clip.unresolved ? 0.85 : 0.9
-
-    // Selected clips use a thicker palette border without masking unresolved red.
     const isSelected = project.isClipSelected(clip.id)
-    const borderWidth = isSelected ? 3 : 0
-    const effectiveBorderAlpha = isSelected ? 1.0 : borderAlpha
+    const colours = isSelected && !clip.unresolved ? palette.selected : palette
+    const fillColour = clip.unresolved ? 0x3f3f46 : colours.fill
+    const waveColour = clip.unresolved ? 0x71717a : colours.wave
+    const fillAlpha = clip.unresolved ? 0.5 : 0.85
 
     const block = acquireGraphics(G)
     block
-      .roundRect(absX, innerY, w, innerH, 4)
+      .roundRect(absX, innerY, w, innerH, CLIP_CORNER_RADIUS)
       .fill({ color: fillColour, alpha: fillAlpha })
-      .stroke({ color: borderColour, width: borderWidth, alpha: effectiveBorderAlpha })
     tracksL.addChild(block)
 
     // Hit regions are stored in world coordinates.
@@ -572,6 +521,19 @@ export function createClipRenderer(ctx: ClipRendererContext) {
       }
     }
 
+    // Leave at least one waveform pixel between the edges. Below 3 px they must share it.
+    const maxBorderWidth = w < 3 ? w / 2 : Math.floor((w - 1) / 2)
+    const borderWidth = Math.min(isSelected ? 3 : 1, maxBorderWidth)
+    const borderAlpha = isSelected ? 1 : clip.unresolved ? 0.85 : 0.9
+    const border = acquireGraphics(G)
+    border.roundRect(absX, innerY, w, innerH, CLIP_CORNER_RADIUS).stroke({
+      color: clip.unresolved ? 0xef4444 : colours.border,
+      width: borderWidth,
+      alignment: 1,
+      alpha: w < 3 ? 0.6 : borderAlpha
+    })
+    tracksL.addChild(border)
+
     // Beat grid for THIS clip: source-global spacing, clip-local phase. Resolved through
     // the shared module so the markers, the drag/nudge snap, the drop snap, and bar-grid
     // alignment can never disagree about where the beats are.
@@ -586,7 +548,9 @@ export function createClipRenderer(ctx: ClipRendererContext) {
       // the shared-pool slot-shift that corrupted Pixi's batcher (markers silently
       // not painting) and the per-frame `new Graphics()` leak.
       const markers = acquireMarkerGraphics(G)
-      let drew = 0
+      const markerWidth = Math.min(1, w)
+      const markerAlpha = 0.4
+      let markerColour: number | undefined
       // Step in TIMELINE time. A clip warped to the project tempo takes its spacing
       // from the project itself, so its markers sit on the project's beat lines by
       // construction rather than by two BPMs agreeing (`clipTimelineBeatSpacingMs`).
@@ -619,39 +583,23 @@ export function createClipRenderer(ctx: ClipRendererContext) {
         if (!Number.isFinite(x)) continue
         if (x < worldLeft) continue
         if (x > worldRight) break
-        // Filled 1px rect rather than a stroked line. Stroke-only pooled Graphics
-        // detached/re-added each redraw can leave Pixi's batcher in a state where
-        // the geometry silently never paints (observed: markers computed + added
-        // to the layer yet invisible). Filled geometry uses the same reliable path
-        // as the clip block and waveform mesh, which always render.
-        markers.rect(Math.round(x), innerY + 1, 1, Math.max(1, innerH - 2))
-        ++drew
+        // Clamp rounding at the cut and use dark ink over the light selected edge.
+        const markerX = Math.max(absX, Math.min(Math.round(x), absX + w - markerWidth))
+        const onEdge = markerX < absX + borderWidth || markerX + markerWidth > absX + w - borderWidth
+        const colour = onEdge && colours.darkLabel ? BG : 0xffffff
+        if (markerColour !== undefined && markerColour !== colour) {
+          markers.fill({ color: markerColour, alpha: markerAlpha })
+        }
+        markerColour = colour
+        markers.rect(markerX, innerY + 1, markerWidth, Math.max(1, innerH - 2))
       }
-      if (drew > 0) {
-        markers.fill({ color: 0xffffff, alpha: 0.4 })
+      if (markerColour !== undefined) {
+        markers.fill({ color: markerColour, alpha: markerAlpha })
         tracksL.addChild(markers)
       }
     }
 
-    drawClipHeader(clip, absX, innerY, w, palette, libItem, markerSourceBpm)
-
-    // Selected-clip badge: a small dark chip with a light tick in the
-    // bottom-left corner, away from the header strip and status badges at the
-    // top. When the clip's start has scrolled past the viewport the badge
-    // anchors to the true viewport left edge (viewLeft, NOT the
-    // overscan-extended worldLeft — that would draw it off-screen), and a
-    // sliver too narrow to hold it draws nothing. Drawn into the dedicated
-    // selection badge pool (stable instances whose visibility scroll suppression
-    // toggles), added after the header so nothing covers it; FILLED geometry
-    // (badge round rect + two tick-arm quads, one fill per shape) because
-    // stroke-only pooled Graphics silently never paint in Pixi's batcher (see
-    // the beat-marker comment above). Size, inset, radius, and colours are
-    // knobs on SELECTED_BADGE.
-    if (isSelected) {
-      const badge = acquireSelectionBadgeGraphics(G)
-      drawSelectionBadge(badge, absX, innerY, w, innerH, viewLeft, SELECTED_BADGE)
-      tracksL.addChild(badge)
-    }
+    drawClipHeader(clip, absX, innerY, w, colours, libItem, markerSourceBpm)
   }
 
   return {
@@ -662,7 +610,6 @@ export function createClipRenderer(ctx: ClipRendererContext) {
     drawClipBrakes,
     drawClipBackspins,
     beginFrame,
-    getFrameStats,
-    hideSelectionBadges
+    getFrameStats
   }
 }

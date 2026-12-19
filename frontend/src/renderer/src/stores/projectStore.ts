@@ -66,6 +66,7 @@ import { useLibraryStore, libraryItemSourceBpm } from './libraryStore'
 export type {
   Clip,
   ClipboardEntry,
+  ClipColours,
   Marker,
   ProjectDelayState,
   ProjectReverbState,
@@ -77,7 +78,6 @@ export {
   DEFAULT_PROJECT_NAME,
   DEFAULT_TRACK_LENGTH_MS,
   MAX_TRACK_VOLUME,
-  SELECTED_TRACK_PALETTE,
   SILENCED_TRACK_PALETTE,
   TRACK_PALETTE,
   isTrackSilenced

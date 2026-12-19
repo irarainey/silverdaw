@@ -332,7 +332,6 @@ export function useTimelineViewController(
     clampScroll,
     applyScroll,
     horizontalRebuildNeeded: () => drawing.horizontalRebuildNeeded(),
-    hideSelectionBadges: () => drawing.hideSelectionBadges(),
     scrollX,
     scrollY,
     headerWidthRef

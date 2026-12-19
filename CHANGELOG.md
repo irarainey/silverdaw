@@ -2,8 +2,19 @@
 
 ## 1.14.0 (Unreleased)
 
+### Added
+
+- The status bar shows the total when two or more clips are selected.
+
+### Changed
+
+- Selected clips now show a dark waveform on a lighter fill with a matching
+  light border and name bar.
+
 ### Fixed
 
+- Clip borders stay visible at cuts without hiding beat markers or narrow
+  waveforms.
 - Dragging a group of clips wider than the visible timeline no longer scrolls
   the view to the end of the project.
 

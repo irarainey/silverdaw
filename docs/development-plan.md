@@ -3583,15 +3583,19 @@ detected BPM/key, warp, region selection, and a tag-aware library.
 - [x] Extend the Clip Editor selection from the keyboard with `Shift`+`←`/`→`.
 - [x] Trim clip non-destructively by dragging either edge (ms-precise; updates `inMs` / `durationMs` atomically via `CLIP_TRIM`)
 - [x] Crop clip to region (non-destructive: edit in/out points in ValueTree)
-- [x] Split clip at playhead (`S` key + Edit menu + **Edit ▸ Split at
-  Playhead** — splits every clip whose timeline window straddles the playhead)
+- [x] Split the clip under the playhead on the selected track with `S` or
+  **Edit ▸ Split Clip at Playhead**.
 - [x] Duplicate clip (`D` or `Ctrl + D` + Edit menu + **Edit ▸ Duplicate** —
   lands immediately after the source, toast when no space)
 - [x] Delete clip (`Delete` or `Backspace` + Edit menu + the direct **Delete**
   clip-menu entry)
-- [x] Cut / Copy / Paste clips (`Ctrl + X` / `Ctrl + C` / `Ctrl + V`); paste lands after the source clip on its track, or at the playhead when pasting onto a different (selected) track; toast when the destination slot is occupied
-- [x] Clip selection (thicker outline) + track selection (highlighted row border) — drives the Cut/Copy/Paste/Duplicate/Delete target
-- [x] Deselect with `Escape` — stepped: clears the clip(s) / automation point first (keeping the track selected), then the track on a second press
+- [x] Cut / Copy / Paste clips (`Ctrl + X` / `Ctrl + C` / `Ctrl + V`); paste
+  targets the playhead on the selected track and refuses an occupied slot.
+- [x] [Clip and track selection](developer-guide.md#selection-model): selected
+  clips reverse waveform contrast and have a lighter border and name bar.
+  The status bar counts multi-selections. A row outline marks the selected track.
+- [x] Each press of `Escape` clears the next active selection: the ruler range,
+  then clips or an automation point, then the track.
 - [x] Trim Project to Last Clip via `Ctrl + Shift + T` (also Edit menu)
 - [x] Zoom to fit the whole project to the timeline width via `Ctrl + F` (also View menu); sizes `pxPerSecond` to the track area and jumps the view to the start
 - [x] Toggle the project metronome with `K`

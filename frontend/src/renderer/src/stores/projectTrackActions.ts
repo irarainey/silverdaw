@@ -10,6 +10,7 @@ import { sanitizeBreakpoints, flatCurve, insertBreakpoint, moveBreakpoint } from
 import { AUTOMATION_PARAMS } from '@/lib/automation/automationParams'
 import type { AutomationParamId, AutomationPoint, ProjectState, Track } from './projectTypes'
 import { MAX_TRACK_VOLUME, TRACK_PALETTE, newTrackLengthMs } from './projectTypes'
+import { discardClip } from './projectHelpers'
 
 type TrackActionsThis = ProjectState & {
   pushAllGains(): void
@@ -426,14 +427,7 @@ export const trackActions = {
 
       const track = this.tracks[idx]
       if (!track) return
-      for (const clipId of track.clipIds) {
-        delete this.clips[clipId]
-        delete this.duplicateTailBySource[clipId]
-        for (const [sourceId, tailId] of Object.entries(this.duplicateTailBySource)) {
-          if (tailId === clipId) delete this.duplicateTailBySource[sourceId]
-        }
-        if (this.selectedClipId === clipId) this.selectedClipId = null
-      }
+      for (const clipId of track.clipIds) discardClip(this, clipId)
       if (this.selectedTrackId === trackId) this.selectedTrackId = null
       this.tracks.splice(idx, 1)
       this.timelineRevision++

@@ -61,8 +61,6 @@ export interface TimelineDrawing {
   setDisplayPositionMs: (ms: number) => void
   /** True when horizontal scroll has left the built band and needs a rebuild. */
   horizontalRebuildNeeded: () => boolean
-  /** Instantly hide every selected-clip badge badge (scroll suppression). */
-  hideSelectionBadges: () => void
 }
 
 export function useTimelineDrawing(opts: TimelineDrawingOptions): TimelineDrawing {
@@ -272,7 +270,6 @@ export function useTimelineDrawing(opts: TimelineDrawingOptions): TimelineDrawin
     applyScroll,
     updatePlayhead: playheadRenderer.updatePlayhead,
     setDisplayPositionMs: playheadRenderer.setDisplayPositionMs,
-    horizontalRebuildNeeded,
-    hideSelectionBadges: clipRenderer.hideSelectionBadges
+    horizontalRebuildNeeded
   }
 }

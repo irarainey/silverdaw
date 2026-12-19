@@ -16,6 +16,7 @@ import { useNotificationsStore } from '@/stores/notificationsStore'
 import { useLibraryStore } from '@/stores/libraryStore'
 import type { Clip } from './projectTypes'
 import type { ProjectClipThis } from './projectClipContract'
+import { discardClip } from './projectHelpers'
 import { waveformReusePayload } from './project-waveform-state'
 import { replayClipWarpToNewClip } from './projectClipWarpActions'
 import { splitEnvelopeAtMs } from '@/lib/envelope'
@@ -333,12 +334,7 @@ export const clipEditActions = {
         const idx = track.clipIds.indexOf(clipId)
         if (idx >= 0) track.clipIds.splice(idx, 1)
       }
-      delete this.clips[clipId]
-      delete this.duplicateTailBySource[clipId]
-      for (const [sourceId, tailId] of Object.entries(this.duplicateTailBySource)) {
-        if (tailId === clipId) delete this.duplicateTailBySource[sourceId]
-      }
-      if (this.selectedClipId === clipId) this.selectedClipId = null
+      discardClip(this, clipId)
       this.timelineRevision++
       sendBridge('CLIP_REMOVE', { clipId })
       log.info('project', `removeClip id=${clipId}`)

@@ -18,6 +18,7 @@ import { useLibraryStore, libraryItemSourceBpm } from '@/stores/libraryStore'
 import { useTransportStore } from '@/stores/transportStore'
 import type { Clip } from './projectTypes'
 import type { ProjectClipThis } from './projectClipContract'
+import { discardClip } from './projectHelpers'
 
 /** Below this a clip's first beat is already on the line; moving it would be churn.
  *  Half a millisecond is ~22 samples at 44.1 kHz and well under a pixel at any zoom. */
@@ -391,7 +392,7 @@ export const clipPlacementActions = {
         return
       }
       const track = this.tracks.find((t) => t.id === trackId)
-      delete this.clips[clipId]
+      discardClip(this, clipId)
       if (track) {
         track.clipIds = track.clipIds.filter((id) => id !== clipId)
       }

@@ -90,12 +90,15 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
   keyboard; clips snap to the beat grid by default, with a modifier for fine,
   free placement. A grid control in the status bar sets how coarse that grid
   is — bar, beat, half beat or quarter beat — or turns snapping off entirely,
-  and it is saved with the project. **Select several clips at once** — Shift-click a range on one
-  track or Ctrl-click clips across tracks — then move the whole group together,
-  nudge it with the arrow keys, or lock, colour, duplicate, delete, and
-  cut/copy/paste them in one step. Bar numbering starts at 1 by default,
+  and it is saved with the project. Bar numbering starts at 1 by default,
   or you can start it at 0 or lower to leave lead-in bars before bar one for clips
   with a silent intro.
+- **Select several clips at once.** Shift-click a range on one track or
+  Ctrl-click to add or remove clips across tracks. Look for a dark waveform
+  on a lighter background. Clips on muted tracks stay dim. The status bar
+  counts the whole group, including clips outside the current view. Drag the
+  group, nudge it with `Shift`+`←`/`→`, or lock, colour, duplicate, delete,
+  cut, copy or paste the clips together.
 - **Timeline zoom and ruler.** Press `Ctrl`+`F` to fit a long project, or
   double-click the status bar percentage to enter a zoom such as `0.36%`.
   The ruler shows bar numbers by default; turn on **Preferences ▸ Timeline ▸

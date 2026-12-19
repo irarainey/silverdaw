@@ -2773,8 +2773,9 @@ the item falls back to music.
 
 ### Beat markers and source-beat snap
 
-The renderer overlays faint white vertical lines on every clip at the source's
-detected beats. The markers are **synthesised on a rigid beat grid** anchored on the
+The renderer draws beat markers above the waveform and border, inside the clip
+edges. The lines are faint white except over a light selected border, where they
+are dark for contrast. The markers are **synthesised on a rigid beat grid** anchored on the
 regression-derived `beatAnchorSec` (older projects fall back to `beats[0]`) and spaced by
 `60 / sourceBPM`, not on each raw detected position. This makes them survive a split /
 duplicate / trim without drifting — both halves of a split clip share one coordinate
@@ -5179,14 +5180,14 @@ multi-selection and empty-track menus show only actions relevant to that target.
 | `K` | Toggle the project metronome. |
 | `L` | Toggle **Loop Selection** for the active timeline range (the keyboard twin of the transport loop button). No-op when no range is selected. |
 | `Shift + M` / `Shift + S` | Mute / solo the selected track (bare `M` / `S` are Marker / Split, so the track-mix twins take `Shift`). No-op when no track is selected. **Ctrl-clicking** a track's on-screen **Solo** button while another track is soloed switches the solo straight to that track (solos it and unsolos the other) in one undo step — no need to unsolo first. |
-| `S` | Split every clip whose timeline window straddles the playhead into two at that position. |
-| `D` / `Ctrl + D` | Duplicate the selected clip. Repeated duplicates from the same source append after the last duplicate in that track until there is no free slot, then a toast is shown. |
-| `Delete` / `Backspace` | Delete the selected clip. |
+| `S` | Split the clip under the playhead on the selected track. |
+| `D` / `Ctrl + D` | Duplicate the selected clips. Repeatedly duplicating a single clip appends copies after its last duplicate until there is no free slot, then a toast is shown. |
+| `Delete` / `Backspace` | Delete the selected clips. |
 | `Ctrl + Shift + T` | Trim the project length down to the end of the last clip. |
-| `Ctrl + X` / `Ctrl + C` | Cut / copy the selected clip into the local clipboard. |
-| `Ctrl + V` | Paste the clipboard clip to the selected track at the playhead. A toast appears if the selected track has no space at that position. |
+| `Ctrl + X` / `Ctrl + C` | Cut or copy the selected clips to the local clipboard. |
+| `Ctrl + V` | Paste at the playhead starting on the selected track. A toast appears if the clips do not fit. |
 | `Ctrl + Z` / `Ctrl + Y` | Undo / redo any project-mutating edit (clip / track / library / marker / BPM / length / rename / master volume). Drag streams coalesce within 500 ms into one step, and compound ops (split / duplicate / paste) fold into a single undo step. |
-| `Ctrl + L` | Toggle the **lock** flag on the selected clip. Locked clips refuse drag-move, edge-trim and Split-at-playhead, and show a padlock badge in their title strip. Per-clip — linked saved clip siblings stay independently lockable. |
+| `Ctrl + L` | Lock all selected clips, or unlock them if all are already locked. Locked clips show a padlock and cannot be dragged, edge-trimmed or split. Other placements of a linked clip keep their own lock state. |
 | **Right-click on a clip** | Open the nested context menu described above. Cut and Copy select the right-clicked clip and its track first; Paste needs a clip on the clipboard and lands on this clip's track at the playhead, mirroring the Edit menu / Ctrl+X·C·V behaviour. **Edit ▸ Split at Playhead** changes label when the clip is locked but stays clickable so the store guard can surface a toast. **Transform ▸ Chop to Grid** offers whole bar / 1/2 bar / 1/4 / 1/8 / 1/16 for eligible unlocked, unlinked clips with a known tempo. **Effects** keeps Reverse, Brake, and Backspin mutually exclusive and checkmarks the active one. **Transform ▸ Warp / Pitch** open transactional dialogs; **Library ▸ Save as Sample…** opens the Music / Simple choice. Shows direct **Relink** at the top when the clip is unresolved. |
 | Double-click on a **clip body** (off the title strip) | Open the **Clip Editor** for that timeline clip. Trim, warp and pitch are held as a draft until **Save**; **Cancel** discards. Save scope follows the linked/unlinked state of the clip — see the [Clip Editor](#clip-editor) section. |
 | Double-click on a **clip title strip** (top of the clip block) | Inline-rename the clip. Enter commits, Escape cancels, clicking outside also commits. The name is shown on the clip and used as the default name when the clip is saved to the library. |
@@ -5266,10 +5267,15 @@ always reachable in one step.
 The status bar shows the current zoom level (e.g. `🔍 150%`) and the snap-grid
 dropdown (see [Timeline snap grid](#timeline-snap-grid)). Both are labelled by a
 glyph rather than a word — a magnifier and a grid — with the name carried by the
-hover tooltip, so the strip stays 24px tall. It deliberately does
-**not** show backend / audio-engine connection status: the front-end/back-end
-split is an implementation detail the user shouldn't have to reason about, so
-engine availability is handled invisibly by automatic recovery (see
+hover tooltip, so the strip stays 24px tall.
+
+With two or more [clips selected](#selection-model), the status bar shows the
+total (for example, `3 clips selected`), including clips outside the viewport.
+The count clears when fewer than two clips remain selected. Selecting a time
+range on the ruler does not count the clips inside it.
+
+The status bar does **not** show engine connection status. The engine
+recovers automatically (see
 [Engine resilience and recovery](#engine-resilience-and-recovery)) and only
 surfaces as a focused overlay when the user actually needs to act. The **Pos**,
 **Bar**, **Length**, and **BPM** readouts in the transport bar are greyed out
@@ -5323,36 +5329,52 @@ dialog only — there is no global record shortcut. See the
 
 ### Selection model
 
-A click selects two things at once: the **selected clip** (thick outline, plus a small
-selection badge in the lower-left corner) is the target of
-Cut, Copy, Duplicate, Delete, and Split-at-playhead shortcuts; the **selected track**
-(highlighted row border) is the destination of Paste. Clicking a clip selects both the clip
-and its host track. Clicking an empty area of a track row selects just that track and moves
-the playhead to the click position (drag to scrub); clicking between tracks clears both and
-likewise moves the playhead — so the playhead can be placed anywhere on the timeline, not
-just on the ruler.
+Clicking a clip selects both the clip and its track. Cut, Copy, Duplicate and
+Delete act on the **selected clips**. The **selected track** determines where
+`Ctrl+V` pastes and which clip under the playhead `S` splits. Clicking an empty
+part of a track selects just that track. Clicking between tracks clears both
+selections. Either click moves the playhead; drag to scrub.
 
-Copy/paste is target-driven: copy a clip, place the playhead where it should land, then
-paste onto a track. Keyboard `Ctrl+V` pastes onto the **selected** track; the clip and empty
-track-lane right-click menus paste onto the **right-clicked** track (selecting it first). The
-new clip always lands at the playhead. Overlap rules are evaluated only on that destination;
-the source-track's clips don't constrain placement.
+The clip and empty-lane context menus select the right-clicked track before
+pasting. Paste aligns the clip's musical anchor with the playhead, clamping
+the start to zero if necessary. Only overlaps on the destination track matter.
 
 Adding a track selects it automatically, so a clip paste, the mute/solo shortcuts, and the
 Track FX rack all target the new track without a further click. The selected-track outline is
 drawn in the track's own palette colour and extends continuously across both the timeline row
 and its header panel.
 
-**Multi-selection.** Shift-click builds a same-track range and Ctrl-click toggles clips across
-tracks; the store keeps a `selectedClipIds` set alongside the single anchor clip. When more than
-one clip is selected, Delete / Ctrl+L / Duplicate / Copy / Cut and the dedicated context menu act
-on the whole set (each as one undo step), a body-drag moves the group by a uniform delta (near
-the viewport edge the timeline auto-scrolls to keep the group's leading clip edge in view; a
-selection **wider** than the viewport follows the cursor instead, so the view only slides while
-the pointer sits in an edge zone rather than running to the end of the timeline), and
-Paste drops the whole group at the playhead starting on the selected track — keeping each clip's
-relative timing and track offset, rejected wholesale if any clip wouldn't fit. Selection is
-renderer-only (never serialised), so it needs no migration.
+**Clip appearance.** Selection reverses the contrast of the waveform and fill
+without changing the clip's hue. A light name bar and border keep the selection
+visible even when peaks cover most of the fill. Muted tracks and tracks excluded
+by solo stay dim. Missing media keeps its grey fill and red border.
+
+`clipRenderer` draws the border inside the clip, above the waveform and below
+the [beat markers](#beat-markers-and-source-beat-snap). Adjacent clips cannot
+cover each other's edges. The border is normally 1 px, or 3 px when selected.
+On narrow clips it thins to leave at least one waveform pixel. If the clip is
+less than 3 px wide, the border becomes translucent so the waveform shows through.
+
+**Multi-selection.** Shift-click selects a range on the anchor's track.
+Ctrl-click toggles individual clips across tracks. The renderer keeps the set
+in `selectedClipIds` and the range anchor in `selectedClipId`. Neither is saved
+with the project. The [status bar](#transport-and-status-bar) reads the set's
+size through `selectedClipCount`, not the number of visible clips.
+
+`discardClip` removes an ID from the set when a clip or its track is deleted
+or the engine rejects a clip addition. If the anchor disappears, the first
+remaining selected clip becomes the anchor, or `null` if the set is empty.
+
+Group edits, including `Ctrl+L` and the dedicated context menu actions, use
+one undo step per edit. Dragging a clip body moves the group by the same
+distance. Near the viewport edge, the timeline scrolls to keep the group's
+leading clip edge in view. If the group is wider than the viewport, the view
+follows the pointer only while it stays in an edge zone.
+
+Paste aligns the earliest clip's musical anchor with the playhead and places
+the group's top row on the selected track. It preserves relative timing and
+track offsets. If there are too few tracks below the destination, the extra
+rows share the last track. Any overlap on a track rejects the entire paste.
 
 ### Track effect automation
 
@@ -5453,36 +5475,20 @@ This reduces resource retention, not a demonstrated FPS improvement. The
 [performance evidence](../frontend/performance/README.md) records the separate
 ordinary workloads and instrumented memory diagnostics.
 
-**Silenced tracks are dimmed at the palette, not the alpha.** A track that cannot be
-heard — `isTrackSilenced(track, anySoloed)` in `projectTypes.ts`, i.e. muted outright
-*or* held back while another track is soloed — has its clips drawn from
-`SILENCED_TRACK_PALETTE` instead of `TRACK_PALETTE`. That table is `TRACK_PALETTE` with
-`fill` / `border` / `wave` blended toward the canvas background, computed once at module
-load. Substituting the palette at the single point in `timelineTracksRenderer` where it is
-already chosen dims the clip body, its outline, its waveform and its header strip together
-with no change to `clipRenderer` or `clipHeaderRenderer` at all, and costs nothing per
-frame. The timeline thus reads as three ordered brightness levels, chosen per clip at that
-single substitution point: full strength on a playing track, **selected** at 75%
-(`SELECTED_TRACK_PALETTE`, blended toward the canvas by `SELECTED_MIX` = 0.25), and
-**silenced** at 50% (`SILENCED_MIX` = 0.5). One exception inside the selected tier: its
-border is not dimmed at all — it takes the palette's undimmed light `wave` shade, so the
-selection pops instead of sinking. Selection is its own level, not a special
-combined state: it applies to a clip on any track — regular or silenced — and takes
-precedence over the silenced dim, so a selected clip sits visibly between its silenced
-neighbours and a clip on a playing track: dimmed like the rest of its silent track, but
-findable at a glance. It is deliberately *not* done by lowering the display objects'
-`alpha`: the pooled
-Graphics and Mesh instances are reused across clips and frames on the contract that they
-never carry display props (`acquireGraphics` resets drawing commands only), so a stray
-alpha would leak onto an unrelated clip on the next frame — and a translucent clip would
-let the beat grid show through, reading as a rendering fault rather than a muted track.
-The clip name stays white and the badges keep their own colours: a muted clip still has to
-be identifiable while arranging. `isTrackSilenced` is shared with the track header's own
-dimming and the Scratch Editor's backing-track list, so the three cannot disagree about
-what is audible. Because neither `toggleMute` nor `toggleSolo` changes the arrangement,
-neither bumps `timelineRevision`; `useTimelineRepaintWatches` therefore carries a dedicated
-watch on the tracks' mute/solo flags, without which the dimming would not appear until some
-unrelated edit forced a rebuild.
+**Silenced tracks use dimmed colours, not reduced opacity.** `projectTypes.ts`
+precomputes normal and selected colours for each `TRACK_PALETTE` entry.
+`SILENCED_TRACK_PALETTE` blends both variants towards the canvas background.
+This avoids changing the opacity of pooled objects or letting more of the
+timeline grid show through.
+
+`timelineTracksRenderer` chooses the palette using `isTrackSilenced` before
+applying any per-clip colour override. `clipRenderer` then picks the selected
+variant from that same palette. The name is dark on a light selected bar and
+white on a dimmed or unselected bar. Badges keep their own colours.
+
+The track header and Scratch Editor backing-track list also use
+`isTrackSilenced`. `useTimelineRepaintWatches` watches mute and solo directly
+because neither changes `timelineRevision`.
 
 **The ruler is not in world space.** Clip hit regions are stored at absolute world
 coordinates, so a pointer is mapped by adding `scrollX` / `scrollY` — but the ruler

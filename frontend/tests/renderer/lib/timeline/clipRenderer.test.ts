@@ -1,0 +1,165 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { Container, Graphics, Mesh, MeshGeometry, Point, Text, Texture } from 'pixi.js'
+import { shallowRef } from 'vue'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { createClipRenderer } from '@/lib/timeline/clipRenderer'
+import { createTimelineSceneResources } from '@/lib/timeline/timeline-scene-resources'
+import { useLibraryStore } from '@/stores/libraryStore'
+import {
+  useProjectStore,
+  type Clip,
+  type TrackPaletteEntry,
+  TRACK_PALETTE,
+  SILENCED_TRACK_PALETTE
+} from '@/stores/projectStore'
+
+// Node has no canvas for font measurement.
+class FixedWidthText extends Text {
+  override get width(): number {
+    return this.text.length * 6
+  }
+}
+
+describe('timeline clip selection', () => {
+  function setup() {
+    setActivePinia(createPinia())
+    const project = useProjectStore()
+    const layer = new Container()
+    const sceneResources = createTimelineSceneResources()
+    onTestFinished(() => {
+      sceneResources.dispose()
+      layer.destroy()
+    })
+    const renderer = createClipRenderer({
+      sceneResources,
+      tracksLayer: shallowRef(layer),
+      GraphicsCtor: shallowRef(Graphics),
+      MeshCtor: shallowRef(Mesh),
+      MeshGeometryCtor: shallowRef(MeshGeometry),
+      TextCtor: shallowRef(FixedWidthText),
+      whiteTexture: shallowRef(Texture.WHITE),
+      geometry: { pxPerSecond: shallowRef(100), headerWidth: () => 0 },
+      clipHitRegions: []
+    })
+    const clip: Clip = {
+      id: 'clip',
+      trackId: 'track',
+      libraryItemId: 'source',
+      fileName: 'hit.wav',
+      filePath: 'C:\\hit.wav',
+      startMs: 0,
+      inMs: 0,
+      durationMs: 1000,
+      channelCount: 1,
+      sampleRate: 48000,
+      peaks: new Float32Array([-1, 1, -1, 1]),
+      peaksPerSecond: 2,
+      unresolved: false
+    }
+
+    function draw(selected: boolean, palette: TrackPaletteEntry = TRACK_PALETTE[0]!) {
+      project.selectClip(selected ? clip.id : null)
+      sceneResources.clearLayer(layer)
+      renderer.beginFrame()
+      renderer.drawClip(clip, 0, 120, palette, 0, 100, 0)
+    }
+    return { clip, draw, layer, renderer }
+  }
+
+  it('keeps waveform columns visible between the borders of narrow selected clips', () => {
+    const { clip, draw, layer } = setup()
+    for (const width of [3, 4, 5, 6, 7]) {
+      clip.durationMs = width * 10
+      draw(true)
+      const centre = new Point(Math.floor(width / 2) + 0.5, 60)
+      const border = layer.getChildAt<Graphics>(2)
+      expect(layer.getChildAt<Mesh>(1).containsPoint(centre)).toBe(true)
+      expect(border.containsPoint(centre)).toBe(false)
+      expect(border.containsPoint(new Point(width - 0.5, 60))).toBe(true)
+    }
+    clip.durationMs = 20
+    draw(true)
+    expect(layer.getChildAt<Graphics>(2).context.strokeStyle.alpha).toBeLessThan(1)
+  })
+
+  it('paints beat markers over the border without rounding past the cut', () => {
+    const { clip, draw, layer } = setup()
+    useLibraryStore().items = [
+      {
+        ...clip,
+        id: 'source',
+        kind: 'source',
+        playbackFilePath: clip.filePath,
+        bpm: 120,
+        beats: [0]
+      }
+    ]
+    clip.durationMs = 1002
+    draw(true)
+    const border = layer.getChildAt<Graphics>(2)
+    const markers = layer.getChildAt<Graphics>(3)
+    for (const x of [0.5, 99.5]) {
+      const point = new Point(x, 60)
+      expect(border.containsPoint(point)).toBe(true)
+      expect(markers.containsPoint(point)).toBe(true)
+    }
+    expect(markers.containsPoint(new Point(50.5, 60))).toBe(true)
+    expect(markers.containsPoint(new Point(100.5, 60))).toBe(false)
+    clip.durationMs = 1000
+    draw(true)
+    expect(layer.getChildAt<Graphics>(3).containsPoint(new Point(99.5, 60))).toBe(false)
+  })
+
+  it('tints the waveform, border and compact name together and restores them on deselection', () => {
+    const { clip, draw, layer, renderer } = setup()
+    function paint(selected: boolean, palette: TrackPaletteEntry) {
+      draw(selected, palette)
+      const block = layer.getChildAt<Graphics>(0).context
+      const border = layer.getChildAt<Graphics>(2).context
+      const header = layer.getChildAt<Graphics>(3)
+      expect(header.getLocalBounds().width).toBeLessThan(100)
+      return {
+        fill: block.fillStyle.color,
+        wave: layer.getChildAt<Mesh>(1).tint,
+        border: border.strokeStyle.color,
+        header: header.context.fillStyle.color,
+        label: layer.getChildAt<Text>(4).style.fill,
+        width: border.strokeStyle.width
+      }
+    }
+
+    for (const [palette, label] of [
+      [TRACK_PALETTE[0]!, 0x09090b],
+      [SILENCED_TRACK_PALETTE[0]!, 0xffffff]
+    ] as const) {
+      const { fill, wave, border } = palette
+      const selected = paint(true, palette)
+      expect(selected.fill).toBe(palette.selected.fill)
+      expect(selected.wave).toBe(palette.selected.wave)
+      expect(selected.border).not.toBe(border)
+      expect(selected).toMatchObject({ header: selected.border, label, width: 3 })
+      expect(paint(false, palette)).toEqual({
+        fill,
+        wave,
+        border,
+        header: border,
+        label: 0xffffff,
+        width: 1
+      })
+    }
+    paint(true, TRACK_PALETTE[0]!)
+    renderer.drawClip({ ...clip, id: 'next', startMs: 1000 }, 0, 120, TRACK_PALETTE[0]!, 0, 200, 0)
+    const right = layer.getChildAt<Graphics>(2)
+    const left = layer.getChildAt<Graphics>(7)
+    for (const x of [97.5, 98.5, 99.5]) {
+      expect(right.containsPoint(new Point(x, 60))).toBe(true)
+      expect(left.containsPoint(new Point(x, 60))).toBe(false)
+    }
+    expect(right.containsPoint(new Point(100.5, 60))).toBe(false)
+    expect(left.containsPoint(new Point(100.5, 60))).toBe(true)
+
+    clip.unresolved = true
+    const missing = paint(false, TRACK_PALETTE[0]!)
+    expect(paint(true, TRACK_PALETTE[0]!)).toEqual({ ...missing, width: 3 })
+  })
+})

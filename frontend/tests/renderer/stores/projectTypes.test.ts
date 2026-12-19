@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  SELECTED_TRACK_PALETTE,
   SILENCED_TRACK_PALETTE,
   TRACK_PALETTE,
   isTrackSilenced
@@ -29,6 +28,22 @@ describe('isTrackSilenced', () => {
 })
 
 describe('SILENCED_TRACK_PALETTE', () => {
+  it('keeps the tinted edge lighter than the inverted body and dims all three selected colours', () => {
+    const brightness = (rgb: number): number =>
+      0.2126 * (rgb >> 16) + 0.7152 * ((rgb >> 8) & 255) + 0.0722 * (rgb & 255)
+    for (const [i, entry] of TRACK_PALETTE.entries()) {
+      const bright = entry.selected
+      const dim = SILENCED_TRACK_PALETTE[i]!.selected
+      for (const state of [bright, dim]) {
+        expect(brightness(state.border)).toBeGreaterThan(brightness(state.fill))
+        expect(brightness(state.fill)).toBeGreaterThan(brightness(state.wave))
+      }
+      for (const key of ['fill', 'wave', 'border'] as const) {
+        expect(brightness(dim[key])).toBeLessThan(brightness(bright[key]))
+      }
+    }
+  })
+
   it('mirrors the palette entry for entry, keeping ids aligned', () => {
     expect(SILENCED_TRACK_PALETTE).toHaveLength(TRACK_PALETTE.length)
     expect(SILENCED_TRACK_PALETTE.map((e) => e.id)).toEqual(TRACK_PALETTE.map((e) => e.id))
@@ -53,49 +68,6 @@ describe('SILENCED_TRACK_PALETTE', () => {
           expect(dimCh[ch]!).toBeLessThanOrEqual(Math.max(bg[ch]!, brightCh[ch]!))
         }
       }
-    }
-  })
-})
-
-describe('SELECTED_TRACK_PALETTE', () => {
-  it('mirrors the palette entry for entry, keeping ids aligned', () => {
-    expect(SELECTED_TRACK_PALETTE).toHaveLength(TRACK_PALETTE.length)
-    expect(SELECTED_TRACK_PALETTE.map((e) => e.id)).toEqual(TRACK_PALETTE.map((e) => e.id))
-  })
-
-  it('dims fill and wave, but less than the silenced dim', () => {
-    // The three brightness levels must stay ordered — full strength, selected
-    // at 75%, silenced at 50% — so the selected tier's fill and wave channels
-    // land strictly between the full palette and the silenced palette. The
-    // border is exempt: it takes the undimmed light wave shade (see the next
-    // test) so the selection pops rather than dims.
-    const channels = (c: number): readonly number[] => [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff]
-    for (let i = 0; i < TRACK_PALETTE.length; i++) {
-      const full = TRACK_PALETTE[i]!
-      const silenced = SILENCED_TRACK_PALETTE[i]!
-      const selected = SELECTED_TRACK_PALETTE[i]!
-      for (const key of ['fill', 'wave'] as const) {
-        const fullCh = channels(full[key])
-        const silencedCh = channels(silenced[key])
-        const selectedCh = channels(selected[key])
-        const total = (c: readonly number[]): number => c[0]! + c[1]! + c[2]!
-        expect(total(selectedCh)).toBeLessThan(total(fullCh))
-        expect(total(selectedCh)).toBeGreaterThan(total(silencedCh))
-        for (let ch = 0; ch < 3; ch++) {
-          expect(selectedCh[ch]!).toBeGreaterThanOrEqual(
-            Math.min(fullCh[ch]!, silencedCh[ch]!)
-          )
-          expect(selectedCh[ch]!).toBeLessThanOrEqual(
-            Math.max(fullCh[ch]!, silencedCh[ch]!)
-          )
-        }
-      }
-    }
-  })
-
-  it('draws the selected border in the undimmed light wave shade', () => {
-    for (let i = 0; i < TRACK_PALETTE.length; i++) {
-      expect(SELECTED_TRACK_PALETTE[i]!.border).toBe(TRACK_PALETTE[i]!.wave)
     }
   })
 })
