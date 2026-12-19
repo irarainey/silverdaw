@@ -533,4 +533,12 @@ bool AudioEngine::clipHasWarpForTest(const juce::String& clipId) const noexcept
     return it != tracks.end() && it->second->warp != nullptr;
 }
 
+double AudioEngine::clipWarpTempoRatioForTest(const juce::String& clipId) const noexcept
+{
+    const auto it = tracks.find(clipId);
+    return it != tracks.end() && it->second->warp != nullptr
+               ? it->second->warp->getTempoRatio()
+               : 0.0;
+}
+
 } // namespace silverdaw

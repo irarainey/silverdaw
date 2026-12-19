@@ -368,6 +368,13 @@ class AudioEngine : private AudioEngineGraphState,
 
     bool isPreviewLoaded() const;
 
+    // Test-only: counts read-ahead rebuilds so stopped preview edits can verify
+    // that cached audio is flushed before the next play.
+    juce::uint32 previewReadAheadRebuildCountForTest() const noexcept
+    {
+        return previewReadAheadRebuildCount;
+    }
+
     bool setPreviewWarp(std::optional<bool> enabled,
                         std::optional<juce::String> mode,
                         std::optional<double> tempoRatio,
@@ -467,6 +474,7 @@ class AudioEngine : private AudioEngineGraphState,
     // the only place that fact exists, and a clip that project state calls warped
     // while this is false is the "drawn stretched, plays dry" defect.
     bool clipHasWarpForTest(const juce::String& clipId) const noexcept;
+    double clipWarpTempoRatioForTest(const juce::String& clipId) const noexcept;
 
     // Windows under-reports Bluetooth endpoint latency, so known headset names get a
     // conservative visual offset.
@@ -586,6 +594,7 @@ class AudioEngine : private AudioEngineGraphState,
     // Releases preview processors/snapshots only after the stopped transport has flushed its
     // read-ahead buffer, so no audio callback can retain a superseded pointer.
     void reclaimRetiredPreviewSnapshots();
+    juce::uint32 previewReadAheadRebuildCount{0};
 
     // Push the preview's current in-point + warp ratio to the metronome wrapper so its clicks track
     // the clip's beat grid through any time-warp.

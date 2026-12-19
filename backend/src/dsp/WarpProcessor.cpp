@@ -178,7 +178,7 @@ bool WarpProcessor::isActive() const noexcept
 {
     const double tr = pendingTempoRatio.load(std::memory_order_acquire);
     const double ps = pendingPitchScale.load(std::memory_order_acquire);
-    return std::abs(tr - 1.0) > 1e-4 || std::abs(ps - 1.0) > 1e-4;
+    return std::abs(tr - 1.0) > 1e-9 || std::abs(ps - 1.0) > 1e-4;
 }
 
 int WarpProcessor::process(float* const* output, int numOutputSamples,

@@ -201,6 +201,7 @@ bool AudioEngine::setPreviewWarp(std::optional<bool> enabled,
         }
     }
     updatePreviewMetronomeMapping();
+    reclaimRetiredPreviewSnapshots();
     return true;
 }
 
@@ -334,6 +335,7 @@ bool AudioEngine::setPreviewBackspin(double backspinSeconds, double spinSpeed, d
 void AudioEngine::rebuildPreviewReadAhead()
 {
     if (preview.transportSource == nullptr || preview.offsetSource == nullptr) return;
+    ++previewReadAheadRebuildCount;
     const double pos = preview.transportSource->getCurrentPosition();
     preview.transportSource->setSource(nullptr);
     preview.transportSource->setSource(preview.offsetSource.get(),

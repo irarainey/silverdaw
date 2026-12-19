@@ -24,6 +24,10 @@
 - Discarding unsaved work stops when its autosave cannot be removed.
 - Autosave recovery keeps the last confirmed snapshot when a new save fails.
 - Concurrent save operations receive their own acknowledgements.
+- Clearing a clip's pinned tempo restores project-tempo playback.
+- Long clips retain their correct timeline length when source and project tempos
+  nearly match.
+- Clip Editor previews apply pitch and tempo changes after being paused.
 
 ## 1.13.0
 

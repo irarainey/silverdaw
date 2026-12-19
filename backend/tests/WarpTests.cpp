@@ -412,6 +412,29 @@ void testOffsetSourceTotalLengthFollowsWarpedTimeline()
             "a bypassed warp must leave the reported length unscaled");
 }
 
+void testOffsetSourceUsesDurationSensitiveWarpLength()
+{
+    constexpr double sampleRate = 48000.0;
+    const double ratio = 94.05 / 94.04458826555116;
+    silverdaw::WarpProcessor warp(
+        1, sampleRate, RubberBand::RubberBandStretcher::OptionEngineFaster);
+    warp.setTempoRatio(ratio);
+
+    const juce::int64 longSamples = 177397LL * 48LL;
+    const auto longTimelineSamples =
+        silverdaw::OffsetSource::timelineSamplesForSourceSamples(
+            longSamples, &warp, sampleRate);
+    require(longTimelineSamples
+                == silverdaw::WarpProcessor::timelineSamplesForSourceSamples(
+                    longSamples, ratio),
+            "a long near-unity warp must scale the engine timeline length");
+
+    const juce::int64 shortSamples = 5104LL * 48LL;
+    require(silverdaw::OffsetSource::timelineSamplesForSourceSamples(
+                shortSamples, &warp, sampleRate) == shortSamples,
+            "a sub-millisecond timing drift must leave a short clip at native length");
+}
+
 void testWarpReportsThroughputDiagnostics()
 {
     constexpr int kBlockSamples = 512;
@@ -530,6 +553,7 @@ void addWarpTests(std::vector<TestCase>& tests)
 
     tests.push_back({"OffsetSource silences a window overhanging the start of the source", testOffsetSourceSilencesWindowOverhangingSourceStart});
     tests.push_back({"OffsetSource total length follows the warped timeline", testOffsetSourceTotalLengthFollowsWarpedTimeline});
+    tests.push_back({"OffsetSource applies duration-sensitive warp length", testOffsetSourceUsesDurationSensitiveWarpLength});
 }
 
 } // namespace silverdaw::tests

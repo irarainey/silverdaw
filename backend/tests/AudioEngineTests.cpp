@@ -7,6 +7,7 @@
 #include "AudioConstants.h"
 #include "BridgeAuth.h"
 #include "BridgeServer.h"
+#include "ClipCommands.h"
 #include "DecodedCache.h"
 #include "EdgeFadeSnapshot.h"
 #include "LoudnessAnalyzer.h"
@@ -203,6 +204,29 @@ void testAudioEngineSetPreviewWarpUnderRapidCalls()
             "setPreviewWarp should no-op (return false) when no preview is loaded");
     require(readerLoops.load(std::memory_order_relaxed) > 0,
             "reader thread should have observed at least one engine state read");
+}
+
+void testStoppedPreviewWarpUpdateFlushesReadAhead()
+{
+    const auto dir = makeTempDir("preview-warp-read-ahead");
+    silverdaw::AudioEngine engine;
+    engine.initialise({}, {}, nullptr);
+    const auto wav = writeTestWav(dir, "preview.wav", 1.0);
+    juce::String error;
+    require(engine.loadPreview(wav, 0.0, 0.0, &error),
+            "preview source should load before changing warp");
+    require(engine.setPreviewWarp(true, juce::String("rhythmic"), 1.0, 0.0, 0.0),
+            "initial preview warp should apply");
+    const auto rebuildsBeforePitchEdit = engine.previewReadAheadRebuildCountForTest();
+
+    require(engine.setPreviewWarp(true, juce::String("rhythmic"), 1.0, 5.0, 0.0),
+            "same-mode preview pitch edit should apply");
+    require(engine.previewReadAheadRebuildCountForTest() == rebuildsBeforePitchEdit + 1,
+            "a stopped preview must flush cached audio after a same-mode warp edit");
+
+    engine.unloadPreview();
+    engine.shutdown();
+    dir.deleteRecursively();
 }
 
 void testAudioEngineAddClipConsumesPreOpenedReader()
@@ -1705,6 +1729,47 @@ void testTempoChangeWarpsPreviouslyUnwarpedClipInEngine()
             "the playhead should keep its beat rather than its millisecond");
 }
 
+void testClearingClipTempoPinUpdatesEngineRatio()
+{
+    const auto dir = makeTempDir("clear-warp-pin");
+    silverdaw::AudioEngine engine;
+    engine.initialise({}, {}, nullptr);
+    silverdaw::ProjectState state;
+    state.setBpm(120.0);
+    state.setBpmSeeded(true);
+    const auto wav = writeTestWav(dir, "source.wav", 8.0, 48000.0);
+    require(state.addLibraryItem("src", wav.getFullPathName(), "source.wav",
+                                 8000.0, 48000, 2),
+            "library item should add");
+    require(state.setLibraryItemBpm("src", 100.0), "source BPM should apply");
+    require(state.addTrack("track"), "track should add");
+    require(state.addClip("track", "clip", "src", 0.0, 8000.0),
+            "project-state clip should add");
+    require(engine.addClip("track", "clip", wav, 0.0), "engine clip should attach");
+    require(state.setClipWarp("clip", true, std::nullopt, 1.5, false,
+                              std::nullopt, std::nullopt, std::nullopt),
+            "clip should accept a pinned warp ratio");
+    require(engine.setClipWarp("clip", true, std::nullopt, 1.5,
+                               std::nullopt, std::nullopt),
+            "engine should apply the pinned warp ratio");
+
+    auto* payloadObject = new juce::DynamicObject();
+    payloadObject->setProperty("clipId", "clip");
+    payloadObject->setProperty("tempoRatio", juce::var());
+    silverdaw::BridgeServer bridge(
+        "test-token", [](silverdaw::BridgeServer&, const juce::String&, const juce::var&) {});
+    silverdaw::handleClipSetWarp(juce::var(payloadObject), engine, state, bridge);
+
+    requireNear(state.getClipEffectiveTiming("clip").tempoRatio, 1.2, 1.0e-9,
+                "clearing the pin should resolve to project BPM / source BPM");
+    requireNear(engine.clipWarpTempoRatioForTest("clip"), 1.2, 1.0e-9,
+                "the live processor should receive the newly resolved follow-project ratio");
+
+    engine.removeClip("clip");
+    engine.shutdown();
+    dir.deleteRecursively();
+}
+
 // A timeline loop lives in the engine, not the project tree (ADR 0023), so a new project
 // has to disarm the previous one's range explicitly. When PROJECT_NEW hand-maintained its
 // own list of engine realignments and left this one out, the old range kept wrapping
@@ -1993,8 +2058,10 @@ void testTransportStartStampSkipsPrerollAndSilence()
 void addAudioEngineTests(std::vector<TestCase>& tests)
 {
     tests.push_back({"AudioEngine setPreviewWarp survives rapid concurrent calls", testAudioEngineSetPreviewWarpUnderRapidCalls});
+    tests.push_back({"Stopped preview warp edits flush read-ahead audio", testStoppedPreviewWarpUpdateFlushesReadAhead});
     tests.push_back({"A mono clip is heard on both channels", testMonoClipPlaysOnBothChannels});
     tests.push_back({"Tempo change warps a previously unwarped clip in the engine", testTempoChangeWarpsPreviouslyUnwarpedClipInEngine});
+    tests.push_back({"Clearing a clip tempo pin updates the engine ratio", testClearingClipTempoPinUpdatesEngineRatio});
     tests.push_back({"Tempo change leaves a clip already at the new tempo unwarped", testTempoChangeLeavesAClipAlreadyAtTheNewTempoUnwarped});
     tests.push_back({"Removing the last track clears markers and the timeline selection", testRemovingTheLastTrackClearsMarkersAndSelection});
     tests.push_back({"AudioEngine primeTracksForPlayback is safe and bounded", testAudioEnginePrimeTracksForPlaybackIsSafeAndBounded});

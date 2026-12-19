@@ -60,7 +60,9 @@ void OffsetSource::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         if (childLength > inSrc && childLength < std::numeric_limits<juce::int64>::max())
             sourceDur = childLength - inSrc;
     }
-    const juce::int64 dur = timelineSamplesForSourceSamples(sourceDur, currentWarp);
+    const juce::int64 dur =
+        timelineSamplesForSourceSamples(sourceDur, currentWarp,
+                                        cachedSampleRate.load(std::memory_order_relaxed));
     const juce::int64 clipEnd =
         dur > 0 ? clipStart + dur : std::numeric_limits<juce::int64>::max();
 
@@ -103,7 +105,13 @@ void OffsetSource::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         const bool backspinActive = backspin != nullptr && !backspin->isEmpty() && !rev;
         const bool brakeActive = !backspinActive && brake != nullptr && !brake->isEmpty() && !rev;
         const bool tailActive = backspinActive || brakeActive;
-        const double rateScale = (w != nullptr && w->isActive()) ? w->getTempoRatio() : 1.0;
+        const double rateScale =
+            w != nullptr
+                && warpChangesTimingForSamples(sourceDur,
+                                               cachedSampleRate.load(std::memory_order_relaxed),
+                                               w->getTempoRatio())
+                ? w->getTempoRatio()
+                : 1.0;
 
         float* planes[kMaxWarpChannels] = {nullptr};
         const int numCh = juce::jmin(audible.buffer->getNumChannels(), kMaxWarpChannels);
