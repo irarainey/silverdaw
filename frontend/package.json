@@ -25,8 +25,8 @@
     "perf:generate": "node performance/cli.ts generate",
     "perf:run": "node performance/cli.ts run",
     "perf:compare": "node performance/cli.ts compare",
-    "dist": "electron-vite build && electron-builder --win --x64 --config electron-builder.yml",
-    "dist:store": "electron-vite build && electron-builder --win --x64 --config electron-builder.store.cjs",
+    "dist": "pwsh -NoProfile -File ..\\scripts\\Build-Release.ps1 -SkipBackend -SkipFrontendInstall",
+    "dist:store": "electron-vite build && electron-builder --win --x64 --config electron-builder.yml",
     "dist:dir": "electron-vite build && electron-builder --win --x64 --dir --config electron-builder.yml"
   },
   "dependencies": {
@@ -56,7 +56,7 @@
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.3",
     "unpdf": "^2.2.1",
-    "vite": "^8.3.5",
+    "vite": "^8.3.8",
     "vitest": "^5.1.0",
     "vue-eslint-parser": "^10.4.1",
     "vue-tsc": "^2.2.12"

@@ -30,7 +30,7 @@ function hydrateAutomation(
   for (const lane of lanes) {
     const descriptor = AUTOMATION_PARAMS[lane.paramId as AutomationParamId]
     if (!descriptor) continue
-    const pts = sanitizeBreakpoints(lane.points, { min: descriptor.min, max: descriptor.max })
+    const pts = sanitizeBreakpoints(lane.points, descriptor)
     if (pts.length >= 2) out[lane.paramId as AutomationParamId] = pts
   }
   return Object.keys(out).length > 0 ? out : undefined
@@ -189,7 +189,7 @@ export function applyProjectTracks(target: SnapshotTarget, snapshot: ProjectStat
       const existing = target.clips[c.id]
       if (existing) {
         existing.startMs = offset
-        existing.inMs = Math.max(0, c.inMs ?? 0)
+        existing.inMs = c.inMs ?? 0
         existing.durationMs = Math.max(0, c.durationMs)
         existing.unresolved = c.unresolved === true
         // Relinked library items must refresh existing clip path/name caches.
@@ -216,6 +216,8 @@ export function applyProjectTracks(target: SnapshotTarget, snapshot: ProjectStat
         existing.pendingAutoWarp =
           c.pendingAutoWarp === true && existing.warpEnabled !== true ? true : undefined
         existing.locked = c.locked === true ? true : undefined
+        existing.reversed = c.reversed === true ? true : undefined
+        existing.beatOffsetMs = c.beatOffsetMs
         if (existing.peaks.length === 0) clipsNeedingPeaks.push(c.id)
         continue
       }
@@ -229,7 +231,7 @@ export function applyProjectTracks(target: SnapshotTarget, snapshot: ProjectStat
         playbackFilePath: libItem.playbackFilePath,
         fileName,
         startMs: offset,
-        inMs: Math.max(0, c.inMs ?? 0),
+        inMs: c.inMs ?? 0,
         durationMs: Math.max(0, c.durationMs),
         sampleRate: libItem.sampleRate,
         channelCount: libItem.channelCount,

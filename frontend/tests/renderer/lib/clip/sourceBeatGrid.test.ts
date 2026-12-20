@@ -147,6 +147,12 @@ describe('resolveClipBeatGrid', () => {
 })
 
 describe('clipFirstBeatOffsetMs', () => {
+  it('reflects the phase inside a reversed window before applying warp', () => {
+    const clip = { libraryItemId: 'lib1', filePath: 'C:\\src.wav', inMs: 500, durationMs: 1000,
+      reversed: true, beatOffsetMs: 100 }
+    expect(clipFirstBeatOffsetMs(clip, lib)).toBe(400)
+    expect(clipFirstBeatOffsetMs({ ...clip, effectiveWarpActive: true, effectiveTempoRatio: 2 }, lib)).toBe(200)
+  })
   const lib = { byId: { lib1: source }, items: [source] }
 
   it('returns null when the source has no usable beat grid', () => {

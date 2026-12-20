@@ -21,6 +21,7 @@ PlayheadEmitter::PlayheadEmitter(AudioEngine& e, BridgeServer& b, ProjectState& 
 
 void PlayheadEmitter::timerCallback()
 {
+    if (engine.consumePluginEdits()) project.markPluginEdited();
     const bool playing = engine.isPlaying();
     // Reconcile once per tick and keep the result: this consumes the end-stop trigger,
     // so calling it again later in the tick would always report false and the immediate

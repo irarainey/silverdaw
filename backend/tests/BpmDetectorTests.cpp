@@ -124,7 +124,8 @@ void testOnsetBeyondWindowNotCaptured()
 // broadband click; a low toneHz with a longer burst models a kick, whose slower
 // spectral change is what used to push the ODF peak (and so the grid) late.
 juce::File writeClickWav(const juce::File& dir, const juce::String& name, double bpm, double seconds,
-                         double sampleRate, double toneHz = 1000.0, double burstSec = 0.01)
+                         double sampleRate, double toneHz = 1000.0, double burstSec = 0.01,
+                         double bpmAfterMinute = 0.0)
 {
     auto file = dir.getChildFile(name);
     juce::WavAudioFormat format;
@@ -142,22 +143,59 @@ juce::File writeClickWav(const juce::File& dir, const juce::String& name, double
     buffer.clear();
     auto* data = buffer.getWritePointer(0);
 
-    const double samplesPerBeat = 60.0 / bpm * sampleRate;
     const int clickLen = juce::jmax(1, static_cast<int>(burstSec * sampleRate));
-    for (int beat = 0;; ++beat)
+    const auto addClicks = [&](double tempo, double startSec, double endSec)
     {
-        const int start = static_cast<int>(std::llround(beat * samplesPerBeat));
-        if (start >= numSamples) break;
-        for (int n = 0; n < clickLen && start + n < numSamples; ++n)
+        if (tempo <= 0.0) return;
+        for (int beat = 0;; ++beat)
         {
-            const double env = std::exp(-5.0 * n / clickLen);
-            data[start + n] += static_cast<float>(
-                0.8 * env * std::sin(2.0 * juce::MathConstants<double>::pi * toneHz * n / sampleRate));
+            const double time = startSec + beat * 60.0 / tempo;
+            if (time >= endSec) break;
+            const int start = static_cast<int>(std::llround(time * sampleRate));
+            for (int n = 0; n < clickLen && start + n < numSamples; ++n)
+            {
+                const double env = std::exp(-5.0 * n / clickLen);
+                data[start + n] += static_cast<float>(
+                    0.8 * env * std::sin(2.0 * juce::MathConstants<double>::pi * toneHz * n / sampleRate));
+            }
         }
-    }
+    };
+    addClicks(bpm, 0.0, bpmAfterMinute > 0.0 ? std::min(60.0, seconds) : seconds);
+    addClicks(bpmAfterMinute, 60.0, seconds);
     require(writer->writeFromAudioSampleBuffer(buffer, 0, numSamples), "click wav write should succeed");
     writer.reset();
     return file;
+}
+
+void testTempoNeedsEvidence()
+{
+    auto dir = makeTempDir("tempo-evidence");
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    for (const auto& file : {writeClickWav(dir, "short.wav", 120.0, 0.01, 44100.0),
+                             writeClickWav(dir, "silent.wav", 0.0, 10.0, 44100.0),
+                             writeClickWav(dir, "tone.wav", 1.0, 10.0, 44100.0, 440.0, 10.0)})
+    {
+        const auto analysis = BpmDetector::analyse(file, fm);
+        require(analysis.bpm == 0.0 && analysis.beatTimesSec.empty(), "no pulse means no tempo or grid");
+    }
+    dir.deleteRecursively();
+}
+
+void testTempoBeyondFirstMinute()
+{
+    auto dir = makeTempDir("tempo-change");
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    const auto change = writeClickWav(dir, "change.wav", 120.0, 90.0, 44100.0, 1000.0, 0.01, 144.0);
+    const auto intro = writeClickWav(dir, "intro.wav", 0.0, 90.0, 44100.0, 1000.0, 0.01, 144.0);
+    const auto changed = BpmDetector::analyse(change, fm);
+    const auto delayed = BpmDetector::analyse(intro, fm);
+    dir.deleteRecursively();
+    require(changed.variableTempo, "a sustained change after the tracking window must flag the grid");
+    requireNear(delayed.bpm, 144.0, 0.1, "leading silence must not consume the tempo seed");
+    require(!delayed.beatTimesSec.empty() && delayed.beatTimesSec.front() >= 60.0,
+            "detected beats must stay in source time");
 }
 
 // End-to-end: a perfect click track should yield a grid that sits on the beats
@@ -603,6 +641,8 @@ void addBpmDetectorTests(std::vector<TestCase>& tests)
     tests.push_back({"Onset start: flams, flat and clipped ODFs are handled",
                      testOnsetStartEstimatorHandlesAwkwardOdfs});
     tests.push_back({"Click track: grid lands on beats", testClickTrackGridLandsOnBeats});
+    tests.push_back({"Tempo requires audible pulse evidence", testTempoNeedsEvidence});
+    tests.push_back({"Tempo change and silence beyond first minute", testTempoBeyondFirstMinute});
     tests.push_back({"Low-frequency onsets: grid is not systematically late",
                      testLowFrequencyOnsetGridIsNotLate});
     tests.push_back({"Click track: whole-track grid does not drift past beat window",

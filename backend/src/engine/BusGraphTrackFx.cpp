@@ -44,6 +44,8 @@ void BusGraph::updateLatencyCompensation() noexcept
 void BusGraph::applyPendingTrackFx(TrackRuntime& runtime)
 {
     const auto& trackId = runtime.trackId;
+    if (const auto fader = pendingFaders.find(trackId); fader != pendingFaders.end())
+        runtime.chain.setFader(fader->second);
     if (const auto tone = pendingTone.find(trackId); tone != pendingTone.end())
     {
         const auto& params = tone->second;
@@ -118,7 +120,24 @@ plugins::PluginChain* BusGraph::getTrackPlugins(const juce::String& trackId) noe
     return entry != trackPlugins.end() ? entry->second.get() : nullptr;
 }
 
-void BusGraph::setPluginPlayHead(juce::AudioPlayHead* playHead)
+bool BusGraph::consumePluginEdits() noexcept
+{
+    bool edited = false;
+    for (auto& entry : trackPlugins) edited |= entry.second->consumeEdits();
+    return edited;
+}
+
+bool BusGraph::setTrackPluginBypassed(const juce::String& trackId, const juce::String& slotId,
+                                      bool bypassed)
+{
+    const juce::ScopedLock sl(lock);
+    auto* chain = getTrackPlugins(trackId);
+    if (chain == nullptr || !chain->setSlotBypassed(slotId, bypassed)) return false;
+    updateLatencyCompensation();
+    return true;
+}
+
+void BusGraph::setPluginPlayHead(plugins::PluginPlayHead* playHead)
 {
     const juce::ScopedLock sl(lock);
     pluginPlayHead = playHead;
@@ -208,6 +227,14 @@ void BusGraph::setTrackPan(const juce::String& trackId, float pan)
     }
 }
 
+void BusGraph::setTrackFader(const juce::String& trackId, float gain)
+{
+    if (trackId.isEmpty()) return;
+    pendingFaders[trackId] = gain;
+    if (const auto runtime = runtimes.find(trackId); runtime != runtimes.end())
+        runtime->second->chain.setFader(gain);
+}
+
 void BusGraph::retireTrackFxState(const juce::String& trackId)
 {
     if (trackId.isEmpty()) return;
@@ -220,6 +247,7 @@ void BusGraph::retireTrackFxState(const juce::String& trackId)
     pendingBitCrusher.erase(trackId);
     pendingSends.erase(trackId);
     pendingPans.erase(trackId);
+    pendingFaders.erase(trackId);
 
     if (const auto runtime = runtimes.find(trackId); runtime != runtimes.end())
         runtime->second->chain.setInserts(nullptr);
@@ -230,12 +258,9 @@ void BusGraph::retireTrackFxState(const juce::String& trackId)
     updateLatencyCompensation();
 }
 
-void BusGraph::restoreAutomationParam(const juce::String& trackId, AutomationParam param) noexcept
+void BusGraph::restoreAutomationParam(TrackRuntime& track, AutomationParam param) noexcept
 {
-    const juce::ScopedLock sl(lock);
-    const auto runtime = runtimes.find(trackId);
-    if (runtime == runtimes.end()) return;
-    auto& track = *runtime->second;
+    const auto& trackId = track.trackId;
     switch (param)
     {
         case AutomationParam::filter:
@@ -352,6 +377,7 @@ void BusGraph::clearPendingTrackFx()
     pendingBitCrusher.clear();
     pendingSends.clear();
     pendingPans.clear();
+    pendingFaders.clear();
 }
 
 } // namespace silverdaw

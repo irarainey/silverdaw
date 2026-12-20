@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { useId } from 'vue'
 import type { LoudnessPreset } from '@/lib/export/useExportMixdownForm'
+import ExportNumberField from './ExportNumberField.vue'
 
+const id = useId()
 const loudnessPreset = defineModel<LoudnessPreset>('loudnessPreset', { required: true })
 const customTargetText = defineModel<string>('customTargetText', { required: true })
 const customCeilingText = defineModel<string>('customCeilingText', { required: true })
@@ -18,10 +21,14 @@ defineProps<Readonly<{
     class="mb-5"
     :title="loudnessAvailable ? '' : 'Loudness analysis requires 44.1 or 48 kHz output.'"
   >
-    <label class="mb-1 block text-[11px] uppercase tracking-wide text-zinc-500">
+    <label
+      :for="id"
+      class="mb-1 block text-[11px] uppercase tracking-wide text-zinc-500"
+    >
       Loudness
     </label>
     <select
+      :id="id"
       v-model="loudnessPreset"
       :disabled="!loudnessAvailable"
       class="app-select w-full"
@@ -50,31 +57,44 @@ defineProps<Readonly<{
         v-if="customLoudnessActive"
         class="mt-2 flex flex-wrap items-center gap-3"
       >
-        <label class="flex items-center gap-1.5">
-          <span class="text-zinc-400">Target LUFS</span>
-          <input
+        <div class="flex items-center gap-1.5">
+          <label
+            :for="`${id}-target`"
+            class="text-zinc-400"
+          >Target LUFS</label>
+          <ExportNumberField
             v-model="customTargetText"
-            type="number"
-            step="0.1"
-            min="-30"
-            max="-6"
-            class="w-20 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5"
-            :class="{ 'border-red-500': !customTargetValid }"
-          >
-        </label>
-        <label class="flex items-center gap-1.5">
-          <span class="text-zinc-400">Ceiling dBTP</span>
-          <input
+            :input-id="`${id}-target`"
+            step-label="target LUFS"
+            :step="0.1"
+            :min="-30"
+            :max="-6"
+            :invalid="!customTargetValid"
+            :described-by="`${id}-range`"
+            class="w-20"
+          />
+        </div>
+        <div class="flex items-center gap-1.5">
+          <label
+            :for="`${id}-ceiling`"
+            class="text-zinc-400"
+          >Ceiling dBTP</label>
+          <ExportNumberField
             v-model="customCeilingText"
-            type="number"
-            step="0.1"
-            min="-9"
-            max="0"
-            class="w-20 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5"
-            :class="{ 'border-red-500': !customCeilingValid }"
-          >
-        </label>
-        <span class="text-[10px] text-zinc-500">
+            :input-id="`${id}-ceiling`"
+            step-label="ceiling dBTP"
+            :step="0.1"
+            :min="-9"
+            :max="0"
+            :invalid="!customCeilingValid"
+            :described-by="`${id}-range`"
+            class="w-20"
+          />
+        </div>
+        <span
+          :id="`${id}-range`"
+          class="text-[10px] text-zinc-500"
+        >
           Range: target [-30, -6] LUFS, ceiling [-9, 0] dBTP.
         </span>
       </div>

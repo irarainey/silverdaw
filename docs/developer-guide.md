@@ -59,7 +59,7 @@ design roadmap, see the [Development Plan](development-plan.md).
   - [Manual prerequisite install](#manual-prerequisite-install)
 - [Setup and run](#setup-and-run)
 - [Packaging for Windows](#packaging-for-windows)
-  - [Installing the signed sideload package](#installing-the-signed-sideload-package)
+  - [Signed Windows installer](#signed-windows-installer)
   - [Portable archive](#portable-archive)
   - [Microsoft Store package](#microsoft-store-package)
   - [Package artwork](#package-artwork)
@@ -179,8 +179,7 @@ frontend/                Electron + Vue 3 app (TypeScript, electron-vite, pnpm)
   tests/                 Vitest specs mirroring src/ (renderer, main, shared)
   e2e/                   Playwright journeys driving the built app against a
                          real backend (ADR 0014)
-  electron-builder.yml   Windows packaging config (signed MSIX/AppX + portable zip)
-  electron-builder.store.cjs  Store variant of the above (unsigned, Store identity)
+  electron-builder.yml   Unsigned Microsoft Store AppX and unpacked app
 scripts/                 Dev-shell / build / clang-tidy helpers (PowerShell)
 .github/instructions/    Copilot/AI agent guidance per file type
 ```
@@ -195,10 +194,11 @@ out of monolithic implementation files.
 
 ## Current status and roadmap
 
-The latest release is **[1.13.0](development-plan.md#release-acceptance-1130)**.
-See [Timeline zoom and ruler](#timeline-zoom-and-ruler)
-for the new controls and the [1.13.0 changelog](../CHANGELOG.md#1130)
-for the development-tool security fixes.
+The latest release is **[1.14.0](development-plan.md#release-acceptance-1140)**.
+See the [1.14.0 changelog](../CHANGELOG.md#1140) for changes to clip selection,
+project recovery, rendering, effects, automation and export.
+**1.13.0** added [timeline zoom and ruler controls](#timeline-zoom-and-ruler)
+and fixed development-tool security issues.
 **1.12.1** fixed Volume Shape and scratch editing, scratch playback and report scrolling.
 **1.12.0** added the [Audio Sample Report](#audio-sample-report) and let users edit
 track automation points independently at the same time position.
@@ -600,7 +600,7 @@ Silverdaw currently supports the core arrangement workflow:
   the Clip Editor to line it up. Warp and Pitch dialogs work regardless for
   explicit speed / pitch changes.
 - Package the app for Windows three ways from one release script — a signed
-  MSIX/AppX sideload package, a portable zip, and an unsigned Microsoft Store
+  Inno Setup installer, a portable zip with signed executables and an unsigned Store
   package — bundling the backend, icons, licences and the `.silverdaw` file
   association. The backend is statically linked against the MSVC runtime, so
   a clean Windows install does not need a separate Visual C++ Redistributable.
@@ -2209,9 +2209,11 @@ waveform to align it (see [BPM and beat detection](#bpm-and-beat-detection)).
 
 ### Key detection
 
-Key detection runs in the renderer immediately after Web Audio decodes the file.
+Key detection runs in a renderer Web Worker after Web Audio decoding and any
+playback transcode. The renderer transfers the standalone PCM to the worker.
 `detectMusicalKey` in [`audioDecode.ts`](../frontend/src/renderer/src/lib/audioDecode.ts)
-downmixes up to the first 120 seconds, builds a chroma profile with Goertzel
+downmixes up to the first 120 seconds, low-pass filters before downsampling,
+rejects negligible remaining energy, builds a chroma profile with Goertzel
 magnitude sampling, and compares that profile against major/minor key templates.
 If the top candidate is not clearly ahead of the next candidate, the key is left
 unset. Detected keys use display casing such as `Bb minor`, are merged into the
@@ -2244,21 +2246,25 @@ runs on the same `juce::ThreadPool` that produces peaks — kicked off from both
 `LIBRARY_ADD` and `CLIP_ADD` dispatch handlers (whichever arrives first wins; the
 helper `ensureBpmDetection` is idempotent and won't re-analyse a file the library
 already has a BPM for). The library tile context menu can also send
-`LIBRARY_REANALYSE`, which clears the current tempo/beat fields, recreates the
-decoded-WAV cache, and reruns detection from the current source file. Worker thread
+`LIBRARY_REANALYSE`, which recreates the decoded-WAV cache and reruns detection
+from the current source file. The previous grid stays in effect until a new
+tempo is available. An empty analysis ends progress without erasing that grid.
+Worker thread
 → decode the file via JUCE → downmix to mono → resample to 44.1 kHz with
 libsamplerate (all shared with every other estimator via
 [`BpmAudioLoader`](../backend/src/dsp/BpmAudioLoader.h), so they judge byte-identical
 audio) → **condition the audio with a zero-phase percussive emphasis**
 ([`PercussiveEmphasis`](../backend/src/dsp/PercussiveEmphasis.h)) → feed BTrack
 frame-by-frame at hop=256 (~5.8 ms steps) recording every
-`beatDueInCurrentFrame()` event. **BTrack itself only tracks the first 60 seconds**
+`beatDueInCurrentFrame()` event. **BTrack tracks up to 60 seconds from the first
+audible sample**, keeping beat times relative to the start of the file
 (`kBeatTrackingSeconds`) — it is the expensive, causal part and a bounded prefix gives a
 robust octave/tempo *seed* without risking octave-wander on long, variable material. The
 **onset-detection-function (ODF) period/phase refinement described below spans the whole
 decoded track** (bounded only by the generous `kMaxAnalysisSeconds` ceiling), so the final
 period is fit over the entire piece rather than extrapolated from the opening minute.
-Estimates outside `[40, 240]` BPM are dropped as implausible.
+Silence, fewer than three tracked beats, fewer than three separate onset peaks
+in the tracking window, or an estimate outside `[40, 240]` BPM yield no tempo.
 
 The conditioning step emphasises the kick band (below ~180 Hz) and the snare/hat band
 (above ~4 kHz) and attenuates the mid to 0.10, raising onset contrast on dense material
@@ -2307,9 +2313,11 @@ pins the period far more tightly than a 60 s fit, which is what stops the rigid 
 from drifting late→early across a long track (adopted only when it stays within 5 % of
 BTrack's octave, so a spurious fit can't hijack the tempo). This keeps the project grid
 we later seed lined up with the source's beats from the first beat to the last. A
-`variableTempo` flag is also computed by checking the spread of per-beat tempo samples
-(after a short settling period) — if it's > 5 % of the mean, the library tile shows the
-amber `~ BPM` warning badge.
+`variableTempo` flag triggers the library tile's amber `~ BPM` warning when the
+post-settling spread of per-beat tempo samples exceeds 5 % of the mean. After
+the tracking window, the detector also checks the onset function in overlapping
+10-second windows. Two consecutive windows with a strong, consistent pulse
+away from the fitted period trigger the same warning without changing the grid.
 
 Each of those points is the estimated **onset start**, not the ODF peak
 (`estimateOnsetStartFrames`). The peak marks where the spectrum is changing fastest,
@@ -2345,10 +2353,9 @@ message thread to write `bpm`, `beats`, `beatAnchorSec`, `variableTempo`, `lowCo
 and the decoded playback cache path onto the matching `LIBRARY > ITEM` node and broadcast
 `LIBRARY_ITEM_ANALYSIS { itemId, bpm, beatAnchorSec, beats, variableTempo, lowConfidence,
 playbackFilePath }`. The project BPM is seeded once, from the first musical clip
-placed **on a track**: the seed fires only when at least one clip is on a track
-and `ProjectState::isBpmSeeded()` is still false (the flag — not a count of
-analysed library items — is the authoritative once-only signal, and derived stems
-inherit a BPM without ever seeding), **and** the app-level `ui.seedProjectTempoFromFirstClip`
+placed **on a track**: the item must be on the timeline or own the tempo of
+a placed clip. The seed uses that clip's resolved BPM, including its musical
+length. `ProjectState::isBpmSeeded()` must still be false, **and** the app-level `ui.seedProjectTempoFromFirstClip`
 preference (default on, mirrored to the backend via `PROJECT_SET_SEED_TEMPO_PREF`)
 is enabled — with it off the seed is skipped entirely and the project BPM stays put.
 Once seeded a `PROJECT_BPM_APPLIED { bpm, bpmSeeded }`
@@ -2732,6 +2739,7 @@ Specifically the analysis is flagged when *both* of these hold:
 - **poor fit**: `relResidual > 0.08` OR `keptFraction < 0.6`, AND
 - **non-musical signature**: `variableTempo` is true OR `keptFraction < 0.5`.
 
+An estimate without a usable beat fit is always flagged.
 A **partly decoded file also forces the flag on its own**, whatever the fit
 looked like. `BpmAudioLoader` sets `truncated` when it could not read the file to
 the end, and the estimate then describes only the part that was readable, so it
@@ -5610,10 +5618,8 @@ reviewing a JUCE update.
 Existing `*_GIT_TAG` cache entries must also be explicitly repinned: changing
 the defaults in `CMakeLists.txt` does not update an existing build tree.
 
-Release packaging additionally signs the MSIX with the Windows SDK `signtool.exe`.
-It ships with the MSVC **C++ build tools** workload above, and
-`scripts/Build-Release.ps1` locates it automatically — see
-[Packaging for Windows](#packaging-for-windows).
+Direct downloads also require Inno Setup, the Windows SDK signing tools and
+the release certificate. See [One-time signing setup](#one-time-signing-setup).
 
 Run local native configure, build, CTest and clang-tidy commands through
 `scripts\Invoke-DevShell.ps1`. It enters the x64 MSVC developer environment;
@@ -5727,7 +5733,7 @@ reconfigure the Debug cache out from under your dev session.
 
 ## Packaging for Windows
 
-See the [1.13.0 release record](development-plan.md#release-acceptance-1130).
+See the [1.14.0 release record](development-plan.md#release-acceptance-1140).
 Building packages does not run the quality gates,
 publish a GitHub release or submit to the Microsoft Store.
 Previous releases' test and manual sign-offs are not evidence
@@ -5735,7 +5741,7 @@ for this build.
 
 `scripts/Build-Release.ps1` is the canonical local packaging path. It expects
 the [prerequisites](#prerequisites), including the LAME runtime pair fetched
-during setup. From the repository root it:
+during setup, and the [signing setup](#one-time-signing-setup). It:
 
 1. Configures + builds the JUCE backend (`SilverdawBackend.exe`) in **Release**.
 2. Runs a **bundling guard** that fails early if any runtime binary the backend
@@ -5744,13 +5750,13 @@ during setup. From the repository root it:
 3. Runs a **version guard** that fails if `frontend/package.json`, the
    `project()` version in `backend/CMakeLists.txt`, and the version the built
    `SilverdawBackend.exe` actually reports are not all identical.
-4. Ensures a self-signed **`CN=Silverdaw`** code-signing certificate exists in
-   `Cert:\CurrentUser\My` (created on first run; the private key stays in the
-   store and is **never** exported to the repo) and locates the Windows SDK
-   `signtool.exe` (electron-builder's bundled signtool cannot sign AppX).
-5. Compiles the Electron bundles and packages **three artefacts** from them,
-   with automatic publishing explicitly disabled.
-6. Exports the **public** certificate so users can trust the sideload package.
+4. Compiles the Electron bundles once, builds the unsigned Store AppX and
+   rejects a package containing `AppxSignature.p7x`.
+5. Signs and verifies `Silverdaw.exe`, `SilverdawBackend.exe` and `lame.exe`
+   in `dist/win-unpacked/` **after** creating the Store package.
+6. Packages those files into the portable ZIP and Inno Setup installer.
+   Setup and its uninstaller use the same signer. The script checks the final
+   installer signature before moving either direct download into `dist/`.
 
 Close any app instance running from `dist/win-unpacked/` before packaging.
 The script reports its process IDs and stops the build if that output is in
@@ -5770,53 +5776,36 @@ Everything lands in the repo-root `dist/` directory (gitignored):
 
 | Output | What it is |
 | ------ | ---------- |
-| `Silverdaw-<version>.appx` | **Signed sideload package** (`CN=Silverdaw`). Installs via the App Installer once the certificate is trusted (below); registers `.silverdaw` and integrates with Start / Apps & features. |
-| `Silverdaw-<version>.zip` | **Portable archive** — extract anywhere writable and run `Silverdaw.exe`. No certificate or install step (see limitations below). |
+| `Silverdaw-<version>-setup.exe` | **Signed installer** for the current Windows account. |
+| `Silverdaw-<version>.zip` | **Portable archive** containing the signed executables. |
 | `Silverdaw-<version>-store.appx` | **Unsigned Microsoft Store package** carrying the Store-assigned identity. Upload manually to Partner Center; Microsoft signs it at ingestion. Not locally installable as-is. |
-| `Silverdaw-PublicCert.cer` | The public half of the signing certificate (no private key) — import it to trust the sideload package. |
 | `win-unpacked/Silverdaw.exe` | The unpacked app, a build byproduct handy for a quick smoke test. |
 
 The packaged backend is statically linked against the MSVC runtime, so a clean
 Windows machine needs no separate Visual C++ Redistributable.
 
-### Installing the signed sideload package
+### Signed Windows installer
 
-A self-signed package will not install until its certificate is trusted — this
-is by design (unlike an `.exe`, there is no click-through SmartScreen override
-for MSIX). In an elevated PowerShell:
-
-```powershell
-# Trust the publisher (one-time). Add-AppxPackage accepts the narrower
-# TrustedPeople store; the App Installer GUI (double-click) needs Trusted Root.
-Import-Certificate -FilePath dist\Silverdaw-PublicCert.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
-Add-AppxPackage -Path dist\Silverdaw-<version>.appx
-```
-
-To use the App Installer GUI (double-click the `.appx`) instead, import the
-`.cer` into `Cert:\LocalMachine\Root`. `scripts/Build-Release.ps1` prints the
-exact commands at the end of a build. The imported `.cer` is the public key
-only — it lets a machine trust packages signed by `CN=Silverdaw`; it cannot be
-used to sign anything.
+[`scripts/Silverdaw.iss`](../scripts/Silverdaw.iss) installs under the user's
+Programs folder by default and refuses elevation. It adds Start menu shortcuts
+and registers a `.silverdaw` handler without overriding the user's default.
+The desktop shortcut is optional. Only a first, interactive install offers to
+launch Silverdaw. Running the same version again offers **Repair** or **Remove**.
+For updates, close the app and run the newer installer.
 
 ### Portable archive
 
-The zip needs no certificate and no install: unzip it and run `Silverdaw.exe`.
-A copy downloaded from the internet may show a one-time SmartScreen prompt
-(Mark-of-the-Web) that you can click through. Because it has no package
-identity it also has **no** Start-menu entry, no Apps & features uninstall,
-and no `.silverdaw` file association — those come only from the MSIX. An MSIX
-install runs with package identity (some paths/permissions differ from the
-plain exe), so test file-I/O behaviour in whichever form you ship.
+Authenticode signs the executables, not the ZIP container. Extract the whole
+archive and run `Silverdaw.exe` from its root. This does not create shortcuts,
+register `.silverdaw` files or add an uninstall entry.
 
 ### Microsoft Store package
 
-`Silverdaw-<version>-store.appx` is built by `pnpm dist:store` (via
-`electron-builder.store.cjs`, which reuses `electron-builder.yml` and overrides
-only the Partner Center identity and disables signing). It is **unsigned** on
-purpose — Microsoft re-signs it at ingestion, and the Store publisher is not a
-certificate we hold — so it cannot be installed locally. Upload it to Partner
-Center by hand; verify its identity first (`Build-Release.ps1` prints the
-packaged `Identity/Name`, `Publisher`, and `PublisherDisplayName`).
+`pnpm dist:store --publish never` uses the Partner Center identity in
+`frontend/electron-builder.yml`. `win.signExecutable: false` keeps executable
+resource editing enabled but skips local signing. Before manually uploading,
+compare the name, publisher and publisher display name printed by
+`Build-Release.ps1` with the reservation in Partner Center.
 
 Because it is a full-trust (`runFullTrust`) packaged desktop app it runs outside
 the AppContainer, so the loopback bridge, backend child-process spawn, and access
@@ -5830,9 +5819,9 @@ directory, and users can choose their own project and export destinations.
 ### Package artwork
 
 `scripts/Build-InstallerArt.py` regenerates the packaging art from the source
-logo `frontend/resources/icons/256x256.png` into `frontend/resources/appx/`
-(and the `.silverdaw` document icon into `frontend/resources/icons/`):
+logo `frontend/resources/icons/256x256.png` under `frontend/resources/`:
 
+- the transparent Inno Setup wizard welcome and header images,
 - the MSIX tile logos (`StoreLogo`, `Square44x44Logo`, `Square150x150Logo`,
   `Wide310x150Logo`) with their DPI `scale-*` variants,
 - the unplated `Square44x44Logo.targetsize-*` set (plain +
@@ -5854,13 +5843,20 @@ python scripts/Build-InstallerArt.py
 
 ### One-time signing setup
 
-`electron-builder` extracts a `winCodeSign` archive on first use that contains
-macOS symlinks; Windows refuses to create symlinks unless the process has the
-privilege. Enable **Developer Mode** once (Settings → System → For developers →
-Developer Mode = On) and re-run the build. Signing the MSIX also needs the
-Windows SDK `signtool.exe`; it ships with the MSVC C++ workload from
-[Prerequisites](#prerequisites) and `Build-Release.ps1` locates it
-automatically (failing with a clear message if it is absent).
+1. Install the Windows 10/11 SDK Signing Tools and Inno Setup 6.6 or later
+   in the 6.x series. For a non-standard install, set `ISCC_PATH` to the full
+   path to `ISCC.exe`.
+2. Make the release Certum code-signing certificate and private key available
+   to the signing account in `Cert:\CurrentUser\My`. Save **only** its 40-digit
+   hexadecimal thumbprint in `.local/signing-thumbprint.txt` at the repository
+   root. This directory is ignored by Git. Never export the key into the repo.
+3. Ensure the signing provider is ready and the Certum timestamp server is
+   reachable. `scripts/Sign-Windows.ps1` requires SHA-256 signing and an RFC 3161
+   timestamp. It verifies Windows trust, the timestamp and the pinned signer.
+   There is no local certificate fallback.
+
+If electron-builder cannot extract symlinks in `winCodeSign` on first use,
+enable Windows Developer Mode and retry.
 
 You can iterate on packaging without rebuilding the backend or reinstalling
 frontend dependencies with the skip flags:
@@ -5869,13 +5865,13 @@ frontend dependencies with the skip flags:
 pwsh -NoProfile -File scripts/Build-Release.ps1 -SkipBackend -SkipFrontendInstall
 ```
 
-The lower-level frontend packaging commands build the frontend bundles, not
-the Release backend. For signed output they also need the certificate and
-`SIGNTOOL_PATH` supplied by `Build-Release.ps1`. From the repository root:
+These frontend commands reuse an existing Release backend. The Store-only and
+unpacked commands need neither Inno Setup nor the signing certificate. Both
+replace `dist/win-unpacked/` with an unsigned copy.
 
 ```powershell
 cd frontend
-pnpm dist --publish never        # signed sideload .appx + portable .zip
+pnpm dist                        # full packaging with both skip flags
 pnpm dist:store --publish never  # unsigned Microsoft Store .appx
 pnpm dist:dir --publish never    # win-unpacked only
 ```

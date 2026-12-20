@@ -82,6 +82,29 @@ describe('timeline clip selection', () => {
     expect(layer.getChildAt<Graphics>(2).context.strokeStyle.alpha).toBeLessThan(1)
   })
 
+  it('bounds the hatch geometry to the visible part of a long overlap', () => {
+    const { clip, renderer, layer } = setup()
+    clip.durationMs = 600000
+    renderer.drawClipOverlaps([clip, { ...clip, id: 'second', startMs: 1000 }], 0, 120, 20000, 20100)
+    const bounds = layer.getChildAt<Graphics>(0).getLocalBounds()
+    expect(bounds.minX).toBeGreaterThanOrEqual(19999)
+    expect(bounds.maxX).toBeLessThanOrEqual(20101)
+  })
+
+  it('paints reversed markers at the reflected beat phase', () => {
+    const { clip, draw, layer } = setup()
+    useLibraryStore().items = [{
+      ...clip, id: 'source', kind: 'source', playbackFilePath: clip.filePath,
+      bpm: 120, beats: [0.1], beatAnchorSec: 0.1
+    }]
+    clip.reversed = true
+    draw(false)
+    const markers = layer.getChildAt<Graphics>(3)
+    expect(markers.containsPoint(new Point(40.5, 60))).toBe(true)
+    expect(markers.containsPoint(new Point(90.5, 60))).toBe(true)
+    expect(markers.containsPoint(new Point(10.5, 60))).toBe(false)
+  })
+
   it('paints beat markers over the border without rounding past the cut', () => {
     const { clip, draw, layer } = setup()
     useLibraryStore().items = [

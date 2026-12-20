@@ -177,8 +177,7 @@ bool AudioEngine::setClipTrim(const juce::String& clipId, double startMs, double
     const double sr = track->sampleRate;
     const auto offsetSamples =
         static_cast<juce::int64>(juce::jmax(0.0, startMs) * sr / 1000.0);
-    const auto inSampleOffset =
-        static_cast<juce::int64>(juce::jmax(0.0, inMs) * sr / 1000.0);
+    const auto inSampleOffset = static_cast<juce::int64>(inMs * sr / 1000.0);
     const auto durSamples =
         static_cast<juce::int64>(juce::jmax(0.0, clipDurationMs) * sr / 1000.0);
 
@@ -531,6 +530,14 @@ bool AudioEngine::clipHasWarpForTest(const juce::String& clipId) const noexcept
 {
     const auto it = tracks.find(clipId);
     return it != tracks.end() && it->second->warp != nullptr;
+}
+
+double AudioEngine::clipWarpTempoRatioForTest(const juce::String& clipId) const noexcept
+{
+    const auto it = tracks.find(clipId);
+    return it != tracks.end() && it->second->warp != nullptr
+               ? it->second->warp->getTempoRatio()
+               : 0.0;
 }
 
 } // namespace silverdaw

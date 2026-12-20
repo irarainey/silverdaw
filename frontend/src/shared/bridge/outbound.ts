@@ -174,7 +174,8 @@ export interface LibraryAddPayload {
   /** Saved-clip default warp (kind === 'clip'); copied onto a clip on drop (not a live link). */
   warpEnabled?: boolean
   warpMode?: ClipWarpMode
-  tempoRatio?: number
+  /** Omit to preserve the saved pin; null restores project-tempo following. */
+  tempoRatio?: number | null
   semitones?: number
   cents?: number
 }
@@ -782,6 +783,8 @@ export interface WaveformRequestPayload {
 /** Save the project; omit `filePath` to use the loaded path. First save needs PROJECT_SAVE_AS. */
 export interface ProjectSavePayload {
   filePath?: string
+  /** Correlates this save's acknowledgement with its caller. */
+  requestId?: string
   /** Latest horizontal scroll position from the renderer, flushed before save. */
   viewScrollX?: number
   /** Latest horizontal zoom (px/sec) from the renderer, flushed before save. */
@@ -790,6 +793,8 @@ export interface ProjectSavePayload {
 
 export interface ProjectSaveAsPayload {
   filePath: string
+  /** Correlates this save's acknowledgement with its caller. */
+  requestId?: string
   /** Latest horizontal scroll position from the renderer, flushed before save. */
   viewScrollX?: number
   /** Latest horizontal zoom (px/sec) from the renderer, flushed before save. */
@@ -836,6 +841,9 @@ export interface ProjectLoadRecoveryPayload {
  *  touching the current path or dirty flag. Playhead and scroll are captured. */
 export interface ProjectAutosavePayload {
   filePath: string
+  requestId: string
+  /** Reject a queued write if the engine has since replaced the project. */
+  projectSessionId?: string
   /** Horizontal scroll captured into the snapshot; omit to leave the saved value untouched. */
   viewScrollX?: number
   /** Horizontal zoom (px/sec) captured into the snapshot; omit to leave the saved value untouched. */

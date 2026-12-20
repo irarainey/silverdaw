@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { reactive, ref } from 'vue'
+import { createTrackClipIndex } from '@/lib/timeline/trackClipIndex'
 import {
   beatRepeatOwnerClipId,
   beatRepeatRegionsForClip,
@@ -27,6 +29,38 @@ function clip(id: string, startMs: number, durationMs: number): Clip {
 function region(id: string, startBeat: number, lengthBeats: number): BeatRepeatRegion {
   return { id, startBeat, lengthBeats, division: '1/8' }
 }
+
+describe('track clip draw band', () => {
+  it('keeps overlapping clips in paint order and reuses owners until timing changes', () => {
+    const track = reactive<Track>({
+      id: 't1', name: 'Track', clipIds: ['late', 'short', 'long'], colorIndex: 0,
+      volume: 1, lengthMs: 10000, muted: false, soloed: false,
+      beatRepeats: [region('r', 8, 1)]
+    })
+    const clips = reactive({
+      long: { ...clip('long', 0, 1000), effectiveDurationMs: 9000 },
+      short: clip('short', 1000, 1000),
+      late: clip('late', 4000, 1000)
+    })
+    const bpm = ref(120)
+    const query = createTrackClipIndex(() => clips, () => bpm.value)
+    const first = query(track, 4100, 4900)
+    expect(first.paintOrder.map(c => c.id)).toEqual(['late', 'long'])
+    expect(first.byStart.map(c => c.id)).toEqual(['long', 'late'])
+    expect([...first.repeatOwners]).toEqual(['late'])
+    clips.late.peaks = new Float32Array([-1, 1])
+    expect(query(track, 0, 100).repeatOwners).toBe(first.repeatOwners)
+    bpm.value = 60
+    expect([...query(track, 0, 100).repeatOwners]).toEqual(['long'])
+    clips.long.effectiveDurationMs = 2500
+    clips.late.startMs = 6000
+    expect(query(track, 4100, 4900).paintOrder).toEqual([])
+    track.beatRepeats![0]!.startBeat = 6
+    expect([...query(track, 6000, 6050).repeatOwners]).toEqual(['late'])
+    track.clipIds.splice(0, 1)
+    expect(query(track, 6000, 6050).paintOrder).toEqual([])
+  })
+})
 
 // The spans below are the real ones from a project where each clip is placed four
 // beats apart but is only 3.95 beats long, so every clip ends a hair past the beat

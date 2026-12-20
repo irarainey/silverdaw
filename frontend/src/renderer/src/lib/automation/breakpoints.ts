@@ -24,12 +24,14 @@ const DEFAULT_TIME_TOL_MS = 1e-3
 const DEFAULT_VALUE_TOL = 1e-4
 
 export interface ValueClamp {
-  min: number
-  max: number
+  readonly min: number
+  readonly max: number
+  readonly integer?: boolean
 }
 
-function clampValue(value: number, clamp: ValueClamp): number {
-  return Math.min(clamp.max, Math.max(clamp.min, value))
+export function clampValue(value: number, clamp: ValueClamp): number {
+  const bounded = Math.min(clamp.max, Math.max(clamp.min, value))
+  return clamp.integer ? Math.round(bounded) : bounded
 }
 
 /** Stable sorting retains the incoming and outgoing sides of an equal-time step. */

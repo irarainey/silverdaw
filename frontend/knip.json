@@ -9,7 +9,6 @@
     "electron.vite.config.ts",
     "vitest.config.ts",
     "eslint.config.js",
-    "electron-builder.store.cjs",
     "tests/**/*.test.ts"
   ],
   "project": ["src/**/*.{ts,vue}"],

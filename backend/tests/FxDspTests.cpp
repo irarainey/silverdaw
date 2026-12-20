@@ -1073,8 +1073,6 @@ void testBusGraphFilterAndLevelAutomationResetToNeutral()
     // Clearing the lane mid-dip must restore neutral, not freeze the last value.
     runTo(7000.0);
     bg.setTrackAutomationPtr("t1", nullptr);
-    bg.restoreAutomationParam("t1", silverdaw::AutomationParam::filter);
-    bg.restoreAutomationParam("t1", silverdaw::AutomationParam::level);
     double cleared = 0.0;
     for (int b = 0; b < 8; ++b) { out.clear(); bg.getNextAudioBlock(info); cleared = out.getMagnitude(0, 0, kBlock); }
     requireNear(cleared, 0.5, 0.05, "clearing a lane restores the track to unity, not the last automated value");
@@ -1127,7 +1125,6 @@ void testBusGraphSaturationAutomationRestoresStaticValues()
     bg.setTrackAutomationPtr("t1", driveAutomation.get());
     renderMagnitude();
     bg.setTrackAutomationPtr("t1", nullptr);
-    bg.restoreAutomationParam("t1", silverdaw::AutomationParam::saturationDrive);
     requireNear(renderSettledMagnitude(), staticMagnitude, 1.0e-5,
                 "clearing saturation Drive automation must restore its static value");
 
@@ -1135,7 +1132,6 @@ void testBusGraphSaturationAutomationRestoresStaticValues()
     bg.setTrackAutomationPtr("t1", mixAutomation.get());
     renderMagnitude();
     bg.setTrackAutomationPtr("t1", nullptr);
-    bg.restoreAutomationParam("t1", silverdaw::AutomationParam::saturationMix);
     requireNear(renderSettledMagnitude(), staticMagnitude, 1.0e-5,
                 "clearing saturation Mix automation must restore its static value");
 
@@ -1187,10 +1183,13 @@ void testBusGraphAutomationRestoresNonNeutralStaticValues()
     bg.setTrackAutomationPtr("t1", snapshot.get());
     render();
 
+    auto panOnly = *snapshot;
+    panOnly.has[static_cast<int>(silverdaw::AutomationParam::toneBass)] = false;
+    panOnly.has[static_cast<int>(silverdaw::AutomationParam::leveler)] = false;
+    bg.setTrackAutomationPtr("t1", &panOnly);
+    const auto panned = renderSettled();
+    requireNear(panned[0], 0.0, 1.0e-5, "clearing other lanes must leave pan automation active");
     bg.setTrackAutomationPtr("t1", nullptr);
-    bg.restoreAutomationParam("t1", silverdaw::AutomationParam::toneBass);
-    bg.restoreAutomationParam("t1", silverdaw::AutomationParam::leveler);
-    bg.restoreAutomationParam("t1", silverdaw::AutomationParam::pan);
     const auto restoredOutput = renderSettled();
     requireNear(restoredOutput[0], staticOutput[0], 1.0e-4,
                 "clearing Tone automation must restore the saved static value");

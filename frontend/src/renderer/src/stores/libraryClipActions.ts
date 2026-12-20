@@ -99,7 +99,7 @@ export const libraryClipActions = {
           sourceDurationMs: existing.derivedFrom?.durationMs,
           warpEnabled: existing.warpEnabled,
           warpMode: existing.warpMode,
-          tempoRatio: existing.tempoRatio,
+          tempoRatio: existing.tempoRatio ?? null,
           semitones: existing.semitones,
           cents: existing.cents
         })
@@ -131,17 +131,12 @@ export const libraryClipActions = {
         cents: clip.cents
       })
       return runInUndoGroup('Save to library', () => {
-        // Saved clips share source analysis details with their underlying audio file.
+        // Saved clips resolve the source grid live; copying it would claim tempo ownership.
         if (itemId && source) {
           const item = this.items.find((i) => i.id === itemId)
           if (item) {
             if (source.decodedCacheFilePath) item.decodedCacheFilePath = source.decodedCacheFilePath
             if (shiftedClipKey) item.key = shiftedClipKey
-            if (source.bpm !== undefined) item.bpm = source.bpm
-            if (source.beats !== undefined) item.beats = source.beats.slice()
-            if (source.beatAnchorSec !== undefined) item.beatAnchorSec = source.beatAnchorSec
-            if (source.variableTempo !== undefined) item.variableTempo = source.variableTempo
-            if (source.lowConfidence !== undefined) item.lowConfidence = source.lowConfidence
           }
         }
         // Reveal the newly saved clip even if its source group was collapsed.
@@ -205,14 +200,7 @@ export const libraryClipActions = {
         })
         if (itemId) {
           const item = this.items.find((i) => i.id === itemId)
-          if (item) {
-            if (source.decodedCacheFilePath) item.decodedCacheFilePath = source.decodedCacheFilePath
-            if (source.bpm !== undefined) item.bpm = source.bpm
-            if (source.beats !== undefined) item.beats = source.beats.slice()
-            if (source.beatAnchorSec !== undefined) item.beatAnchorSec = source.beatAnchorSec
-            if (source.variableTempo !== undefined) item.variableTempo = source.variableTempo
-            if (source.lowConfidence !== undefined) item.lowConfidence = source.lowConfidence
-          }
+          if (item && source.decodedCacheFilePath) item.decodedCacheFilePath = source.decodedCacheFilePath
           if (source.collapsed) this.setItemCollapsed(source.id, false)
         }
         return itemId || null
@@ -418,7 +406,7 @@ export const libraryClipActions = {
           collapsed: item.collapsed,
           warpEnabled: item.warpEnabled,
           warpMode: item.warpMode,
-          tempoRatio: item.tempoRatio,
+          tempoRatio: patch.tempoRatio,
           semitones: item.semitones,
           cents: item.cents
         })
@@ -588,7 +576,7 @@ export const libraryClipActions = {
           collapsed: item.collapsed,
           warpEnabled: item.warpEnabled,
           warpMode: item.warpMode,
-          tempoRatio: item.tempoRatio,
+          tempoRatio: patch.tempoRatio,
           semitones: item.semitones,
           cents: item.cents
         })

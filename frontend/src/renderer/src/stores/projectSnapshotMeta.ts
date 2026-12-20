@@ -20,6 +20,7 @@ export function applyProjectIdentity(
   // Adopt identity before other snapshot work so observers see post-load values.
   const previousFilePath = target.currentFilePath
   target.currentFilePath = snapshot.filePath
+  target.projectSessionId = snapshot.projectSessionId ?? null
   target.projectName = snapshot.name?.trim() ? snapshot.name : DEFAULT_PROJECT_NAME
   // Trust the backend's authoritative dirty flag when present: incremental
   // PROJECT_STATE rebroadcasts (transition create, reconcile, reconnect)

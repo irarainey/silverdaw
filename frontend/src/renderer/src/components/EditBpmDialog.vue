@@ -35,7 +35,7 @@ const tempo = useLibraryItemTempoCorrection(() => (props.open ? props.item : nul
 
 const itemName = computed(() => (props.item ? libraryItemDisplayName(props.item) : ''))
 
-const isVariable = computed(() => props.item?.variableTempo === true)
+const isVariable = tempo.variableTempo
 
 function onKeyDown(e: KeyboardEvent): void {
   if (!props.open) return

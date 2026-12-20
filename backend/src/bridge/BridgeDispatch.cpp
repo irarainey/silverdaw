@@ -770,7 +770,7 @@ bool dispatchProject(const DispatchContext& ctx)
     {
         silverdaw::log::debug("bridge", "recv PROJECT_AUTOSAVE path=" +
                                             payload.getProperty("filePath", "").toString());
-        silverdaw::handleProjectAutosave(payload, engine, projectState, bridge);
+        silverdaw::handleProjectAutosave(payload, engine, projectState, bridge, session);
     }
     else if (type == "PROJECT_RENAME")
     {

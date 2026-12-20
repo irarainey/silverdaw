@@ -97,6 +97,7 @@ struct MixdownSnapshot
     };
 
     int projectSampleRate{44100};
+    bool postFxTrackGain{true};
     // Loudness normalization uses a measured pass before final gain, limiting, dither, and
     // encode.
     float masterGain{1.0F};

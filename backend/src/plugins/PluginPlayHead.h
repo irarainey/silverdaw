@@ -37,11 +37,18 @@ class PluginPlayHead final : public juce::AudioPlayHead
 
     double getBpm() const noexcept { return bpm.load(std::memory_order_relaxed); }
 
+    // Automation can split a transport block into several plugin calls.
+    void setRenderPosition(juce::int64 samples) noexcept
+    {
+        renderPosition.store(samples, std::memory_order_relaxed);
+    }
+
     /** Audio thread, from inside the plugin's own `processBlock`. */
     juce::Optional<PositionInfo> getPosition() const override
     {
         const auto tempo = bpm.load(std::memory_order_relaxed);
-        const auto samples = loadOr<juce::int64>(positionSource, 0);
+        const auto rendering = renderPosition.load(std::memory_order_relaxed);
+        const auto samples = rendering >= 0 ? rendering : loadOr<juce::int64>(positionSource, 0);
         const auto rate = loadOr<double>(rateSource, 0.0);
         const auto seconds = rate > 0.0 ? static_cast<double>(samples) / rate : 0.0;
 
@@ -70,6 +77,7 @@ class PluginPlayHead final : public juce::AudioPlayHead
     std::atomic<const std::atomic<double>*> rateSource{nullptr};
     std::atomic<const std::atomic<bool>*> playingSource{nullptr};
     std::atomic<double> bpm{120.0};
+    std::atomic<juce::int64> renderPosition{-1};
 };
 
 } // namespace silverdaw::plugins

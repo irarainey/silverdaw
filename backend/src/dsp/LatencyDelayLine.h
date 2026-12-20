@@ -53,6 +53,11 @@ public:
         if (resetRequested.exchange(false, std::memory_order_acquire)) clearState();
 
         const int wanted = clampDelay(target.load(std::memory_order_relaxed));
+        if (!hasHistory)
+        {
+            activeDelay = fadeTarget = wanted;
+            hasHistory = true;
+        }
         if (fadeRemaining == 0 && wanted != activeDelay)
         {
             fadeTarget = wanted;
@@ -95,7 +100,7 @@ public:
                 tail[wp] = data[i];
                 if (! dry)
                 {
-                    const float held = tail[readIndex(wp, activeDelay)];
+                    const float held = tail[readIndex(wp, fade > 0 ? activeDelay : fadeTarget)];
                     if (fade > 0)
                     {
                         --fade;
@@ -123,6 +128,7 @@ private:
     void clearState() noexcept
     {
         history.clear();
+        hasHistory = false;
         writePos = 0;
         fadeRemaining = 0;
         activeDelay = clampDelay(target.load(std::memory_order_relaxed));
@@ -149,6 +155,7 @@ private:
     int fadeLength = 1;
     // Audio-thread owned.
     int writePos = 0;
+    bool hasHistory = false;
     int activeDelay = 0;
     int fadeTarget = 0;
     int fadeRemaining = 0;

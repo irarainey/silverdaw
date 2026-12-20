@@ -56,7 +56,7 @@ export function createClipDecorationsRenderer(deps: ClipDecorationsRendererDeps)
 
   /** Diagonal hatch over any region where two clips on a track overlap. */
   function drawClipOverlaps(
-    track: Track,
+    ordered: readonly Clip[],
     rowWorldY: number,
     rowHeight: number,
     worldLeft: number,
@@ -71,20 +71,12 @@ export function createClipDecorationsRenderer(deps: ClipDecorationsRendererDeps)
     const innerH = rowHeight - padding * 2
     if (innerH <= 0) return
 
-    // Sort by timeline start so tail/head overlaps fall between neighbours.
-    const ordered = track.clipIds
-      .map((id) => project.clips[id])
-      .filter((c): c is Clip => Boolean(c))
-      .sort((a, b) => a.startMs - b.startMs)
-
-    for (let i = 0; i + 1 < ordered.length; i++) {
-      const a = ordered[i]!
-      const b = ordered[i + 1]!
-      const overlapStartMs = Math.max(a.startMs, b.startMs)
-      const overlapEndMs = Math.min(
-        a.startMs + effectiveClipDurationMs(a),
-        b.startMs + effectiveClipDurationMs(b)
-      )
+    let furthestEndMs = -Infinity
+    for (const clip of ordered) {
+      const overlapStartMs = clip.startMs
+      const endMs = clip.startMs + effectiveClipDurationMs(clip)
+      const overlapEndMs = Math.min(furthestEndMs, endMs)
+      furthestEndMs = Math.max(furthestEndMs, endMs)
       if (overlapEndMs - overlapStartMs <= 0) continue
 
       const x0 = headerWidth() + (overlapStartMs / 1000) * pxPerSecond.value
@@ -95,19 +87,20 @@ export function createClipDecorationsRenderer(deps: ClipDecorationsRendererDeps)
       const yTop = innerY
       const yBot = innerY + innerH
       const hatch = acquireGraphics(G)
-      // 45° lines clipped to the overlap rect: bottom-left → top-right.
-      for (let sx = x0 - innerH; sx < x1; sx += OVERLAP_HATCH_SPACING_PX) {
-        const ax = Math.max(sx, x0)
-        const bx = Math.min(sx + innerH, x1)
+      // Preserve the hatch phase as the overscan band moves.
+      const left = Math.max(x0, worldLeft)
+      const right = Math.min(x1, worldRight)
+      const skip = Math.floor((left - x0) / OVERLAP_HATCH_SPACING_PX)
+      const first = x0 - innerH + skip * OVERLAP_HATCH_SPACING_PX
+      for (let sx = first; sx < right; sx += OVERLAP_HATCH_SPACING_PX) {
+        const ax = Math.max(sx, left)
+        const bx = Math.min(sx + innerH, right)
         if (ax >= bx) continue
         hatch.moveTo(ax, yBot - (ax - sx)).lineTo(bx, yBot - (bx - sx))
       }
       // Crisp verticals delimit the shared extent.
-      hatch
-        .moveTo(x0, yTop)
-        .lineTo(x0, yBot)
-        .moveTo(x1, yTop)
-        .lineTo(x1, yBot)
+      if (x0 >= worldLeft) hatch.moveTo(x0, yTop).lineTo(x0, yBot)
+      if (x1 <= worldRight) hatch.moveTo(x1, yTop).lineTo(x1, yBot)
       hatch.stroke({ color: OVERLAP_HATCH, width: 1, alpha: OVERLAP_HATCH_ALPHA })
       tracksL.addChild(hatch)
     }
@@ -188,7 +181,7 @@ export function createClipDecorationsRenderer(deps: ClipDecorationsRendererDeps)
    *  ramp (constant deceleration) plus groove ticks at equal source intervals,
    *  which bunch at full speed and spread apart as the platter halts. */
   function drawClipBrakes(
-    track: Track,
+    clips: readonly Clip[],
     rowWorldY: number,
     rowHeight: number,
     worldLeft: number,
@@ -206,9 +199,8 @@ export function createClipDecorationsRenderer(deps: ClipDecorationsRendererDeps)
     const brakeMsMax = brakeSettings.seconds * 1000
     const curvePower = brakeSettings.curvePower
 
-    for (const id of track.clipIds) {
-      const clip = project.clips[id]
-      if (!clip || clip.brake !== true) continue
+    for (const clip of clips) {
+      if (clip.brake !== true) continue
       // The engine applies the brake to forward clips (it composes with warp now);
       // reverse is still excluded, so don't draw a misleading overlay there.
       if (clip.reversed === true) continue
@@ -265,7 +257,7 @@ export function createClipDecorationsRenderer(deps: ClipDecorationsRendererDeps)
    *  back-pointing chevrons that thin out as the spin slows, plus a rate-magnitude
    *  curve, to read clearly as "reverse" and distinct from the brake. */
   function drawClipBackspins(
-    track: Track,
+    clips: readonly Clip[],
     rowWorldY: number,
     rowHeight: number,
     worldLeft: number,
@@ -283,9 +275,8 @@ export function createClipDecorationsRenderer(deps: ClipDecorationsRendererDeps)
     const spinMsMax = backspinSettings.seconds * 1000
     const curvePower = backspinSettings.curvePower
 
-    for (const id of track.clipIds) {
-      const clip = project.clips[id]
-      if (!clip || clip.backspin !== true) continue
+    for (const clip of clips) {
+      if (clip.backspin !== true) continue
       if (clip.reversed === true) continue
 
       const durMs = effectiveClipDurationMs(clip)

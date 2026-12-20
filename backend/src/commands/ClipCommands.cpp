@@ -260,39 +260,18 @@ void handleClipSetWarp(const juce::var& payload, silverdaw::AudioEngine& engine,
                              semitones, cents, pendingAutoWarp);
     bool clipFound = false;
     bool enabledNow = false;
-    bool tempoRatioPinnedNow = false;
-    double pinnedTempoRatioNow = 1.0;
-    juce::String libraryItemIdNow;
     projectState.forEachWarpClip(
         [&](const silverdaw::ProjectState::WarpClipInfo& info)
         {
             if (info.clipId != clipId) return;
             clipFound = true;
             enabledNow = info.warpEnabled;
-            tempoRatioPinnedNow = info.tempoRatioPinned;
-            pinnedTempoRatioNow = info.tempoRatio;
-            libraryItemIdNow = info.libraryItemId;
         });
-    // Mirror rebuildEngineFromProject so project-BPM-tracking warp starts at the right ratio.
+    // ProjectState resolves pins, project BPM, and missing BPMs in one place. Read
+    // its result after mutation so clearing a pin also updates the live processor.
     std::optional<double> effectiveRatio = tempoRatio;
-    if (!effectiveRatio.has_value() && !tempoRatioClear && tempoRatioPinnedNow)
-    {
-        effectiveRatio = pinnedTempoRatioNow;
-    }
-    if (enabledNow && !effectiveRatio.has_value() && !tempoRatioClear)
-    {
-        const auto libraryItemId =
-            libraryItemIdNow.isNotEmpty() ? libraryItemIdNow : projectState.getClipLibraryItemId(clipId);
-        if (libraryItemId.isNotEmpty())
-        {
-            const double sourceBpm = projectState.getLibraryItemBpm(libraryItemId);
-            const double projectBpm = projectState.getBpm();
-            if (sourceBpm > 0.0 && projectBpm > 0.0)
-            {
-                effectiveRatio = projectBpm / sourceBpm;
-            }
-        }
-    }
+    if (enabledNow)
+        effectiveRatio = projectState.getClipEffectiveTiming(clipId).tempoRatio;
     silverdaw::log::info("warp",
         "CLIP_SET_WARP clipId=" + clipId
         + " enabled=" + (clipFound ? (enabledNow ? "true" : "false") : "unknown")

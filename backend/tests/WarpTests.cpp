@@ -252,6 +252,40 @@ void testWarpProducesAtExtremeRatios()
     require(sawAudio, "extreme legal warp ratios must not reset into permanent silence");
 }
 
+void testOffsetSourceReseeksOnLiveTempoChange()
+{
+    struct TrackingSource : ConstantSource
+    {
+        TrackingSource() : ConstantSource(0.25F) {}
+        void getNextAudioBlock(const juce::AudioSourceChannelInfo& info) override
+        {
+            if (firstRead < 0) firstRead = getNextReadPosition();
+            ConstantSource::getNextAudioBlock(info);
+        }
+        juce::int64 firstRead = -1;
+    } child;
+
+    WarpProcessor warp(1, 48000.0, RubberBand::RubberBandStretcher::OptionEngineFaster);
+    warp.setTempoRatio(0.5);
+    OffsetSource source(&child);
+    source.setOffsetSamples(1000);
+    source.setInSourceSamples(3000);
+    source.setClipDurationSamples(96000);
+    source.setWarpProcessor(&warp);
+    source.prepareToPlay(512, 48000.0);
+    source.setNextReadPosition(21000);
+    juce::AudioBuffer<float> output(1, 512);
+    const juce::AudioSourceChannelInfo block(&output, 0, 512);
+    source.getNextAudioBlock(block);
+    require(child.firstRead == 13000, "initial read must respect the clip offset and trim");
+
+    child.firstRead = -1;
+    warp.setTempoRatio(2.0);
+    source.getNextAudioBlock(block);
+    require(child.firstRead == 3000 + 20512 * 2,
+            "the next block must read from the new tempo mapping, not the old read-ahead cursor");
+}
+
 void testOffsetSourceChunksOversizedWarpRequests()
 {
     constexpr double sampleRate = 48000.0;
@@ -343,6 +377,9 @@ void testOffsetSourceSilencesWindowOverhangingSourceStart()
     source.setClipDurationSamples(kTotal);
     require(source.getInSourceSamples() == -kOverhang,
             "a negative in-point must survive the setter rather than being clamped to zero");
+    source.setClipWindowAtomic(0, 0, kTotal);
+    source.setClipWindowAtomic(0, -kOverhang, kTotal);
+    require(source.getInSourceSamples() == -kOverhang, "live trim must preserve leading silence");
     source.prepareToPlay(kTotal, 48000.0);
 
     juce::AudioBuffer<float> out(1, kTotal);
@@ -410,6 +447,29 @@ void testOffsetSourceTotalLengthFollowsWarpedTimeline()
     warp.setTempoRatio(1.0);
     require(source.getTotalLength() == sourceLength + offset,
             "a bypassed warp must leave the reported length unscaled");
+}
+
+void testOffsetSourceUsesDurationSensitiveWarpLength()
+{
+    constexpr double sampleRate = 48000.0;
+    const double ratio = 94.05 / 94.04458826555116;
+    silverdaw::WarpProcessor warp(
+        1, sampleRate, RubberBand::RubberBandStretcher::OptionEngineFaster);
+    warp.setTempoRatio(ratio);
+
+    const juce::int64 longSamples = 177397LL * 48LL;
+    const auto longTimelineSamples =
+        silverdaw::OffsetSource::timelineSamplesForSourceSamples(
+            longSamples, &warp, sampleRate);
+    require(longTimelineSamples
+                == silverdaw::WarpProcessor::timelineSamplesForSourceSamples(
+                    longSamples, ratio),
+            "a long near-unity warp must scale the engine timeline length");
+
+    const juce::int64 shortSamples = 5104LL * 48LL;
+    require(silverdaw::OffsetSource::timelineSamplesForSourceSamples(
+                shortSamples, &warp, sampleRate) == shortSamples,
+            "a sub-millisecond timing drift must leave a short clip at native length");
 }
 
 void testWarpReportsThroughputDiagnostics()
@@ -526,10 +586,12 @@ void addWarpTests(std::vector<TestCase>& tests)
     tests.push_back({"Warp produces at extreme ratios", testWarpProducesAtExtremeRatios});
     tests.push_back({"Warp reports throughput diagnostics", testWarpReportsThroughputDiagnostics});
     tests.push_back({"Warp live pitch change matches the render path", testWarpLivePitchChangeMatchesRenderPath});
+    tests.push_back({"OffsetSource remaps contiguous playback after a tempo edit", testOffsetSourceReseeksOnLiveTempoChange});
     tests.push_back({"OffsetSource chunks oversized warp requests", testOffsetSourceChunksOversizedWarpRequests});
 
     tests.push_back({"OffsetSource silences a window overhanging the start of the source", testOffsetSourceSilencesWindowOverhangingSourceStart});
     tests.push_back({"OffsetSource total length follows the warped timeline", testOffsetSourceTotalLengthFollowsWarpedTimeline});
+    tests.push_back({"OffsetSource applies duration-sensitive warp length", testOffsetSourceUsesDurationSensitiveWarpLength});
 }
 
 } // namespace silverdaw::tests

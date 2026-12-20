@@ -170,19 +170,26 @@ void AudioEngine::shutdown()
     deviceManager.removeAudioCallback(&deviceCallbackGuard);
     sourcePlayer.setSource(nullptr);
     topMixer.removeAllInputs();
-    // Before the graph: every open editor's content component is owned by a plugin
-    // instance that busGraph.clear() is about to destroy.
+    clearProjectEffects();
+    tracks.clear();
+    deviceManager.closeAudioDevice();
+    readAheadThread.stopThread(1000);
+}
+
+void AudioEngine::clearProjectEffects()
+{
+    // Editors must close before the graph destroys their plugin instances.
     pluginEditors.clear();
     busGraph.clear();
+    postFxTrackGain = true;
     automationCurrent.clear();
     retiredAutomation.clear();
     beatRepeatDefinitions.clear();
     beatRepeatCurrent.clear();
     retiredBeatRepeats.clear();
-    tracks.clear();
     trackAudibility.clear();
-    deviceManager.closeAudioDevice();
-    readAheadThread.stopThread(1000);
+    pendingTrackBypasses.clear();
+    trackBypassTimer.stopTimer();
 }
 
 // Message-thread watchdog. The callback counter advances on every device block

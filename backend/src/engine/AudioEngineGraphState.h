@@ -42,6 +42,7 @@ protected:
     juce::AudioSourcePlayer sourcePlayer;
     DeviceCallbackGuard deviceCallbackGuard{sourcePlayer};
     BusGraph busGraph;
+    bool postFxTrackGain = true;
     std::atomic<bool> audioReady{false};
 
     std::unordered_map<juce::String, std::unique_ptr<TrackAutomationSnapshot>> automationCurrent;

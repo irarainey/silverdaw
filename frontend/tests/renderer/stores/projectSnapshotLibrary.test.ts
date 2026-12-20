@@ -400,6 +400,7 @@ describe('project snapshot library media hydration', () => {
               id: 'clip-1',
               libraryItemId: 'source-1',
               offsetMs: 0,
+              inMs: -100,
               durationMs: 1_000
             }
           ]
@@ -410,6 +411,8 @@ describe('project snapshot library media hydration', () => {
     vi.mocked(window.silverdaw.readAudioFile).mockResolvedValue(opened)
     decodeMock.mockResolvedValue(decodedAudio())
 
+    expect(project.clips['clip-1']?.inMs).toBe(-100)
+    const before = project.timelineRevision
     libraryBridgeHandlers.WAVEFORM_FAILED({
       clipId: 'clip-1',
       error: 'Waveform peaks could not be produced'
@@ -418,5 +421,6 @@ describe('project snapshot library media hydration', () => {
 
     expect(window.silverdaw.readAudioFile).toHaveBeenCalledWith(opened.filePath)
     expect(useLibraryStore().byId['source-1']?.peaks.length).toBeGreaterThan(0)
+    expect(project.timelineRevision).toBeGreaterThan(before)
   })
 })

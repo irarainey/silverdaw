@@ -16,6 +16,7 @@ import { resolveSourceBeatGrid, type SourceBeatGrid } from '@/lib/clip/sourceBea
 import { MAX_BPM, MIN_BPM } from '@/lib/musicTime'
 
 export interface ClipEditorBeatGridDeps {
+  reversed?: () => boolean
   /** The source library item backing the clip, or null when unavailable. */
   sourceItem: () => LibraryItem | null
   /**
@@ -380,7 +381,7 @@ export function useClipEditorBeatGrid(deps: ClipEditorBeatGridDeps): ClipEditorB
     if (!Number.isFinite(deltaMs)) return
     const grid = resolvedGrid.value
     if (!grid) return
-    setAnchorSec(grid.anchorMs / 1000 + deltaMs / 1000, false)
+    setAnchorSec((grid.anchorMs + (deps.reversed?.() ? -deltaMs : deltaMs)) / 1000, false)
   }
 
   function nudgeHalfBeat(direction: -1 | 1): void {

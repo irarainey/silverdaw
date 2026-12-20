@@ -4,6 +4,7 @@
 #include "BeatRepeatProcessor.h"
 #include "LatencyDelayLine.h"
 #include "PluginChain.h"
+#include "PluginPlayHead.h"
 #include "TrackAutomationSnapshot.h"
 #include "TrackChain.h"
 
@@ -53,6 +54,7 @@ public:
         const TrackAutomationSnapshot* lastAutomationSnapshot = nullptr;
         std::size_t automationSegments[TrackAutomationSnapshot::kNumParams] = {};
         juce::int64 automationLastEndSamples = -1;
+        juce::int64 automationStartSamples = 0;
         float currentPanGainL = 1.0F;
         float currentPanGainR = 1.0F;
 
@@ -63,7 +65,7 @@ public:
         void renderClips(const std::vector<juce::AudioSource*>& sources,
                          const juce::AudioSourceChannelInfo& info,
                          juce::int64 timelineStart,
-                         const BeatRepeatSnapshot* beatRepeat);
+                         const BeatRepeatSnapshot* beatRepeat, bool discontinuity);
 
         void consumePeaks(float& outL, float& outR) noexcept
         {
@@ -177,6 +179,7 @@ public:
     }
 
     void setTrackPan(const juce::String& trackId, float pan);
+    void setTrackFader(const juce::String& trackId, float gain);
 
     /** Permanently discard static FX state after its ProjectState track is removed. */
     void retireTrackFxState(const juce::String& trackId);
@@ -190,6 +193,8 @@ public:
 
     /** Message thread. Null until the track has an insert chain. */
     plugins::PluginChain* getTrackPlugins(const juce::String& trackId) noexcept;
+    bool consumePluginEdits() noexcept;
+    bool setTrackPluginBypassed(const juce::String& trackId, const juce::String& slotId, bool bypassed);
 
     int getPreparedBlockSize() const noexcept { return preparedMax; }
 
@@ -215,7 +220,7 @@ public:
 
     /** Wire the transport hosted plugins follow (once, at setup). Chains are created
      *  lazily, so this is stored and applied to each one as it appears. */
-    void setPluginPlayHead(juce::AudioPlayHead* playHead);
+    void setPluginPlayHead(plugins::PluginPlayHead* playHead);
 
     void setProjectReverb(float size, float decay, float tone, float mix, bool snap);
 
@@ -234,10 +239,8 @@ public:
      *  so playback lands exactly on the curve value at the playhead. */
     void snapAutomationCursors() noexcept;
 
-    /** Restore a removed lane's DSP target without discontinuously changing audio. */
-    void restoreAutomationParam(const juce::String& trackId, AutomationParam p) noexcept;
-
-    /** Publish a track's automation snapshot (or nullptr to clear). The snapshot
+    /** Publish a track's automation snapshot (or nullptr to clear), then restore
+     *  static targets for any lanes that were removed. The snapshot
      *  memory is owned + retired by the caller (AudioEngine). Resets the sampling
      *  cursor when the pointer changes so the next block re-seeks cleanly. */
     void setTrackAutomationPtr(const juce::String& trackId, const TrackAutomationSnapshot* snap);
@@ -294,9 +297,11 @@ private:
      *  track's compensating delay. Publishes atomics only, so the audio thread keeps
      *  rendering throughout (ADR 0026). */
     void updateLatencyCompensation() noexcept;
+    void restoreAutomationParam(TrackRuntime& track, AutomationParam param) noexcept;
 
-    static void applyTrackAutomation(TrackRuntime& rt, const TrackAutomationSnapshot* snap, juce::int64 subStartSamples,
-                                     int numSamples, double rate) noexcept;
+    static bool applyTrackAutomation(TrackRuntime& rt, const TrackAutomationSnapshot* snap,
+                                     juce::int64 subStartSamples, int numSamples, double rate,
+                                     int alignment) noexcept;
 
     std::atomic<juce::uint64> skippedBlocks{0};
     std::unique_ptr<RenderSnapshot> currentRenderSnapshot;
@@ -341,10 +346,11 @@ private:
     std::unordered_map<juce::String, SendParams> pendingSends;
 
     std::unordered_map<juce::String, float> pendingPans;
+    std::unordered_map<juce::String, float> pendingFaders;
     // Track-scoped, not runtime-scoped: plugin slots are project state and must survive
     // the runtime being torn down when a track's last clip detaches.
     std::unordered_map<juce::String, std::unique_ptr<plugins::PluginChain>> trackPlugins;
-    juce::AudioPlayHead* pluginPlayHead = nullptr;
+    plugins::PluginPlayHead* pluginPlayHead = nullptr;
     std::unordered_map<juce::String, const TrackAutomationSnapshot*> pendingAutomation;
     std::unordered_map<juce::String, const BeatRepeatSnapshot*> pendingBeatRepeats;
 

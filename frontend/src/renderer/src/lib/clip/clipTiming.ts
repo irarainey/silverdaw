@@ -59,6 +59,39 @@ export function timelineDeltaMsFromSource(sourceDeltaMs: number, ratio: number):
   return ratio > 0 ? sourceDeltaMs / ratio : sourceDeltaMs
 }
 
+/** Reflect a point between source and playback coordinates within the same window. */
+export function mirrorWindowMs(ms: number, inMs: number, endMs: number): number {
+  return inMs + (endMs - ms)
+}
+
+const MIN_CLIP_MS = 50
+
+/** Move one timeline edge, keeping the audio at the opposite edge fixed. */
+export function trimClipEdge(
+  edge: 'left' | 'right',
+  deltaTimelineMs: number,
+  ratio: number,
+  reversed: boolean,
+  startMs: number,
+  inMs: number,
+  durationMs: number,
+  sourceDurationMs: number
+): { startMs: number; inMs: number; durationMs: number } {
+  const left = edge === 'left'
+  const trimsSourceStart = left !== reversed
+  const availableMs = trimsSourceStart ? inMs : sourceDurationMs - inMs - durationMs
+  // Positive means shortening. Keep existing silent overhangs until explicitly trimmed.
+  const requestedMs = sourceDeltaMsFromTimeline(left ? deltaTimelineMs : -deltaTimelineMs, ratio)
+  const extensionMs = left ? Math.min(availableMs, startMs * ratio) : availableMs
+  const maxCutMs = Math.max(0, durationMs - MIN_CLIP_MS)
+  const cutMs = Math.max(-Math.max(0, extensionMs), Math.min(maxCutMs, requestedMs))
+  return {
+    startMs: left ? startMs + timelineDeltaMsFromSource(cutMs, ratio) : startMs,
+    inMs: trimsSourceStart ? inMs + cutMs : inMs,
+    durationMs: durationMs - cutMs
+  }
+}
+
 /** Minimal clip shape `findClipSlot` needs — the store's full `Clip` is
  *  structurally compatible. */
 export interface ClipSlotInput {

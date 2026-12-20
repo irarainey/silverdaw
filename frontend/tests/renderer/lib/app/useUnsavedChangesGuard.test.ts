@@ -1,10 +1,11 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useUnsavedChangesGuard } from '@/lib/app/useUnsavedChangesGuard'
+import { useNotificationsStore } from '@/stores/notificationsStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useTransportStore } from '@/stores/transportStore'
 
-const clearAutosaveBucket = vi.fn((..._args: unknown[]) => Promise.resolve())
+const clearAutosaveBucket = vi.fn((..._args: unknown[]) => Promise.resolve(true))
 vi.mock('@/lib/autosave', () => ({
   clearAutosaveBucket: (...args: unknown[]) => clearAutosaveBucket(...args)
 }))
@@ -23,6 +24,7 @@ describe('useUnsavedChangesGuard', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     clearAutosaveBucket.mockClear()
+    clearAutosaveBucket.mockResolvedValue(true)
     chooseProjectSaveAs.mockReset()
     stubWindow()
   })
@@ -71,6 +73,23 @@ describe('useUnsavedChangesGuard', () => {
     expect(clearAutosaveBucket).toHaveBeenCalledWith('p1')
     expect(proceed).toHaveBeenCalledTimes(1)
     expect(guard.unsavedPromptOpen.value).toBe(false)
+  })
+
+  it('does not discard or navigate when autosave cleanup fails', async () => {
+    const project = useProjectStore()
+    project.isDirty = true
+    project.projectId = 'p1'
+    clearAutosaveBucket.mockResolvedValue(false)
+
+    const guard = useUnsavedChangesGuard()
+    const proceed = vi.fn()
+    guard.guardAgainstUnsavedChanges(proceed)
+
+    await guard.onUnsavedPromptDiscard()
+
+    expect(proceed).not.toHaveBeenCalled()
+    expect(guard.unsavedPromptOpen.value).toBe(true)
+    expect(useNotificationsStore().items.at(-1)?.message).toContain('project remains open')
   })
 
   it('cancel closes the prompt and drops the pending action', () => {

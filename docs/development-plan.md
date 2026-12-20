@@ -1,6 +1,14 @@
 # Silverdaw — Technical Design & Implementation Plan
 
-Latest release: **[1.13.0](#release-acceptance-1130)**.
+Latest release: **[1.14.0](#release-acceptance-1140)**.
+
+## Release acceptance (1.14.0)
+
+The maintainer designated **1.14.0** as the current release on 2026-12-19.
+The [1.14.0 changelog](../CHANGELOG.md#1140) covers clip selection, project
+saving and recovery, warping, waveform rendering, effects, automation and
+export. Track faders now adjust volume after effects in new projects.
+Existing projects retain their original pre-effects fader position.
 
 ## Release acceptance (1.13.0)
 
@@ -4057,7 +4065,12 @@ playable at every point):
   side routes through `silverdaw::log::warn` / `info` / `error`
   rather than raw `std::cerr` / `std::cout` (except for the
   log-init failure path and the JUCE entry banner).
-- [x] Windows release packaging for the Electron app + `SilverdawBackend.exe` + icons + licences + `.silverdaw` file association — a signed MSIX/AppX sideload package, a portable zip, and an unsigned Microsoft Store package, all produced by `scripts/Build-Release.ps1`. The backend statically links the MSVC runtime, so the package does not need to bootstrap the Visual C++ Redistributable. ONNX Runtime + DirectML DLLs are bundled; the stem-separation model weights (htdemucs backup + RoFormer quality packs) are kept out of the package and downloaded on demand / located from an existing copy.
+- [x] [Windows release packaging](developer-guide.md#packaging-for-windows) for
+  the Electron app, backend, icons and licences: a signed Inno Setup installer,
+  a portable zip with signed executables and an unsigned Microsoft Store AppX.
+  Both installation options register `.silverdaw` projects. The backend
+  statically links the MSVC runtime. ONNX Runtime and DirectML DLLs are bundled;
+  stem-separation models are downloaded on demand or located on disk.
 
 ### Phase 8 — Post-Core Hardening & Compatibility Enhancements
 
@@ -4495,7 +4508,7 @@ All items in this section are delivered.
 - [x] **Windows Store distribution** (issue #30) — *shipped.* The app is live on the
   Microsoft Store at
   <https://apps.microsoft.com/detail/9N8T25L0462F>, auto-updating, alongside the
-  signed sideload package and portable zip. (Store-identity packaging builds via
+  signed Windows installer and portable zip. (Store-identity packaging builds via
   `pnpm dist:store`.)
 - [x] **Product website** (issue #39) — *shipped.* A public marketing/landing site for the
   application.

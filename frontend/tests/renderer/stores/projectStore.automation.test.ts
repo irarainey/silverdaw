@@ -53,6 +53,21 @@ describe('projectStore — setTrackAutomation', () => {
     )
   })
 
+  it('rounds Crusher Bits before mirroring and sending, even when the backend skips a no-op', () => {
+    const project = useProjectStore()
+    seedTrack(project)
+    project.setTrackAutomation('t1', 'bitCrusherBits', [
+      { timeMs: 0, value: 5.5 }, { timeMs: 500, value: 7.15 }
+    ])
+    const points = [{ timeMs: 0, value: 6 }, { timeMs: 500, value: 7 }]
+    expect(project.tracks[0]!.automation?.bitCrusherBits).toEqual(points)
+    expect(sendMock).toHaveBeenCalledWith('TRACK_SET_AUTOMATION', expect.objectContaining({ points }))
+    project.setTrackAutomation('t1', 'bitCrusherBits', [
+      { timeMs: 0, value: 15.8 }, { timeMs: 500, value: 16 }
+    ])
+    expect(project.tracks[0]!.automation).toBeUndefined()
+  })
+
   it('clears the lane when given fewer than two points', () => {
     const project = useProjectStore()
     seedTrack(project)

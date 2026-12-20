@@ -76,6 +76,13 @@ export const libraryBridgeHandlers: BridgeInboundHandlers<
       useNotificationsStore().pushError(
         `Tempo detection timed out for "${name}". You can reanalyse it manually from the library.`
       )
+    } else if (payload.bpm === 0) {
+      const item = library.getItem(payload.itemId)
+      if (item?.bpm) {
+        useNotificationsStore().pushError(
+          `No new tempo detected for "${libraryItemDisplayName(item)}". The previous beat grid was kept.`
+        )
+      }
     }
   },
 

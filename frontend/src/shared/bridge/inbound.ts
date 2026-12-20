@@ -285,6 +285,7 @@ export type ProjectViewStateSavedPayload = z.infer<typeof ProjectViewStateSavedP
 export const ProjectAutosavedPayloadSchema = z.object({
   filePath: z.string(),
   ok: z.boolean(),
+  requestId: z.string().optional(),
   error: z.string().optional()
 })
 export type ProjectAutosavedPayload = z.infer<typeof ProjectAutosavedPayloadSchema>
@@ -606,6 +607,8 @@ export type ProjectStateLibraryItem = z.infer<typeof ProjectStateLibraryItemSche
 
 export const ProjectStatePayloadSchema = z.object({
   filePath: z.string().nullable(),
+  /** Engine identity of this open project, distinct from its persistent autosave bucket. */
+  projectSessionId: z.string().optional(),
   name: z.string(),
   /** When true, wipe optimistic local state before applying this snapshot. */
   reset: z.boolean().optional(),
@@ -679,6 +682,7 @@ export type ProjectStatePayload = z.infer<typeof ProjectStatePayloadSchema>
 export const ProjectSavedPayloadSchema = z.object({
   filePath: z.string(),
   ok: z.boolean(),
+  requestId: z.string().optional(),
   error: z.string().optional()
 })
 export type ProjectSavedPayload = z.infer<typeof ProjectSavedPayloadSchema>
@@ -818,7 +822,7 @@ export const SampleSavedPayloadSchema = z.discriminatedUnion('ok', [
 ])
 export type SampleSavedPayload = z.infer<typeof SampleSavedPayloadSchema>
 
-/** BPM/beat detection result; `beats` are source seconds, `variableTempo` skips BPM seeding. */
+/** Beats use source seconds. A zero BPM completes detection without replacing the grid. */
 export const LibraryItemAnalysisPayloadSchema = z.object({
   itemId: z.string(),
   bpm: z.number(),
@@ -833,8 +837,7 @@ export const LibraryItemAnalysisPayloadSchema = z.object({
   lowConfidence: z.boolean().optional(),
   /** Decoded PCM cache path reused for clip playback. */
   playbackFilePath: z.string().optional(),
-  /** Tempo detection was aborted by the analysis timeout; the grid is empty and
-   *  the user is prompted to reanalyse manually. */
+  /** Detection timed out; prompt the user to retry without invalidating any prior grid. */
   timedOut: z.boolean().optional(),
   /** Set when this analysis is a user-driven manual tempo (not automatic detection),
    *  so the renderer skips auto-aligning placed clips on this echo — manual grid

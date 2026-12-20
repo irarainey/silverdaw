@@ -4,6 +4,7 @@
 #include "BridgeServer.h"
 #include "CommandHelpers.h"
 #include "PayloadHelpers.h"
+#include "ProjectSession.h"
 #include "ProjectSettingsCommands.h"
 #include "ProjectState.h"
 
@@ -93,6 +94,7 @@ void handleTrackRemove(const juce::var& payload, silverdaw::AudioEngine& engine,
     }
     const bool existed = projectState.hasTrack(trackId);
     // Remove audio sources before ProjectState loses this track's clip ids.
+    captureTrackPluginStates(engine, projectState, trackId);
     const auto clipIds = projectState.getTrackClipIds(trackId);
     for (const auto& clipId : clipIds)
     {

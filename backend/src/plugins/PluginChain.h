@@ -40,12 +40,12 @@ struct PluginSlotIo
 // One insert. Instantiation, preparation and destruction are message-thread only; the
 // audio thread sees a prepared slot through PluginChain's published snapshot and calls
 // nothing but `process`.
-class PluginSlot final
+class PluginSlot final : private juce::AudioProcessorListener
 {
 public:
     PluginSlot(PluginSlotDescriptor slotDescriptor,
                std::unique_ptr<juce::AudioPluginInstance> pluginInstance);
-    ~PluginSlot();
+    ~PluginSlot() override;
 
     PluginSlot(const PluginSlot&) = delete;
     PluginSlot& operator=(const PluginSlot&) = delete;
@@ -89,8 +89,16 @@ public:
      *  constructed with when it is unresolved, so a reload never drops it. */
     juce::MemoryBlock getStateChunk() const;
     void setStateChunk(const juce::MemoryBlock& chunk);
+    void watchEditorChanges();
+    bool consumeEdit() noexcept { return edited.exchange(false, std::memory_order_acquire); }
 
 private:
+    void audioProcessorParameterChanged(juce::AudioProcessor* processor, int parameterIndex,
+                                        float newValue) override;
+    void audioProcessorChanged(juce::AudioProcessor* processor, const ChangeDetails& change) override;
+
+    std::atomic<bool> edited{false};
+    bool watchingEditor = false;
     PluginSlotDescriptor descriptor;
     std::unique_ptr<juce::AudioPluginInstance> instance;
     juce::MemoryBlock savedState;
@@ -129,6 +137,7 @@ public:
     bool removeSlot(const juce::String& slotId);
     bool moveSlot(const juce::String& slotId, int newIndex);
     bool setSlotBypassed(const juce::String& slotId, bool shouldBypass);
+    bool consumeEdits() noexcept;
 
     /** Message thread. Takes a slot out of the chain and hands back ownership *without*
      *  retiring it, so a caller rebuilding the chain can put a live instance back rather
@@ -159,8 +168,9 @@ public:
     std::size_t size() const noexcept { return slots.size(); }
     bool isEmpty() const noexcept { return slots.empty(); }
 
-    /** Worst-case latency the chain adds, in samples. Compensated by BusGraph (ADR 0026). */
+    /** Message thread. Only active inserts contribute latency and tail. */
     int getLatencySamples() const noexcept;
+    double getTailSeconds() const;
 
 private:
     // Immutable once published; holds raw pointers to slots the message thread keeps alive.

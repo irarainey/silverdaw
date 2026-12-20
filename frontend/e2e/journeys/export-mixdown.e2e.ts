@@ -90,7 +90,24 @@ test('exporting a mixdown writes a playable audio file', async ({ silverdaw }) =
   // below mean something rather than just restating a default.
   await dialog.getByRole('radio', { name: 'Trim to end of last clip' }).check()
 
-  await dialog.getByRole('button', { name: 'Export' }).click()
+  const loudness = dialog.getByRole('combobox', { name: 'Loudness' })
+  await loudness.selectOption('custom')
+  const target = dialog.getByRole('spinbutton', { name: 'Target LUFS' })
+  const ceiling = dialog.getByRole('spinbutton', { name: 'Ceiling dBTP' })
+  const start = dialog.getByRole('button', { name: 'Export', exact: true })
+  await target.fill('-10')
+  await expect(dialog).toBeVisible()
+  await ceiling.clear()
+  await expect(start).toBeDisabled()
+  await ceiling.pressSequentially('-1')
+  await expect(start).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Increase target LUFS' }).click()
+  await expect(target).toHaveValue('-9.9')
+  await target.press('ArrowDown')
+  await expect(target).toHaveValue('-10')
+  await dialog.getByRole('button', { name: 'Decrease ceiling dBTP' }).click()
+  await expect(ceiling).toHaveValue('-1.1')
+  await start.click()
 
   // Rendering is offline work in the engine, so allow generous time. Polling the
   // file rather than the progress dialog keeps the wait tied to the artefact.
@@ -119,6 +136,11 @@ test('exporting a mixdown writes a playable audio file', async ({ silverdaw }) =
   // what was rendered rather than a restatement of the default project duration.
   expect(wav.seconds).toBeGreaterThan(SOURCE_SECONDS * 0.75)
   expect(wav.seconds).toBeLessThan(SOURCE_SECONDS * 1.5)
+
+  await invokeMenuItem(page, 'File', 'Export Mixdown')
+  await expect(loudness).toHaveValue('custom')
+  await expect(target).toHaveValue('-10')
+  await expect(ceiling).toHaveValue('-1.1')
 })
 
 async function publishedBatch(parent: string): Promise<string> {

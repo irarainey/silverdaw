@@ -71,6 +71,7 @@ export const useLibraryStore = defineStore('library', {
     imports: [],
     currentDragItemId: null,
     editorHiResPeaks: null,
+    editorPeaksRequest: null,
     channelPeaksByItemId: {}
   }),
 
@@ -123,7 +124,7 @@ export const useLibraryStore = defineStore('library', {
       this.items = []
       this.imports = []
       this.channelPeaksByItemId = {}
-      this.editorHiResPeaks = null
+      this.setEditorHiResPeaks(null)
       log.info('library', 'cleared')
     },
 
@@ -555,20 +556,6 @@ export const useLibraryStore = defineStore('library', {
       })
       log.info('library', `setItemCollapsed id=${itemId} collapsed=${collapsed}`)
       return true
-    },
-
-    /** Clear stale tempo/beat metadata while a forced reanalysis is running.
-     *  `musicalBeats` deliberately survives: a clip cut to a number of bars stays that
-     *  number of bars whatever the reanalysis detects (see libraryItemSourceBpm). */
-    clearItemAnalysis(itemId: string): void {
-      const item = this.items.find((i) => i.id === itemId)
-      if (!item) return
-      item.bpm = undefined
-      item.beatAnchorSec = undefined
-      item.beats = undefined
-      item.variableTempo = undefined
-      item.lowConfidence = undefined
-      useProjectStore().timelineRevision++
     },
 
     /** Removes unused items; source/sample files cascade-delete unused saved clips. */

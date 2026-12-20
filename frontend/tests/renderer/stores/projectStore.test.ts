@@ -4,6 +4,7 @@ import { useLibraryStore } from '@/stores/libraryStore'
 import { DEFAULT_PROJECT_NAME, DEFAULT_TRACK_LENGTH_MS, useProjectStore } from '@/stores/projectStore'
 import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
+import { resolveSourceBeatGrid } from '@/lib/clip/sourceBeatGrid'
 
 const sendMock = vi.hoisted(() => vi.fn())
 
@@ -89,6 +90,50 @@ describe('projectStore', () => {
     const retry = project.saveViewStateAndWait()
     project.notifyViewStateSaveAck(true)
     await expect(retry).resolves.toEqual({ ok: true })
+  })
+
+  it('correlates concurrent saves with their own acknowledgements', async () => {
+    const project = useProjectStore()
+    sendMock.mockReturnValue(true)
+
+    const first = project.saveAndWait('C:\\projects\\first.silverdaw', false)
+    const firstRequestId = sendMock.mock.calls[0]![1].requestId as string
+    const second = project.saveAndWait('C:\\projects\\second.silverdaw', true)
+    const secondRequestId = sendMock.mock.calls[1]![1].requestId as string
+    const firstResolved = vi.fn()
+    const secondResolved = vi.fn()
+    void first.then(firstResolved)
+    void second.then(secondResolved)
+
+    project.notifySaveAck(firstRequestId, true)
+    await expect(first).resolves.toEqual({ ok: true })
+    await Promise.resolve()
+    expect(firstResolved).toHaveBeenCalledWith({ ok: true })
+    expect(secondResolved).not.toHaveBeenCalled()
+
+    project.notifySaveAck(firstRequestId, false, 'stale acknowledgement')
+    expect(secondResolved).not.toHaveBeenCalled()
+    project.notifySaveAck(secondRequestId, false, 'disk full')
+    await expect(second).resolves.toEqual({ ok: false, error: 'disk full' })
+  })
+
+  it('matches overlapping autosaves to the same bucket by request, not path', async () => {
+    const project = useProjectStore()
+    project.projectSessionId = 'open-project'
+    sendMock.mockReturnValue(true)
+    const path = 'C:\\autosave\\mix.silverdaw'
+    const first = project.autosaveAndWait(path)
+    const second = project.autosaveAndWait(path)
+    const firstId = sendMock.mock.calls[0]![1].requestId
+    const secondId = sendMock.mock.calls[1]![1].requestId
+    expect(sendMock).toHaveBeenCalledWith('PROJECT_AUTOSAVE', expect.objectContaining({
+      projectSessionId: 'open-project', filePath: path, requestId: expect.any(String)
+    }))
+    expect(secondId).not.toBe(firstId)
+    project.notifySaveAck(firstId, true)
+    project.notifySaveAck(secondId, false, 'disk full')
+    await expect(first).resolves.toEqual({ ok: true })
+    await expect(second).resolves.toEqual({ ok: false, error: 'disk full' })
   })
 
   it('starts from a clean untitled project', () => {
@@ -1602,6 +1647,10 @@ describe('projectStore', () => {
     })
     expect(sendMock).not.toHaveBeenCalledWith('LIBRARY_ADD', expect.anything())
     expect(sendMock).toHaveBeenCalledWith('WAVEFORM_REQUEST', { clipId: 'c1' })
+    library.setItemAnalysis('l7', 100, 0.2, [0.2, 0.8], false, undefined, false, false)
+    expect(resolveSourceBeatGrid(library.byId.l8!, library.byId)).toEqual({
+      bpm: 100, spacingMs: 600, anchorMs: 200
+    })
   })
 
   it('does not request peaks for a snapshot clip when its library item already has them', () => {

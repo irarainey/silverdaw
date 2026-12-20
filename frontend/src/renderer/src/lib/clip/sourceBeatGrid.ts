@@ -21,9 +21,9 @@
 // snap to a grid that was never drawn, and let Chop to Grid do nothing on a stem
 // that visibly had one. Both are now settled here: inheritance is unconditional,
 // and a one-shot never has a grid.
-import { libraryItemIsSimple, libraryItemSourceBpm } from '@/stores/libraryItemHelpers'
+import { libraryItemAnalysisSource, libraryItemIsSimple, libraryItemSourceBpm } from '@/stores/libraryItemHelpers'
 import type { LibraryItem } from '@/stores/libraryTypes'
-import { effectiveClipTempoRatio, isClipTempoWarpActive } from './clipTiming'
+import { effectiveClipTempoRatio, isClipTempoWarpActive, mirrorWindowMs } from './clipTiming'
 
 /** A resolved source beat grid, in source-time milliseconds. */
 export interface SourceBeatGrid {
@@ -63,7 +63,8 @@ export function resolveSourceBeatGrid(
   if (typeof bpm !== 'number' || !Number.isFinite(bpm) || bpm <= 0) return null
 
   const sourceId = item.derivedFrom?.sourceItemId
-  const source = sourceId ? byId[sourceId] : undefined
+  const parent = sourceId ? byId[sourceId] : undefined
+  const source = parent && !parent.beats ? libraryItemAnalysisSource(parent, byId) : parent
   const beats = item.beats ?? source?.beats
   if (!beats || beats.length === 0) return null
 
@@ -131,9 +132,20 @@ export interface ClipBeatGridClip {
   filePath: string
   inMs: number
   durationMs: number
+  reversed?: boolean
   beatOffsetMs?: number
   effectiveTempoRatio?: number
   effectiveWarpActive?: boolean
+}
+
+/** Project the source phase onto the displayed window before snapping or drawing. */
+export function playbackBeatGrid(
+  grid: SourceBeatGrid,
+  inMs: number,
+  endMs: number,
+  reversed: boolean
+): SourceBeatGrid {
+  return reversed ? { ...grid, anchorMs: mirrorWindowMs(grid.anchorMs, inMs, endMs) } : grid
 }
 
 /**
@@ -195,12 +207,16 @@ export function clipFirstBeatOffsetMs(
   clip: ClipBeatGridClip,
   library: SourceBeatGridLibrary
 ): number | null {
-  const grid = resolveClipBeatGrid(clip, library)
-  if (!grid) return null
+  const source = resolveClipBeatGrid(clip, library)
+  if (!source) return null
+  return firstPlaybackBeatOffsetMs(clip, source)
+}
 
-  const inMs = clip.inMs
-  const firstBeatMs = firstSourceBeatMsAtOrAfter(grid, inMs)
-  if (firstBeatMs > inMs + clip.durationMs) return null
+export function firstPlaybackBeatOffsetMs(clip: ClipBeatGridClip, source: SourceBeatGrid): number | null {
+  const { inMs, durationMs } = clip
+  const grid = playbackBeatGrid(source, inMs, inMs + durationMs, clip.reversed === true)
+  const firstBeatMs = Math.max(inMs, firstSourceBeatMsAtOrAfter(grid, inMs))
+  if (firstBeatMs >= inMs + durationMs) return null
 
   // Convert the source-time offset to timeline time for warped clips.
   const ratio = isClipTempoWarpActive(clip) ? effectiveClipTempoRatio(clip) : 1

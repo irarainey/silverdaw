@@ -1,17 +1,29 @@
 # Changelog
 
-## 1.14.0 (Unreleased)
+## 1.14.0
 
 ### Added
 
 - The status bar shows the total when two or more clips are selected.
+- A signed Windows installer offers per-user installation, repair and removal.
 
 ### Changed
 
+- The portable ZIP now contains executables signed with a Certum certificate.
+- Windows release builds no longer produce a self-signed sideload package.
 - Timeline preferences now offer **Bar numbers** and **Elapsed time** as
   explicit choices for ruler labels.
 - Selected clips now show a dark waveform on a lighter fill with a matching
   light border and name bar.
+- Zoom to Fit in the Clip Editor processes fewer waveform peaks after zooming in.
+- Redrawing Beat Repeat badges takes less work on tracks with many clips.
+- Musical key detection runs in the background during import and reanalysis.
+- Scrolling the timeline skips off-screen clips and overlap shading beyond the
+  redraw area.
+- Track faders now adjust volume after effects in new projects and keep their
+  original position before effects in existing projects.
+- The custom loudness fields in Export Mixdown now use the same spinner arrows
+  as Export Tracks.
 
 ### Fixed
 
@@ -19,6 +31,60 @@
   waveforms.
 - Dragging a group of clips wider than the visible timeline no longer scrolls
   the view to the end of the project.
+- Failed first saves preserve temporary audio and leave recovery paths intact.
+- Saving a new project no longer overwrites another project's generated audio.
+- Discarding unsaved work stops when its autosave cannot be removed.
+- A failed autosave write no longer hides the previous recovery copy.
+- Delayed autosaves no longer write to a replaced or discarded project.
+- Concurrent saves and autosaves receive their own acknowledgements.
+- The initial project tempo now comes from a clip on the timeline, not an
+  unrelated library import.
+- Tempo detection skips leading silence and no longer assigns a BPM to
+  silence or isolated hits.
+- The variable-tempo warning now covers sustained tempo changes after the
+  first minute.
+- High frequencies no longer register as lower notes during key detection.
+- Saved library clips now follow their source's beat markers and snapping
+  grid after reanalysis.
+- **Edit BPM** now accepts beat-grid origins before the start of the audio.
+- Failed reanalysis keeps the previous tempo and beat grid.
+- Reanalysing a Simple sample no longer leaves keyboard shortcuts blocked.
+- Clearing a tempo pin restores project-tempo playback for timeline and saved
+  library clips.
+- Long clips retain their correct timeline length when source and project tempos
+  nearly match.
+- Clip Editor previews resume at the same source position with pitch and tempo
+  edits applied.
+- Changing a clip's tempo during playback keeps its audio aligned with the timeline.
+- Simple sample exports and Scratch match timeline timing for small tempo changes.
+- Trimming a reversed clip on the timeline or in the Clip Editor keeps the
+  audio shown in the selection.
+- Beat markers, snapping and grid slices follow the audio on reversed clips.
+- Pasted clips retain their reversed playback setting.
+- Leading silence from beat-grid adjustments now matches playback and the
+  waveform, including after reopening a project.
+- Timeline and Clip Editor waveforms appear as soon as their peaks finish
+  loading.
+- Switching clips or closing the Clip Editor discards late high-resolution
+  waveform results.
+- Editing a plugin now marks the project as unsaved.
+- Starting, opening or recovering a project no longer carries over plugins
+  from the previous project.
+- Undoing the removal of a plugin or track restores its latest plugin settings.
+- Bypassed plugins no longer add delay to playback or exports.
+- Delay compensation no longer weakens the first beat.
+- Full mixdowns preserve up to 60 seconds of reported plugin tails after the
+  last clip on each track.
+- Clearing an automation lane restores the track's manual setting even when
+  other lanes remain active.
+- Pan takes effect immediately when playback starts, seeks or loops.
+- Tempo-synced plugins receive the correct playback position on automated mixes.
+- Gain, pan and send automation stay aligned with the audio when plugins
+  introduce delay.
+- Crusher Bits automation now uses whole-bit steps for editing and pasting.
+- Editing **Target LUFS** or **Ceiling dBTP** no longer closes Export Mixdown
+  or prevents it from reopening.
+- Export Mixdown no longer treats a blank loudness ceiling as 0 dBTP.
 
 ## 1.13.0
 

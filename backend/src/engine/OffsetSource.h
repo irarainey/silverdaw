@@ -5,6 +5,7 @@
 #include "BrakeSnapshot.h"
 #include "BackspinSnapshot.h"
 #include "WarpProcessor.h"
+#include "WarpTiming.h"
 
 #include <atomic>
 #include <cstdint>
@@ -66,11 +67,10 @@ class OffsetSource : public juce::PositionableAudioSource
     void setClipWindowAtomic(juce::int64 offset, juce::int64 in, juce::int64 duration)
     {
         const juce::int64 off = juce::jmax(static_cast<juce::int64>(0), offset);
-        const juce::int64 inS = juce::jmax(static_cast<juce::int64>(0), in);
         const juce::int64 dur = juce::jmax(static_cast<juce::int64>(0), duration);
         beginWindowWrite();
         offsetSamples.store(off, std::memory_order_relaxed);
-        inSourceSamples.store(inS, std::memory_order_relaxed);
+        inSourceSamples.store(in, std::memory_order_relaxed);
         clipDurationSamples.store(dur, std::memory_order_relaxed);
         endWindowWrite();
     }
@@ -131,11 +131,14 @@ class OffsetSource : public juce::PositionableAudioSource
         return patternSnap.load(std::memory_order_acquire);
     }
 
-    static juce::int64 timelineSamplesForSourceSamples(juce::int64 sourceSamples, WarpProcessor* w) noexcept
+    static juce::int64 timelineSamplesForSourceSamples(juce::int64 sourceSamples,
+                                                       WarpProcessor* w,
+                                                       double sampleRate) noexcept
     {
         if (sourceSamples <= 0) return sourceSamples;
-        if (w == nullptr || !w->isActive()) return sourceSamples;
+        if (w == nullptr) return sourceSamples;
         const double ratio = w->getTempoRatio();
+        if (!warpChangesTimingForSamples(sourceSamples, sampleRate, ratio)) return sourceSamples;
         return WarpProcessor::timelineSamplesForSourceSamples(sourceSamples, ratio);
     }
 
@@ -186,7 +189,8 @@ class OffsetSource : public juce::PositionableAudioSource
         // An endless child stays endless; the minimum 0.25 tempo ratio quadruples at most.
         if (childLength > kMaxLength / 4) return kMaxLength;
         const juce::int64 timeline =
-            timelineSamplesForSourceSamples(childLength, warp.load(std::memory_order_acquire));
+            timelineSamplesForSourceSamples(childLength, warp.load(std::memory_order_acquire),
+                                            cachedSampleRate.load(std::memory_order_relaxed));
         return timeline > kMaxLength - offset ? kMaxLength : timeline + offset;
     }
 
@@ -215,6 +219,7 @@ class OffsetSource : public juce::PositionableAudioSource
     std::atomic<bool> warpReseekRequested{false};
     std::atomic<bool> reversed{false};
     juce::int64 lastAudibleEnd{std::numeric_limits<juce::int64>::min()};
+    double lastWarpRatio{1.0};
     std::atomic<juce::int64> lastBlockEndPosition{-1};
     bool lastBlockEnded{true};
     std::atomic<int> cachedBlockSize{0};

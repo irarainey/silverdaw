@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { importAudioIntoLibrary, importAudioIntoTrack } from '@/lib/importAudio'
+import { importAudioIntoLibrary, importAudioIntoTrack, reanalyseLibraryItem } from '@/lib/importAudio'
 import { useProjectStore } from '@/stores/projectStore'
 import { useTransportStore } from '@/stores/transportStore'
 
@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   detectMusicalKey: vi.fn(),
   probeAudioFile: vi.fn(),
   send: vi.fn(),
+  pushError: vi.fn(),
   addItem: vi.fn(() => 'stem-item'),
   setItemChannelPeaks: vi.fn(),
   setItemMetadata: vi.fn(),
@@ -35,7 +36,7 @@ vi.mock('@/lib/log', () => ({
 }))
 vi.mock('@/stores/projectStore', () => ({ useProjectStore: vi.fn() }))
 vi.mock('@/stores/transportStore', () => ({ useTransportStore: vi.fn() }))
-vi.mock('@/stores/notificationsStore', () => ({ useNotificationsStore: vi.fn() }))
+vi.mock('@/stores/notificationsStore', () => ({ useNotificationsStore: () => ({ pushError: mocks.pushError }) }))
 vi.mock('@/stores/uiStore', () => ({ useUiStore: vi.fn() }))
 vi.mock('@/lib/sampleRatePrompt', () => ({ promptSampleRateMismatch: vi.fn() }))
 vi.mock('@/lib/library/projectMedia', async (importOriginal) => ({
@@ -46,6 +47,7 @@ vi.mock('@/lib/library/projectMedia', async (importOriginal) => ({
 vi.mock('@/stores/libraryStore', () => ({
   useLibraryStore: () => ({
     items: [],
+    imports: [],
     byId: { source: { id: 'source', mediaId: 'media-1' } },
     beginImport: mocks.beginImport,
     beginImportBatch: mocks.beginImportBatch,
@@ -143,7 +145,7 @@ describe('importAudioIntoTrack undo grouping', () => {
       peaksPerSecond: 100,
       channels: [new Float32Array([0, 1])]
     })
-    mocks.getItem.mockReturnValue({ id: 'stem-item', filePath: 'C:\\a.wav', durationMs: 100 })
+    mocks.getItem.mockReturnValue({ id: 'stem-item', filePath: 'C:\\a.wav', fileName: 'a.wav', durationMs: 100 })
     mocks.probeAudioFile.mockResolvedValue({ ok: false })
     vi.mocked(useProjectStore).mockReturnValue({
       addClipFromLibrary: mocks.addClipFromLibrary
@@ -153,6 +155,7 @@ describe('importAudioIntoTrack undo grouping', () => {
     >)
     vi.stubGlobal('window', {
       silverdaw: {
+        readAudioFile: vi.fn(async () => ({ filePath: 'C:\\a.wav', data: new ArrayBuffer(8) })),
         openAudioFile: vi.fn(async () => ({
           filePath: 'C:\\a.wav',
           fileName: 'a.wav',
@@ -163,6 +166,15 @@ describe('importAudioIntoTrack undo grouping', () => {
       }
     })
     vi.stubGlobal('crypto', { randomUUID: vi.fn(() => 'new-media') })
+  })
+
+  it('ends reanalysis without changing the item when the bridge is unavailable', async () => {
+    mocks.send.mockReturnValueOnce(false)
+    await reanalyseLibraryItem('stem-item')
+    expect(mocks.send).toHaveBeenCalledWith('LIBRARY_REANALYSE', expect.objectContaining({ itemId: 'stem-item' }))
+    expect(mocks.setItemMetadata).not.toHaveBeenCalled()
+    expect(mocks.finishImport).toHaveBeenCalledWith('import-1', 'failed')
+    expect(mocks.pushError).toHaveBeenCalledOnce()
   })
 
   // Importing onto a track is one user action but several undoable sends (the

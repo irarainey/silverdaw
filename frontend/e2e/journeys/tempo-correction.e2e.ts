@@ -70,7 +70,7 @@ test('a tempo correction fixes the file tempo without moving anything', async ({
   const projectsDir = makeTrackedTempDir('projects')
   const chosenPath = join(projectsDir, `${PROJECT_NAME}.silverdaw`)
   const projectFile = join(projectsDir, PROJECT_NAME, `${PROJECT_NAME}.silverdaw`)
-  const wavPath = createToneWav({ fileName: AUDIO_FILE, seconds: 2 })
+  const wavPath = createToneWav({ fileName: AUDIO_FILE, seconds: 2, pulseBpm: 120 })
 
   const app = await launchApp()
   const { page } = app

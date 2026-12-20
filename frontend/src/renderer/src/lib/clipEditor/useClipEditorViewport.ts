@@ -4,6 +4,7 @@
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
 import type { LibraryItem } from '@/stores/libraryStore'
 import type { Clip } from '@/stores/projectStore'
+import { mirrorWindowMs } from '@/lib/clip/clipTiming'
 
 export interface CropSnapshot {
   cropViewInMs: number
@@ -13,6 +14,7 @@ export interface CropSnapshot {
 }
 
 export interface UseClipEditorViewportInputs {
+  reversed?: Ref<boolean>
   /** Library item being edited. */
   editorItem: Ref<LibraryItem | null | undefined> | ComputedRef<LibraryItem | null | undefined>
   /** True for persisted clip or library-clip editing. */
@@ -60,6 +62,7 @@ export interface ClipEditorViewport {
 
   // Derived selection.
   selectionEndMs: ComputedRef<number>
+  selectionSourceInMs: ComputedRef<number>
   hasPlaybackSelection: ComputedRef<boolean>
   playbackStartMs: ComputedRef<number>
   playbackEndMs: ComputedRef<number>
@@ -137,6 +140,18 @@ export function useClipEditorViewport(inputs: UseClipEditorViewportInputs): Clip
   const zoomPercent = computed(() => Math.round(zoom.value * 100))
 
   const selectionEndMs = computed(() => selectionInMs.value + selectionDurationMs.value)
+  const selectionSourceInMs = computed(() => inputs.reversed?.value
+    ? mirrorWindowMs(selectionEndMs.value, viewInMs.value, viewEndMs.value)
+    : selectionInMs.value)
+
+  // A reversed selection is reflected around a different centre in Source view.
+  watch(viewExpanded, (expanded) => {
+    if (!inputs.reversed?.value || selectionDurationMs.value <= 0) return
+    const cropIn = cropViewInMs.value
+    const cropEnd = cropIn + cropViewDurationMs.value
+    const shift = sourceDurationMs.value - cropEnd - cropIn
+    selectionInMs.value += expanded ? shift : -shift
+  }, { flush: 'sync' })
   const hasPlaybackSelection = computed(() => {
     if (selectionDurationMs.value <= 0) return false
     return (
@@ -247,8 +262,10 @@ export function useClipEditorViewport(inputs: UseClipEditorViewportInputs): Clip
 
   function snapCropViewToSelection(): void {
     if (selectionDurationMs.value <= 0) return
-    cropViewInMs.value = Math.max(0, selectionInMs.value)
-    cropViewDurationMs.value = Math.max(0, selectionDurationMs.value)
+    const sourceIn = selectionSourceInMs.value
+    cropViewInMs.value = sourceIn
+    cropViewDurationMs.value = selectionDurationMs.value
+    if (!viewExpanded.value) selectionInMs.value = sourceIn
   }
 
   function captureCropSnapshot(): CropSnapshot {
@@ -287,6 +304,7 @@ export function useClipEditorViewport(inputs: UseClipEditorViewportInputs): Clip
     visibleEndMs,
     zoomPercent,
     selectionEndMs,
+    selectionSourceInMs,
     hasPlaybackSelection,
     playbackStartMs,
     playbackEndMs,

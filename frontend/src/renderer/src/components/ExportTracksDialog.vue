@@ -3,10 +3,12 @@ import { computed, onMounted, ref } from 'vue'
 import { TrackExportStartSchema, type ExportFormat, type ExportBitDepth } from '@shared/bridge-protocol'
 import { send } from '@/lib/bridgeService'
 import { exportSampleRate } from '@/lib/export/exportSampleRate'
+import { parseRequiredExportNumber } from '@/lib/export/parseRequiredExportNumber'
 import { useExportBitDepths } from '@/lib/export/useExportBitDepths'
 import { flushExportPreferences, mergeExportSettings, readTrackExportPreferences } from '@/lib/export/projectExportSettings'
 import ExportOutputLocation from './ExportOutputLocation.vue'
 import ExportFormatSettings from './ExportFormatSettings.vue'
+import ExportNumberField from './ExportNumberField.vue'
 import ExportTrackPicker from './ExportTrackPicker.vue'
 import ExportSelectionCheckbox from './ExportSelectionCheckbox.vue'
 import { beginTrackExport } from '@/lib/mixdownState'
@@ -26,8 +28,7 @@ const bitrate = ref(preferences.bitrateKbps ?? 192)
 const availableBitDepths = useExportBitDepths(format, bitDepth)
 const includeEffects = ref(true)
 const selectionOnly = ref(false)
-const tailSeconds = ref(0)
-const tailInput = ref<HTMLInputElement | null>(null)
+const tailSecondsText = ref('0')
 const submitting = ref(false)
 const card = ref<HTMLElement | null>(null)
 const hasClips = computed(() => project.tracks.some(track => track.clipIds.length > 0))
@@ -49,20 +50,13 @@ const customFolder = computed(() => destination.value === defaultFolder.value ? 
 const settings = computed(() => TrackExportStartSchema.safeParse({
   format: format.value, sampleRate: sampleRate.value,
   ...(format.value === 'mp3' ? { bitrateKbps: bitrate.value } : { bitDepth: bitDepth.value }),
-  includeEffects: includeEffects.value, tailSeconds: selectionOnly.value ? 0 : tailSeconds.value,
+  includeEffects: includeEffects.value,
+  tailSeconds: selectionOnly.value ? 0 : parseRequiredExportNumber(tailSecondsText.value),
   ...(selectionOnly.value && { selectionOnly: true }),
   outputFolder: customFolder.value,
   trackLabels: Object.fromEntries(selectedTracks.value.map(track => [track.id, track.name]))
 }))
 const invalidTail = computed(() => !settings.value.success && settings.value.error.issues.some(issue => issue.path[0] === 'tailSeconds'))
-
-function stepTail(delta: number): void {
-  const input = tailInput.value
-  if (!input) return
-  if (delta > 0) input.stepUp()
-  else input.stepDown()
-  tailSeconds.value = input.valueAsNumber
-}
 
 async function browse(): Promise<void> {
   try {
@@ -170,43 +164,16 @@ async function submit(): Promise<void> {
                 for="track-export-tail"
                 class="mb-1 block whitespace-nowrap text-[11px] uppercase tracking-wide text-zinc-500"
               >Tail (seconds)</label>
-              <div class="flex items-center rounded border border-zinc-700 bg-zinc-950 pr-1 focus-within:border-sky-500">
-                <input
-                  id="track-export-tail"
-                  ref="tailInput"
-                  v-model.number="tailSeconds"
-                  type="number"
-                  min="0"
-                  max="60"
-                  step="1"
-                  :aria-invalid="invalidTail"
-                  :aria-describedby="invalidTail ? 'track-export-tail-error' : undefined"
-                  class="no-spinner h-6 min-w-0 flex-1 bg-transparent px-2 py-0 text-right font-mono text-xs leading-6 tabular-nums outline-none"
-                >
-                <div class="flex flex-col">
-                  <button
-                    v-for="delta in [1, -1]"
-                    :key="delta"
-                    type="button"
-                    tabindex="-1"
-                    data-borderless-button="true"
-                    :aria-label="delta > 0 ? 'Increase tail' : 'Decrease tail'"
-                    class="flex h-3 w-4 items-center justify-center text-zinc-500 hover:text-zinc-100"
-                    @mousedown.prevent
-                    @click="stepTail(delta)"
-                  >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="currentColor"
-                      class="h-3 w-4"
-                      :class="{ 'rotate-180': delta < 0 }"
-                      aria-hidden="true"
-                    >
-                      <path d="M5 15l7-7 7 7z" />
-                    </svg>
-                  </button>
-                </div>
-              </div>
+              <ExportNumberField
+                v-model="tailSecondsText"
+                input-id="track-export-tail"
+                step-label="tail"
+                :min="0"
+                :max="60"
+                :step="1"
+                :invalid="invalidTail"
+                :described-by="invalidTail ? 'track-export-tail-error' : undefined"
+              />
             </fieldset>
           </ExportFormatSettings>
           <p
@@ -260,14 +227,3 @@ async function submit(): Promise<void> {
     </div>
   </Teleport>
 </template>
-
-<style scoped>
-.no-spinner {
-  appearance: textfield;
-}
-.no-spinner::-webkit-inner-spin-button,
-.no-spinner::-webkit-outer-spin-button {
-  appearance: none;
-  margin: 0;
-}
-</style>

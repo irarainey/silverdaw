@@ -93,11 +93,19 @@ async function discard(entry: RecoverableEntry): Promise<void> {
   if (busyId.value) return
   busyId.value = entry.projectId
   try {
-    await window.silverdaw.clearAutosave(entry.projectId)
+    const cleared = await window.silverdaw.clearAutosave(entry.projectId)
+    if (!cleared) {
+      log.warn('recovery', `could not clear autosave bucket ${entry.projectId}`)
+      notifications.pushError('Could not discard recovered work. Try again.')
+      return
+    }
     log.info('recovery', `discarded projectId=${entry.projectId}`)
     // The parent owns the entries list; tell it to drop this row so it vanishes
     // immediately. App.vue closes the dialog once the list empties.
     emit('discarded', entry.projectId)
+  } catch (err) {
+    log.warn('recovery', `could not discard autosave ${entry.projectId}: ${String(err)}`)
+    notifications.pushError('Could not discard recovered work. Try again.')
   } finally {
     busyId.value = null
   }

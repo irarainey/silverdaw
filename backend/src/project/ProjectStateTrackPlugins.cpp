@@ -56,7 +56,8 @@ bool ProjectState::addTrackPlugin(const juce::String& trackId, const TrackPlugin
     node.setProperty(kPluginName, slot.name, &undoManager);
     node.setProperty(kPluginManufacturer, slot.manufacturer, &undoManager);
     node.setProperty(kPluginBypassed, slot.bypassed, &undoManager);
-    if (slot.state.isNotEmpty()) node.setProperty(kPluginState, slot.state, &undoManager);
+    // Redo reattaches this node with the latest captured chunk, not its initial preset.
+    if (slot.state.isNotEmpty()) node.setProperty(kPluginState, slot.state, nullptr);
     track.appendChild(node, &undoManager);
     return true;
 }

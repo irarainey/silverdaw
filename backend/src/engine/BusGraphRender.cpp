@@ -14,6 +14,7 @@ void BusGraph::TrackRuntime::prepareToPlay(int samplesPerBlockExpected, double s
 {
     preparedBlockSize = juce::jmax(1, samplesPerBlockExpected);
     preparedRate = sampleRate;
+    automationLastEndSamples = -1;
     mixScratch.setSize(2, preparedBlockSize, false, true, false);
     mixScratch.clear();
     BusGraph::equalPowerPanGains(pan.load(std::memory_order_relaxed),
@@ -41,13 +42,14 @@ void BusGraph::TrackRuntime::getNextAudioBlock(const juce::AudioSourceChannelInf
         return;
     for (int ch = 0; ch < info.buffer->getNumChannels(); ++ch)
         info.buffer->clear(ch, info.startSample, info.numSamples);
-    chain.process(*info.buffer, info.startSample, info.numSamples);
+    chain.processEffects(*info.buffer, info.startSample, info.numSamples);
+    chain.processLevel(*info.buffer, info.startSample, info.numSamples, false);
 }
 
 void BusGraph::TrackRuntime::renderClips(const std::vector<juce::AudioSource*>& sources,
                                          const juce::AudioSourceChannelInfo& info,
                                          juce::int64 timelineStart,
-                                         const BeatRepeatSnapshot* beatRepeat)
+                                         const BeatRepeatSnapshot* beatRepeat, bool discontinuity)
 {
     if (info.buffer == nullptr || info.numSamples <= 0)
         return;
@@ -79,10 +81,11 @@ void BusGraph::TrackRuntime::renderClips(const std::vector<juce::AudioSource*>& 
     if (beatRepeatResetRequested.exchange(false, std::memory_order_acq_rel))
         beatRepeatProcessor.reset();
     beatRepeatProcessor.process(*info.buffer, info.startSample, info.numSamples, timelineStart, beatRepeat);
-    chain.process(*info.buffer, info.startSample, info.numSamples);
+    chain.processEffects(*info.buffer, info.startSample, info.numSamples);
     // Aligns this track with every other one before the meters and the send taps read it,
     // so a plugin's latency cannot change what a meter or a send amount means (ADR 0026).
     compensationDelay.process(*info.buffer, info.startSample, info.numSamples);
+    chain.processLevel(*info.buffer, info.startSample, info.numSamples, discontinuity);
 
     const int numCh = info.buffer->getNumChannels();
     if (numCh > 0)
@@ -220,6 +223,7 @@ void BusGraph::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
     const juce::int64 blockStartSamples =
         timelineSamplesPtr != nullptr ? timelineSamplesPtr->load(std::memory_order_relaxed) : 0;
     const double rate = preparedRate > 0.0 ? preparedRate : 44100.0;
+    const int alignment = getLatencyCompensationSamples();
 
     // When any track is automated, cap the sub-block to a fixed control quantum
     // so the curve is sampled at the same granularity live (small device blocks)
@@ -235,6 +239,7 @@ void BusGraph::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
     {
         const int n = juce::jmin(remaining, chunk);
         const juce::int64 subStartSamples = blockStartSamples + (dst - info.startSample);
+        if (pluginPlayHead != nullptr) pluginPlayHead->setRenderPosition(subStartSamples);
 
         for (int ch = 0; ch < 2; ++ch)
         {
@@ -245,11 +250,12 @@ void BusGraph::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         for (const auto& track : renderSnapshot.tracks)
         {
             auto& runtime = *track.runtime;
-            applyTrackAutomation(runtime, track.automation, subStartSamples, n, rate);
+            const bool discontinuity = applyTrackAutomation(runtime, track.automation,
+                                                            subStartSamples, n, rate, alignment);
 
             scratch.clear(0, n);
             juce::AudioSourceChannelInfo sub(&scratch, 0, n);
-            runtime.renderClips(track.clips, sub, subStartSamples, track.beatRepeat);
+            runtime.renderClips(track.clips, sub, subStartSamples, track.beatRepeat, discontinuity);
 
             const float rSend = runtime.reverbSend.load(std::memory_order_relaxed);
             const float dSend = runtime.delaySend.load(std::memory_order_relaxed);
@@ -271,6 +277,11 @@ void BusGraph::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
                 float targetPanGainR = 1.0F;
                 equalPowerPanGains(runtime.pan.load(std::memory_order_relaxed),
                                    targetPanGainL, targetPanGainR);
+                if (discontinuity)
+                {
+                    runtime.currentPanGainL = targetPanGainL;
+                    runtime.currentPanGainR = targetPanGainR;
+                }
                 info.buffer->addFromWithRamp(0, dst, scratch.getReadPointer(0), n,
                                               runtime.currentPanGainL, targetPanGainL);
                 info.buffer->addFromWithRamp(1, dst, scratch.getReadPointer(1), n,
@@ -287,29 +298,32 @@ void BusGraph::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         remaining -= n;
         dst += n;
     }
+    if (pluginPlayHead != nullptr) pluginPlayHead->setRenderPosition(-1);
 }
 
 // ── Automation sampling ─────────────────────────────────────────────────
 
 // Cursor state is audio-thread-owned; message-thread changes publish only a
 // pointer or reset request.
-void BusGraph::applyTrackAutomation(TrackRuntime& rt, const TrackAutomationSnapshot* snap,
+bool BusGraph::applyTrackAutomation(TrackRuntime& rt, const TrackAutomationSnapshot* snap,
                                     juce::int64 subStartSamples, int numSamples,
-                                    double rate) noexcept
+                                    double rate, int alignment) noexcept
 {
     const bool snapshotChanged = snap != rt.lastAutomationSnapshot;
     const bool resetRequested =
         rt.automationResetRequested.exchange(false, std::memory_order_acquire);
+    // During pre-roll the output clock must not sample before the seek destination.
+    const bool transportJump = resetRequested || subStartSamples != rt.automationLastEndSamples;
+    if (transportJump) rt.automationStartSamples = subStartSamples;
     if (snapshotChanged || resetRequested)
     {
         for (auto& segment : rt.automationSegments) segment = 0;
-        rt.automationLastEndSamples = -1;
         rt.lastAutomationSnapshot = snap;
     }
-    if (snap == nullptr) return;
-
-    const bool discontinuity = (subStartSamples != rt.automationLastEndSamples);
-    const double ms = static_cast<double>(subStartSamples) / rate * 1000.0;
+    const bool discontinuity = transportJump || snapshotChanged;
+    rt.automationLastEndSamples = subStartSamples + numSamples;
+    if (snap == nullptr) return discontinuity;
+    double ms = static_cast<double>(subStartSamples) / rate * 1000.0;
 
     const auto sample = [&](AutomationParam p) {
         const int pi = static_cast<int>(p);
@@ -327,6 +341,8 @@ void BusGraph::applyTrackAutomation(TrackRuntime& rt, const TrackAutomationSnaps
     if (snap->hasParam(AutomationParam::bitCrusherBits)) rt.chain.setBitCrusherBitsTarget(sample(AutomationParam::bitCrusherBits), discontinuity);
     if (snap->hasParam(AutomationParam::bitCrusherBoost)) rt.chain.setBitCrusherBoostTarget(sample(AutomationParam::bitCrusherBoost), discontinuity);
     if (snap->hasParam(AutomationParam::bitCrusherMix)) rt.chain.setBitCrusherMixTarget(sample(AutomationParam::bitCrusherMix), discontinuity);
+    // Level, sends and pan act on the aligned output, not the input being read now.
+    ms = static_cast<double>(juce::jmax(rt.automationStartSamples, subStartSamples - alignment)) / rate * 1000.0;
     if (snap->hasParam(AutomationParam::level)) rt.chain.setLevelTarget(sample(AutomationParam::level), discontinuity);
     if (snap->hasParam(AutomationParam::reverbSend)) rt.reverbSend.store(sample(AutomationParam::reverbSend), std::memory_order_relaxed);
     if (snap->hasParam(AutomationParam::delaySend)) rt.delaySend.store(sample(AutomationParam::delaySend), std::memory_order_relaxed);
@@ -336,7 +352,7 @@ void BusGraph::applyTrackAutomation(TrackRuntime& rt, const TrackAutomationSnaps
         rt.pan.store(p, std::memory_order_relaxed);
     }
 
-    rt.automationLastEndSamples = subStartSamples + numSamples;
+    return discontinuity;
 }
 
 } // namespace silverdaw

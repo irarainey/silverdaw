@@ -310,10 +310,17 @@ void BusGraph::setTrackAutomationPtr(const juce::String& trackId,
     auto it = runtimes.find(trackId);
     if (it != runtimes.end())
     {
-        it->second->publishedAutomation = snap;
+        auto& runtime = *it->second;
+        const auto* previous = runtime.publishedAutomation;
+        runtime.publishedAutomation = snap;
         // Automation lifetime follows the same hazard handshake as clip/runtime
         // pointers, so the caller may retire the old snapshot when this returns.
         publishRenderSnapshot();
+        // No reader of the old lanes can now overwrite the restored static targets.
+        if (previous != nullptr)
+            for (int i = 0; i < TrackAutomationSnapshot::kNumParams; ++i)
+                if (previous->has[i] && (snap == nullptr || !snap->has[i]))
+                    restoreAutomationParam(runtime, static_cast<AutomationParam>(i));
     }
 }
 
@@ -372,10 +379,11 @@ void BusGraph::clear()
     runtimes.clear();
     clipToTrack.clear();
     trackPlugins.clear();
+    latencyCompensationSamples.store(0, std::memory_order_relaxed);
     clearPendingTrackFx();
     pendingAutomation.clear();
     pendingBeatRepeats.clear();
-    sharedFx.reset();
+    sharedFx.requestReset();
 }
 
 } // namespace silverdaw

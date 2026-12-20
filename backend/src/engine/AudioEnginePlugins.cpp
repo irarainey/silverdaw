@@ -96,12 +96,7 @@ bool AudioEngine::moveTrackPlugin(const juce::String& trackId, const juce::Strin
 bool AudioEngine::setTrackPluginBypassed(const juce::String& trackId, const juce::String& slotId,
                                          bool bypassed)
 {
-    auto* chain = busGraph.getTrackPlugins(trackId);
-    if (chain == nullptr) return false;
-
-    // Bypass is an atomic flag the audio thread already reads, so the chain does not change
-    // shape and no barrier is needed.
-    return chain->setSlotBypassed(slotId, bypassed);
+    return busGraph.setTrackPluginBypassed(trackId, slotId, bypassed);
 }
 
 std::vector<plugins::PluginSlotDescriptor> AudioEngine::getTrackPluginSlots(
@@ -171,6 +166,7 @@ bool AudioEngine::openTrackPluginEditor(const juce::String& trackId, const juce:
     auto* instance = slot->getInstance();
     if (instance == nullptr) return false;
 
+    slot->watchEditorChanges();
     pluginEditors.emplace(
         key, std::make_unique<plugins::PluginEditorWindow>(
                  *instance, windowTitle, [this, key]() {

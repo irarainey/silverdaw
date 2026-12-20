@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     End-to-end Release build of Silverdaw — backend (CMake / MSVC), frontend
-    (electron-vite), and a signed Windows MSIX/AppX package (electron-builder).
+    (electron-vite), unsigned Store AppX, signed portable app and signed installer.
 
 .DESCRIPTION
     Runs the release phases in order, aborting on the first failure:
@@ -12,22 +12,10 @@
       2. Compile the Electron main / preload / renderer bundles.
          Output: frontend/out/{main,preload,renderer}
 
-      3. Ensure a self-signed `CN=Silverdaw` code-signing certificate exists in
-         the current user's certificate store (created on first run). The
-         private key stays in the store — it is NEVER exported to the repo.
-
-      4. Package the app three ways from the same bundles:
-         - dist/Silverdaw-<version>.appx        signed self-signed sideload package
-         - dist/Silverdaw-<version>.zip         portable (extract and run, no install/cert)
-         - dist/Silverdaw-<version>-store.appx  UNSIGNED Microsoft Store package
-                                                (Store identity; Microsoft signs at
-                                                ingestion — upload to Partner Center).
-         The sideload package + the exes it wraps are signed via signtool using
-         the cert selected by subject name in electron-builder.yml; the Store
-         package overrides the identity and disables signing.
-
-      5. Export the PUBLIC certificate (dist/Silverdaw-PublicCert.cer) so end
-         users can trust it before sideloading, and print install instructions.
+      3. Package the unsigned Microsoft Store AppX with electron-builder.
+      4. Sign the unpacked executables with the Certum certificate selected by
+         .local/signing-thumbprint.txt, then archive them and build Inno Setup.
+         The installer and uninstaller use the same timestamped signature policy.
 
     Between phases 1 and 2 two guards run. A bundling guard verifies that
     every runtime binary (*.dll / *.exe) the Release backend drops next to
@@ -190,60 +178,35 @@ rebuild the backend so its embedded metadata is regenerated.
 "@
     }
     Write-Host "Version guard OK — app, backend, and built backend exe all report $appVersion." -ForegroundColor Green
+    return $appVersion
 }
 
-# Ensure a self-signed code-signing certificate with Subject `CN=Silverdaw`
-# exists in the current user's `My` store, creating it on first run. The
-# private key lives only in the certificate store and is marked
-# non-exportable, so no key material is ever written into the repository.
-# electron-builder's `signtoolOptions.certificateSubjectName: Silverdaw`
-# picks this cert up by subject name at signing time. Returns the cert object.
-function Get-SilverdawSigningCert {
-    $subject = 'CN=Silverdaw'
-    $codeSigningEku = '1.3.6.1.5.5.7.3.3'
-    $now = Get-Date
-    $existing = Get-ChildItem -Path Cert:\CurrentUser\My |
-        Where-Object {
-            $_.Subject -eq $subject -and
-            $_.NotAfter -gt $now -and
-            ($_.EnhancedKeyUsageList.ObjectId -contains $codeSigningEku)
-        } |
-        Sort-Object NotAfter -Descending |
-        Select-Object -First 1
-
-    if ($existing) {
-        Write-Host "Reusing existing signing cert (thumbprint $($existing.Thumbprint), expires $($existing.NotAfter.ToString('yyyy-MM-dd')))."
-        return $existing
+function Get-InnoCompiler {
+    $candidates = if ($env:ISCC_PATH) {
+        $env:ISCC_PATH
+    } else {
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+        "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
     }
-
-    Write-Host "No '$subject' signing cert found — creating a self-signed one (valid 3 years)."
-    return New-SelfSignedCertificate `
-        -Type CodeSigningCert `
-        -Subject $subject `
-        -FriendlyName 'Silverdaw self-signed code signing' `
-        -KeyUsage DigitalSignature `
-        -KeyExportPolicy NonExportable `
-        -CertStoreLocation Cert:\CurrentUser\My `
-        -NotAfter $now.AddYears(3)
+    foreach ($path in $candidates) {
+        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    }
+    throw 'Install Inno Setup 6.6 or later in the 6.x series, or set ISCC_PATH to ISCC.exe.'
 }
 
-# electron-builder 26.x bundles an old signtool.exe (winCodeSign-2.6.0) that
-# can sign plain executables but NOT MSIX/AppX packages — it fails with
-# "SignTool Error: A required function is not present." The modern signtool
-# from the installed Windows 10/11 SDK does support AppX, so we point
-# electron-builder at it via the SIGNTOOL_PATH env var it honours. Returns the
-# newest x64 SDK signtool.exe, or $null if the SDK is not installed.
-function Get-SdkSignToolPath {
-    $roots = @("${env:ProgramFiles(x86)}\Windows Kits\10\bin", "$env:ProgramFiles\Windows Kits\10\bin")
-    $candidates = foreach ($r in $roots) {
-        if (Test-Path $r) {
-            Get-ChildItem $r -Directory -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -match '^10\.' } |
-                Sort-Object { [version]$_.Name } -Descending |
-                ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' }
+function Assert-UnsignedStorePackage([string]$Path) {
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        if ($archive.GetEntry('AppxSignature.p7x')) {
+            throw 'The Store submission must not be signed locally.'
         }
-    }
-    return $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        $manifest = [xml]::new()
+        $stream = $archive.GetEntry('AppxManifest.xml').Open()
+        try { $manifest.Load($stream) } finally { $stream.Dispose() }
+        $identity = $manifest.Package.Identity
+        Write-Host "Store identity: $($identity.Name), $($identity.Publisher), $($manifest.Package.Properties.PublisherDisplayName)"
+    } finally { $archive.Dispose() }
 }
 
 function Assert-PackagingOutputIdle([string]$OutputDir) {
@@ -255,6 +218,21 @@ function Assert-PackagingOutputIdle([string]$OutputDir) {
     if ($running.Count -gt 0) {
         throw "Packaging output is in use by process IDs $($running.ProcessId -join ', '). Close those app instances before rebuilding: $OutputDir"
     }
+}
+
+$compiler = Get-InnoCompiler
+$signer = Join-Path $PSScriptRoot 'Sign-Windows.ps1'
+$pinFile = Join-Path $repoRoot '.local\signing-thumbprint.txt'
+if (-not (Test-Path -LiteralPath $pinFile -PathType Leaf)) {
+    throw "Save the Certum signing certificate thumbprint in $pinFile."
+}
+$pin = [IO.File]::ReadAllText($pinFile).Trim()
+$previousPin = $env:SILVERDAW_SIGNING_THUMBPRINT
+try {
+    $env:SILVERDAW_SIGNING_THUMBPRINT = $pin
+    & $signer -CheckOnly
+} finally {
+    $env:SILVERDAW_SIGNING_THUMBPRINT = $previousPin
 }
 
 # 1. Backend ---------------------------------------------------------------
@@ -289,7 +267,11 @@ Assert-BackendArtefactsBundled $backendArtefactsDir (Join-Path $frontendDir 'ele
 # VERSIONINFO resource can make the built exe disagree with its own CMake
 # version. Catch both here rather than shipping mismatched metadata.
 Write-Section 'Verify: backend and app versions match'
-Assert-VersionsMatch $backendArtefactsDir $frontendDir $backendDir
+$version = Assert-VersionsMatch $backendArtefactsDir $frontendDir $backendDir
+$distDir = Join-Path $repoRoot 'dist'
+$unpacked = Join-Path $distDir 'win-unpacked'
+$artifact = "Silverdaw-$version"
+$store = Join-Path $distDir "$artifact-store.appx"
 
 # 2. Frontend deps + bundles ----------------------------------------------
 Push-Location $frontendDir
@@ -300,117 +282,57 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "pnpm install failed (exit $LASTEXITCODE)" }
     }
 
-    # 3. Signing certificate --------------------------------------------
-    # Provision the self-signed CN=Silverdaw cert before packaging so
-    # electron-builder can sign the MSIX (and the exes it wraps) via signtool.
-    Write-Section 'Sign: ensure self-signed CN=Silverdaw certificate'
-    $signingCert = Get-SilverdawSigningCert
-
-    # Force electron-builder to use the modern Windows SDK signtool — its
-    # bundled one cannot sign AppX packages (see Get-SdkSignToolPath).
-    $sdkSignTool = Get-SdkSignToolPath
-    if (-not $sdkSignTool) {
-        throw "MSIX signing needs the Windows 10/11 SDK signtool.exe, which was not found under 'Windows Kits\10\bin'. Install the Windows SDK (it ships with the Visual Studio C++ workload used to build the backend)."
-    }
-    $env:SIGNTOOL_PATH = $sdkSignTool
-    Write-Host "Using SDK signtool: $sdkSignTool"
-
-    # 4. Bundles + MSIX package (electron-vite + electron-builder) --------
     Write-Section 'Frontend: verify packaging output is not in use'
-    Assert-PackagingOutputIdle (Join-Path $repoRoot 'dist\win-unpacked')
+    Assert-PackagingOutputIdle $unpacked
     Write-Host 'No processes are running from the packaging output.'
 
-    Write-Section 'Frontend: build bundles + signed MSIX package'
-    # Wipe the previous `dist/` outputs so each release is a clean build —
-    # avoids stale `win-unpacked/` files lingering when source files are
-    # renamed/removed between builds, and guarantees the package we
-    # ship matches exactly the contents of `out/`. We preserve the
-    # `.gitkeep` marker so the directory stays tracked in git.
-    $distDir = Join-Path $repoRoot 'dist'
-    if (Test-Path $distDir) {
-        Get-ChildItem -LiteralPath $distDir -Force -Exclude '.gitkeep' |
-            Remove-Item -Recurse -Force -ErrorAction Stop
-        Write-Host "Cleared $distDir (preserved .gitkeep)"
+    if (Test-Path -LiteralPath $distDir) {
+        Get-ChildItem -LiteralPath $distDir -File | Where-Object {
+            $_.Name -match '^Silverdaw-\d+\.\d+\.\d+(-store\.appx|\.appx|\.zip|-setup\.exe)$' -or
+            $_.Name -eq 'Silverdaw-PublicCert.cer'
+        } | Remove-Item -Force
     }
 
-    pnpm dist --publish never
-    if ($LASTEXITCODE -ne 0) { throw "pnpm dist failed (exit $LASTEXITCODE)" }
-
-    # Second pass: the Microsoft Store package. Same bundles, but a different
-    # identity (Store-assigned Name + Publisher) and NO signing — Microsoft
-    # re-signs at ingestion, and the Store publisher CN is not a cert we hold.
-    # electron-builder produces an unsigned "Windows Store only build" when no
-    # cert resolves (signtoolOptions overridden to null). Distinct `-store`
-    # artifactName so it sits alongside the signed sideload .appx + .zip rather
-    # than overwriting them. Upload dist/Silverdaw-<version>-store.appx manually
-    # to Partner Center.
     Write-Section 'Frontend: build Microsoft Store package (unsigned, Store identity)'
     pnpm dist:store --publish never
     if ($LASTEXITCODE -ne 0) { throw "pnpm dist:store failed (exit $LASTEXITCODE)" }
+    Assert-UnsignedStorePackage $store
 }
 finally {
     Pop-Location
 }
 
-# 5. Export the public certificate ----------------------------------------
-# The .cer is the public half only (no private key) — safe to distribute so
-# users can trust the package before sideloading. dist/ is gitignored.
-Write-Section 'Sign: export public certificate for users to trust'
-$publicCertPath = Join-Path $repoRoot 'dist\Silverdaw-PublicCert.cer'
-Export-Certificate -Cert $signingCert -FilePath $publicCertPath -Type CERT -Force | Out-Null
-Write-Host "Public cert: $publicCertPath"
+# Only the unpacked copy changes now. Stage both downloads until Setup verifies.
+$stage = New-Item -ItemType Directory -Path (Join-Path $distDir ([IO.Path]::GetRandomFileName()))
+try {
+    Write-Section 'Sign and verify portable and installed executables'
+    $env:SILVERDAW_SIGNING_THUMBPRINT = $pin
+    & $signer -Files @(
+        (Join-Path $unpacked 'Silverdaw.exe')
+        (Join-Path $unpacked 'resources\backend\SilverdawBackend.exe')
+        (Join-Path $unpacked 'resources\backend\lame.exe')
+    )
 
-# Report what we produced -------------------------------------------------
+    Write-Section 'Build portable ZIP'
+    $portable = Join-Path $stage.FullName "$artifact.zip"
+    [IO.Compression.ZipFile]::CreateFromDirectory($unpacked, $portable)
+
+    Write-Section 'Build signed Inno Setup installer and uninstaller'
+    # Inno expands $q to a quote and $f to the quoted path it needs signed.
+    $signCommand = '/SSilverdawRelease=$q{0}$q -NoProfile -NonInteractive -File $q{1}$q -Files $f' -f `
+        (Join-Path $PSHOME 'pwsh.exe').Replace('$', '$$'), $signer.Replace('$', '$$')
+    & $compiler /Q "/O$($stage.FullName)" "/F$artifact-setup" "/DAppSource=$unpacked" `
+        "/DProductVersion=$version" $signCommand (Join-Path $PSScriptRoot 'Silverdaw.iss')
+    if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed (exit $LASTEXITCODE)" }
+    $setup = Join-Path $stage.FullName "$artifact-setup.exe"
+    & $signer -VerifyOnly -Files $setup
+    Move-Item -LiteralPath $portable, $setup -Destination $distDir
+} finally {
+    $env:SILVERDAW_SIGNING_THUMBPRINT = $previousPin
+    Remove-Item -LiteralPath $stage.FullName -Recurse -Force
+}
+
 Write-Section 'Done'
-$package = Get-ChildItem -Path (Join-Path $repoRoot 'dist') -Filter 'Silverdaw-*.appx' -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -notlike '*-store.appx' } |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($package) {
-    Write-Host ("Sideload package (signed): {0} ({1:N1} MB)" -f $package.FullName, ($package.Length / 1MB)) -ForegroundColor Green
-    Write-Host ''
-    Write-Host 'To install on a clean machine (self-signed — trust the cert first):' -ForegroundColor Cyan
-    Write-Host '  # 1. Trust the publisher (one-time, elevated PowerShell). A self-signed'
-    Write-Host '  #    cert is its own root, so it must go in the Trusted Root store for'
-    Write-Host '  #    the App Installer GUI to enable Install (Add-AppxPackage also accepts it):'
-    Write-Host "  Import-Certificate -FilePath '$publicCertPath' -CertStoreLocation Cert:\LocalMachine\Root"
-    Write-Host '  # 2. Install the package:'
-    Write-Host ("  Add-AppxPackage -Path '{0}'" -f $package.FullName)
-    Write-Host '  # (Or double-click the .appx to use the App Installer UI.)'
-} else {
-    Write-Warning "No sideload .appx package found under $repoRoot/dist."
-}
-
-# Portable zip (no cert / no install) ------------------------------------
-$portable = Get-ChildItem -Path (Join-Path $repoRoot 'dist') -Filter 'Silverdaw-*.zip' -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($portable) {
-    Write-Host ''
-    Write-Host ("Portable: {0} ({1:N1} MB)" -f $portable.FullName, ($portable.Length / 1MB)) -ForegroundColor Green
-    Write-Host '  # No certificate or install needed: extract anywhere writable and run'
-    Write-Host '  # Silverdaw.exe. (First launch may show a click-through SmartScreen prompt.)'
-}
-
-# Microsoft Store package (unsigned — upload to Partner Center) -----------
-$store = Get-ChildItem -Path (Join-Path $repoRoot 'dist') -Filter 'Silverdaw-*-store.appx' -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($store) {
-    Write-Host ''
-    Write-Host ("Store package (UNSIGNED): {0} ({1:N1} MB)" -f $store.FullName, ($store.Length / 1MB)) -ForegroundColor Green
-    # Read back the packaged identity so it can be cross-checked against the
-    # Partner Center reservation before uploading.
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [System.IO.Compression.ZipFile]::OpenRead($store.FullName)
-    try {
-        $entry = $zip.Entries | Where-Object { $_.FullName -eq 'AppxManifest.xml' }
-        $reader = New-Object System.IO.StreamReader($entry.Open())
-        $manifest = $reader.ReadToEnd(); $reader.Close()
-    } finally { $zip.Dispose() }
-    if ($manifest -match 'Name="([^"]*)"\s+ProcessorArchitecture') { Write-Host ("  Identity/Name           : {0}" -f $Matches[1]) }
-    if ($manifest -match "Publisher='([^']*)'")                     { Write-Host ("  Identity/Publisher      : {0}" -f $Matches[1]) }
-    if ($manifest -match '<PublisherDisplayName>([^<]*)</PublisherDisplayName>') { Write-Host ("  PublisherDisplayName    : {0}" -f $Matches[1]) }
-    Write-Host '  # Verify the three values above match your Partner Center reservation,'
-    Write-Host '  # then upload this .appx at https://partner.microsoft.com (Microsoft signs'
-    Write-Host '  # it at ingestion). It is UNSIGNED and cannot be installed locally.'
-} else {
-    Write-Warning "No Store .appx package found under $repoRoot/dist."
-}
+Write-Host "Microsoft Store (unsigned): $store"
+Write-Host "Portable (signed executables): $distDir\$artifact.zip"
+Write-Host "Installer (signed): $distDir\$artifact-setup.exe"

@@ -5,14 +5,9 @@ import { type ShallowRef } from 'vue'
 import type { Container, Graphics, Text } from 'pixi.js'
 import {
   isClipTempoWarpActive,
-  useProjectStore,
   type Clip,
   type ClipColours
 } from '@/stores/projectStore'
-import {
-  beatRepeatRegionsForClip,
-  trackClipBeatSpans
-} from '@/lib/timeline/beatRepeatAttribution'
 import { libraryItemDisplayName, libraryItemShowsLinkBadge, type LibraryItem } from '@/stores/libraryStore'
 import { useTransportStore } from '@/stores/transportStore'
 import { isWarpPending } from '@/lib/warp'
@@ -31,7 +26,6 @@ export interface ClipHeaderRendererDeps {
 
 export function createClipHeaderRenderer(deps: ClipHeaderRendererDeps) {
   const { tracksLayer, GraphicsCtor, TextCtor, transport, acquireGraphics } = deps
-  const project = useProjectStore()
 
   function drawClipHeader(
     clip: Clip,
@@ -40,7 +34,8 @@ export function createClipHeaderRenderer(deps: ClipHeaderRendererDeps) {
     clipW: number,
     palette: ClipColours,
     libItem: LibraryItem | undefined,
-    headerSourceBpm: number | undefined
+    headerSourceBpm: number | undefined,
+    hasBeatRepeat: boolean
   ): void {
     const tracksL = tracksLayer.value
     const G = GraphicsCtor.value
@@ -97,15 +92,6 @@ export function createClipHeaderRenderer(deps: ClipHeaderRendererDeps) {
     const SPIN_BADGE_W = hasBackspin ? SPIN_BADGE_FULL_W : 0
     const hasReversed = clip.reversed === true
     const REV_BADGE_W = hasReversed ? REV_BADGE_FULL_W : 0
-    const repeatTrack = project.tracks.find((track) => track.id === clip.trackId)
-    const repeatRegions = repeatTrack?.beatRepeats ?? []
-    const hasBeatRepeat =
-      repeatRegions.length > 0 &&
-      beatRepeatRegionsForClip(
-        repeatRegions,
-        clip.id,
-        trackClipBeatSpans(repeatTrack, project.clips, transport.bpm)
-      ).length > 0
     const REPEAT_BADGE_W = hasBeatRepeat ? REPEAT_BADGE_FULL_W : 0
     const BADGE_COUNT =
       (isLinked ? 1 : 0) +

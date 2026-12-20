@@ -2,6 +2,7 @@
 
 #include "AudioEngine.h"
 #include "WarpProcessor.h"
+#include "WarpTiming.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -15,7 +16,7 @@ namespace silverdaw::scratch
 namespace
 {
 
-constexpr int kPreparationVersion = 1;
+constexpr int kPreparationVersion = 2;
 constexpr int kRenderBlockSize = 8192;
 constexpr double kLongUnwarpedClipSeconds = 30.0;
 
@@ -181,10 +182,9 @@ bool prepareSourceToCache(const SourcePreparationSettings& settings,
     }
 
     const double pitchScale = warpPitchScale(settings.semitones, settings.cents);
+    const double ratio = effectiveWarpRatioForSamples(sourceSamples, reader->sampleRate, settings.tempoRatio);
     const bool renderWarped =
-        settings.warpEnabled
-        && (std::abs(settings.tempoRatio - 1.0) > 1.0e-4
-            || std::abs(pitchScale - 1.0) > 1.0e-4);
+        settings.warpEnabled && (ratio != 1.0 || std::abs(pitchScale - 1.0) > 1.0e-4);
     juce::AudioBuffer<float> prepared;
     if (renderWarped)
     {
@@ -197,10 +197,10 @@ bool prepareSourceToCache(const SourcePreparationSettings& settings,
             channels, reader->sampleRate, parseWarpMode(settings.warpMode),
             pitchScale, kRenderBlockSize);
         warp.prepareToPlay(kRenderBlockSize);
-        warp.setTempoRatio(settings.tempoRatio);
+        warp.setTempoRatio(ratio);
         warp.seekSource(0);
         const auto outputSamples64 = WarpProcessor::timelineSamplesForSourceSamples(
-            sourceSamples, settings.tempoRatio);
+            sourceSamples, ratio);
         if (outputSamples64 <= 0 || outputSamples64 > std::numeric_limits<int>::max())
         {
             error = "Prepared scratch audio is too large";

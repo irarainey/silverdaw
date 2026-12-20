@@ -18,7 +18,8 @@ struct LoadResult
 };
 
 // Saves an atomic wrapper around the ValueTree JSON so root-level metadata can evolve independently.
-juce::Result save(const juce::File& file, const ProjectState& project);
+// On first save, files copied from artifactRoot are already relative to the new project.
+juce::Result save(const juce::File& file, const ProjectState& project, const juce::File& artifactRoot = {});
 
 enum class ViewStateScope { All, ExportPreferencesOnly };
 

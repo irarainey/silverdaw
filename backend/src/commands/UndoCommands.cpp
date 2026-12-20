@@ -282,6 +282,13 @@ void endUndoGroup() noexcept
 
 namespace
 {
+void capturePendingPluginEdits(AudioEngine& engine, ProjectState& project)
+{
+    // Undoing an add or redoing a removal can detach an edited insert's tree node.
+    if (project.hasPendingPluginEdits() || engine.consumePluginEdits())
+        captureTrackPluginStates(engine, project);
+}
+
 // Apply an already-performed undo/redo to the engine and broadcast the result. Uses the
 // incremental clip-only fast path when the change set supports it (single-transaction, non-
 // structural clip edits), falling back to the full teardown + `rebuildEngineFromProject` for
@@ -305,6 +312,8 @@ void applyUndoRedoToEngine(const char* label, silverdaw::AudioEngine& engine,
         const double playheadMs = engine.getPositionMs();
         engine.stop();
         for (const auto& id : preIds) engine.removeClip(id);
+        for (const auto& id : changes.removedTrackIds)
+            if (!projectState.hasTrack(id)) engine.retireTrackFxState(id);
         silverdaw::rebuildEngineFromProject(engine, projectState, peakPool, decodedCache);
         engine.setPositionMs(playheadMs);
     }
@@ -349,6 +358,7 @@ void handleEditUndo(silverdaw::AudioEngine& engine, silverdaw::ProjectState& pro
     const auto preIds = silverdaw::collectClipIds(projectState);
 
     const double tStart = juce::Time::getMillisecondCounterHiRes();
+    capturePendingPluginEdits(engine, projectState);
     projectState.performUndo();
     const double tStateChange = juce::Time::getMillisecondCounterHiRes();
 
@@ -372,6 +382,7 @@ void handleEditRedo(silverdaw::AudioEngine& engine, silverdaw::ProjectState& pro
     const auto preIds = silverdaw::collectClipIds(projectState);
 
     const double tStart = juce::Time::getMillisecondCounterHiRes();
+    capturePendingPluginEdits(engine, projectState);
     projectState.performRedo();
     const double tStateChange = juce::Time::getMillisecondCounterHiRes();
 

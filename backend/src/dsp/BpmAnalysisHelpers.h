@@ -5,6 +5,7 @@
 // calibration harness and the DSP tests — the harness and the tests must
 // exercise the shipped implementation, not a copy of it.
 
+#include <cstddef>
 #include <vector>
 
 namespace silverdaw
@@ -39,6 +40,10 @@ bool fitPeriodAndAnchor(const std::vector<double>& beats, double initialPeriod, 
                         double& outPeriod, double& outAnchor, double& outRmsResidual, int& outKeptCount);
 
 std::vector<double> computeOdf(const std::vector<float>& signal, int envHop);
+
+bool hasRepeatedOnsets(const std::vector<double>& odf, double envRate, std::size_t start, std::size_t end);
+bool hasTempoChange(const std::vector<double>& odf, double envRate, std::size_t start,
+                    double periodSec, double tolerance);
 
 double autocorrPreferredLag(const std::vector<double>& odf, int minLag, int maxLag, double preferredLag);
 

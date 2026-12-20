@@ -26,7 +26,7 @@ void handleProjectSaveViewState(const juce::var& payload, AudioEngine& engine, P
                                 BridgeServer& bridge, const ProjectSession& session);
 void handleProjectRename(const juce::var& payload, ProjectState& projectState, BridgeServer& bridge);
 void handleProjectAutosave(const juce::var& payload, AudioEngine& engine, ProjectState& projectState,
-                           BridgeServer& bridge);
+                           BridgeServer& bridge, const ProjectSession& session);
 void handleProjectLoadRecovery(const juce::var& payload, AudioEngine& engine, ProjectState& projectState,
                                BridgeServer& bridge, ProjectSession& session, juce::ThreadPool& peakPool,
                                const DecodedCache& decodedCache);

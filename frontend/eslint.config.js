@@ -85,7 +85,7 @@ export default [
       '@typescript-eslint/no-unused-vars': 'off'
     }
   },
-  // CommonJS build/config scripts (e.g. electron-builder.store.cjs) run in Node
+  // CommonJS build/config scripts run in Node
   // with require/module/__dirname — give them the CommonJS source type and Node
   // globals so those aren't flagged as undefined.
   {

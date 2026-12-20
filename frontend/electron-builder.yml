@@ -1,17 +1,10 @@
 # electron-builder packaging configuration for Silverdaw.
 #
-# Produces a Windows MSIX/AppX package (`Silverdaw-<version>.appx`), a portable
-# zip (`Silverdaw-<version>.zip` — extract and run, no install/cert), plus an
-# unpacked app directory under `<repo>/dist/win-unpacked/` for local smoke
-# tests. The JUCE backend exe and native dependencies ship as `extraResources`
+# Build the unsigned Store AppX first. scripts/Build-Release.ps1 then signs
+# the unpacked app in dist/win-unpacked for the portable ZIP and Inno Setup.
+# The JUCE backend exe and native dependencies ship as `extraResources`
 # under `<install>/resources/backend/`, resolved from `process.resourcesPath`.
 # Icons remain inside the application ASAR and use `app.getAppPath()`.
-#
-# MSIX replaces the previous NSIS installer: the NSIS `System.dll` plugin was
-# crashing intermittently at launch (0xC0000005) when Windows Defender scanned
-# the freshly-extracted plugin, and MSIX has no such stub. MSIX is also the
-# single artefact that supports both direct sideloading (self-signed, see
-# `scripts/Build-Release.ps1`) and later Microsoft Store submission.
 
 appId: com.silverdaw.app
 productName: Silverdaw
@@ -117,48 +110,15 @@ win:
     - target: appx
       arch:
         - x64
-    # Portable distribution: a plain zip of the unpacked app. Users extract it
-    # anywhere writable and run Silverdaw.exe directly — no certificate trust
-    # and no install step (worst case a one-time, click-through SmartScreen
-    # prompt from Mark-of-the-Web). Trade-off vs the MSIX: no Start-menu entry,
-    # no `.silverdaw` association, no Apps & features uninstall, no auto-update.
-    # The exes inside are already signtool-signed (the zip itself is not
-    # signable). Produces dist/Silverdaw-<version>.zip.
-    - target: zip
-      arch:
-        - x64
   icon: resources/icons/icon.ico
-  artifactName: ${productName}-${version}.${ext}
-  # Sign the package (and the executables it wraps) with a self-signed
-  # code-signing certificate whose Subject is `CN=Silverdaw`, selected from
-  # the local Windows certificate store by subject name. `signtool` reads the
-  # matching cert (and its private key) straight from `Cert:\CurrentUser\My`,
-  # so NO private key material (.pfx) is ever written into the repo tree.
-  #
-  # `scripts/Build-Release.ps1` creates the cert on first run if it is
-  # missing and exports only the PUBLIC `.cer` (for users to trust) into the
-  # gitignored `dist/`. A build on a machine without that cert will fail at
-  # the signing step — that is expected; run Build-Release.ps1 to provision it.
-  #
-  # Store submission uses a different identity (Microsoft re-signs), so a
-  # Store build overrides this — see the Store-readiness review.
-  signtoolOptions:
-    certificateSubjectName: Silverdaw
-    # SHA256 only. electron-builder's default also does a legacy SHA1 pass,
-    # which the modern Windows SDK signtool rejects (it refuses to sign
-    # without an explicit /fd on that pass). SHA256-only is the correct,
-    # secure choice and matches AppX signing requirements.
-    signingHashAlgorithms:
-      - sha256
+  artifactName: ${productName}-${version}-store.${ext}
+  # Retain icon and VERSIONINFO editing, but never sign the Store submission.
+  signExecutable: false
 
-# MSIX/AppX package metadata. `publisher` MUST exactly match the Subject of
-# the signing certificate (`CN=Silverdaw`) or Windows refuses to install the
-# package. `identityName`/`publisher`/`publisherDisplayName` are the
-# self-signed sideloading values; when publishing to the Microsoft Store,
-# replace them with the identity Partner Center assigns to the reserved app.
+# Partner Center product identity (Store ID 9N8T25L0462F).
 appx:
-  identityName: Silverdaw
-  publisher: CN=Silverdaw
+  identityName: Silverdaw.Silverdaw
+  publisher: CN=E964BA15-3E84-409B-A15B-C19944DB8168
   publisherDisplayName: Silverdaw
   displayName: Silverdaw
   applicationId: Silverdaw

@@ -42,6 +42,7 @@ bool AudioEngine::play()
 
     // Fill the plugin delay lines before the gate opens, so the first block already carries
     // audio instead of the alignment's worth of silence (ADR 0026).
+    busGraph.snapAutomationCursors();
     primePluginPipeline();
 
     // On a sleep-prone (USB) endpoint, MasterClockSource runs a short audio-thread wake pre-roll
@@ -51,7 +52,6 @@ bool AudioEngine::play()
     // runs entirely on the audio thread (no message-thread block) and preserves the downbeat
     // position; non-sleep-prone endpoints skip it and play instantly.
     master.setPlaying(true);
-    busGraph.snapAutomationCursors();
     updateTimelineLoopTimer();
     silverdaw::log::info("engine", "play (tracks=" + juce::String(static_cast<int>(tracks.size())) +
                                        " pos=" + juce::String(master.getPositionSamples()) +

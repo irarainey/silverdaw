@@ -1,6 +1,5 @@
 allowBuilds:
   electron: true
-  electron-winstaller: true
   esbuild: true
   # vue-demi ships a postinstall that picks Vue 2 vs Vue 3 by rewriting its
   # own files. We don't need it (we use Vue 3 directly), and pnpm 11 errors
@@ -26,6 +25,12 @@ nodeLinker: hoisted
 #
 # As of pnpm 10+, overrides live here rather than under `pnpm` in package.json.
 overrides:
+  # Only Squirrel loads this peer. AppX and ZIP don't need its
+  # electron-winstaller -> temp -> rimraf dependency on glob 7.
+  'app-builder-lib@26.18.0>electron-builder-squirrel-windows': '-'
+  # ASAR 3 expects glob 7 callbacks; ASAR 4 supports the patched promise API.
+  '@electron/asar@3': 4.3.4
+  glob@14: ^14.0.6
   # node-gyp pins undici ^6 — patched in 6.29.1. The v7 line reaches 7.30.1
   # unaided, so scope this to major 6 and leave v7 to normal resolution.
   undici@6: ^6.29.1

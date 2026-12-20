@@ -6,13 +6,17 @@
 #include "TestRegistry.h"
 
 #include "AudioEngine.h"
+#include "BridgeServer.h"
 #include "DecodedCache.h"
 #include "MixdownCommands.h"
 #include "MixdownEngine.h"
 #include "PluginChain.h"
 #include "PluginCommands.h"
+#include "ProjectFile.h"
+#include "ProjectSession.h"
 #include "ProjectState.h"
 #include "ProjectStateTypes.h"
+#include "UndoCommands.h"
 
 #include <juce_core/juce_core.h>
 
@@ -126,6 +130,68 @@ void testMixdownCapturesEnginePluginState()
             "capturing a mixdown must not write live plugin state into the project");
 }
 
+void testPluginEditsAndRemovalUndo()
+{
+    ProjectState project;
+    AudioEngine engine;
+    auto slot = makeSlot("insert", "test:offline-insert", "Insert");
+    require(project.addTrack("track") && project.addTrackPlugin("track", slot), "add insert");
+    project.markClean();
+    project.markPluginEdited();
+    project.getUndoManager().beginNewTransaction();
+    project.setTrackGain("track", 0.3F);
+    require(project.performUndo() && project.isDirty(), "unrelated undo cannot discard a pending plugin edit");
+    slot.state = plugins::encodeStateChunk(juce::MemoryBlock("edited", 6));
+    engine.setTrackPluginsFromState("track", {slot});
+    project.getUndoManager().beginNewTransaction();
+    captureTrackPluginStates(engine, project, "track", "insert");
+    require(engine.removeTrackPlugin("track", "insert") && project.removeTrackPlugin("track", "insert"),
+            "remove the insert");
+    require(project.performUndo() && project.getTrackPlugins("track").front().state == slot.state,
+            "undo must restore the edited chunk, not the saved one");
+    project.markClean();
+    require(!project.isDirty(), "save clears the pending plugin edit");
+}
+
+void testUndoRedoPluginTrack()
+{
+    ProjectState project;
+    ProjectSession session;
+    AudioEngine engine;
+    BridgeServer bridge("", nullptr);
+    juce::ThreadPool pool(1);
+    DecodedCache cache;
+    auto slot = makeSlot("slot", "test:offline-insert", "Insert");
+    slot.state = plugins::encodeStateChunk(juce::MemoryBlock("old", 3));
+    require(project.addTrack("track") && project.addTrackPlugin("track", slot), "add track with insert");
+    slot.state = plugins::encodeStateChunk(juce::MemoryBlock("new", 3));
+    engine.setTrackPluginsFromState("track", {slot});
+    project.markPluginEdited();
+    handleEditUndo(engine, project, bridge, session, pool, cache);
+    require(!project.hasTrack("track") && engine.getTrackPluginSlots("track").empty(),
+            "undoing a track add must retire its chain");
+    handleEditRedo(engine, project, bridge, session, pool, cache);
+    const auto restored = project.getTrackPlugins("track");
+    require(restored.size() == 1 && restored.front().state == slot.state,
+            "redo must restore the plugin's last edited state");
+}
+
+void testTrackGainRoutingRoundTrip()
+{
+    ProjectState project;
+    const juce::TemporaryFile file(".silverdaw");
+    for (const bool modern : {true, false})
+    {
+        if (!modern) require(project.replaceTree(juce::ValueTree("PROJECT")).wasOk(), "load legacy tree");
+        require(ProjectFile::save(file.getFile(), project).wasOk(), "save gain routing");
+        ProjectState restored;
+        require(ProjectFile::load(file.getFile(), restored).ok, "reload gain routing");
+        require(restored.usesPostFxTrackGain() == modern &&
+                    snapshotProjectForMixdown(restored).postFxTrackGain == modern,
+                "only new projects should use post-insert faders in playback and mixdown");
+    }
+}
+
 void testTrackPluginJsonExposesUnresolvedWithoutPersistingIt()
 {
     silverdaw::ProjectState state;
@@ -217,6 +283,9 @@ void testUnresolvedPluginNoticeIsSilentWhenEverythingResolves()
 
 void addProjectStateTrackPluginTests(std::vector<TestCase>& tests)
 {
+    tests.push_back({"ProjectState plugin edit survives undo and removal", testPluginEditsAndRemovalUndo});
+    tests.push_back({"ProjectState undo and redo keep edited plugin track state", testUndoRedoPluginTrack});
+    tests.push_back({"ProjectState track gain routing round-trips old and new projects", testTrackGainRoutingRoundTrip});
     tests.push_back({"ProjectState track plugin slots round-trip", testTrackPluginCrudRoundTrip});
     tests.push_back({"Mixdown captures live plugin state without editing the project", testMixdownCapturesEnginePluginState});
     tests.push_back({"ProjectState track plugin reorder skips non-plugin children",

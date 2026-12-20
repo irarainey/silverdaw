@@ -3,14 +3,12 @@
 // mapping) and the store (clamping). Values are stored/sent in native units.
 
 import type { AutomationParamId, AutomationPoint } from '@shared/bridge-protocol'
+import { clampValue, type ValueClamp } from './breakpoints'
 
-export interface AutomationParamDescriptor {
+export interface AutomationParamDescriptor extends ValueClamp {
   readonly id: AutomationParamId
   /** Short label for the lane header / parameter picker. */
   readonly label: string
-  /** Inclusive native-unit range. */
-  readonly min: number
-  readonly max: number
   /** Resting value when no curve exists. */
   readonly defaultValue: number
   /** Format a native value for a compact readout. */
@@ -43,7 +41,7 @@ export const AUTOMATION_PARAMS: Record<AutomationParamId, AutomationParamDescrip
   saturationDrive: { id: 'saturationDrive', label: 'Saturation Drive', min: 0, max: 1, defaultValue: 0, format: fmtPct },
   saturationMix: { id: 'saturationMix', label: 'Saturation Mix', min: 0, max: 1, defaultValue: 1, format: fmtPct },
   bitCrusherRate: { id: 'bitCrusherRate', label: 'Crusher Rate', min: 0.01, max: 1, defaultValue: 1, format: fmtPct },
-  bitCrusherBits: { id: 'bitCrusherBits', label: 'Crusher Bits', min: 1, max: 16, defaultValue: 16, format: (value) => `${Math.round(value)}-bit` },
+  bitCrusherBits: { id: 'bitCrusherBits', label: 'Crusher Bits', min: 1, max: 16, integer: true, defaultValue: 16, format: (value) => `${Math.round(value)}-bit` },
   bitCrusherBoost: { id: 'bitCrusherBoost', label: 'Crusher Boost', min: 0, max: 1, defaultValue: 0, format: (value) => `+${Math.round(value * 12)} dB` },
   bitCrusherMix: { id: 'bitCrusherMix', label: 'Crusher Mix', min: 0, max: 1, defaultValue: 0, format: fmtPct },
   level: { id: 'level', label: 'Gain', min: -60, max: 6, defaultValue: 0, format: fmtDb }
@@ -94,6 +92,11 @@ export function automationDescriptor(paramId: AutomationParamId): AutomationPara
   return AUTOMATION_PARAMS[paramId]
 }
 
+export function automationStep(paramId: AutomationParamId, fine = false): number {
+  const d = AUTOMATION_PARAMS[paramId]
+  return d.integer ? 1 : (d.max - d.min) * (fine ? 0.01 : 0.05)
+}
+
 /** Map a native value to a 0..1 fraction (0 = bottom of the lane). */
 export function valueToFraction(paramId: AutomationParamId, value: number): number {
   const d = AUTOMATION_PARAMS[paramId]
@@ -104,8 +107,7 @@ export function valueToFraction(paramId: AutomationParamId, value: number): numb
 /** Map a 0..1 fraction back to a native value. */
 export function fractionToValue(paramId: AutomationParamId, fraction: number): number {
   const d = AUTOMATION_PARAMS[paramId]
-  const f = Math.min(1, Math.max(0, fraction))
-  return d.min + f * (d.max - d.min)
+  return clampValue(d.min + fraction * (d.max - d.min), d)
 }
 
 /** Preserve a copied curve's visual shape while translating it into a new parameter's units. */

@@ -19,6 +19,7 @@ MixdownSnapshot snapshotProjectForMixdown(const ProjectState& project,
                                           double backspinCurve, SnapshotScope scope)
 {
     MixdownSnapshot snapshot;
+    snapshot.postFxTrackGain = project.usesPostFxTrackGain();
     const int explicitRate = project.getTargetSampleRate();
     snapshot.projectSampleRate = isSupportedSampleRate(explicitRate)
                                      ? explicitRate

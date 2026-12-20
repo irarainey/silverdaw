@@ -59,6 +59,7 @@ function makeVp(opts: {
   uiZoomPxPerSecond?: number
 } = {}): ReturnType<typeof useClipEditorViewport> {
   const vp = useClipEditorViewport({
+    reversed: ref(opts.timelineClip?.reversed === true),
     editorItem: ref(opts.editorItem ?? null) as never,
     editsExistingClip: ref(opts.editsExistingClip ?? false) as never,
     timelineClip: ref(opts.timelineClip ?? null) as never,
@@ -72,6 +73,35 @@ function makeVp(opts: {
 }
 
 describe('useClipEditorViewport — view bounds', () => {
+  it('keeps the displayed part of a reversed clip through crop, save and source view', () => {
+    const vp = makeVp({
+      editorItem: makeItem(), editsExistingClip: true,
+      timelineClip: makeTimelineClip({ inMs: 0, durationMs: 10000, reversed: true })
+    })
+    vp.selectionDurationMs.value = 2000
+    expect(vp.selectionSourceInMs.value).toBe(8000)
+    vp.snapCropViewToSelection()
+    expect(vp.cropViewInMs.value).toBe(8000)
+    expect(vp.selectionSourceInMs.value).toBe(8000)
+    vp.viewExpanded.value = true
+    expect(vp.selectionInMs.value).toBe(0)
+    vp.viewExpanded.value = false
+    vp.selectionInMs.value = 8250
+    vp.selectionDurationMs.value = 500
+    vp.snapCropViewToSelection()
+    expect(vp.selectionSourceInMs.value).toBe(9250)
+  })
+
+  it('retains intentional leading silence when cropping the other edge', () => {
+    const vp = makeVp({
+      editorItem: makeItem(), editsExistingClip: true, timelineClip: makeTimelineClip({ inMs: -50 })
+    })
+    vp.selectionDurationMs.value = 500
+    vp.snapCropViewToSelection()
+    expect(vp.viewInMs.value).toBe(-50)
+    expect(vp.viewEndMs.value).toBe(450)
+  })
+
   it('reports zero bounds when no item is loaded', () => {
     const vp = makeVp({ editorItem: null })
     expect(vp.viewInMs.value).toBe(0)

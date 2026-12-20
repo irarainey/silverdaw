@@ -33,14 +33,14 @@ void handleProjectNew(silverdaw::AudioEngine& engine, silverdaw::ProjectState& p
         engine.removeClip(id);
     }
 
-    juce::ValueTree fresh(juce::Identifier{"PROJECT"});
-    fresh.setProperty(juce::Identifier{"name"}, silverdaw::ProjectState::kDefaultName, nullptr);
+    engine.clearProjectEffects();
+    auto fresh = ProjectState::newProjectTree();
     // A brand-new empty project opens slightly below unity so a first mix has
     // headroom; opened/loaded projects keep their own stored master volume.
     fresh.setProperty(juce::Identifier{"masterVolume"},
                       silverdaw::ProjectState::kDefaultMasterVolume, nullptr);
     projectState.replaceTree(fresh);
-    session.currentPath.clear();
+    session.adoptProject({});
 
     // A new project abandons any unsaved session's generated artifacts; clear the
     // temp workspace so stray stems/samples never leak into the next save.
@@ -96,6 +96,7 @@ void handleProjectLoad(const juce::var& payload, silverdaw::AudioEngine& engine,
     {
         engine.removeClip(id);
     }
+    engine.clearProjectEffects();
     ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::RebuildEngine);
     silverdaw::rebuildEngineFromProject(engine, projectState, peakPool, decodedCache);
     // Legacy projects predate the bpmSeeded flag; if the loaded project already
@@ -115,7 +116,7 @@ void handleProjectLoad(const juce::var& payload, silverdaw::AudioEngine& engine,
     // Prime read-ahead at the restored playhead to avoid first-play gaps.
     ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::PrimePlayback);
     engine.primeTracksForPlayback(silverdaw::kLoadPrimeBudgetMs);
-    session.currentPath = filePath;
+    session.adoptProject(filePath);
 
     ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::ProjectSnapshotBuild);
     const auto snapshot = silverdaw::buildProjectStateEnvelope(session, projectState, true);
@@ -149,6 +150,8 @@ void handleProjectSave(const juce::var& payload, silverdaw::AudioEngine& engine,
         p->setProperty("filePath", filePath);
         p->setProperty("ok", false);
         p->setProperty("error", juce::String("No project path; use Save As first"));
+        const auto requestId = tryGetRequiredString(payload, "requestId");
+        if (requestId) p->setProperty("requestId", *requestId);
         bridge.broadcast("PROJECT_SAVED", juce::var(p));
         return;
     }
@@ -165,20 +168,7 @@ void handleProjectSave(const juce::var& payload, silverdaw::AudioEngine& engine,
     }
 
     // Capture playhead on save without marking it as a user edit.
-    const double playheadMs = engine.getPositionMs();
-    projectState.setPlayheadMs(playheadMs);
-
-    if (wasUnsaved)
-    {
-        ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::MigrateArtifacts);
-        // Moves temp Stems/Samples beside the project, rebases paths, and rebuilds
-        // the engine (which resets the transport); restore the user's playhead after.
-        silverdaw::migrateTempArtifactsIntoProject(filePath, engine, projectState, peakPool, decodedCache);
-        if (playheadMs > 0.0)
-        {
-            engine.setPositionMs(playheadMs);
-        }
-    }
+    projectState.setPlayheadMs(engine.getPositionMs());
 
     // Adopt the chosen file's basename BEFORE serialising, so the name the user
     // picked is the name that reaches disk. Renaming after the write left the file
@@ -204,18 +194,24 @@ void handleProjectSave(const juce::var& payload, silverdaw::AudioEngine& engine,
 
     ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::CapturePluginState);
     silverdaw::captureTrackPluginStates(engine, projectState);
-    ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::SaveFile);
-    const auto result = silverdaw::ProjectFile::save(juce::File(filePath), projectState);
+    if (!wasUnsaved) ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::SaveFile);
+    const juce::File projectFile(filePath);
+    const bool pathChanged = session.currentPath != filePath;
+    const auto result = wasUnsaved
+        ? saveProjectWithTempArtifacts(projectFile, tempArtifactsRoot(), engine, projectState, peakPool, decodedCache)
+        : ProjectFile::save(projectFile, projectState);
     auto* p = new juce::DynamicObject();
     p->setProperty("filePath", filePath);
     p->setProperty("ok", result.wasOk());
+    const auto requestId = tryGetRequiredString(payload, "requestId");
+    if (requestId) p->setProperty("requestId", *requestId);
     if (!result.wasOk())
     {
         p->setProperty("error", result.getErrorMessage());
     }
     if (result.wasOk())
     {
-        session.currentPath = filePath;
+        if (pathChanged) session.adoptProject(filePath);
         // markClean emits PROJECT_DIRTY(false).
         ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::MarkClean);
         projectState.markClean();
@@ -230,7 +226,7 @@ void handleProjectSave(const juce::var& payload, silverdaw::AudioEngine& engine,
     silverdaw::log::info("project",
                          juce::String("PROJECT_SAVE ") + (isSaveAs ? "(as) " : "") +
                              (result.wasOk() ? "ok" : "fail: " + result.getErrorMessage()) + " path=" + filePath);
-    if (result.wasOk() && isSaveAs)
+    if (result.wasOk() && (isSaveAs || pathChanged))
     {
         // Save As changes filePath/name without a separate rename ack.
         ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::ProjectSnapshotBuild);
@@ -304,15 +300,20 @@ void handleProjectRename(const juce::var& payload, silverdaw::ProjectState& proj
 
 // Autosave must not touch currentPath or clear dirty state.
 void handleProjectAutosave(const juce::var& payload, silverdaw::AudioEngine& engine,
-                           silverdaw::ProjectState& projectState, silverdaw::BridgeServer& bridge)
+                           silverdaw::ProjectState& projectState, silverdaw::BridgeServer& bridge,
+                           const ProjectSession& session)
 {
     const juce::String filePath = tryGetRequiredString(payload, "filePath").value_or(juce::String{});
     auto* p = new juce::DynamicObject();
     p->setProperty("filePath", filePath);
-    if (filePath.isEmpty())
+    const auto requestId = tryGetRequiredString(payload, "requestId");
+    if (requestId) p->setProperty("requestId", *requestId);
+    const bool replaced = payload.hasProperty("projectSessionId")
+                       && payload["projectSessionId"].toString() != session.projectSessionId;
+    if (filePath.isEmpty() || replaced)
     {
         p->setProperty("ok", false);
-        p->setProperty("error", juce::String("Missing filePath"));
+        p->setProperty("error", replaced ? "The project changed before autosave" : "Missing filePath");
         ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::SaveAcknowledgement);
         bridge.broadcast("PROJECT_AUTOSAVED", juce::var(p));
         ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::Finalize);
@@ -392,6 +393,7 @@ void handleProjectLoadRecovery(const juce::var& payload, silverdaw::AudioEngine&
     {
         engine.removeClip(id);
     }
+    engine.clearProjectEffects();
     ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::RebuildEngine);
     silverdaw::rebuildEngineFromProject(engine, projectState, peakPool, decodedCache);
     // Recovered legacy autosaves: treat existing on-track content as an
@@ -411,7 +413,7 @@ void handleProjectLoadRecovery(const juce::var& payload, silverdaw::AudioEngine&
     engine.primeTracksForPlayback(silverdaw::kLoadPrimeBudgetMs);
 
     // Never expose the autosave path as the user's working file.
-    session.currentPath = originalPath;
+    session.adoptProject(originalPath);
 
     ProjectPerformanceTrace::checkpoint(ProjectPerformancePhase::ProjectSnapshotBuild);
     const auto snapshot = silverdaw::buildProjectStateEnvelope(session, projectState, true);

@@ -313,6 +313,7 @@ export const SILENCED_TRACK_PALETTE: readonly TrackPaletteEntry[] = TRACK_PALETT
 
 /** Snapshot of a clip's reproducible state, used by Cut / Copy / Paste. */
 export interface ClipboardEntry {
+  reversed?: boolean
   sourceTrackId: string
   /** Source clip's `startMs`; paste lands at the playhead. */
   sourceStartMs: number
@@ -375,6 +376,8 @@ export interface ProjectState {
   /** Stable id bucketing autosave artefacts. Derived from the file path (saved) or a
    *  UUID (untitled); refreshed on PROJECT_STATE reset=true. Null until first snapshot. */
   projectId: string | null
+  /** Engine session owning this snapshot; changes even when reopening the same path. */
+  projectSessionId: string | null
   /** Project id from the recovery manifest while an untitled recovery load is in flight. */
   pendingRecoveredProjectId: string | null
   /** `projectId` before the last Load/New/Save As; lets autosave delete the old bucket safely. */

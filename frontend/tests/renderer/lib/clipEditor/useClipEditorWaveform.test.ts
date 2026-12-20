@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import { Container } from 'pixi.js'
+import { createClipEditorWaveformPasses } from '@/lib/clipEditor/clipEditorWaveformPasses'
 import { useClipEditorWaveform, type ClipEditorWaveformDeps } from '@/lib/clipEditor/useClipEditorWaveform'
 import type { EditorHiResPeaks, ItemChannelPeaks, LibraryItem } from '@/stores/libraryStore'
 
@@ -20,8 +23,8 @@ interface Harness {
   hiRes: { value: EditorHiResPeaks | null }
 }
 
-function makeWaveform(h: Harness): ReturnType<typeof useClipEditorWaveform> {
-  const deps: ClipEditorWaveformDeps = {
+function waveformDeps(h: Harness): ClipEditorWaveformDeps {
+  return {
     sourceBeatGrid: () => null,
     sourceItem: () => h.source.value,
     sourceDurationMs: () => 0,
@@ -57,13 +60,33 @@ function makeWaveform(h: Harness): ReturnType<typeof useClipEditorWaveform> {
     waveformStereoLanes: ref(false),
     canvasCssWidth: ref(0)
   }
-  return useClipEditorWaveform(deps)
+}
+
+function makeWaveform(h: Harness): ReturnType<typeof useClipEditorWaveform> {
+  return useClipEditorWaveform(waveformDeps(h))
+}
+
+function drawLane(deps: ClipEditorWaveformDeps, viewIn: number, viewEnd: number, W: number) {
+  const pushQuad = vi.fn()
+  const passes = createClipEditorWaveformPasses({
+    deps, acquireGraphics: () => null, acquireText: () => null,
+    meshBuilder: { beginFrame: vi.fn(), reset: vi.fn(), pushQuad, flush: () => true, dropPool: vi.fn() }
+  })
+  const layer = new Container()
+  const vDur = viewEnd - viewIn
+  passes.drawWaveform(layer, deps.sourceItem()!, {
+    viewIn, viewEnd, vDur, W, H: 100, worldW: W, scrollPx: 0,
+    worldPxPerMs: W / vDur, waveTop: 0, waveH: 100, waveMid: 50
+  })
+  layer.destroy()
+  return pushQuad.mock.calls
 }
 
 describe('useClipEditorWaveform — hi-res peaks request', () => {
   let h: Harness
 
   beforeEach(() => {
+    setActivePinia(createPinia())
     sendMock.mockClear()
     h = {
       zoom: { value: 8 },
@@ -76,6 +99,40 @@ describe('useClipEditorWaveform — hi-res peaks request', () => {
     h.source.value = null
     makeWaveform(h).ensureEditorHiResPeaks()
     expect(sendMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves the silent overhang empty on either side of a reversed window', () => {
+    const deps = waveformDeps(h)
+    const src = deps.sourceItem()!
+    src.peaks = new Float32Array([-1, 1, -1, 1])
+    src.peaksPerSecond = 2
+    deps.sourceDurationMs = () => 1000
+    expect(drawLane(deps, -500, 1000, 3)).toEqual([[1, 0, 3, 100]])
+    deps.draftReversed = () => true
+    expect(drawLane(deps, -500, 1000, 30)).toEqual([[0, 0, 20, 100]])
+  })
+
+  it('returns to the ordinary summary and stereo pyramids after zooming out', () => {
+    const deps = waveformDeps(h)
+    const src = deps.sourceItem()!
+    const normal = new Float32Array(1000)
+    const coarse = new Float32Array([-1, 1, -1, 1])
+    const detail = new Float32Array(4000)
+    const lod = [{ peaks: normal, peaksPerSecond: 500 }, { peaks: coarse, peaksPerSecond: 2 }]
+    src.peaks = normal
+    src.peaksPerSecond = 500
+    src.peaksLod = lod
+    deps.sourceDurationMs = () => 1000
+    deps.channelPeaksByItemId = () => ({
+      [src.id]: { channels: [normal, normal], peaksPerSecond: 500, lod: [lod, lod] }
+    })
+    h.hiRes.value = { libraryItemId: src.id, peaksPerSecond: 2000, sampleRate: 48000,
+      peaks: detail, channels: [detail, detail] }
+    expect(drawLane(deps, 0, 1000, 1)).toEqual([[0, 0, 1, 100]])
+    deps.waveformDisplayMode = () => 'stereo'
+    expect(drawLane(deps, 0, 1000, 1)).toEqual([[0, 0, 1, 50], [0, 50, 1, 100]])
+    detail.fill(1)
+    expect(drawLane(deps, 0, 1000, 1000)).toEqual([[0, 0, 1000, 25], [0, 50, 1000, 75]])
   })
 
   it('does not request below the zoom threshold', () => {

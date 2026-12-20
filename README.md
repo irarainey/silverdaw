@@ -22,13 +22,14 @@ non-destructive studio workflow.
 
 ## Installation
 
-Silverdaw runs on Windows 10 (1809+) or Windows 11 (64-bit). There are two
-ways to install it — see the **[installation guide](INSTALL.md)** for full
+Silverdaw runs on Windows 10 (1809+) or Windows 11 (64-bit). There are three
+ways to get it — see the **[installation guide](INSTALL.md)** for full
 steps and the pros and cons of each:
 
 - **[Microsoft Store](https://apps.microsoft.com/detail/9N8T25L0462F)**
   *(recommended)* — one-click install, no setup, automatic updates.
-- **Portable download** — a zip you unzip and run; no installation.
+- **Signed Windows installer** — installs for your account without the Store.
+- **Portable download** — extract the zip and run the signed app without installing.
 
 ## Goals and focus
 
@@ -331,7 +332,7 @@ already have from **Preferences ▸ Stems**.
 ## Documentation
 
 - **[Installation guide](INSTALL.md)** — how to install Silverdaw (Microsoft
-  Store or portable zip) with the pros and cons of each.
+  Store, Windows installer or portable zip) with the pros and cons of each.
 - **[Developer Guide](docs/developer-guide.md)** — architecture, internals,
   build and run instructions, and contributor workflows.
 - **[MIDI deck controllers](docs/midi-controllers.md)** — supported devices,

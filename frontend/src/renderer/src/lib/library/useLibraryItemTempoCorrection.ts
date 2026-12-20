@@ -41,6 +41,7 @@ export interface LibraryItemTempoCorrection {
   owner: ComputedRef<CorrectableTempoOwner | null>
   /** Set when the tempo is inherited, naming the item that actually owns it. */
   ownerName: ComputedRef<string | null>
+  variableTempo: ComputedRef<boolean>
   /** True when the owner's tempo comes from a recorded musical length. */
   fromMusicalLength: ComputedRef<boolean>
   /** Whether a correction is available: a correctable owner and a different, valid number. */
@@ -88,6 +89,10 @@ export function useLibraryItemTempoCorrection(
   })
 
   const fromMusicalLength = computed(() => owner.value?.reason === 'musicalLength')
+  const variableTempo = computed(() => {
+    const id = owner.value?.ownerItemId
+    return id !== undefined && (library.byId[id] ?? item())?.variableTempo === true
+  })
 
   const typedBpm = computed(() => Number(bpmText.value))
 
@@ -141,6 +146,7 @@ export function useLibraryItemTempoCorrection(
     typedBpm,
     owner,
     ownerName,
+    variableTempo,
     fromMusicalLength,
     canCorrect,
     isCorrectable,

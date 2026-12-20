@@ -48,9 +48,7 @@ class AudioEngine : private AudioEngineGraphState,
 
     void shutdown();
 
-    // `initialGain` is applied to the clip's transport as part of the attach, before it can be
-    // heard, so a caller passing the track's effective (mute/solo-folded) gain must NOT follow up
-    // with setClipGain: that is a duplicate write of the same value.
+    // Apply the effective track gain before attaching the new clip.
     bool addClip(const juce::String& trackId, const juce::String& clipId,
                  const juce::File& filePath, double initialOffsetMs = 0.0,
                  double inMs = 0.0, double clipDurationMs = 0.0, float initialGain = 1.0F,
@@ -73,6 +71,7 @@ class AudioEngine : private AudioEngineGraphState,
     bool removeClip(const juce::String& clipId);
     bool moveClipToTrack(const juce::String& clipId, const juce::String& trackId);
     bool setClipGain(const juce::String& clipId, float gain);
+    void setPostFxTrackGain(bool enabled) noexcept { postFxTrackGain = enabled; }
 
     /** Excludes inaudible tracks from clip, warp, pitch, DSP, send, and meter rendering. */
     void setTrackAudible(const juce::String& trackId, bool audible);
@@ -163,6 +162,8 @@ class AudioEngine : private AudioEngineGraphState,
 
     void setTrackPan(const juce::String& trackId, float pan);
     void retireTrackFxState(const juce::String& trackId);
+    void clearProjectEffects();
+    bool consumePluginEdits() noexcept { return busGraph.consumePluginEdits(); }
 
     // ── VST3 plugin inserts (ADR 0025) ──────────────────────────────────
     // All of these are message-thread only. The audio thread never sees a plugin except
@@ -368,6 +369,13 @@ class AudioEngine : private AudioEngineGraphState,
 
     bool isPreviewLoaded() const;
 
+    // Test-only: counts read-ahead rebuilds so stopped preview edits can verify
+    // that cached audio is flushed before the next play.
+    juce::uint32 previewReadAheadRebuildCountForTest() const noexcept
+    {
+        return previewReadAheadRebuildCount;
+    }
+
     bool setPreviewWarp(std::optional<bool> enabled,
                         std::optional<juce::String> mode,
                         std::optional<double> tempoRatio,
@@ -467,6 +475,7 @@ class AudioEngine : private AudioEngineGraphState,
     // the only place that fact exists, and a clip that project state calls warped
     // while this is false is the "drawn stretched, plays dry" defect.
     bool clipHasWarpForTest(const juce::String& clipId) const noexcept;
+    double clipWarpTempoRatioForTest(const juce::String& clipId) const noexcept;
 
     // Windows under-reports Bluetooth endpoint latency, so known headset names get a
     // conservative visual offset.
@@ -559,6 +568,7 @@ class AudioEngine : private AudioEngineGraphState,
 
   private:
     double trackSeekSecondsFor(const Track& track, juce::int64 masterSamples) const;
+    void applyTrackGain(Track& track, float gain);
 
     void recreateTrackPrefetch(Track& track, double positionSeconds);
 
@@ -586,6 +596,7 @@ class AudioEngine : private AudioEngineGraphState,
     // Releases preview processors/snapshots only after the stopped transport has flushed its
     // read-ahead buffer, so no audio callback can retain a superseded pointer.
     void reclaimRetiredPreviewSnapshots();
+    juce::uint32 previewReadAheadRebuildCount{0};
 
     // Push the preview's current in-point + warp ratio to the metronome wrapper so its clicks track
     // the clip's beat grid through any time-warp.

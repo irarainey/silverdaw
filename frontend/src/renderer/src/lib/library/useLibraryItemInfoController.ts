@@ -5,7 +5,7 @@ import { useTransportStore } from '@/stores/transportStore'
 import { keyBadgeClass } from '@/lib/keyBadge'
 import { LIBRARY_BPM_PILL_CLASS, LIBRARY_BPM_VARIABLE_PILL_CLASS } from '@/lib/library/libraryPillClasses'
 import { formatTrackTime, formatTrackTimestamp as formatTime } from '@/lib/library/trackTime'
-import { resolveCorrectableTempoOwner } from '@/stores/libraryItemHelpers'
+import { libraryItemAnalysisSource, libraryItemSourceBpm, resolveCorrectableTempoOwner } from '@/stores/libraryItemHelpers'
 import { shiftedKey } from '@/lib/pitchKey'
 import { effectiveTempoRatio } from '@/lib/warp'
 
@@ -212,11 +212,13 @@ export function useLibraryItemInfoController(
     }
     return item.key ?? item.metadata?.key
   })
+  const originalBpm = computed(() => props.item && libraryItemSourceBpm(props.item, library.byId))
+  const analysisItem = computed(() => props.item && libraryItemAnalysisSource(props.item, library.byId))
   const warpedBpm = computed(() => {
     const item = props.item
     const current = infoSettings.value
     if (!item || !current || current.warpEnabled !== true) return undefined
-    const sourceBpm = item.bpm ?? sourceItem.value?.bpm
+    const sourceBpm = originalBpm.value
     if (typeof sourceBpm !== 'number' || sourceBpm <= 0) return undefined
     // The "warped BPM" for an auto-warped clip follows the project tempo
     // (effective ratio = projectBpm / sourceBpm); for a pinned-ratio
@@ -249,13 +251,11 @@ export function useLibraryItemInfoController(
    * lifetime to reason about for no benefit. The Edit BPM dialog owns the real one.
    */
   const canEditBpm = computed(
-    () =>
-      warpedBpm.value === undefined &&
-      resolveCorrectableTempoOwner(props.item, library.byId) !== null
+    () => warpedBpm.value === undefined && resolveCorrectableTempoOwner(props.item, library.byId) !== null
   )
   /** Whether the BPM shown is a rough average of a varying tempo (only for the
    *  source's own detected tempo, not a precise warped value). */
-  const bpmIsVariable = computed(() => !warpedBpm.value && props.item?.variableTempo === true)
+  const bpmIsVariable = computed(() => !warpedBpm.value && analysisItem.value?.variableTempo === true)
   /** Pill styling for the BPM value, matching the library tile (amber when the
    *  source tempo varies, neutral otherwise). */
   const bpmPillClass = computed(() =>
@@ -360,6 +360,8 @@ export function useLibraryItemInfoController(
     warpedBpm,
     bpmLabel,
     bpmIsVariable,
+    originalBpm,
+    analysisItem,
     bpmPillClass,
     canEditBpm,
     keyLabel,

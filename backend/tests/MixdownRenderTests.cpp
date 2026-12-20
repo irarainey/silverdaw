@@ -458,6 +458,61 @@ void testSlicedRenderTeardown()
             "teardown must not wait for a playback callback per slice");
 }
 
+void testMixdownTrackGainRouting()
+{
+    const auto dir = makeTempDir("mixdown-track-gain");
+    juce::ScopeGuard cleanup{[&] { dir.deleteRecursively(); }};
+    const auto src = writeSineWav(dir, "tone.wav", 1, 44100, 237, 0.4F);
+    ProjectState state;
+    require(state.addTrack("t") && state.addLibraryItem("lib", src.getFullPathName(), "tone", 1000, 44100, 2)
+            && state.addClip("t", "clip", "lib", 0, 1000) && state.setTrackSaturation("t", 1.0F, 1.0F)
+            && state.setTrackGain("t", 0.25F), "drive saturation with a reduced track fader");
+    auto snapshot = snapshotProjectForMixdown(state);
+    MixdownOptions options;
+    options.outputSampleRate = 44100;
+    options.lengthMs = 1000;
+    options.dither = false;
+    std::atomic<bool> cancel{false};
+    const auto renderPeak = [&](const juce::String& name) {
+        options.outputFile = dir.getChildFile(name);
+        require(!renderOfflineFile(snapshot, options, [](double, const char*) {}, cancel).failure,
+                "render saturated track");
+        return fingerprint(options.outputFile).peak;
+    };
+    const double modern = renderPeak("modern.wav");
+    snapshot.postFxTrackGain = false;
+    const double legacy = renderPeak("legacy.wav");
+    requireNear(modern, 0.25, 0.01, "new fader attenuates the saturated signal");
+    requireNear(legacy, std::tanh(1.0), 0.01, "legacy fader still drives saturation");
+}
+
+void testMixdownDrainsTrackEffects()
+{
+    const auto dir = makeTempDir("mixdown-track-tail");
+    juce::ScopeGuard cleanup{[&] { dir.deleteRecursively(); }};
+    const auto src = writeSineWav(dir, "tone.wav", 1, 44100, 237, 0.4F);
+    ProjectState state;
+    state.setBpm(120.0);
+    state.setTargetSampleRate(44100);
+    require(state.addTrack("t") && state.addLibraryItem("lib", src.getFullPathName(), "tone", 1000, 44100, 2)
+            && state.addClip("t", "clip", "lib", 0, 130)
+            && state.addBeatRepeatRegion("t", "repeat", 0, 1, "1/16"), "repeat past clip end");
+    MixdownOptions options;
+    options.outputFile = dir.getChildFile("tail.wav");
+    options.outputSampleRate = 44100;
+    options.lengthMs = 130;
+    options.tailSeconds = 1;
+    std::atomic<bool> cancel{false};
+    const auto result = renderOfflineFile(snapshotProjectForMixdown(state), options, [](double, const char*) {}, cancel);
+    require(!result.failure, "render full mixdown with a track effect tail");
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(fm.createReaderFor(options.outputFile));
+    juce::AudioBuffer<float> audio(2, 1000);
+    require(reader && reader->read(&audio, 0, 1000, 14000, true, true)
+                && audio.getMagnitude(0, 1000) > 0.02F, "track must keep rendering after the last clip");
+}
+
 void testTimelineRangeMatchesFullRender()
 {
     const auto dir = makeTempDir("export-range");
@@ -673,6 +728,52 @@ void testSelectedRangeSourceBoundary()
             "an unresolved insert adds no lookahead: a source at the native-rate exclusive end is not required");
 }
 
+void waitForSampleExports(juce::ThreadPool& pool, const std::function<void()>& beforeCommit = {})
+{
+    // A FIFO barrier on the single worker leaves the message-thread commits queued.
+    juce::WaitableEvent rendered;
+    pool.addJob([&] { rendered.signal(); });
+    rendered.wait();
+    if (beforeCommit) beforeCommit();
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+    {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+}
+
+void testSampleExportWarpTiming()
+{
+    const auto dir = makeTempDir("sample-warp-timing");
+    juce::ScopeGuard cleanup{[&] { dir.deleteRecursively(); }};
+    const auto source = writeSineWav(dir, "source.wav", 12, 44100, 440, 0.5F);
+    AudioEngine engine;
+    engine.getFormatManager().registerBasicFormats();
+    BridgeServer bridge({}, nullptr);
+    ProjectState project;
+    project.addLibraryItem("source", source.getFullPathName(), source.getFileName(), 12000, 44100, 2);
+    project.addTrack("track");
+    project.addClip("track", "clip", "source", 0.0, 12000.0);
+    ProjectSession session;
+    session.currentPath = dir.getChildFile("test.silverdaw").getFullPathName();
+    PeaksCache cache(dir.getChildFile("cache"));
+    juce::ThreadPool pool(1);
+    constexpr double ratio = 1.00009;
+    require(project.setClipWarp("clip", true, {}, ratio, false, {}, {}, {}), "pin the sample's tempo");
+    const auto payload = juce::JSON::parse(
+        R"({"clipId":"clip","itemId":"baked","sampleName":"Baked","audioType":"simple"})");
+    handleClipSaveAsSample(payload, engine, project, bridge, pool, cache, session);
+    waitForSampleExports(pool);
+
+    const auto path = project.getLibraryItemFilePath("baked");
+    require(path.isNotEmpty(), "the simple sample must be published");
+    require(fingerprint(juce::File(path)).frames == static_cast<juce::int64>(std::ceil(529200.0 / ratio)),
+            "the sample must bake a near-unity warp when its drift exceeds one millisecond");
+    requireNear(project.getLibraryItemAttribution("baked")["ratio"], ratio, 1.0e-9,
+                "sample attribution must match the baked tempo");
+}
+
 void testPendingSliceExport(bool replaceProject)
 {
     const auto dir = makeTempDir("sample-export");
@@ -694,25 +795,17 @@ void testPendingSliceExport(bool replaceProject)
         {"itemId":"first","inMs":0,"durationMs":50},{"itemId":"second","inMs":50,"durationMs":50}]})");
     handleClipSliceToSamples(payload, engine, project, bridge, pool, cache, session);
 
-    // A FIFO barrier leaves both renders finished, with their message-thread commits still queued.
-    juce::WaitableEvent rendered;
-    pool.addJob([&] { rendered.signal(); });
-    rendered.wait();
     const auto newDir = dir.getChildFile("relocated");
-    if (replaceProject)
-        project.replaceTree(project.getTree().createCopy()); // even reopening the same file and IDs is a replacement
-    else
-    {
-        session.currentPath = newDir.getChildFile("saved-as.silverdaw").getFullPathName();
-        project.removeClip("clip");
-        project.removeLibraryItem("source");
-    }
-    MSG message{};
-    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
-    {
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
-    }
+    waitForSampleExports(pool, [&] {
+        if (replaceProject)
+            project.replaceTree(project.getTree().createCopy()); // even reopening the same file and IDs is a replacement
+        else
+        {
+            session.currentPath = newDir.getChildFile("saved-as.silverdaw").getFullPathName();
+            project.removeClip("clip");
+            project.removeLibraryItem("source");
+        }
+    });
 
     require(!dir.getChildFile("samples").exists(), "pending WAVs must not leak into the original artifact folder");
     for (const auto* id : {"first", "second"})
@@ -736,6 +829,9 @@ void testPendingSliceExport(bool replaceProject)
 
 void addMixdownRenderTests(std::vector<TestCase>& tests)
 {
+    tests.push_back({"Mixdown drains track effects after the last clip", testMixdownDrainsTrackEffects});
+    tests.push_back({"Mixdown respects legacy and new track gain routing", testMixdownTrackGainRouting});
+    tests.push_back({"Simple sample export bakes duration-sensitive tempo changes", testSampleExportWarpTiming});
     tests.push_back({"Pending slice exports cannot commit into a reopened project", [] { testPendingSliceExport(true); }});
     tests.push_back({"Pending slice exports survive Save As and source removal", [] { testPendingSliceExport(false); }});
     tests.push_back({"Individual track export renders aligned wet and dry WAV batches", testIndividualTrackExport});

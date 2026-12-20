@@ -110,7 +110,7 @@ test('a warped clip exports for its stretched length', async ({ silverdaw }) => 
   const chosenPath = join(projectsDir, `${PROJECT_NAME}.silverdaw`)
   const projectFile = join(projectsDir, PROJECT_NAME, `${PROJECT_NAME}.silverdaw`)
   const outputPath = join(makeTrackedTempDir('mixdown'), 'E2E Warped Mixdown.wav')
-  const wavPath = createToneWav({ fileName: AUDIO_FILE, seconds: SOURCE_SECONDS })
+  const wavPath = createToneWav({ fileName: AUDIO_FILE, seconds: SOURCE_SECONDS, pulseBpm: 120 })
 
   await startNewProject(page)
   await page.getByRole('button', { name: 'Add Track' }).click()

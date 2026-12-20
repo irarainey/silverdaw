@@ -3,7 +3,8 @@
 // project buckets under the autosave root. Registered from main/index.ts.
 
 import { app, ipcMain } from 'electron'
-import { mkdir, writeFile, readFile, readdir, stat, rm } from 'node:fs/promises'
+import { mkdir, writeFile, readFile, readdir, stat, rm, rename } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { join, resolve as pathResolve } from 'node:path'
 import { IPC } from '../../shared/ipc-channels'
 import {
@@ -51,7 +52,17 @@ export function registerAutosaveHandlers(): void {
     try {
       const dir = resolveAutosaveDir(manifest.projectId)
       await mkdir(dir, { recursive: true })
-      await writeFile(join(dir, AUTOSAVE_MANIFEST_FILENAME), JSON.stringify(manifest, null, 2), 'utf8')
+      const manifestPath = join(dir, AUTOSAVE_MANIFEST_FILENAME)
+      const stagedPath = `${manifestPath}.${randomUUID()}.tmp`
+      try {
+        await writeFile(stagedPath, JSON.stringify(manifest, null, 2), 'utf8')
+        await rename(stagedPath, manifestPath)
+      } catch (err) {
+        await rm(stagedPath, { force: true }).catch((cleanupErr: unknown) => {
+          logMain('WARN ', 'autosave:writeManifest', 'staged manifest cleanup failed:', cleanupErr)
+        })
+        throw err
+      }
       return true
     } catch (err) {
       logMain('WARN ', 'autosave:writeManifest', 'failed:', err)
