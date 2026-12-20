@@ -59,7 +59,7 @@ design roadmap, see the [Development Plan](development-plan.md).
   - [Manual prerequisite install](#manual-prerequisite-install)
 - [Setup and run](#setup-and-run)
 - [Packaging for Windows](#packaging-for-windows)
-  - [Installing the signed sideload package](#installing-the-signed-sideload-package)
+  - [Signed Windows installer](#signed-windows-installer)
   - [Portable archive](#portable-archive)
   - [Microsoft Store package](#microsoft-store-package)
   - [Package artwork](#package-artwork)
@@ -179,8 +179,7 @@ frontend/                Electron + Vue 3 app (TypeScript, electron-vite, pnpm)
   tests/                 Vitest specs mirroring src/ (renderer, main, shared)
   e2e/                   Playwright journeys driving the built app against a
                          real backend (ADR 0014)
-  electron-builder.yml   Windows packaging config (signed MSIX/AppX + portable zip)
-  electron-builder.store.cjs  Store variant of the above (unsigned, Store identity)
+  electron-builder.yml   Unsigned Microsoft Store AppX and unpacked app
 scripts/                 Dev-shell / build / clang-tidy helpers (PowerShell)
 .github/instructions/    Copilot/AI agent guidance per file type
 ```
@@ -601,7 +600,7 @@ Silverdaw currently supports the core arrangement workflow:
   the Clip Editor to line it up. Warp and Pitch dialogs work regardless for
   explicit speed / pitch changes.
 - Package the app for Windows three ways from one release script — a signed
-  MSIX/AppX sideload package, a portable zip, and an unsigned Microsoft Store
+  Inno Setup installer, a portable zip with signed executables and an unsigned Store
   package — bundling the backend, icons, licences and the `.silverdaw` file
   association. The backend is statically linked against the MSVC runtime, so
   a clean Windows install does not need a separate Visual C++ Redistributable.
@@ -5619,10 +5618,8 @@ reviewing a JUCE update.
 Existing `*_GIT_TAG` cache entries must also be explicitly repinned: changing
 the defaults in `CMakeLists.txt` does not update an existing build tree.
 
-Release packaging additionally signs the MSIX with the Windows SDK `signtool.exe`.
-It ships with the MSVC **C++ build tools** workload above, and
-`scripts/Build-Release.ps1` locates it automatically — see
-[Packaging for Windows](#packaging-for-windows).
+Direct downloads also require Inno Setup, the Windows SDK signing tools and
+the release certificate. See [One-time signing setup](#one-time-signing-setup).
 
 Run local native configure, build, CTest and clang-tidy commands through
 `scripts\Invoke-DevShell.ps1`. It enters the x64 MSVC developer environment;
@@ -5744,7 +5741,7 @@ for this build.
 
 `scripts/Build-Release.ps1` is the canonical local packaging path. It expects
 the [prerequisites](#prerequisites), including the LAME runtime pair fetched
-during setup. From the repository root it:
+during setup, and the [signing setup](#one-time-signing-setup). It:
 
 1. Configures + builds the JUCE backend (`SilverdawBackend.exe`) in **Release**.
 2. Runs a **bundling guard** that fails early if any runtime binary the backend
@@ -5753,13 +5750,13 @@ during setup. From the repository root it:
 3. Runs a **version guard** that fails if `frontend/package.json`, the
    `project()` version in `backend/CMakeLists.txt`, and the version the built
    `SilverdawBackend.exe` actually reports are not all identical.
-4. Ensures a self-signed **`CN=Silverdaw`** code-signing certificate exists in
-   `Cert:\CurrentUser\My` (created on first run; the private key stays in the
-   store and is **never** exported to the repo) and locates the Windows SDK
-   `signtool.exe` (electron-builder's bundled signtool cannot sign AppX).
-5. Compiles the Electron bundles and packages **three artefacts** from them,
-   with automatic publishing explicitly disabled.
-6. Exports the **public** certificate so users can trust the sideload package.
+4. Compiles the Electron bundles once, builds the unsigned Store AppX and
+   rejects a package containing `AppxSignature.p7x`.
+5. Signs and verifies `Silverdaw.exe`, `SilverdawBackend.exe` and `lame.exe`
+   in `dist/win-unpacked/` **after** creating the Store package.
+6. Packages those files into the portable ZIP and Inno Setup installer.
+   Setup and its uninstaller use the same signer. The script checks the final
+   installer signature before moving either direct download into `dist/`.
 
 Close any app instance running from `dist/win-unpacked/` before packaging.
 The script reports its process IDs and stops the build if that output is in
@@ -5779,53 +5776,36 @@ Everything lands in the repo-root `dist/` directory (gitignored):
 
 | Output | What it is |
 | ------ | ---------- |
-| `Silverdaw-<version>.appx` | **Signed sideload package** (`CN=Silverdaw`). Installs via the App Installer once the certificate is trusted (below); registers `.silverdaw` and integrates with Start / Apps & features. |
-| `Silverdaw-<version>.zip` | **Portable archive** — extract anywhere writable and run `Silverdaw.exe`. No certificate or install step (see limitations below). |
+| `Silverdaw-<version>-setup.exe` | **Signed installer** for the current Windows account. |
+| `Silverdaw-<version>.zip` | **Portable archive** containing the signed executables. |
 | `Silverdaw-<version>-store.appx` | **Unsigned Microsoft Store package** carrying the Store-assigned identity. Upload manually to Partner Center; Microsoft signs it at ingestion. Not locally installable as-is. |
-| `Silverdaw-PublicCert.cer` | The public half of the signing certificate (no private key) — import it to trust the sideload package. |
 | `win-unpacked/Silverdaw.exe` | The unpacked app, a build byproduct handy for a quick smoke test. |
 
 The packaged backend is statically linked against the MSVC runtime, so a clean
 Windows machine needs no separate Visual C++ Redistributable.
 
-### Installing the signed sideload package
+### Signed Windows installer
 
-A self-signed package will not install until its certificate is trusted — this
-is by design (unlike an `.exe`, there is no click-through SmartScreen override
-for MSIX). In an elevated PowerShell:
-
-```powershell
-# Trust the publisher (one-time). Add-AppxPackage accepts the narrower
-# TrustedPeople store; the App Installer GUI (double-click) needs Trusted Root.
-Import-Certificate -FilePath dist\Silverdaw-PublicCert.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
-Add-AppxPackage -Path dist\Silverdaw-<version>.appx
-```
-
-To use the App Installer GUI (double-click the `.appx`) instead, import the
-`.cer` into `Cert:\LocalMachine\Root`. `scripts/Build-Release.ps1` prints the
-exact commands at the end of a build. The imported `.cer` is the public key
-only — it lets a machine trust packages signed by `CN=Silverdaw`; it cannot be
-used to sign anything.
+[`scripts/Silverdaw.iss`](../scripts/Silverdaw.iss) installs under the user's
+Programs folder by default and refuses elevation. It adds Start menu shortcuts
+and registers a `.silverdaw` handler without overriding the user's default.
+The desktop shortcut is optional. Only a first, interactive install offers to
+launch Silverdaw. Running the same version again offers **Repair** or **Remove**.
+For updates, close the app and run the newer installer.
 
 ### Portable archive
 
-The zip needs no certificate and no install: unzip it and run `Silverdaw.exe`.
-A copy downloaded from the internet may show a one-time SmartScreen prompt
-(Mark-of-the-Web) that you can click through. Because it has no package
-identity it also has **no** Start-menu entry, no Apps & features uninstall,
-and no `.silverdaw` file association — those come only from the MSIX. An MSIX
-install runs with package identity (some paths/permissions differ from the
-plain exe), so test file-I/O behaviour in whichever form you ship.
+Authenticode signs the executables, not the ZIP container. Extract the whole
+archive and run `Silverdaw.exe` from its root. This does not create shortcuts,
+register `.silverdaw` files or add an uninstall entry.
 
 ### Microsoft Store package
 
-`Silverdaw-<version>-store.appx` is built by `pnpm dist:store` (via
-`electron-builder.store.cjs`, which reuses `electron-builder.yml` and overrides
-only the Partner Center identity and disables signing). It is **unsigned** on
-purpose — Microsoft re-signs it at ingestion, and the Store publisher is not a
-certificate we hold — so it cannot be installed locally. Upload it to Partner
-Center by hand; verify its identity first (`Build-Release.ps1` prints the
-packaged `Identity/Name`, `Publisher`, and `PublisherDisplayName`).
+`pnpm dist:store --publish never` uses the Partner Center identity in
+`frontend/electron-builder.yml`. `win.signExecutable: false` keeps executable
+resource editing enabled but skips local signing. Before manually uploading,
+compare the name, publisher and publisher display name printed by
+`Build-Release.ps1` with the reservation in Partner Center.
 
 Because it is a full-trust (`runFullTrust`) packaged desktop app it runs outside
 the AppContainer, so the loopback bridge, backend child-process spawn, and access
@@ -5839,9 +5819,9 @@ directory, and users can choose their own project and export destinations.
 ### Package artwork
 
 `scripts/Build-InstallerArt.py` regenerates the packaging art from the source
-logo `frontend/resources/icons/256x256.png` into `frontend/resources/appx/`
-(and the `.silverdaw` document icon into `frontend/resources/icons/`):
+logo `frontend/resources/icons/256x256.png` under `frontend/resources/`:
 
+- the transparent Inno Setup wizard welcome and header images,
 - the MSIX tile logos (`StoreLogo`, `Square44x44Logo`, `Square150x150Logo`,
   `Wide310x150Logo`) with their DPI `scale-*` variants,
 - the unplated `Square44x44Logo.targetsize-*` set (plain +
@@ -5863,13 +5843,20 @@ python scripts/Build-InstallerArt.py
 
 ### One-time signing setup
 
-`electron-builder` extracts a `winCodeSign` archive on first use that contains
-macOS symlinks; Windows refuses to create symlinks unless the process has the
-privilege. Enable **Developer Mode** once (Settings → System → For developers →
-Developer Mode = On) and re-run the build. Signing the MSIX also needs the
-Windows SDK `signtool.exe`; it ships with the MSVC C++ workload from
-[Prerequisites](#prerequisites) and `Build-Release.ps1` locates it
-automatically (failing with a clear message if it is absent).
+1. Install the Windows 10/11 SDK Signing Tools and Inno Setup 6.6 or later
+   in the 6.x series. For a non-standard install, set `ISCC_PATH` to the full
+   path to `ISCC.exe`.
+2. Make the release Certum code-signing certificate and private key available
+   to the signing account in `Cert:\CurrentUser\My`. Save **only** its 40-digit
+   hexadecimal thumbprint in `.local/signing-thumbprint.txt` at the repository
+   root. This directory is ignored by Git. Never export the key into the repo.
+3. Ensure the signing provider is ready and the Certum timestamp server is
+   reachable. `scripts/Sign-Windows.ps1` requires SHA-256 signing and an RFC 3161
+   timestamp. It verifies Windows trust, the timestamp and the pinned signer.
+   There is no local certificate fallback.
+
+If electron-builder cannot extract symlinks in `winCodeSign` on first use,
+enable Windows Developer Mode and retry.
 
 You can iterate on packaging without rebuilding the backend or reinstalling
 frontend dependencies with the skip flags:
@@ -5878,13 +5865,13 @@ frontend dependencies with the skip flags:
 pwsh -NoProfile -File scripts/Build-Release.ps1 -SkipBackend -SkipFrontendInstall
 ```
 
-The lower-level frontend packaging commands build the frontend bundles, not
-the Release backend. For signed output they also need the certificate and
-`SIGNTOOL_PATH` supplied by `Build-Release.ps1`. From the repository root:
+These frontend commands reuse an existing Release backend. The Store-only and
+unpacked commands need neither Inno Setup nor the signing certificate. Both
+replace `dist/win-unpacked/` with an unsigned copy.
 
 ```powershell
 cd frontend
-pnpm dist --publish never        # signed sideload .appx + portable .zip
+pnpm dist                        # full packaging with both skip flags
 pnpm dist:store --publish never  # unsigned Microsoft Store .appx
 pnpm dist:dir --publish never    # win-unpacked only
 ```

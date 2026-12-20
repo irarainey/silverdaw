@@ -3,12 +3,13 @@
 Latest release: **[1.14.0](CHANGELOG.md#1140)**.
 
 Silverdaw is a Windows desktop application (Windows 10 version 1809 or later, or
-Windows 11, 64-bit). There are two ways to install it. The **Microsoft Store**
+Windows 11, 64-bit). There are three ways to get it. The **Microsoft Store**
 is the easiest and recommended option.
 
 | Option | Best for | Effort | Updates | Windows integration\* |
 | ------ | -------- | ------ | ------------ | --------------------- |
 | **[Microsoft Store][store]** | Everyone | One click | Automatic | Full |
+| **Signed Windows installer** | Installing without the Store | Run Setup | Manual | Full |
 | **Portable download** (zip) | Trying it quickly, no install | Unzip & run | Manual | None |
 
 \* *Windows integration* = a Start-menu entry, the `.silverdaw` file association
@@ -39,10 +40,26 @@ Microsoft signs and distributes the package, so there are no security prompts, a
 
 ---
 
-## 2. Portable download (zip)
+## 2. Signed Windows installer
 
-Download `Silverdaw-<version>.zip` from the [latest published GitHub release][releases], extract it
-to any folder you can write to, and run `Silverdaw.exe`. Nothing is installed.
+1. Download `Silverdaw-<version>-setup.exe` from the [latest release][releases].
+2. Run Setup normally, **not** as administrator. It installs for your Windows
+   account and adds Silverdaw to the Start menu.
+3. Choose whether to add a desktop shortcut and launch Silverdaw when Setup
+   finishes.
+
+You can open `.silverdaw` projects from Explorer. If Windows asks which app
+to use, choose Silverdaw. To update, close Silverdaw and run the newer
+installer. Running the same version again offers **Repair** and **Remove**.
+Neither option removes your projects or preferences.
+
+---
+
+## 3. Portable download (zip)
+
+Download `Silverdaw-<version>.zip` from the [latest release][releases], extract
+the entire archive to a folder you can write to and run `Silverdaw.exe`.
+The executables inside the zip are digitally signed. Nothing is installed.
 
 **Pros**
 
@@ -52,20 +69,9 @@ to any folder you can write to, and run `Silverdaw.exe`. Nothing is installed.
 
 **Cons**
 
-- The first launch will likely show a Windows SmartScreen prompt
-  (*"Windows protected your PC"* → **More info** → **Run anyway**) because the
-  file was downloaded from the internet.
 - No Start-menu entry, no `.silverdaw` file association, and no
   **Settings ▸ Apps** uninstall entry.
 - No automatic updates — re-download a newer zip to update.
-
-**Steps**
-
-1. Download `Silverdaw-<version>.zip` from the [latest release][releases].
-2. *(Optional, avoids the SmartScreen prompt)* right-click the zip →
-   **Properties** → tick **Unblock** → **OK**.
-3. Extract it to a folder you can write to.
-4. Run `Silverdaw.exe`.
 
 ---
 
@@ -73,6 +79,7 @@ to any folder you can write to, and run `Silverdaw.exe`. Nothing is installed.
 
 - **Most people:** the **[Microsoft Store][store]** — it is the simplest
   and safest, with automatic updates.
+- **Windows integration without the Store:** the **signed Windows installer**.
 - **Just want to try it now, with no install:** the **portable zip**.
 
 ---
@@ -84,8 +91,9 @@ Recording needs Windows to let Silverdaw use your microphone or input device.
 If a take comes back silent or the input meter never moves, open **Settings ▸
 Privacy & security ▸ Microphone** (on Windows 10, **Privacy ▸ Microphone**).
 Enable microphone access for the device and for apps. If Windows lists
-**Silverdaw** with its own switch, enable it. For the portable build, enable
-microphone access for **desktop apps**; it need not have an individual switch.
+**Silverdaw** with its own switch, enable it. For the installer and portable
+versions, enable microphone access for **desktop apps**; Silverdaw may not
+have an individual switch.
 
 Then reopen the Record Audio dialog. Windows can block an app here without
 showing a prompt — Silverdaw records in a background audio engine that has no

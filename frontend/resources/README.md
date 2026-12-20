@@ -14,7 +14,7 @@ the renderer's Vite configuration.
 | --- | --- |
 | `icon.ico` | Windows application icon (`win.icon` in the packaging config). `frontend/src/main/window.ts` uses it for the Electron window, logging and falling back to Electron's icon if it is missing. |
 | `16x16.png` … `256x256.png` | Checked-in application logo sizes. `256x256.png` is the input to the art generator; it does not regenerate these PNGs or `icon.ico`. |
-| `silverdaw-file.ico` | Generated multi-size document icon. The MSIX file association uses its PNG counterpart under `appx/`, not the ICO. |
+| `silverdaw-file.ico` | Generated multi-size document icon for the Inno Setup file association. The Store app uses its PNG counterpart under `appx/`. |
 | `silverdaw-plugin.ico` | Generated logo with a plug badge. `backend/CMakeLists.txt` embeds it in the Windows backend executable for native plugin editor windows. |
 
 ## `appx/`
@@ -38,9 +38,15 @@ document `<uap:Logo>` (`assets\silverdaw-file.png`) — richer than
 electron-builder's built-in `fileAssociations`, which emits only a bare
 association.
 
+## Inno Setup
+
+`wizard-welcome.png` and `wizard-header.png` are transparent versions of the
+Silverdaw logo sized for the light and dark installer pages in
+[`scripts/Silverdaw.iss`](../../scripts/Silverdaw.iss).
+
 ## Regenerating
 
-To regenerate the document and plugin-host ICOs and the AppX assets, run
+To regenerate the document and plugin-host ICOs, wizard and AppX assets, run
 from the repository root with Python and Pillow:
 
 ```powershell

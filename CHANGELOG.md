@@ -5,9 +5,12 @@
 ### Added
 
 - The status bar shows the total when two or more clips are selected.
+- A signed Windows installer offers per-user installation, repair and removal.
 
 ### Changed
 
+- The portable ZIP now contains executables signed with a Certum certificate.
+- Windows release builds no longer produce a self-signed sideload package.
 - Timeline preferences now offer **Bar numbers** and **Elapsed time** as
   explicit choices for ruler labels.
 - Selected clips now show a dark waveform on a lighter fill with a matching

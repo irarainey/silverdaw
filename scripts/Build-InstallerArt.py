@@ -1,7 +1,9 @@
-"""Generate the MSIX/AppX logo assets, the .silverdaw file-type icon, and the
-plugin-host icon embedded in the backend executable.
+"""Generate the Inno Setup and MSIX/AppX logos, .silverdaw file-type icon,
+and plugin-host icon embedded in the backend executable.
 
 Outputs (relative to repo root), all under frontend/resources/:
+  wizard-welcome.png            492x942  Inno Setup welcome and finish pages
+  wizard-header.png             192x192  Inno Setup page header
   appx/StoreLogo.png            50x50    tile logo on white (+ scale-100..400)
   appx/Square44x44Logo.png      44x44    tile logo on white (+ scale-100..400)
   appx/Square150x150Logo.png    150x150  tile logo on white (+ scale-100..400)
@@ -30,7 +32,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RES_DIR = REPO_ROOT / "frontend" / "resources"
@@ -228,11 +230,25 @@ def _make_plugin_icon(logo: Image.Image, size: int) -> Image.Image:
     return img.resize((size, size), Image.LANCZOS)
 
 
+def _make_wizard_assets(logo: Image.Image) -> list[Path]:
+    written: list[Path] = []
+    for name, size, coverage in (("welcome", (492, 942), 0.72), ("header", (192, 192), 0.80)):
+        canvas = Image.new("RGBA", size)
+        bound = round(min(size) * coverage)
+        mark = ImageOps.contain(logo, (bound, bound), Image.Resampling.LANCZOS)
+        canvas.alpha_composite(mark, ((size[0] - mark.width) // 2, (size[1] - mark.height) // 2))
+        out = RES_DIR / f"wizard-{name}.png"
+        canvas.save(out, "PNG")
+        written.append(out)
+    return written
+
+
 def main() -> None:
     if not SOURCE_LOGO.exists():
         raise SystemExit(f"missing source logo: {SOURCE_LOGO}")
     logo = _load_logo_rgba()
 
+    wizard_assets = _make_wizard_assets(logo)
     appx_assets = _make_appx_assets(logo)
 
     # File-type icon: pack the standard Windows shell sizes so File Explorer
@@ -272,7 +288,7 @@ def main() -> None:
     )
 
     print("wrote:")
-    for p in [*appx_assets, *file_logo_written, ICON_DIR / "silverdaw-file.ico",
+    for p in [*wizard_assets, *appx_assets, *file_logo_written, ICON_DIR / "silverdaw-file.ico",
               ICON_DIR / "silverdaw-plugin.ico"]:
         print(f"  {p.relative_to(REPO_ROOT)}")
 
