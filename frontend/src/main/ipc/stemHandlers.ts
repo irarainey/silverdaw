@@ -1,10 +1,4 @@
-// Stem-separation model IPC handlers. The backend has no network stack
-// (JUCE_USE_CURL=0), so the ~1.2 GB htdemucs model is fetched here in main via
-// the injected-dependency `ModelStore` and handed to the backend as a directory
-// path. Handlers: query install state, resolve the model directory, run a
-// cancellable download that streams progress, locate an existing on-disk copy,
-// and report GPU availability for the "use GPU" preference. Registered from
-// main/index.ts.
+// Main owns model downloads and removal. Only resolved paths reach the backend.
 
 import { app, ipcMain, type BrowserWindow } from 'electron'
 import { join } from 'node:path'
@@ -14,11 +8,12 @@ import { logMain } from '../log'
 import type {
   EnsureStemModelResult,
   LocateStemModelResult,
+  RemoveStemModelResult,
+  StemModelKind,
   StemGpuStatus,
-  StemModelInfo,
   StemModelState
 } from '../../shared/types'
-import { HTDEMUCS_FT_MANIFEST } from '../stems/htdemucsModel'
+import { HTDEMUCS_FT_MANIFEST, type ModelManifest } from '../stems/htdemucsModel'
 import { MEL_BAND_ROFORMER_MANIFEST, ROFORMER_CORE_FILENAME } from '../stems/melBandRoformerModel'
 import { BS_ROFORMER_RHYTHM_MANIFEST, RHYTHM_CORE_FILENAME } from '../stems/bsRoformerRhythmModel'
 import { ModelStore, ModelDownloadError } from '../stems/modelStore'
@@ -33,9 +28,8 @@ export interface StemHandlersContext {
 }
 
 // One-time, best-effort move of app-managed model downloads from the legacy
-// userData/models location to the current managed root. Only relevant to
-// packaged builds (dev keeps models under userData, so the roots match and this
-// no-ops). Per-manifest subfolders are moved individually and skipped when the
+// userData/models location to the current managed root.
+// Per-manifest subfolders are moved individually and skipped when the
 // destination already exists; any failure is swallowed so a migration hiccup
 // never blocks stem handler registration (the model simply re-downloads).
 function migrateLegacyManagedModels(): void {
@@ -58,14 +52,111 @@ function migrateLegacyManagedModels(): void {
   }
 }
 
-export function registerStemHandlers(ctx: StemHandlersContext): void {
+interface ModelChannels {
+  state: string
+  locate: string
+  ensure: string
+  progress: string
+  cancel: string
+}
+
+function registerModel(
+  ctx: StemHandlersContext,
+  root: string,
+  manifest: ModelManifest,
+  pathKey: 'stemModelDir' | 'vocalPackDir' | 'rhythmPackDir',
+  channels: ModelChannels
+) {
   const { prefs } = ctx
+  const managed = new ModelStore({ manifest, modelDir: join(root, manifest.id) })
+  const override = (): string | undefined => sanitiseStemModelDir(prefs.get().paths[pathKey])
+  const effectiveDir = (): string => override() ?? managed.directory
+  let download: AbortController | null = null
+  let removing = false
+
+  async function getState(): Promise<StemModelState> {
+    const dir = override()
+    const store = dir ? new ModelStore({ manifest, modelDir: dir }) : managed
+    const state = await store.reconcileInstallState()
+    return {
+      installed: state.installed,
+      located: dir !== undefined,
+      presentBytes: state.presentBytes,
+      totalBytes: state.totalBytes,
+      fileCount: state.files.length
+    }
+  }
+  ipcMain.handle(channels.state, getState)
+
+  async function corePath(filename: string): Promise<string> {
+    const dir = effectiveDir()
+    const store = new ModelStore({ manifest, modelDir: dir })
+    return (await store.isInstalled()) ? join(dir, filename) : ''
+  }
+
+  ipcMain.handle(channels.locate, async (_evt, dir: unknown): Promise<LocateStemModelResult> => {
+    const candidate = sanitiseStemModelDir(dir)
+    if (!candidate) return { ok: false, error: 'No folder was selected.' }
+    if (removing) return { ok: false, error: 'The model is being removed.' }
+    try {
+      await managed.adoptDirectory(candidate)
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+    prefs.get().paths[pathKey] = candidate
+    prefs.flushSaveSync()
+    return { ok: true, directory: candidate }
+  })
+
+  ipcMain.handle(channels.ensure, async (): Promise<EnsureStemModelResult> => {
+    if (download) return { ok: false, error: 'A model download is already in progress.' }
+    if (removing) return { ok: false, error: 'The model is being removed.' }
+    download = new AbortController()
+    try {
+      await managed.ensureDownloaded((progress) => {
+        const win = ctx.getMainWindow()
+        if (win && !win.isDestroyed()) win.webContents.send(channels.progress, progress)
+      }, download.signal)
+      if (prefs.get().paths[pathKey] !== undefined) {
+        prefs.get().paths[pathKey] = undefined
+        prefs.flushSaveSync()
+      }
+      return { ok: true }
+    } catch (err) {
+      if (err instanceof ModelDownloadError) {
+        return { ok: false, error: err.message, fileName: err.fileName }
+      }
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    } finally {
+      download = null
+    }
+  })
+  ipcMain.on(channels.cancel, () => download?.abort())
+
+  async function remove(): Promise<RemoveStemModelResult> {
+    if (override()) return { ok: false, error: 'Silverdaw cannot remove a model you located.' }
+    if (download || removing) return { ok: false, error: 'The model is busy. Try again later.' }
+    removing = true
+    try {
+      await ModelStore.removeDownload(root, manifest)
+      return { ok: true }
+    } catch (err) {
+      logMain('WARN ', 'stems', `Could not remove ${manifest.id}`, err)
+      return { ok: false, error: 'Could not remove the model. Check the folder permissions and try again.' }
+    } finally {
+      removing = false
+    }
+  }
+
+  return { getState, effectiveDir, corePath, remove }
+}
+
+export function registerStemHandlers(ctx: StemHandlersContext): void {
   // App-managed download root (one subfolder per model manifest id). Best-effort
   // migrated once from the legacy userData/models location so existing downloads
   // aren't lost when the default moves to the discoverable Silverdaw folder.
   migrateLegacyManagedModels()
   const modelsRoot = getManagedModelsRoot()
-  const managedModelDir = join(modelsRoot, HTDEMUCS_FT_MANIFEST.id)
   // Unsaved projects write separated stems into a temporary workspace; trust it
   // for renderer reads and sidecar writes until the project is saved (at which
   // point the backend migrates them beside the project file). Saved-project stems
@@ -82,40 +173,46 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
   // Takes recorded before the project is saved land in the temp workspace too;
   // trust it for renderer reads (backend migrates them on save).
   registerRecordingsWriteRoot(join(app.getPath('temp'), 'Silverdaw', 'recordings'))
-  // The backend separator is single-slot, so at most one download is in flight.
-  let activeDownload: AbortController | null = null
+  const channels = IPC.stems
+  const models = {
+    htdemucs: registerModel(ctx, modelsRoot, HTDEMUCS_FT_MANIFEST, 'stemModelDir', {
+      state: channels.getModelState,
+      locate: channels.locateModel,
+      ensure: channels.ensureModel,
+      progress: channels.modelDownloadProgress,
+      cancel: channels.cancelModelDownload
+    }),
+    vocalPack: registerModel(ctx, modelsRoot, MEL_BAND_ROFORMER_MANIFEST, 'vocalPackDir', {
+      state: channels.getVocalPackState,
+      locate: channels.locateVocalPack,
+      ensure: channels.ensureVocalPack,
+      progress: channels.vocalPackDownloadProgress,
+      cancel: channels.cancelVocalPackDownload
+    }),
+    rhythmPack: registerModel(ctx, modelsRoot, BS_ROFORMER_RHYTHM_MANIFEST, 'rhythmPackDir', {
+      state: channels.getRhythmPackState,
+      locate: channels.locateRhythmPack,
+      ensure: channels.ensureRhythmPack,
+      progress: channels.rhythmPackDownloadProgress,
+      cancel: channels.cancelRhythmPackDownload
+    })
+  } satisfies Record<StemModelKind, ReturnType<typeof registerModel>>
 
-  // A located override directory (if any) wins; otherwise the app-managed
-  // download location is used. Resolved per call so a mid-session locate or
-  // download takes effect without restarting.
-  function effectiveModelDir(): string {
-    return sanitiseStemModelDir(prefs.get().paths.stemModelDir) ?? managedModelDir
-  }
-
-  function storeForDir(dir: string): ModelStore {
-    return new ModelStore({ manifest: HTDEMUCS_FT_MANIFEST, modelDir: dir })
-  }
-
-  ipcMain.handle(IPC.stems.getModelDir, async (): Promise<string> => effectiveModelDir())
-
-  ipcMain.handle(IPC.stems.getModelState, async (): Promise<StemModelState> => {
-    const state = await storeForDir(effectiveModelDir()).reconcileInstallState()
-    return {
-      installed: state.installed,
-      presentBytes: state.presentBytes,
-      totalBytes: state.totalBytes,
-      fileCount: state.files.length
+  ipcMain.handle(channels.removeModel, async (_evt, kind: unknown): Promise<RemoveStemModelResult> => {
+    if (kind !== 'htdemucs' && kind !== 'vocalPack' && kind !== 'rhythmPack') {
+      return { ok: false, error: 'Unknown separation model.' }
     }
+    return models[kind].remove()
   })
+  ipcMain.handle(channels.getModelDir, models.htdemucs.effectiveDir)
+  ipcMain.handle(channels.getModelInfo, async () => ({
+    directory: models.htdemucs.effectiveDir(),
+    ...(await models.htdemucs.getState())
+  }))
+  ipcMain.handle(channels.getVocalPackPath, () => models.vocalPack.corePath(ROFORMER_CORE_FILENAME))
+  ipcMain.handle(channels.getRhythmPackPath, () => models.rhythmPack.corePath(RHYTHM_CORE_FILENAME))
 
-  ipcMain.handle(IPC.stems.getModelInfo, async (): Promise<StemModelInfo> => {
-    const override = sanitiseStemModelDir(prefs.get().paths.stemModelDir)
-    const dir = override ?? managedModelDir
-    const installed = (await storeForDir(dir).reconcileInstallState()).installed
-    return { directory: dir, located: override !== undefined, installed }
-  })
-
-  ipcMain.handle(IPC.stems.getGpuStatus, async (): Promise<StemGpuStatus> => {
+  ipcMain.handle(channels.getGpuStatus, async (): Promise<StemGpuStatus> => {
     try {
       // Deliberately 'basic', not 'complete'. The 'complete' query forces the GPU
       // process to build a GL context and gather renderer strings, which crashes
@@ -136,214 +233,5 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
       logMain('WARN ', 'stems', 'GPU probe failed', err)
       return { available: false, name: null }
     }
-  })
-
-  // Validate a user-supplied folder against the manifest; on success stamp it
-  // with the revision sentinel and persist it as the override directory.
-  ipcMain.handle(
-    IPC.stems.locateModel,
-    async (_evt, dir: unknown): Promise<LocateStemModelResult> => {
-      const candidate = sanitiseStemModelDir(dir)
-      if (!candidate) return { ok: false, error: 'No folder was selected.' }
-      try {
-        await storeForDir(candidate).adoptDirectory(candidate)
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
-      prefs.get().paths.stemModelDir = candidate
-      prefs.flushSaveSync()
-      return { ok: true, directory: candidate }
-    }
-  )
-
-  ipcMain.handle(IPC.stems.ensureModel, async (): Promise<EnsureStemModelResult> => {
-    if (activeDownload) {
-      return { ok: false, error: 'A model download is already in progress.' }
-    }
-    // Download always targets the app-managed location; a successful fetch makes
-    // it authoritative, so any stale located override is cleared.
-    const store = storeForDir(managedModelDir)
-    const controller = new AbortController()
-    activeDownload = controller
-    try {
-      await store.ensureDownloaded((progress) => {
-        const win = ctx.getMainWindow()
-        if (win && !win.isDestroyed()) {
-          win.webContents.send(IPC.stems.modelDownloadProgress, progress)
-        }
-      }, controller.signal)
-      if (prefs.get().paths.stemModelDir !== undefined) {
-        prefs.get().paths.stemModelDir = undefined
-        prefs.flushSaveSync()
-      }
-      return { ok: true }
-    } catch (err) {
-      if (err instanceof ModelDownloadError) {
-        return { ok: false, error: err.message, fileName: err.fileName }
-      }
-      return { ok: false, error: err instanceof Error ? err.message : String(err) }
-    } finally {
-      activeDownload = null
-    }
-  })
-
-  ipcMain.on(IPC.stems.cancelModelDownload, () => {
-    activeDownload?.abort()
-  })
-
-  // ─── Optional Mel-Band RoFormer "Vocal Quality Pack" ────────────────────────
-  const vocalPackManagedDir = join(modelsRoot, MEL_BAND_ROFORMER_MANIFEST.id)
-  // A located override directory (a user-supplied / manually-placed copy) wins;
-  // otherwise the app-managed download location is used. Resolved per call.
-  const effectiveVocalPackDir = (): string =>
-    sanitiseStemModelDir(prefs.get().paths.vocalPackDir) ?? vocalPackManagedDir
-  const vocalPackStoreFor = (dir: string): ModelStore =>
-    new ModelStore({ manifest: MEL_BAND_ROFORMER_MANIFEST, modelDir: dir })
-  let activePackDownload: AbortController | null = null
-
-  ipcMain.handle(IPC.stems.getVocalPackState, async (): Promise<StemModelState> => {
-    const state = await vocalPackStoreFor(effectiveVocalPackDir()).reconcileInstallState()
-    return {
-      installed: state.installed,
-      presentBytes: state.presentBytes,
-      totalBytes: state.totalBytes,
-      fileCount: state.files.length
-    }
-  })
-
-  // Resolve the installed core .onnx path for the separation request (the backend
-  // loads its sibling .onnx.data automatically). Empty string when not installed.
-  ipcMain.handle(IPC.stems.getVocalPackPath, async (): Promise<string> => {
-    const dir = effectiveVocalPackDir()
-    const state = await vocalPackStoreFor(dir).readInstallState()
-    return state.installed ? join(dir, ROFORMER_CORE_FILENAME) : ''
-  })
-
-  ipcMain.handle(IPC.stems.ensureVocalPack, async (): Promise<EnsureStemModelResult> => {
-    if (activePackDownload) {
-      return { ok: false, error: 'A vocal pack download is already in progress.' }
-    }
-    const controller = new AbortController()
-    activePackDownload = controller
-    try {
-      // Download always targets the app-managed location; a successful fetch makes
-      // it authoritative, so any stale located override is cleared.
-      await vocalPackStoreFor(vocalPackManagedDir).ensureDownloaded((progress) => {
-        const win = ctx.getMainWindow()
-        if (win && !win.isDestroyed()) {
-          win.webContents.send(IPC.stems.vocalPackDownloadProgress, progress)
-        }
-      }, controller.signal)
-      if (prefs.get().paths.vocalPackDir !== undefined) {
-        prefs.get().paths.vocalPackDir = undefined
-        prefs.flushSaveSync()
-      }
-      return { ok: true }
-    } catch (err) {
-      if (err instanceof ModelDownloadError) {
-        return { ok: false, error: err.message, fileName: err.fileName }
-      }
-      return { ok: false, error: err instanceof Error ? err.message : String(err) }
-    } finally {
-      activePackDownload = null
-    }
-  })
-
-  // Validate a user-supplied folder against the manifest; on success stamp it
-  // with the revision sentinel and persist it as the vocal-pack override dir.
-  ipcMain.handle(
-    IPC.stems.locateVocalPack,
-    async (_evt, dir: unknown): Promise<LocateStemModelResult> => {
-      const candidate = sanitiseStemModelDir(dir)
-      if (!candidate) return { ok: false, error: 'No folder was selected.' }
-      try {
-        await vocalPackStoreFor(candidate).adoptDirectory(candidate)
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
-      prefs.get().paths.vocalPackDir = candidate
-      prefs.flushSaveSync()
-      return { ok: true, directory: candidate }
-    }
-  )
-
-  ipcMain.on(IPC.stems.cancelVocalPackDownload, () => {
-    activePackDownload?.abort()
-  })
-
-  // ─── Optional 4-stem BS-RoFormer "Rhythm Quality Pack" ──────────────────────
-  const rhythmPackManagedDir = join(modelsRoot, BS_ROFORMER_RHYTHM_MANIFEST.id)
-  const effectiveRhythmPackDir = (): string =>
-    sanitiseStemModelDir(prefs.get().paths.rhythmPackDir) ?? rhythmPackManagedDir
-  const rhythmPackStoreFor = (dir: string): ModelStore =>
-    new ModelStore({ manifest: BS_ROFORMER_RHYTHM_MANIFEST, modelDir: dir })
-  let activeRhythmDownload: AbortController | null = null
-
-  ipcMain.handle(IPC.stems.getRhythmPackState, async (): Promise<StemModelState> => {
-    const state = await rhythmPackStoreFor(effectiveRhythmPackDir()).reconcileInstallState()
-    return {
-      installed: state.installed,
-      presentBytes: state.presentBytes,
-      totalBytes: state.totalBytes,
-      fileCount: state.files.length
-    }
-  })
-
-  // Resolve the installed core .onnx path for the separation request (a single
-  // self-contained graph — no sibling .data). Empty string when not installed.
-  ipcMain.handle(IPC.stems.getRhythmPackPath, async (): Promise<string> => {
-    const dir = effectiveRhythmPackDir()
-    const state = await rhythmPackStoreFor(dir).readInstallState()
-    return state.installed ? join(dir, RHYTHM_CORE_FILENAME) : ''
-  })
-
-  ipcMain.handle(IPC.stems.ensureRhythmPack, async (): Promise<EnsureStemModelResult> => {
-    if (activeRhythmDownload) {
-      return { ok: false, error: 'A rhythm pack download is already in progress.' }
-    }
-    const controller = new AbortController()
-    activeRhythmDownload = controller
-    try {
-      await rhythmPackStoreFor(rhythmPackManagedDir).ensureDownloaded((progress) => {
-        const win = ctx.getMainWindow()
-        if (win && !win.isDestroyed()) {
-          win.webContents.send(IPC.stems.rhythmPackDownloadProgress, progress)
-        }
-      }, controller.signal)
-      if (prefs.get().paths.rhythmPackDir !== undefined) {
-        prefs.get().paths.rhythmPackDir = undefined
-        prefs.flushSaveSync()
-      }
-      return { ok: true }
-    } catch (err) {
-      if (err instanceof ModelDownloadError) {
-        return { ok: false, error: err.message, fileName: err.fileName }
-      }
-      return { ok: false, error: err instanceof Error ? err.message : String(err) }
-    } finally {
-      activeRhythmDownload = null
-    }
-  })
-
-  // Validate a user-supplied folder against the manifest; on success stamp it
-  // with the revision sentinel and persist it as the rhythm-pack override dir.
-  ipcMain.handle(
-    IPC.stems.locateRhythmPack,
-    async (_evt, dir: unknown): Promise<LocateStemModelResult> => {
-      const candidate = sanitiseStemModelDir(dir)
-      if (!candidate) return { ok: false, error: 'No folder was selected.' }
-      try {
-        await rhythmPackStoreFor(candidate).adoptDirectory(candidate)
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
-      prefs.get().paths.rhythmPackDir = candidate
-      prefs.flushSaveSync()
-      return { ok: true, directory: candidate }
-    }
-  )
-
-  ipcMain.on(IPC.stems.cancelRhythmPackDownload, () => {
-    activeRhythmDownload?.abort()
   })
 }

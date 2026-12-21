@@ -2979,9 +2979,11 @@ Mel-Band RoFormer for vocals and a 4-stem BS-RoFormer for drums/bass (see below)
 through ONNX Runtime in the backend, `OnnxStemSeparator.cpp`) is the **backup**:
 it is used per stem only when that stem's quality model isn't installed (or the
 user forces the backup via `stems.useBackupModel`, or a partial selection
-includes `other` without the full four-stem set). On first use the default
-download fetches the two RoFormer quality packs, not htdemucs; the backup is
-fetched on demand only when a run actually needs it. ONNX Runtime is
+includes `other` without the full four-stem set). After the user chooses stems,
+`requiredModelKinds` selects the vocal pack for vocals, the rhythm pack for
+drums or bass, and the backup for a partial selection including `other`.
+Forcing the backup requests only that model. The download prompt lists only
+missing models and the remaining download size. ONNX Runtime is
 fetched and bundled via CMake (`onnxruntime.dll` ships beside the backend); the
 model weights (htdemucs ~1.2 GB; the quality packs ~1 GB together) are **not**
 shipped — the Electron main process (`src/main/stems/`, pinned manifests + a
@@ -3103,11 +3105,13 @@ shared CPU fallback. The host pipeline is unit-tested by an identity round-trip,
 the C++ runner was validated end-to-end against a numpy reference (drums/bass RMS
 matched to four decimals). htdemucs is the backup when the pack is absent.
 
-In **Preferences ▸ Stems** the two packs share one combined **Download models**
-action (~1 GB), and the vocal, drums/bass, and htdemucs backup models each appear
-as a compact **Locate…** row (identical style) to point at an existing on-disk
-copy. Download state and progress survive switching Preferences tabs or reopening
-the dialog. The backup has
+In **Preferences ▸ Stems** the two packs share a **Download Models** action
+(~1 GB together). Each model, including the backup, has a **Locate…** action
+for an existing copy. **Remove…** immediately deletes the selected download
+after confirmation, independently of Save. It removes only the manifest files,
+their partial downloads and the revision sentinel, never a located copy or
+separated audio. Download state and progress survive switching Preferences tabs
+or reopening the dialog. The backup has
 no manual download button (it is fetched on demand when a run needs it); an
 **Always use the backup model** toggle sits below the locator group. Each
 pack/model persists its located directory override (`vocalPackDir` /
@@ -4755,8 +4759,9 @@ on a left-hand sidebar:
   (right-handed, default) or **M** (left-handed). It is a renderer-only
   preference (`scratch.crossfaderCutKey`, values `KeyZ` / `KeyM`) that is never
   sent to the backend; an unrecognised persisted value falls back to `KeyZ`.
-- **Stems** — stem-separation model management (a combined **Download models**
-  action for the two RoFormer quality packs, plus a **Locate** row for each of the
+- **Stems** — stem-separation model management (a combined **Download Models**
+  action for the two RoFormer quality packs, plus **Locate…** and download
+  removal for each of the
   vocal, drums/bass, and backup models, an **Always use the backup model** toggle
   below them, per-stem cleanup options, and the experimental **GPU
   acceleration** toggle).

@@ -17,6 +17,8 @@ import type {
 import type {
   EnsureStemModelResult,
   LocateStemModelResult,
+  RemoveStemModelResult,
+  StemModelKind,
   RecentProject,
   ProjectImportSource,
   StemGpuStatus,
@@ -331,6 +333,9 @@ const api = {
   getStemModelDir: (): Promise<string> => ipcRenderer.invoke(IPC.stems.getModelDir),
   /** Model location + install + located-override status for the preferences UI. */
   getStemModelInfo: (): Promise<StemModelInfo> => ipcRenderer.invoke(IPC.stems.getModelInfo),
+
+  removeStemModel: (kind: StemModelKind): Promise<RemoveStemModelResult> =>
+    ipcRenderer.invoke(IPC.stems.removeModel, kind),
   /** Whether a hardware GPU is present, gating the "use GPU" preference. */
   getStemGpuStatus: (): Promise<StemGpuStatus> => ipcRenderer.invoke(IPC.stems.getGpuStatus),
   /** Adopt an existing on-disk model directory instead of downloading. */

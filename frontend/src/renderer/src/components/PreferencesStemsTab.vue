@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useStemModelManager } from '@/lib/stems/useStemModelManager'
-import { useStemQualityModels } from '@/lib/stems/useStemQualityModels'
+import StemModelRow from '@/components/StemModelRow.vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
 import type { StemEnhanceStrength } from '@shared/bridge-protocol'
 
@@ -38,44 +38,25 @@ const STRENGTH_OPTIONS: ReadonlyArray<StrengthOption> = [
   { value: 'strong', label: 'Strong', hint: 'Strongest cleanup' }
 ]
 
-const { gpu, modelInfo, busy, error, installed, refresh, locate } = useStemModelManager()
-
 const {
-  vocalInstalled,
-  rhythmInstalled,
+  gpu,
+  models,
+  busy,
+  changing,
+  error,
+  refresh,
+  locate,
+  remove,
   qualityBusy,
   qualityPercent,
   qualityError,
   qualityInstalled,
   qualityPartlyInstalled,
-  refreshQuality,
   downloadQualityModels,
   cancelQualityDownload
-} = useStemQualityModels()
-
-// Point Silverdaw at an existing / manually-placed copy of a pack instead of
-// downloading it. The chosen folder is validated against the pack manifest
-// (file present at the right size) and remembered as that pack's location.
-async function locateVocalModel(): Promise<void> {
-  const dir = await window.silverdaw.chooseDirectory({ title: 'Locate vocal model folder' })
-  if (!dir) return
-  qualityError.value = null
-  const res = await window.silverdaw.locateVocalPack(dir)
-  if (!res.ok) qualityError.value = res.error ?? 'Could not use that folder.'
-  await refreshQuality()
-}
-
-async function locateRhythmModel(): Promise<void> {
-  const dir = await window.silverdaw.chooseDirectory({ title: 'Locate drums and bass model folder' })
-  if (!dir) return
-  qualityError.value = null
-  const res = await window.silverdaw.locateRhythmPack(dir)
-  if (!res.ok) qualityError.value = res.error ?? 'Could not use that folder.'
-  await refreshQuality()
-}
+} = useStemModelManager()
 
 onMounted(refresh)
-onMounted(refreshQuality)
 </script>
 
 <template>
@@ -85,11 +66,15 @@ onMounted(refreshQuality)
         Separation models
       </h2>
       <p class="mb-2 text-zinc-500">
-        Stem separation needs a one-time download (about&nbsp;1&nbsp;GB), stored
-        on your computer and used automatically.
+        Silverdaw downloads only the models your selected stems need. Remove
+        downloads to free up space, or locate a model you already have.
       </p>
 
-      <div class="mb-2 flex items-center gap-2">
+      <div
+        v-if="models.vocalPack && models.rhythmPack"
+        class="mb-2 flex items-center gap-2"
+      >
+        <span class="text-[11px] text-zinc-400">Vocal and rhythm models</span>
         <span
           class="rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase"
           :class="
@@ -98,6 +83,23 @@ onMounted(refreshQuality)
               : 'bg-amber-500/15 text-amber-300'
           "
         >{{ qualityInstalled ? 'Installed' : qualityPartlyInstalled ? 'Partly installed' : 'Not downloaded' }}</span>
+        <button
+          v-if="qualityBusy"
+          type="button"
+          class="dialog-btn-cancel ml-auto py-1 text-[11px] outline-none focus:border-sky-500"
+          @click="cancelQualityDownload"
+        >
+          Cancel Download
+        </button>
+        <button
+          v-else-if="!qualityInstalled"
+          type="button"
+          :disabled="busy"
+          class="dialog-btn-primary ml-auto py-1 text-[11px] outline-none focus:border-sky-400"
+          @click="downloadQualityModels"
+        >
+          {{ qualityPartlyInstalled ? 'Download Remaining Model' : 'Download Models (~1 GB)' }}
+        </button>
       </div>
 
       <div
@@ -123,81 +125,17 @@ onMounted(refreshQuality)
         {{ qualityError }}
       </p>
 
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          v-if="qualityBusy"
-          type="button"
-          class="shrink-0 rounded bg-zinc-700 px-3 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-600 focus:ring-2 focus:ring-sky-500 focus:outline-none"
-          @click="cancelQualityDownload"
-        >
-          Cancel download
-        </button>
-        <template v-else>
-          <button
-            v-if="!qualityInstalled"
-            type="button"
-            class="shrink-0 rounded bg-sky-600 px-3 py-1 text-[11px] font-medium text-white hover:bg-sky-500 focus:ring-2 focus:ring-sky-400 focus:outline-none"
-            @click="downloadQualityModels"
-          >
-            {{ qualityPartlyInstalled ? 'Download remaining model…' : 'Download models (~1 GB)' }}
-          </button>
-          <span
-            v-else
-            class="text-xs text-emerald-400"
-          >Installed and used automatically</span>
-        </template>
-      </div>
-
       <div class="mt-3 space-y-1.5 border-t border-zinc-800 pt-3">
-        <p class="text-[11px] text-zinc-500">
-          Already have a model? Point Silverdaw at the folder that contains it
-          instead of downloading it again.
-        </p>
-        <div class="flex items-center gap-2 text-[11px]">
-          <span class="w-32 shrink-0 text-zinc-300">Vocal model</span>
-          <span
-            class="rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase"
-            :class="vocalInstalled ? 'bg-emerald-500/15 text-emerald-300' : 'bg-zinc-700/40 text-zinc-400'"
-          >{{ vocalInstalled ? 'Installed' : 'Not installed' }}</span>
-          <button
-            type="button"
-            :disabled="qualityBusy"
-            class="ml-auto shrink-0 rounded bg-zinc-700 px-2 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-600 focus:ring-2 focus:ring-sky-500 focus:outline-none disabled:opacity-40"
-            @click="locateVocalModel"
-          >
-            Locate…
-          </button>
-        </div>
-        <div class="flex items-center gap-2 text-[11px]">
-          <span class="w-32 shrink-0 text-zinc-300">Drums and bass model</span>
-          <span
-            class="rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase"
-            :class="rhythmInstalled ? 'bg-emerald-500/15 text-emerald-300' : 'bg-zinc-700/40 text-zinc-400'"
-          >{{ rhythmInstalled ? 'Installed' : 'Not installed' }}</span>
-          <button
-            type="button"
-            :disabled="qualityBusy"
-            class="ml-auto shrink-0 rounded bg-zinc-700 px-2 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-600 focus:ring-2 focus:ring-sky-500 focus:outline-none disabled:opacity-40"
-            @click="locateRhythmModel"
-          >
-            Locate…
-          </button>
-        </div>
-        <div class="flex items-center gap-2 text-[11px]">
-          <span class="w-32 shrink-0 text-zinc-300">Backup model</span>
-          <span
-            class="rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase"
-            :class="installed ? 'bg-emerald-500/15 text-emerald-300' : 'bg-zinc-700/40 text-zinc-400'"
-          >{{ installed ? (modelInfo?.located ? 'Located' : 'Installed') : 'Not installed' }}</span>
-          <button
-            type="button"
-            :disabled="busy"
-            class="ml-auto shrink-0 rounded bg-zinc-700 px-2 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-600 focus:ring-2 focus:ring-sky-500 focus:outline-none disabled:opacity-40"
-            @click="locate"
-          >
-            Locate…
-          </button>
-        </div>
+        <StemModelRow
+          v-for="(model, kind) in models"
+          :key="kind"
+          :kind="kind"
+          :model="model"
+          :busy="busy"
+          :aria-busy="changing === kind"
+          @remove="remove(kind)"
+          @locate="locate(kind)"
+        />
         <p class="text-[11px] text-zinc-500">
           This lower-quality model is downloaded when needed for Other without
           all four stems, or when enabled below. Failed separations do not switch
@@ -205,6 +143,7 @@ onMounted(refreshQuality)
         </p>
         <p
           v-if="error"
+          role="alert"
           class="text-[11px] text-red-400"
         >
           {{ error }}

@@ -1,12 +1,4 @@
-// Renderer-side lifecycle for starting a stem separation. Models come first: if
-// the models a default separation needs aren't installed, the download dialog is
-// shown before the stem picker, and the picker opens once they're downloaded.
-// Two reactive refs drive two small dialogs:
-//   • `flow` — the one-time model download (confirm, stream combined progress).
-//     Its continuation opens the picker (pre-selection) or dispatches (a later
-//     download of an extra model a chosen selection needs).
-//   • `selection` — the stem-picker (which of the four stems to extract).
-//     Cancellable; no-op while another separation runs.
+// Pick stems first so the download prompt covers only missing models this run needs.
 // Once dispatched, the running job's progress lives in `stemSeparationState`.
 
 import { ref, readonly, type Ref } from 'vue'
@@ -59,20 +51,6 @@ let activePreparation: symbol | null = null
 // module (and primed once at startup via loadStemQualityPreference) so the dialog can
 // seed it synchronously when it opens; setStemQuality keeps it and the store in sync.
 let preferredQuality: StemQuality = 'balanced'
-
-const DEFAULT_STEM_PREFS: StemPrefsDto = {
-  useGpu: false,
-  quality: 'balanced',
-  useBackupModel: false,
-  enhanceVocals: false,
-  vocalEnhanceStrength: 'medium',
-  enhanceDrums: false,
-  drumEnhanceStrength: 'medium',
-  enhanceBass: false,
-  bassEnhanceStrength: 'medium',
-  enhanceOther: false,
-  otherEnhanceStrength: 'medium'
-}
 
 export function useStemSelection(): Readonly<Ref<StemSelectionState | null>> {
   return readonly(selection)
@@ -137,41 +115,12 @@ function openPicker(target: StemSeparationTarget): void {
   }
 }
 
-/** Handle a separation request. Models come FIRST: if the models a default
- *  separation needs aren't present, the download dialog is shown before the stem
- *  picker, and the picker opens only once they finish downloading. When the
- *  models are already installed the picker opens straight away. No-op while a
- *  separation is running or a dialog is already open. */
-async function beginRequest(target: StemSeparationTarget): Promise<void> {
-  const notifications = useNotificationsStore()
+function beginRequest(target: StemSeparationTarget): void {
   if (snapshotStemSeparationState() !== null) {
-    notifications.pushInfo('A stem separation is already running.')
+    useNotificationsStore().pushInfo('A stem separation is already running.')
     return
   }
   if (flow.value !== null || selection.value !== null || resolvingGate) return
-
-  resolvingGate = true
-  let missing: Array<{ src: StemModelSource; state: StemModelState }>
-  try {
-    // Gate on the DEFAULT (all-four) selection's models — the picker isn't open
-    // yet, so the exact stems aren't known. Any htdemucs-only extra a partial
-    // `other` selection needs is resolved after the picker, in ensureModelThenDispatch.
-    missing = await resolveMissingModels(ALL_STEMS)
-  } catch (err) {
-    notifications.pushError('Could not check the stem-separation models.')
-    log.error(
-      'stems',
-      `model state check failed: ${err instanceof Error ? err.message : String(err)}`
-    )
-    return
-  } finally {
-    resolvingGate = false
-  }
-
-  if (missing.length > 0) {
-    showDownloadFlow({ kind: 'select', target }, missing)
-    return
-  }
   openPicker(target)
 }
 
@@ -195,7 +144,7 @@ export async function requestStemSeparationForClip(clipId: string): Promise<void
   if (!sourceItemId) return
   const sourceItem = library.byId[sourceItemId]
   const name = sourceItem ? libraryItemDisplayName(sourceItem) : clip.fileName
-  await beginRequest({
+  beginRequest({
     sourceItemId,
     sourceName: stripExtension(name),
     clipId,
@@ -217,7 +166,7 @@ export async function requestStemSeparationForLibraryItem(itemId: string): Promi
   // is gone).
   const sourceItem = library.byId[itemId]
   if (!sourceItem) return
-  await beginRequest({
+  beginRequest({
     sourceItemId: itemId,
     sourceName: stripExtension(libraryItemDisplayName(sourceItem))
   })
@@ -270,41 +219,45 @@ export async function confirmStemSelection(): Promise<void> {
   const dereverb: DereverbStrength | null =
     current.dereverb && current.selected.vocals ? current.dereverbStrength : null
   selection.value = null
-  await ensureModelThenDispatch(current.target, stems, quality, dereverb)
+  resolvingGate = true
+  try {
+    // Use the same backup preference for the download decision and the eventual job.
+    const prefs = await window.silverdaw.getStemPrefs()
+    const request = { target: current.target, stems, quality, dereverb, prefs }
+    const missing = await resolveMissingModels(request)
+    if (missing.length) showDownloadFlow(request, missing)
+    else return dispatchSeparation(request)
+  } catch (err) {
+    useNotificationsStore().pushError('Could not check the stem-separation models. Try again.')
+    log.error('stems', `Model state check failed: ${String(err)}`)
+  } finally {
+    resolvingGate = false
+  }
 }
 
 // ─── Model-download dialog ──────────────────────────────────────────────────
 
 export type StemModelFlowPhase = 'confirm' | 'downloading' | 'error'
 
-// What to do once the models the download dialog is showing finish downloading:
-// open the stem picker (a PRE-selection download, before the user has chosen
-// stems), or dispatch straight away (a POST-selection download of an extra model
-// a chosen selection needs, e.g. the htdemucs backup for a partial `other`).
-type FlowNext =
-  | { readonly kind: 'select'; readonly target: StemSeparationTarget }
-  | {
-      readonly kind: 'dispatch'
-      readonly target: StemSeparationTarget
-      readonly stems: StemName[]
-      readonly quality: StemQuality
-      readonly dereverb: DereverbStrength | null
-    }
+interface SeparationRequest {
+  readonly target: StemSeparationTarget
+  readonly stems: readonly StemName[]
+  readonly prefs: StemPrefsDto
+  readonly quality: StemQuality
+  readonly dereverb: DereverbStrength | null
+}
 
 export interface StemModelFlowState {
   phase: StemModelFlowPhase
   receivedBytes: number
   totalBytes: number
   fileName: string
-  fileCount: number
+  models: readonly StemModelKind[]
   error: string
 }
 
 const flow: Ref<StemModelFlowState | null> = ref(null)
-// The continuation for the current download (see FlowNext).
-let flowNext: FlowNext | null = null
-// Guards the async model-presence gate in beginRequest against re-entry from a
-// rapid second request before the first has opened a dialog.
+let flowNext: SeparationRequest | null = null
 let resolvingGate = false
 
 export function useStemModelFlow(): Readonly<Ref<StemModelFlowState | null>> {
@@ -315,35 +268,19 @@ export function useStemModelFlow(): Readonly<Ref<StemModelFlowState | null>> {
 
 export type { StemModelKind } from '@/lib/stems/stemModelSources'
 
-/**
- * The models needed for a separation. By default both RoFormer quality packs
- * are fetched together (the primary engine). htdemucs is the backup, required
- * only when the user forces it, or when `other` is requested without the full
- * four-stem set — the residual `other` is only produced alongside all four
- * stems, so a partial selection needs the htdemucs `other` specialist.
- */
+/** The engine can use an installed vocal pack before rhythm, but does not require it. */
 export function requiredModelKinds(
   stems: readonly StemName[],
   useBackupModel: boolean
 ): StemModelKind[] {
   if (useBackupModel) return ['htdemucs']
-  const kinds: StemModelKind[] = ['vocalPack', 'rhythmPack']
+  const kinds: StemModelKind[] = []
   const sel = new Set(stems)
-  const allFour = sel.has('vocals') && sel.has('drums') && sel.has('bass') && sel.has('other')
-  if (sel.has('other') && !allFour) kinds.push('htdemucs')
+  if (sel.has('vocals')) kinds.push('vocalPack')
+  if (sel.has('drums') || sel.has('bass')) kinds.push('rhythmPack')
+  // With all four selected, Other is the residual of the other three stems.
+  if (sel.has('other') && sel.size < ALL_STEMS.length) kinds.push('htdemucs')
   return kinds
-}
-
-async function resolveRequiredSources(stems: readonly StemName[]): Promise<StemModelSource[]> {
-  let useBackup: boolean
-  try {
-    useBackup = (await window.silverdaw.getStemPrefs()).useBackupModel
-  } catch {
-    // On a prefs lookup failure, fall back to the htdemucs backup so we never
-    // dispatch a job the backend can't fulfil.
-    return [MODEL_SOURCES.htdemucs]
-  }
-  return requiredModelKinds(stems, useBackup).map((kind) => MODEL_SOURCES[kind])
 }
 
 // The not-yet-installed models to fetch when the user confirms, paired with byte
@@ -357,19 +294,20 @@ let pendingSources: ReadonlyArray<{
 /** Required models for the given selection that are not yet installed, paired
  *  with their current on-disk state (for the combined size / progress display). */
 async function resolveMissingModels(
-  stems: readonly StemName[]
+  request: SeparationRequest
 ): Promise<Array<{ src: StemModelSource; state: StemModelState }>> {
-  const sources = await resolveRequiredSources(stems)
+  const kinds = requiredModelKinds(request.stems, request.prefs.useBackupModel)
   const states = await Promise.all(
-    sources.map(async (src) => ({ src, state: await src.getState() }))
+    kinds.map(async (kind) => {
+      const src = MODEL_SOURCES[kind]
+      return { src, state: await src.getState() }
+    })
   )
   return states.filter(({ state }) => !state.installed)
 }
 
-/** Show the download dialog for a set of missing models, remembering what to do
- *  once they finish downloading (open the picker, or dispatch). */
 function showDownloadFlow(
-  next: FlowNext,
+  next: SeparationRequest,
   missing: ReadonlyArray<{ src: StemModelSource; state: StemModelState }>
 ): void {
   pendingSources = missing.map(({ src, state }) => ({
@@ -387,40 +325,9 @@ function showDownloadFlow(
     ),
     totalBytes,
     fileName: '',
-    fileCount: missing.reduce((sum, { state }) => sum + state.fileCount, 0),
+    models: missing.map(({ src }) => src.kind),
     error: ''
   }
-}
-
-/** After the user picks stems: ensure any remaining models the selection needs
- *  are present (prompting a download), then dispatch. With the pre-selection
- *  gate the packs are usually already installed, so this typically dispatches
- *  straight away — it still catches the htdemucs backup a partial `other`
- *  selection needs. */
-async function ensureModelThenDispatch(
-  target: StemSeparationTarget,
-  stems: StemName[],
-  quality: StemQuality,
-  dereverb: DereverbStrength | null
-): Promise<void> {
-  const notifications = useNotificationsStore()
-  let missing: Array<{ src: StemModelSource; state: StemModelState }>
-  try {
-    missing = await resolveMissingModels(stems)
-  } catch (err) {
-    notifications.pushError('Could not check the stem-separation models.')
-    log.error(
-      'stems',
-      `model state check failed: ${err instanceof Error ? err.message : String(err)}`
-    )
-    return
-  }
-
-  if (missing.length === 0) {
-    await dispatchSeparation(target, stems, quality, dereverb)
-    return
-  }
-  showDownloadFlow({ kind: 'dispatch', target, stems, quality, dereverb }, missing)
 }
 
 // Active download run handle — identity-scoped so a cancel from a previous run
@@ -483,11 +390,7 @@ export async function confirmModelDownload(): Promise<void> {
   flowNext = null
   pendingSources = []
 
-  if (continuation?.kind === 'dispatch') {
-    await dispatchSeparation(continuation.target, continuation.stems, continuation.quality, continuation.dereverb)
-  } else if (continuation?.kind === 'select') {
-    openPicker(continuation.target)
-  }
+  if (continuation) await dispatchSeparation(continuation)
 }
 
 /** Dismiss the model flow; aborts an in-progress download. */
@@ -502,12 +405,8 @@ export function cancelModelFlow(): void {
   flow.value = null
 }
 
-async function dispatchSeparation(
-  target: StemSeparationTarget,
-  stems: readonly StemName[],
-  quality: StemQuality,
-  dereverb: DereverbStrength | null
-): Promise<void> {
+async function dispatchSeparation(request: SeparationRequest): Promise<void> {
+  const { target, stems, prefs, quality, dereverb } = request
   // Reject a duplicate before it reaches the single-slot backend. The check-and-set is
   // synchronous (no await between), so a second concurrent call is blocked; `state`
   // covers the window after the job is registered.
@@ -523,15 +422,8 @@ async function dispatchSeparation(
   registerStemJob(jobId, target)
   beginStemSeparation(jobId, target, stems)
   try {
-    const [modelDir, prefs, gpu, vocalPackPath, rhythmPackPath] = await Promise.all([
+    const [modelDir, gpu, vocalPackPath, rhythmPackPath] = await Promise.all([
       window.silverdaw.getStemModelDir(),
-      window.silverdaw.getStemPrefs().catch((err) => {
-        log.warn(
-          'stems',
-          `getStemPrefs failed, using safe defaults: ${err instanceof Error ? err.message : String(err)}`
-        )
-        return DEFAULT_STEM_PREFS
-      }),
       window.silverdaw.getStemGpuStatus().catch((err) => {
         log.warn(
           'stems',
@@ -539,15 +431,10 @@ async function dispatchSeparation(
         )
         return { available: false, name: null }
       }),
-      window.silverdaw.getVocalPackPath().catch(() => null),
-      window.silverdaw.getRhythmPackPath().catch(() => null)
+      prefs.useBackupModel ? '' : window.silverdaw.getVocalPackPath(),
+      prefs.useBackupModel ? '' : window.silverdaw.getRhythmPackPath()
     ])
     const useGpu = prefs.useGpu && gpu.available
-    const useBackupModel = prefs.useBackupModel
-    const roformerModelPath =
-      !useBackupModel && vocalPackPath && vocalPackPath.length > 0 ? vocalPackPath : undefined
-    const rhythmModelPath =
-      !useBackupModel && rhythmPackPath && rhythmPackPath.length > 0 ? rhythmPackPath : undefined
     if (activePreparation !== preparation || snapshotStemSeparationState()?.jobId !== jobId) {
       log.info('stems', `skipped dispatch for abandoned preparation jobId=${jobId}`)
       return
@@ -558,8 +445,8 @@ async function dispatchSeparation(
       sourceItemId: target.sourceItemId,
       clipId: target.clipId,
       modelDir,
-      roformerModelPath,
-      rhythmModelPath,
+      roformerModelPath: vocalPackPath || undefined,
+      rhythmModelPath: rhythmPackPath || undefined,
       sourceName: target.sourceName,
       stems: [...stems],
       quality,

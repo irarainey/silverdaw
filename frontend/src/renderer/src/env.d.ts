@@ -23,6 +23,8 @@ import type {
   ScratchRealismPrefsDto as SharedScratchRealismPrefsDto,
   ScratchPrefsDto as SharedScratchPrefsDto,
   LocateStemModelResult as SharedLocateStemModelResult,
+  RemoveStemModelResult as SharedRemoveStemModelResult,
+  StemModelKind as SharedStemModelKind,
   RecentProject as SharedRecentProject,
   ProjectImportSource as SharedProjectImportSource
 } from '@shared/types'
@@ -192,6 +194,7 @@ declare global {
       getStemModelState(): Promise<SharedStemModelState>
       getStemModelDir(): Promise<string>
       getStemModelInfo(): Promise<SharedStemModelInfo>
+      removeStemModel(kind: SharedStemModelKind): Promise<SharedRemoveStemModelResult>
       getStemGpuStatus(): Promise<SharedStemGpuStatus>
       locateStemModel(dir: string): Promise<SharedLocateStemModelResult>
       getStemPrefs(): Promise<SharedStemPrefsDto>

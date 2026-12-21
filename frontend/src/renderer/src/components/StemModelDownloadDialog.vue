@@ -1,10 +1,6 @@
 <script setup lang="ts">
-// Modal dialog for the one-time stem-separation model download. Three phases off
-// the singleton `stemModelFlow` ref: confirm (first use), downloading (streamed
-// progress + cancel), and error. On success the flow clears itself and the
-// separation starts, so this dialog only covers the model-acquisition step.
-
 import { computed } from 'vue'
+import { formatModelSize, MODEL_LABELS } from '@/lib/stems/stemModelSources'
 import {
   useStemModelFlow,
   confirmModelDownload,
@@ -21,16 +17,11 @@ const percent = computed(() => {
   return Math.min(100, Math.round((f.receivedBytes / f.totalBytes) * 100))
 })
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  const mb = bytes / (1024 * 1024)
-  if (mb < 1024) return `${mb.toFixed(0)} MB`
-  return `${(mb / 1024).toFixed(2)} GB`
-}
-
-const totalLabel = computed(() => formatBytes(flow.value?.totalBytes ?? 0))
-const receivedLabel = computed(() => formatBytes(flow.value?.receivedBytes ?? 0))
-const fileCount = computed(() => flow.value?.fileCount ?? 0)
+const totalLabel = computed(() => formatModelSize(flow.value?.totalBytes ?? 0))
+const receivedLabel = computed(() => formatModelSize(flow.value?.receivedBytes ?? 0))
+const remainingLabel = computed(() =>
+  formatModelSize(flow.value ? flow.value.totalBytes - flow.value.receivedBytes : 0)
+)
 const currentFileName = computed(() => flow.value?.fileName ?? '')
 const errorText = computed(() => flow.value?.error ?? '')
 
@@ -68,9 +59,18 @@ function onCancel(): void {
         <div class="dialog-body flex flex-col gap-3">
           <template v-if="phase === 'confirm'">
             <p class="text-sm text-zinc-300">
-              Separating stems needs a one-time download of the separation
-              models ({{ fileCount }} files, {{ totalLabel }}), stored on this
-              computer and reused for every future separation.
+              Download {{ remainingLabel }} to separate the selected stems?
+            </p>
+            <ul class="list-inside list-disc text-zinc-200">
+              <li
+                v-for="kind in flow?.models"
+                :key="kind"
+              >
+                {{ MODEL_LABELS[kind] }}
+              </li>
+            </ul>
+            <p class="text-xs text-zinc-400">
+              Silverdaw keeps these files on your computer until you remove them in Preferences.
             </p>
           </template>
 

@@ -122,6 +122,7 @@ export const IPC = {
     getModelInfo: 'stems:getModelInfo',
     getGpuStatus: 'stems:getGpuStatus',
     locateModel: 'stems:locateModel',
+    removeModel: 'stems:removeModel',
     ensureModel: 'stems:ensureModel',
     cancelModelDownload: 'stems:cancelModelDownload',
     modelDownloadProgress: 'stems:modelDownloadProgress',

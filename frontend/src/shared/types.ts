@@ -219,9 +219,13 @@ export const DEFAULT_MIDI_DEVICE_PREFERENCES: Readonly<MidiDevicePreferences> = 
 
 // ─── Stem-separation model store (download-on-first-use) ──────────────────────
 
+export type StemModelKind = 'vocalPack' | 'rhythmPack' | 'htdemucs'
+export type RemoveStemModelResult = { ok: true } | { ok: false; error: string }
+
 /** Fast presence summary for the stem-separation model, returned to the renderer. */
 export interface StemModelState {
   installed: boolean
+  located: boolean
   presentBytes: number
   totalBytes: number
   fileCount: number
@@ -293,13 +297,9 @@ export interface ScratchPrefsDto {
 }
 
 /** Where the stem model lives and whether it is a user-located copy. */
-export interface StemModelInfo {
+export interface StemModelInfo extends StemModelState {
   /** Directory the backend loads the ONNX sessions from. */
   directory: string
-  /** True when the directory is a user-supplied override (locate flow). */
-  located: boolean
-  /** True when every model file is present at its expected size. */
-  installed: boolean
 }
 
 /** Outcome of a `locateStemModel` request. */

@@ -145,9 +145,8 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
 - **Stem separation.** Split a track into vocals, drums, bass, and other parts
   and drop each onto its own track to remix and recombine — non-destructive, with
   optional GPU acceleration. Each stem keeps the original's tempo, key, and
-  artwork. High-quality **RoFormer models** (downloaded once, ~1 GB) do the
-  separation by default, with a backup model downloaded automatically only if
-  it's ever needed. A
+  artwork. High-quality **RoFormer models** (~1 GB together) do the
+  separation by default, with a backup model available on demand. A
   **Fast / Balanced / Best** speed control and optional one-click cleanup let you
   trade speed for polish, and an optional per-run **reverb & echo removal** cleans
   room reverb and slap-back off the vocal as it separates.
@@ -312,9 +311,9 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
 ## Stem separation models
 
 Silverdaw's stem separation is powered by open, machine-learning models. To keep
-the download small, **no models ship inside the app** — they are fetched only
-when you first use stem separation, downloaded once, and then stored on your
-computer and reused for every future separation.
+the download small, **no models ship inside the app**. Choose the stems you
+want first. Silverdaw then asks to download only the models you need that
+aren't already on your computer.
 
 For full transparency about what Silverdaw downloads and from where: the models
 are hosted on Silverdaw's own Hugging Face account and are downloaded directly
@@ -323,11 +322,12 @@ from there:
 - **[huggingface.co/silverdaw](https://huggingface.co/silverdaw)**
 
 By default Silverdaw uses the higher-quality **RoFormer** models (vocals and
-drums/bass, ~1 GB total), with a smaller **backup** model downloaded
-automatically only if it's ever needed as a fallback. Nothing is uploaded — separation runs entirely on your own machine, and
-the download is a one-time, on-demand fetch of the model files only. If you would
-rather not download anything, you can point Silverdaw at a copy of the models you
-already have from **Preferences ▸ Stems**.
+drums/bass, ~1 GB total), with a **backup** model available on demand.
+Nothing is uploaded — separation runs entirely on your own machine.
+
+In **Preferences ▸ Stems**, use **Locate…** to point Silverdaw at a model
+you already have, or **Remove…** to free up space taken by a download.
+Removing a model leaves existing stems and manually located copies untouched.
 
 ## Documentation
 
