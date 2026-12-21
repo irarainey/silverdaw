@@ -12,6 +12,7 @@
 #include "MelRoformerSpectral.h"
 #include "OnnxLogging.h"
 #include "RoformerPerformance.h"
+#include "StemAudioPreparation.h"
 #include "StemRunCancellation.h"
 #include "StemSeparator.h"
 #include "StemOnnxProvider.h"
@@ -145,32 +146,14 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
                                                         shape.data(), shape.size());
     const char* inNames[] = {inputName.get()};
     const char* outNames[] = {outputName.get()};
-    // Chunk stride from the quality preset's overlap: higher overlap blends more
-    // neighbouring windows (smoother seams) at the cost of more model runs. The
-    // chunk recombination is normalised by an accumulated window counter, so any
-    // overlap reconstructs at unity gain.
-    const double ov = juce::jlimit(0.0, 0.9, overlap);
-    const int step = std::max(
-        1, std::min(Spec::kChunkSamples,
-                    static_cast<int>(Spec::kChunkSamples * (1.0 - ov))));
-    const int totalSteps = std::max(1, (numSamples + step - 1) / step);
-    int stepIndex = 0;
+    const auto starts = roformerChunkStarts(numSamples, Spec::kChunkSamples, overlap);
+    const int clen = std::min(numSamples, Spec::kChunkSamples);
     performance.setupMs = elapsedMs(setupStarted);
 
-    for (int offset = 0; offset < numSamples; offset += step)
+    for (int cstart : starts)
     {
         if (shouldCancel && shouldCancel())
             throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
-
-        // getChunkWindow: a full chunk anchored inside the track, or the final
-        // chunk pinned to the end, or the whole (short) track.
-        int cstart = offset;
-        int clen = std::min(Spec::kChunkSamples, numSamples - offset);
-        if (offset + Spec::kChunkSamples > numSamples && numSamples >= Spec::kChunkSamples)
-        {
-            cstart = numSamples - Spec::kChunkSamples;
-            clen = Spec::kChunkSamples;
-        }
 
         const auto hostPrepareStarted = Clock::now();
         std::fill(chunk.begin(), chunk.end(), 0.0f);
@@ -211,9 +194,8 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
         }
         performance.overlapAddMs += elapsedMs(overlapAddStarted);
 
-        ++stepIndex;
         ++performance.chunks;
-        if (onProgress) onProgress(static_cast<double>(stepIndex) / totalSteps);
+        if (onProgress) onProgress(static_cast<double>(performance.chunks) / static_cast<double>(starts.size()));
     }
 
     // Finalise the chunk overlap-add and restore the mixture level so the vocal

@@ -99,8 +99,8 @@ juce::File modelFileFor(const juce::File& modelDir, const char* stem)
 // the source file's own milliseconds; lengthMs <= 0 means "to the end") decodes
 // only that portion, so clip-scoped separation produces clip-length stems.
 // Throws StemSeparationError{Decode} on any read failure.
-juce::AudioBuffer<float> decodeStereo44k(const juce::File& sourceFile, double startMs = 0.0,
-                                         double lengthMs = 0.0)
+juce::AudioBuffer<float> decodeStereo44k(const juce::File& sourceFile, double startMs,
+                                         double lengthMs, StemPadding& padding)
 {
     juce::AudioFormatManager formatManager;
     formatManager.registerBasicFormats();
@@ -110,7 +110,7 @@ juce::AudioBuffer<float> decodeStereo44k(const juce::File& sourceFile, double st
         throw StemSeparationError(StemFailureCode::Decode,
                                   "Could not read source audio: " + sourceFile.getFullPathName());
 
-    return silverdaw::decodeStereo44k(*reader, startMs, lengthMs);
+    return silverdaw::decodeStereo44k(*reader, startMs, lengthMs, &padding);
 }
 
 // Triangular overlap-add window (demucs `apply_model`): rises 1..L/2 then falls
@@ -299,7 +299,8 @@ class OnnxStemSeparator : public StemSeparator
         throwIfStemCancelled(shouldCancel);
 
         auto stepStarted = PerformanceClock::now();
-        auto mixture = decodeStereo44k(request.sourceFile, request.startMs, request.lengthMs);
+        StemPadding padding;
+        auto mixture = decodeStereo44k(request.sourceFile, request.startMs, request.lengthMs, padding);
         const int numSamples = mixture.getNumSamples();
         logPerformance(request.jobId, "decode-resample", stepStarted,
                        "samples=" + juce::String(numSamples));
@@ -675,7 +676,7 @@ class OnnxStemSeparator : public StemSeparator
                 // Inference leaves two processors free, so this single cleanup
                 // worker uses reserved capacity instead of oversubscribing ORT.
                 vocalCleanup.start(
-                    [vocal = std::move(vocal), &mixture, requestSnapshot, resultFile, tempFile,
+                    [vocal = std::move(vocal), &mixture, requestSnapshot, resultFile, tempFile, padding,
                      mixtureMean = norm.mean, mixtureStd = norm.std](const StemCancelFn& cancel) mutable
                     {
                         const auto cleanupStarted = PerformanceClock::now();
@@ -685,6 +686,7 @@ class OnnxStemSeparator : public StemSeparator
                         logPerformance(
                             requestSnapshot.jobId, "cleanup", cleanupStarted, "stem=vocals");
                         const auto writeStarted = PerformanceClock::now();
+                        padding.clearFrom(vocal);
                         writeStemWav(tempFile, vocal, cancel);
                         logPerformance(
                             requestSnapshot.jobId, "write-wav", writeStarted, "stem=vocals");
@@ -762,6 +764,7 @@ class OnnxStemSeparator : public StemSeparator
             logPerformance(request.jobId, "cleanup", cleanupStarted,
                            "stem=" + juce::String(stem));
             const auto writeStarted = PerformanceClock::now();
+            padding.clearFrom(stemBuffer);
             writeStemWav(tempFile, stemBuffer, shouldCancel);
             logPerformance(request.jobId, "write-wav", writeStarted,
                            "stem=" + juce::String(stem));

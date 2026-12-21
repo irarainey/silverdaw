@@ -211,11 +211,13 @@ void handleStemSeparate(const juce::var& payload,
     if (clipId.isNotEmpty())
     {
         const auto clipDurationMs = projectState.getClipDurationMs(clipId);
-        if (clipDurationMs > 0.0)
+        if (clipDurationMs <= 0.0 || projectState.getClipLibraryItemId(clipId) != sourceItemId)
         {
-            request.startMs = juce::jmax(0.0, projectState.getClipInMs(clipId));
-            request.lengthMs = clipDurationMs;
+            failInvalid(bridge, jobId, clipId, "The source clip is no longer available.");
+            return;
         }
+        request.startMs = projectState.getClipInMs(clipId);
+        request.lengthMs = clipDurationMs;
     }
     request.attribution = projectState.deriveAttribution(
         sourceItemId, request.startMs, request.lengthMs > 0.0 ? request.lengthMs : -1.0, 1.0);

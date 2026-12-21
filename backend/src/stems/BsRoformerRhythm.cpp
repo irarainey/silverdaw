@@ -12,6 +12,7 @@
 #include "Log.h"
 #include "OnnxLogging.h"
 #include "RoformerPerformance.h"
+#include "StemAudioPreparation.h"
 #include "StemRunCancellation.h"
 #include "StemSeparator.h"
 #include "StemOnnxProvider.h"
@@ -150,19 +151,12 @@ struct BsRoformerRhythm::Impl
                                             outShape.data(), outShape.size())};
         const char* inNames[] = {inRealName.get(), inImagName.get()};
         const char* outNames[] = {outRealName.get(), outImagName.get()};
-        // Chunk stride from the quality preset's overlap (higher overlap = more
-        // model runs, smoother seams). The recombination is normalised by an
-        // accumulated counter, so any overlap reconstructs at unity gain.
-        const double ov = juce::jlimit(0.0, 0.9, overlap);
-        const int step = std::max(
-            1, std::min(Spec::kChunkSamples,
-                        static_cast<int>(Spec::kChunkSamples * (1.0 - ov))));
-        const int totalSteps = std::max(1, (numSamples + step - 1) / step);
-        int stepIndex = 0;
+        const auto starts = roformerChunkStarts(numSamples, Spec::kChunkSamples, overlap);
+        const int clen = std::min(numSamples, Spec::kChunkSamples);
         performance.setupMs = elapsedMs(setupStarted);
 
         // OLA one stem's reconstruction (already in `sep`) into its accumulator.
-        const auto overlapAdd = [&](std::vector<float>& acc, int cstart, int clen)
+        const auto overlapAdd = [&](std::vector<float>& acc, int cstart)
         {
             for (int ch = 0; ch < Spec::kChannels; ++ch)
             {
@@ -173,18 +167,10 @@ struct BsRoformerRhythm::Impl
             }
         };
 
-        for (int offset = 0; offset < numSamples; offset += step)
+        for (int cstart : starts)
         {
             if (shouldCancel && shouldCancel())
                 throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
-
-            int cstart = offset;
-            int clen = std::min(Spec::kChunkSamples, numSamples - offset);
-            if (offset + Spec::kChunkSamples > numSamples && numSamples >= Spec::kChunkSamples)
-            {
-                cstart = numSamples - Spec::kChunkSamples;
-                clen = Spec::kChunkSamples;
-            }
 
             const auto hostPrepareStarted = Clock::now();
             std::fill(chunk.begin(), chunk.end(), 0.0f);
@@ -214,7 +200,7 @@ struct BsRoformerRhythm::Impl
                                     sep.data());
             performance.synthesisMs += elapsedMs(synthesisStarted);
             auto overlapAddStarted = Clock::now();
-            overlapAdd(drumsAcc, cstart, clen);
+            overlapAdd(drumsAcc, cstart);
             performance.overlapAddMs += elapsedMs(overlapAddStarted);
             const auto bassSynthesisStarted = Clock::now();
             spectral.synthesizeStem(outReal.data() + static_cast<size_t>(kBassIndex) * Spec::kSpecFloats,
@@ -222,15 +208,14 @@ struct BsRoformerRhythm::Impl
                                     sep.data());
             performance.synthesisMs += elapsedMs(bassSynthesisStarted);
             overlapAddStarted = Clock::now();
-            overlapAdd(bassAcc, cstart, clen);
+            overlapAdd(bassAcc, cstart);
 
             for (int i = 0; i < clen; ++i)
                 counter[static_cast<size_t>(cstart + i)] += hwin[static_cast<size_t>(i)];
             performance.overlapAddMs += elapsedMs(overlapAddStarted);
 
-            ++stepIndex;
             ++performance.chunks;
-            if (onProgress) onProgress(static_cast<double>(stepIndex) / totalSteps);
+            if (onProgress) onProgress(static_cast<double>(performance.chunks) / static_cast<double>(starts.size()));
         }
 
         const auto finalise = [&](std::vector<float>& acc, juce::AudioBuffer<float>& dst)

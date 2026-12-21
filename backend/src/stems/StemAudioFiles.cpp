@@ -8,8 +8,48 @@
 
 namespace silverdaw
 {
+namespace
+{
+// JUCE's WAV reader reports success even when it had to zero-fill a short read.
+bool hasCompleteWavData(juce::InputStream& input)
+{
+    const auto bytes = input.getTotalLength();
+    if (! input.setPosition(0)) return false;
+    const auto fourCC = [](const char* id) { return static_cast<int>(juce::ByteOrder::littleEndianInt(id)); };
+    const bool rf64 = input.readInt() == fourCC("RF64");
+    juce::int64 rf64DataSize = 0;
+    for (juce::int64 pos = 12; pos <= bytes - 8;)
+    {
+        if (! input.setPosition(pos)) return false;
+        const int id = input.readInt();
+        const juce::int64 size = static_cast<juce::uint32>(input.readInt());
+        pos += 8;
+        if (id == fourCC("data"))
+        {
+            const auto dataBytes = rf64 ? rf64DataSize : size;
+            return dataBytes > 0 && dataBytes <= bytes - pos;
+        }
+        if (size > bytes - pos) return false;
+        if (rf64 && id == fourCC("ds64") && size >= 16)
+        {
+            if (! input.setPosition(pos + 8)) return false;
+            rf64DataSize = input.readInt64();
+        }
+        pos += size + (size & 1);
+    }
+    return false;
+}
+} // namespace
 
-juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double startMs, double lengthMs)
+void StemPadding::clearFrom(juce::AudioBuffer<float>& buffer) const
+{
+    // Resampling, inference and cleanup can all bleed into a silent overhang.
+    if (leading > 0) buffer.clear(0, leading);
+    if (trailing > 0) buffer.clear(buffer.getNumSamples() - trailing, trailing);
+}
+
+juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double startMs, double lengthMs,
+                                         StemPadding* padding)
 {
     const auto totalLength = reader.lengthInSamples;
     if (totalLength <= 0)
@@ -18,33 +58,46 @@ juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double
     if (! std::isfinite(readerRate) || readerRate <= 0.0 || reader.numChannels == 0)
         throw StemSeparationError(StemFailureCode::Decode, "Invalid source audio format.");
 
-    // Resolve the clip window at the native rate. A non-positive length spans to EOF.
-    juce::int64 startSample = startMs > 0.0
-                                  ? static_cast<juce::int64>(startMs * readerRate / 1000.0)
-                                  : 0;
-    startSample = juce::jlimit<juce::int64>(0, totalLength, startSample);
-    juce::int64 windowSamples = lengthMs > 0.0
-                                    ? static_cast<juce::int64>(lengthMs * readerRate / 1000.0)
-                                    : (totalLength - startSample);
-    windowSamples = juce::jlimit<juce::int64>(0, totalLength - startSample, windowSamples);
-    if (windowSamples <= 0)
-        throw StemSeparationError(StemFailureCode::Decode, "Selected source window is empty.");
+    if (reader.input != nullptr && reader.getFormatName() == juce::WavAudioFormat().getFormatName()
+        && ! hasCompleteWavData(*reader.input))
+        throw StemSeparationError(StemFailureCode::Decode, "Source WAV audio is truncated.");
+
+    const double startSample = std::round(startMs * readerRate / 1000.0);
+    const double windowSamples = lengthMs > 0.0 ? std::round(lengthMs * readerRate / 1000.0)
+                                                : static_cast<double>(totalLength) - startSample;
     const double ratio = readerRate / kModelSampleRate;
-    const double outputSamples = std::ceil(static_cast<double>(windowSamples) / ratio);
+    const double outputSamples = lengthMs > 0.0 ? std::round(lengthMs * kModelSampleRate / 1000.0)
+                                                : std::ceil(windowSamples / ratio);
+    if (! std::isfinite(startSample) || ! std::isfinite(lengthMs) || windowSamples <= 0 || outputSamples <= 0)
+        throw StemSeparationError(StemFailureCode::Decode, "Selected source window is empty or invalid.");
     if (windowSamples > std::numeric_limits<int>::max() || outputSamples > std::numeric_limits<int>::max())
         throw StemSeparationError(StemFailureCode::Decode, "Selected source window is too long.");
 
     const auto sourceLength = static_cast<int>(windowSamples);
+    const auto resampledLength = static_cast<int>(outputSamples);
+    const auto paddingLength = [ratio, outputSamples](double samples)
+    {
+        return static_cast<int>(juce::jlimit(0.0, outputSamples, std::round(samples / ratio)));
+    };
+    const StemPadding overhang{paddingLength(-startSample),
+                               paddingLength(startSample + windowSamples - static_cast<double>(totalLength))};
+    if (padding != nullptr) *padding = overhang;
     juce::AudioBuffer<float> decoded(kModelChannels, sourceLength);
     decoded.clear();
-    if (! reader.read(&decoded, 0, sourceLength, startSample, true, reader.numChannels > 1))
-        throw StemSeparationError(StemFailureCode::Decode, "Could not read the selected source audio.");
-    if (reader.numChannels == 1)
-        decoded.copyFrom(1, 0, decoded, 0, 0, sourceLength);
+    // Preserve the clip's full window, including silence outside the source.
+    if (startSample < static_cast<double>(totalLength) && startSample > -windowSamples)
+    {
+        const auto first = static_cast<juce::int64>(juce::jmax(0.0, startSample));
+        const auto offset = static_cast<int>(juce::jmax(0.0, -startSample));
+        const auto count = static_cast<int>(juce::jmin<juce::int64>(sourceLength - offset, totalLength - first));
+        if (! reader.read(&decoded, offset, count, first, true, reader.numChannels > 1))
+            throw StemSeparationError(StemFailureCode::Decode, "Could not read the selected source audio.");
+        if (reader.numChannels == 1)
+            decoded.copyFrom(1, offset, decoded, 0, offset, count);
+    }
 
     if (readerRate == kModelSampleRate) return decoded;
 
-    const auto resampledLength = static_cast<int>(outputSamples);
     juce::AudioBuffer<float> resampled(kModelChannels, resampledLength);
     for (int ch = 0; ch < kModelChannels; ++ch)
     {
@@ -52,6 +105,7 @@ juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double
         interpolator.process(ratio, decoded.getReadPointer(ch),
                              resampled.getWritePointer(ch), resampledLength, sourceLength, 0);
     }
+    overhang.clearFrom(resampled);
     return resampled;
 }
 

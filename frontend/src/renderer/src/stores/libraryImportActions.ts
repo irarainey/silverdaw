@@ -54,6 +54,7 @@ export const importActions = {
       align: boolean = true
     ): void {
       const item = this.items.find((i) => i.id === itemId)
+      if (!align) gridAlignPendingItemIds.delete(itemId)
       const entry = this.imports.find((e) => e.libraryItemId === itemId && e.stage === 'detectingTempo')
       if (!item) {
         if (entry) this.finishImport(entry.id, 'failed')

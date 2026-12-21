@@ -2357,6 +2357,14 @@ void testStemInheritsSynthesisedGridPastLastBeat()
     requireNear(second - first, 0.5, 1e-6, "synthesised beats are one beat apart at 120 BPM");
     const double last = static_cast<double>((*arr)[arr->size() - 1]);
     require(last <= 8.0 + 1e-6, "synthesised grid stays within the stem window");
+
+    require(state.addLibraryItem("padded", "C:\\audio\\padded.wav", "padded.wav", 8000.0, 48000, 2,
+                                 "", "", "stem", "Bass", "src", "clip", -125.0, 8000.0),
+            "stem can start before the source");
+    silverdaw::inheritAnalysisFromSource("padded", "src", engine, state, bridge);
+    const auto padded = library.getChildWithProperty(juce::Identifier{"id"}, "padded");
+    requireNear(static_cast<double>(padded.getProperty("beatAnchorSec")), 0.625, 1e-6,
+                "leading silence delays the inherited grid");
 }
 
 void testVariableTempoAnalysisAppliesPendingAutoWarp()

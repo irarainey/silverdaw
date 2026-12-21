@@ -169,7 +169,7 @@ export const clipLibraryActions = {
           sourceDurationMs: clipDurationMs
         })
       let effectiveClipDurationMs = clipDurationMs
-      if (willAutoWarp) {
+      if (placement === 'drop' && willAutoWarp) {
         const pinned = libraryItem.tempoRatio
         const ratio = typeof pinned === 'number' && pinned > 0
           ? pinned
@@ -210,7 +210,7 @@ export const clipLibraryActions = {
           libraryItemId: libraryItem.id,
           positionMs,
           ...(clipInMs > 0 || libraryItem.kind === 'clip' ? { inMs: clipInMs } : {}),
-          ...(libraryItem.kind === 'clip' ? { durationMs: clipDurationMs } : {})
+          ...(libraryItem.kind === 'clip' || placement === 'exact' ? { durationMs: clipDurationMs } : {})
         })
         if (inheritedName) {
           const newClip = this.clips[clipId]
@@ -219,7 +219,7 @@ export const clipLibraryActions = {
         }
 
         // Drop-time warp copies saved defaults or marks eligible audio for auto-warp.
-        this.applyDropTimeWarp(clipId, libraryItem)
+        if (placement === 'drop') this.applyDropTimeWarp(clipId, libraryItem)
 
         // Inherit the saved clip's shared volume envelope from an existing instance
         // so every linked placement carries the same shape.

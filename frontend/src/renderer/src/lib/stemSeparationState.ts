@@ -6,6 +6,7 @@
 
 import { ref, readonly, type Ref } from 'vue'
 import type { StemName, StemProgressPayload, StemReadyPayload } from '@shared/bridge-protocol'
+import type { Clip } from '@/stores/projectTypes'
 
 export type StemStage = StemProgressPayload['stage']
 
@@ -27,6 +28,12 @@ export interface StemSeparationTarget {
    *  is source-time `inMs`. The inherited beat grid is shifted back by this so it
    *  lands on the stem's own timeline. Absent/0 for full-source separations. */
   sourceInMs?: number
+  /** Snapshot only the playback settings, not the source clip's audio or peaks. */
+  playback?: Pick<Clip,
+    'durationMs' | 'reversed' | 'beatOffsetMs' | 'warpEnabled' | 'warpMode' |
+    'tempoRatio' | 'semitones' | 'cents' | 'pendingAutoWarp' |
+    'effectiveDurationMs' | 'effectiveTempoRatio' | 'effectiveWarpActive'
+  >
 }
 
 export interface StemSeparationActiveState {

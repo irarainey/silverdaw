@@ -265,6 +265,66 @@ void testStemDecodeRejectsShortReads()
     require(false, "a failed read must not send a partially silent buffer to inference");
 }
 
+void testStemDecodePreservesOverhangs()
+{
+    juce::TemporaryFile file(".wav");
+    juce::AudioBuffer<float> source(2, 441);
+    source.clear();
+    source.setSample(0, 0, 0.5f);
+    source.setSample(1, 440, -0.5f);
+    writeStemWav(file.getFile(), source, {});
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatReader> reader(wav.createReaderFor(file.getFile().createInputStream().release(), true));
+    require(reader != nullptr, "test WAV opens");
+    StemPadding padding;
+    auto padded = decodeStereo44k(*reader, -10.0, 30.0, &padding);
+    require(padded.getNumSamples() == 1323, "both overhangs count towards the requested duration");
+    require(padded.getMagnitude(0, 441) == 0 && padded.getMagnitude(882, 441) == 0, "overhangs are silent");
+    requireNear(padded.getSample(0, 441), 0.5, 1e-6, "first source sample follows leading silence");
+    requireNear(padded.getSample(1, 881), -0.5, 1e-6, "last source sample precedes trailing silence");
+    padded.setSample(1, 440, 0.25f);
+    padded.setSample(0, 882, 0.25f);
+    padding.clearFrom(padded);
+    require(padded.getMagnitude(0, 441) == 0 && padded.getMagnitude(882, 441) == 0,
+            "model bleed is cleared before publishing stems");
+    requireNear(padded.getSample(1, 881), -0.5, 1e-6, "clearing bleed preserves the last valid sample");
+    const auto outside = decodeStereo44k(*reader, 20.0, 10.0);
+    require(outside.getNumSamples() == 441 && outside.getMagnitude(0, 441) == 0, "fully outside clip is silent");
+}
+
+void testStemDecodeRejectsTruncatedWav()
+{
+    juce::TemporaryFile file(".wav");
+    juce::AudioBuffer<float> source(2, 441);
+    source.clear();
+    writeStemWav(file.getFile(), source, {});
+    juce::MemoryBlock data;
+    require(file.getFile().loadFileAsData(data), "test WAV should load");
+    data.setSize(data.getSize() - 1);
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatReader> reader(wav.createReaderFor(new juce::MemoryInputStream(data, false), true));
+    require(reader != nullptr, "truncated data still has a readable WAV header");
+    try
+    {
+        decodeStereo44k(*reader, 0, 0);
+    }
+    catch (const StemSeparationError& error)
+    {
+        require(error.code == StemFailureCode::Decode, "truncated WAV is a decode failure");
+        return;
+    }
+    require(false, "missing WAV data must not be mistaken for source silence");
+}
+
+void testRoformerChunkStarts()
+{
+    require(roformerChunkStarts(75, 80, 0.1) == std::vector<int>{0}, "one short padded window");
+    require(roformerChunkStarts(80, 80, 0.25) == std::vector<int>{0}, "one exact window");
+    require(roformerChunkStarts(150, 80, 0.1) == std::vector<int>{0, 70}, "only one pinned tail");
+    require(roformerChunkStarts(200, 80, 0.25) == std::vector<int>{0, 60, 120}, "exact stride ends once");
+    require(roformerChunkStarts(201, 80, 0.25) == std::vector<int>{0, 60, 120, 121}, "one-sample tail covered");
+}
+
 void testCancelledStemPublication()
 {
     const auto dir = makeTempDir("stem-publish");
@@ -591,6 +651,9 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem GPU fallback classifies recoverable faults", testRecoverableGpuFaultMessages});
     tests.push_back({"stem long filenames preserve identity", testLongStemNamesKeepTheirIdentity});
     tests.push_back({"stem decode rejects short reads", testStemDecodeRejectsShortReads});
+    tests.push_back({"stem decode preserves clip overhangs", testStemDecodePreservesOverhangs});
+    tests.push_back({"stem decode rejects truncated WAV", testStemDecodeRejectsTruncatedWav});
+    tests.push_back({"stem RoFormer windows cover the tail only once", testRoformerChunkStarts});
     tests.push_back({"stem cancellation preserves only published files", testCancelledStemPublication});
     tests.push_back({"stem other cleanup honours cancellation", testOtherCleanupHonoursCancellation});
     tests.push_back({"stem raw mixture denormalisation preserves samples", testStemMixtureDenormalisation});

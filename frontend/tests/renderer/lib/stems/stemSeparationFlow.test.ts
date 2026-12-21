@@ -39,7 +39,10 @@ vi.mock('@/stores/notificationsStore', () => ({
 vi.mock('@/stores/projectStore', () => ({
   useProjectStore: () => ({
     clips: {
-      c1: { libraryItemId: 'i1', fileName: 'song.wav', startMs: 4000 },
+      c1: {
+        libraryItemId: 'i1', fileName: 'song.wav', startMs: 4000, inMs: -125, durationMs: 5000,
+        reversed: true, warpEnabled: true, tempoRatio: 1.25, beatOffsetMs: 10, effectiveDurationMs: 4000
+      },
       // A clip that is itself an already-separated stem (its library item derives
       // from an original source that may no longer be present).
       cstem: { libraryItemId: 'stem1', fileName: 'vocals.wav', startMs: 8000, inMs: 0 }
@@ -371,7 +374,7 @@ describe('stem selection dialog', () => {
     const preferenceReadsBeforeDispatch = api.getStemPrefs.mock.calls.length
     for (const stem of ALL_STEMS) toggleStemSelection(stem as never)
     const confirmation = confirmStemSelection()
-    await vi.waitFor(() => expect(registerStemJob).toHaveBeenCalledWith('job-123', expect.anything()))
+    await vi.waitFor(() => expect(registerStemJob).toHaveBeenCalledWith('job-123', expect.anything(), ALL_STEMS))
 
     expect(snapshotStemSeparationState()).toMatchObject({ jobId: 'job-123', stage: 'prepare' })
     expect(api.getStemPrefs).toHaveBeenCalledTimes(preferenceReadsBeforeDispatch + 1)
@@ -507,7 +510,13 @@ describe('stemSeparationFlow', () => {
     await startClipSeparation()
 
     expect(useStemModelFlow().value).toBeNull()
-    expect(registerStemJob).toHaveBeenCalledWith('job-123', expect.objectContaining({ clipId: 'c1' }))
+    expect(registerStemJob).toHaveBeenCalledWith('job-123', expect.objectContaining({
+      clipId: 'c1',
+      sourceInMs: -125,
+      playback: expect.objectContaining({
+        durationMs: 5000, reversed: true, warpEnabled: true, tempoRatio: 1.25, beatOffsetMs: 10, effectiveDurationMs: 4000
+      })
+    }), ALL_STEMS)
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', FULL_DISPATCH)
     expect(snapshotStemSeparationState()?.jobId).toBe('job-123')
     // The default path uses the RoFormer packs, not the htdemucs backup.

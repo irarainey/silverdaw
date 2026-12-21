@@ -6,6 +6,7 @@ import {
   registerStemJob
 } from '@/lib/stems/createStemTracks'
 import type { StemSeparationTarget } from '@/lib/stemSeparationState'
+import { trackClipBridgeHandlers } from '@/lib/bridge/handlers/trackClipHandlers'
 import type { StemPartialPayload, StemReadyPayload } from '@shared/bridge-protocol'
 
 const importAudioIntoLibrary = vi.fn()
@@ -23,10 +24,20 @@ vi.mock('@/lib/undo/undoGroup', () => ({
 const addTrack = vi.fn(() => 'track-new')
 const setTrackName = vi.fn()
 const addClipFromLibrary = vi.fn()
+const removeTrack = vi.fn()
+const setClipWarp = vi.fn()
+const setClipReversed = vi.fn()
+const setClipBeatOffset = vi.fn()
 vi.mock('@/stores/projectStore', () => ({
   useProjectStore: () => ({
     clips: { src: { startMs: 4000, libraryItemId: 'src-item' } },
+    tracks: [{ id: 'track-new', clipIds: [] }],
+    confirmClipAdd: vi.fn(),
     addTrack,
+    removeTrack,
+    setClipWarp,
+    setClipReversed,
+    setClipBeatOffset,
     setTrackName,
     addClipFromLibrary
   })
@@ -129,10 +140,16 @@ beforeEach(() => {
   vi.stubGlobal('window', { silverdaw: { readAudioFile } })
   readAudioFile.mockResolvedValue({ filePath: 'x', fileName: 'x.wav', data: new ArrayBuffer(0) })
   importAudioIntoLibrary.mockResolvedValue('item-1')
+  addClipFromLibrary.mockImplementation(() => {
+    queueMicrotask(() => trackClipBridgeHandlers.CLIP_ADDED({
+      trackId: 'track-new', clipId: 'clip-new', libraryItemId: 'item-1', ok: true
+    }))
+    return 'clip-new'
+  })
 })
 
 describe('createTracksFromStems (timeline target)', () => {
-  beforeEach(() => registerStemJob('job-1', timelineTarget))
+  beforeEach(() => registerStemJob('job-1', timelineTarget, ['vocals', 'drums']))
 
   it('creates one named track per stem aligned to the source start', async () => {
     await createTracksFromStems(payload())
@@ -198,7 +215,70 @@ describe('createTracksFromStems (timeline target)', () => {
     await createTracksFromStems(payload())
 
     expect(addTrack).toHaveBeenCalledTimes(1)
-    expect(pushInfo).toHaveBeenCalledWith('Added 1 stem track from Song')
+    expect(pushInfo).not.toHaveBeenCalled()
+    expect(pushError).toHaveBeenCalledWith('Added 1 stem track from Song. Could not import: Vocals')
+  })
+
+  it('keeps the source clip duration, pinned warp, pitch, reverse and beat phase', async () => {
+    const warp = {
+      warpEnabled: true, warpMode: 'rhythmic' as const, tempoRatio: 1.25, semitones: -2, cents: 15,
+      effectiveDurationMs: 40000, effectiveTempoRatio: 1.25, effectiveWarpActive: true
+    }
+    registerStemJob('job-1', {
+      ...timelineTarget,
+      playback: { ...warp, durationMs: 50000, reversed: true, beatOffsetMs: -15.5 }
+    }, ['vocals', 'drums'])
+    await createTracksFromStems(payload())
+    expect(addClipFromLibrary).toHaveBeenCalledWith(
+      'track-new', { id: 'item-1', durationMs: 50000 }, 427.045, 'exact'
+    )
+    expect(setClipWarp).toHaveBeenCalledWith('clip-new', warp)
+    expect(setClipReversed).toHaveBeenCalledWith('clip-new', true)
+    expect(setClipBeatOffset).toHaveBeenCalledWith('clip-new', -15.5)
+  })
+
+  it('cleans up a rejected placement without reimporting the partial', async () => {
+    addClipFromLibrary.mockReturnValueOnce(null)
+    await createTrackFromStem(partial('vocals'))
+    await createTracksFromStems(payload())
+    expect(removeTrack).toHaveBeenCalledExactlyOnceWith('track-new')
+    expect(importAudioIntoLibrary).toHaveBeenCalledTimes(2)
+    expect(pushInfo).not.toHaveBeenCalled()
+    expect(pushError).toHaveBeenCalledWith(
+      'Added 1 stem track from Song. In the library but not placed on tracks: Vocals'
+    )
+  })
+
+  it('waits for engine acceptance and reports a rejected clip instead of counting it', async () => {
+    addClipFromLibrary.mockReturnValueOnce('pending')
+    const ready = createTracksFromStems(payload())
+    await vi.waitFor(() => expect(addClipFromLibrary).toHaveBeenCalledOnce())
+    expect(pushInfo).not.toHaveBeenCalled()
+    trackClipBridgeHandlers.CLIP_ADD_FAILED({
+      trackId: 'track-new', clipId: 'pending', libraryItemId: 'item-1', ok: false
+    })
+    await ready
+    expect(removeTrack).toHaveBeenCalledExactlyOnceWith('track-new')
+    expect(pushError).toHaveBeenCalledWith(expect.stringContaining('not placed on tracks: Vocals'))
+  })
+
+  it('does not count a failed track creation or remove an unrelated track', async () => {
+    addTrack.mockReturnValueOnce('')
+    await createTracksFromStems(payload())
+    expect(addClipFromLibrary).toHaveBeenCalledOnce()
+    expect(removeTrack).not.toHaveBeenCalled()
+    expect(pushError).toHaveBeenCalledWith(expect.stringContaining('not placed on tracks: Vocals'))
+  })
+
+  it('abandons a pending confirmation without waiting for a disconnected engine', async () => {
+    addClipFromLibrary.mockReturnValueOnce('pending')
+    const ready = createTracksFromStems(payload())
+    await vi.waitFor(() => expect(addClipFromLibrary).toHaveBeenCalledOnce())
+    forgetStemJob('job-1')
+    await ready
+    expect(removeTrack).not.toHaveBeenCalled()
+    expect(pushInfo).not.toHaveBeenCalled()
+    expect(pushError).not.toHaveBeenCalled()
   })
 
   it('reports an error when no stem could be placed', async () => {
@@ -207,7 +287,7 @@ describe('createTracksFromStems (timeline target)', () => {
     await createTracksFromStems(payload())
 
     expect(addTrack).not.toHaveBeenCalled()
-    expect(pushError).toHaveBeenCalledWith('Could not create stems from Song')
+    expect(pushError).toHaveBeenCalledWith('Could not create stems from Song. Could not import: Vocals, Drums')
   })
 
   it('places a stem incrementally and does not duplicate it on STEM_READY', async () => {
@@ -249,7 +329,7 @@ describe('createTracksFromStems (timeline target)', () => {
     await vi.waitFor(() => expect(importAudioIntoLibrary).toHaveBeenCalledOnce())
     const ready = createTracksFromStems(payload())
     forgetStemJob('job-1')
-    registerStemJob('job-1', timelineTarget)
+    registerStemJob('job-1', timelineTarget, ['vocals', 'drums'])
     finish?.('stale-item')
     await Promise.all([first, ready])
 
@@ -263,6 +343,7 @@ describe('createTracksFromStems (timeline target)', () => {
   })
 
   it('awaits an in-flight partial import before reporting completion', async () => {
+    registerStemJob('job-1', timelineTarget, ['vocals'])
     let resolveImport: ((itemId: string) => void) | undefined
     importAudioIntoLibrary.mockReturnValueOnce(
       new Promise<string>((resolve) => {
@@ -337,6 +418,7 @@ describe('createTracksFromStems (timeline target)', () => {
       [0.5, 1.0, 1.5],
       false,
       undefined,
+      false,
       false
     )
     expect(setItemKey).toHaveBeenCalledWith('item-1', 'A min')
@@ -344,7 +426,7 @@ describe('createTracksFromStems (timeline target)', () => {
   })
 
   it('shifts the inherited grid by the source clip trim and records the offset', async () => {
-    registerStemJob('job-1', { ...timelineTarget, sourceInMs: 200 })
+    registerStemJob('job-1', { ...timelineTarget, sourceInMs: 200 }, ['vocals', 'drums'])
     getItem.mockImplementation((id: string) =>
       id === 'src-item'
         ? {
@@ -372,6 +454,7 @@ describe('createTracksFromStems (timeline target)', () => {
       [0.3, 0.8, 1.3],
       false,
       undefined,
+      false,
       false
     )
     // The window start is recorded on the stem's provenance so the backend can
@@ -416,13 +499,20 @@ describe('createTracksFromStems (timeline target)', () => {
       [0.5, 1.0, 1.5],
       false,
       undefined,
+      false,
       false
     )
   })
 })
 
 describe('createTracksFromStems (library target)', () => {
-  beforeEach(() => registerStemJob('job-1', libraryTarget))
+  beforeEach(() => registerStemJob('job-1', libraryTarget, ['vocals', 'drums']))
+
+  it('reports a missing requested file even if ready omits it', async () => {
+    await createTracksFromStems({ ...payload(), stems: [payload().stems[0]!] })
+    expect(pushInfo).not.toHaveBeenCalled()
+    expect(pushError).toHaveBeenCalledWith('Extracted 1 stem from Song to the library. Could not import: Drums')
+  })
 
   it('imports stems to the library without creating timeline tracks', async () => {
     await createTracksFromStems(payload())

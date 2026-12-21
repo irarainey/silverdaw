@@ -907,6 +907,12 @@ describe('isProjectDirtyPayload', () => {
 })
 
 describe('isLibraryItemAnalysisPayload', () => {
+  it('accepts only boolean flags for inherited grids', () => {
+    const analysis = { itemId: 'stem', bpm: 120, beatAnchorSec: 0, beats: [0], variableTempo: false }
+    expect(isLibraryItemAnalysisPayload({ ...analysis, inherited: true })).toBe(true)
+    expect(isLibraryItemAnalysisPayload({ ...analysis, inherited: 'true' })).toBe(false)
+  })
+
   it('accepts a complete analysis payload', () => {
     expect(
       isLibraryItemAnalysisPayload({

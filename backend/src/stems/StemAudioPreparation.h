@@ -1,9 +1,13 @@
 #pragma once
 
+#include <vector>
+
 #include <juce_audio_basics/juce_audio_basics.h>
 
 namespace silverdaw
 {
+
+std::vector<int> roformerChunkStarts(int numSamples, int chunkSamples, double overlap);
 
 juce::AudioBuffer<float> denormaliseStemMixture(
     const juce::AudioBuffer<float>& mixture, int channelCount, float mean, float standardDeviation);

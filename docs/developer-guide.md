@@ -546,7 +546,7 @@ Silverdaw currently supports the core arrangement workflow:
   `CHANNEL_SPLIT_READY` (or `CHANNEL_SPLIT_FAILED`); the renderer imports each file
   as a **stem**-kind library item (so cleanup and serialization are shared with
   stems) and drops it on its own new track aligned to the source clip, inheriting
-  the source's grid and auto-warp exactly like a stem. No warp is baked. Runs on
+  the source's grid and applying drop-time auto-warp. No warp is baked. Runs on
   the export thread pool, so a long clip never blocks the bridge.
 - Inline rename for library items (single-click into the name) and timeline clips
   (double-click the clip title). Renames persist with the project; if the renamed
@@ -2352,7 +2352,9 @@ When detection finishes the worker `MessageManager::callAsync`s back to the JUCE
 message thread to write `bpm`, `beats`, `beatAnchorSec`, `variableTempo`, `lowConfidence`,
 and the decoded playback cache path onto the matching `LIBRARY > ITEM` node and broadcast
 `LIBRARY_ITEM_ANALYSIS { itemId, bpm, beatAnchorSec, beats, variableTempo, lowConfidence,
-playbackFilePath }`. The project BPM is seeded once, from the first musical clip
+playbackFilePath }`. A copied grid carries `inherited: true`; like a manual
+tempo echo, it does not trigger immediate or deferred grid alignment.
+The project BPM is seeded once, from the first musical clip
 placed **on a track**: the item must be on the timeline or own the tempo of
 a placed clip. The seed uses that clip's resolved BPM, including its musical
 length. `ProjectState::isBpmSeeded()` must still be false, **and** the app-level `ui.seedProjectTempoFromFirstClip`
@@ -3218,8 +3220,11 @@ library panel hides **Separate Stems** on stems (they are already separated), bu
 stem placed on the timeline can still be re-separated from its clip. A timeline
 separation only processes the **clip's own time window** (`[inMs, inMs + durationMs)`
 of its library item, sent as the `clipId` whose window the backend reads from
-`ProjectState`), so the stem WAVs
-are clip-length and drop in already aligned; a library separation has no clip and
+`ProjectState`). The WAVs include silence where the clip extends beyond the
+file. Each new clip keeps the original position, duration, reverse, warp,
+pitch and beat offset instead of applying drop-time defaults. The completion
+message counts confirmed placements separately from library imports and
+identifies any missing or unplaced stems. A library separation has no clip and
 separates the **whole track**. Either way the source is untouched
 (non-destructive) and each stem is added to the library as a top-level **stem**
 item. Because each stem is sample-aligned with its source it

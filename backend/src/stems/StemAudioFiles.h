@@ -12,7 +12,16 @@ namespace silverdaw
 inline constexpr int kModelSampleRate = 44100;
 inline constexpr int kModelChannels = 2;
 
-juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double startMs, double lengthMs);
+struct StemPadding
+{
+    int leading = 0;
+    int trailing = 0;
+
+    void clearFrom(juce::AudioBuffer<float>& buffer) const;
+};
+
+juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double startMs, double lengthMs,
+                                         StemPadding* padding = nullptr);
 juce::String stemFileName(const StemSeparationRequest& request, const juce::String& stem);
 void writeStemWav(const juce::File& tempFile, const juce::AudioBuffer<float>& buffer,
                   const StemCancelFn& shouldCancel);

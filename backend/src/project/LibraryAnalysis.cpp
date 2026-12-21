@@ -231,6 +231,8 @@ void maybeSeedProjectBpmFor(const juce::String& itemId, ProjectState& projectSta
 
 namespace
 {
+enum class AnalysisOrigin { Detected, Manual, Inherited };
+
 // Applies analysis fields to a library item, broadcasts LIBRARY_ITEM_ANALYSIS,
 // performs late auto-warp for the item's pending clips, and seeds project BPM.
 // Runs on the message thread. Returns false if the item vanished before applying.
@@ -244,7 +246,7 @@ bool applyAndBroadcastItemAnalysis(const juce::String& itemId, double bpm,
                                    bool variableTempo, bool lowConfidence,
                                    const juce::String& cachedPath, AudioEngine& engine,
                                    ProjectState& projectState, BridgeServer& bridge,
-                                   juce::UndoManager* undo = nullptr,
+                                   AnalysisOrigin origin = AnalysisOrigin::Detected,
                                    bool allowProjectBpmSeeding = true,
                                    ClipTempoRederiveReport* rederiveReport = nullptr)
 {
@@ -254,12 +256,12 @@ bool applyAndBroadcastItemAnalysis(const juce::String& itemId, double bpm,
     // edits, so they must dirty — but they land seconds after the drop that started
     // them, so from the user's seat the unsaved-changes marker returns on its own, and
     // can do so after a save. Attribute them so the renderer can say what happened.
-    // The manual tempo path (`undo != nullptr`) is deliberately excluded: that one is a
+    // The manual tempo path is deliberately excluded: that one is a
     // user edit and needs no explanation.
     std::optional<ProjectState::BackgroundDirtyScope> backgroundDirty;
-    if (undo == nullptr) backgroundDirty.emplace(projectState);
+    if (origin != AnalysisOrigin::Manual) backgroundDirty.emplace(projectState);
 
-    if (undo != nullptr)
+    if (origin == AnalysisOrigin::Manual)
     {
         // User-driven manual tempo: an undoable, dirtying edit (variable /
         // low-confidence flags are always cleared for a hand-set grid).
@@ -311,13 +313,8 @@ bool applyAndBroadcastItemAnalysis(const juce::String& itemId, double bpm,
     {
         p->setProperty("playbackFilePath", cachedPath);
     }
-    // Mark a user-driven manual tempo so the renderer does NOT auto-align placed
-    // clips on this echo (manual grid edits re-align only on Clip Editor Save);
-    // automatic analysis leaves the flag off and still aligns on import.
-    if (undo != nullptr)
-    {
-        p->setProperty("manual", true);
-    }
+    if (origin == AnalysisOrigin::Manual) p->setProperty("manual", true);
+    if (origin == AnalysisOrigin::Inherited) p->setProperty("inherited", true);
     bridge.broadcast("LIBRARY_ITEM_ANALYSIS", juce::var(p));
 
     // A reanalysis moves the source tempo under every clip already using it. Clips that
@@ -464,7 +461,7 @@ ClipTempoRederiveReport applyManualTempo(const juce::String& itemId, double bpm,
 
     applyAndBroadcastItemAnalysis(itemId, bpm, beats, beatAnchorSec, /*variableTempo=*/false,
                                   /*lowConfidence=*/false, /*cachedPath=*/juce::String{}, engine,
-                                  projectState, bridge, &projectState.getUndoManager(),
+                                  projectState, bridge, AnalysisOrigin::Manual,
                                   allowProjectBpmSeeding, &report);
     return report;
 }
@@ -581,7 +578,7 @@ void inheritAnalysisFromSource(const juce::String& itemId, const juce::String& s
     // idempotent. A full-source/library separation has no offset (shift = 0).
     const double windowStartSec =
         stem.isValid()
-            ? juce::jmax(0.0, static_cast<double>(stem.getProperty(juce::Identifier{"sourceInMs"}, 0.0))) / 1000.0
+            ? static_cast<double>(stem.getProperty(juce::Identifier{"sourceInMs"}, 0.0)) / 1000.0
             : 0.0;
 
     // Resolved, not raw (ADR 0024): a source may hold its tempo only through its own
@@ -644,7 +641,7 @@ void inheritAnalysisFromSource(const juce::String& itemId, const juce::String& s
     // carries derivedFrom.sourceItemId). This keeps a stem visible as music
     // whenever the user marks the source as music.
     applyAndBroadcastItemAnalysis(itemId, bpm, beats, beatAnchorSec, variableTempo, /*lowConfidence=*/false,
-                                  juce::String{}, engine, projectState, bridge);
+                                  juce::String{}, engine, projectState, bridge, AnalysisOrigin::Inherited);
     silverdaw::log::info("bpmjob", "inherited analysis for stem " + itemId + " from source "
                                        + sourceItemId + " bpm=" + juce::String(bpm, 4)
                                        + " windowStart=" + juce::String(windowStartSec, 4) + "s"

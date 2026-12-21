@@ -126,8 +126,8 @@ export function applyProjectLibrary(
           ? {
               sourceItemId: item.sourceItemId,
               sourceClipId: item.sourceClipId,
-              inMs: Math.max(0, item.sourceInMs ?? 0),
-              unmapped: item.sourceInMs == null || item.sourceInMs < 0 || item.scratchOrigin === true ||
+              inMs: item.kind === 'stem' ? item.sourceInMs ?? 0 : Math.max(0, item.sourceInMs ?? 0),
+              unmapped: item.sourceInMs == null || (item.kind !== 'stem' && item.sourceInMs < 0) || item.scratchOrigin === true ||
                 (item.kind === 'sample' && item.audioType !== 'music'),
               durationMs: Math.max(0, item.sourceDurationMs ?? item.durationMs ?? 0)
             }

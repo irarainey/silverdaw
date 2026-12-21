@@ -15,9 +15,8 @@
 // (`createTracksFromStems`) backfills any stem not already imported and reports
 // the summary. A per-job set dedupes the two paths.
 
-import { importAudioIntoLibrary, libraryItemToClipPlacement } from '@/lib/importAudio'
-import { runInUndoGroup } from '@/lib/undo/undoGroup'
-import { useProjectStore } from '@/stores/projectStore'
+import { importAudioIntoLibrary } from '@/lib/importAudio'
+import { placeStemClip } from './stemClipPlacement'
 import { resolveLibraryItemMediaId, useLibraryStore } from '@/stores/libraryStore'
 import { STEM_NAME_SEPARATOR } from '@/stores/libraryItemHelpers'
 import { inheritSourceAnalysis } from '@/lib/library/inheritSourceAnalysis'
@@ -43,8 +42,8 @@ interface StemJob {
   target: StemSeparationTarget
   controller: AbortController
   sourceMediaId?: string
-  // Completed imports and their in-flight promises are separate so STEM_READY
-  // can await partial imports before reporting completion.
+  requested: readonly StemName[]
+  imported: Set<StemName>
   placed: Set<StemName>
   imports: Map<StemName, Promise<boolean>>
   sourceMetadata?: Promise<AudioMetadata | null>
@@ -54,13 +53,15 @@ const jobs = new Map<string, StemJob>()
 
 /** Record where a job's stems should go before any result arrives. Called by the
  *  separation flow right after STEM_SEPARATE is dispatched. */
-export function registerStemJob(jobId: string, target: StemSeparationTarget): void {
+export function registerStemJob(jobId: string, target: StemSeparationTarget, requested: readonly StemName[]): void {
   const library = useLibraryStore()
   forgetStemJob(jobId)
   jobs.set(jobId, {
     target,
     controller: new AbortController(),
     sourceMediaId: resolveLibraryItemMediaId(library.getItem(target.sourceItemId), library.byId),
+    requested,
+    imported: new Set<StemName>(),
     placed: new Set<StemName>(),
     imports: new Map<StemName, Promise<boolean>>()
   })
@@ -88,7 +89,6 @@ async function performStemImport(
   let delegatedImport = false
   try {
     if (signal.aborted) return false
-    const project = useProjectStore()
     const { target } = job
     const sourceItem = library.getItem(target.sourceItemId)
 
@@ -107,6 +107,7 @@ async function performStemImport(
       return false
     }
     const label = STEM_TRACK_LABEL[stem]
+    const name = `${label} ${STEM_NAME_SEPARATOR} ${target.sourceName}`
     delegatedImport = true
     const itemId = await importAudioIntoLibrary(opened, {
       signal,
@@ -115,7 +116,7 @@ async function performStemImport(
       // Name mirrors the stem's track name ("<part> — <source>") so the library
       // item reads as a distinct, source-tagged file. The leading part (before
       // the first " — ") is what the info dialog extracts as the stem type.
-      name: `${label} ${STEM_NAME_SEPARATOR} ${target.sourceName}`,
+      name,
       derivedFrom: {
         sourceItemId: target.sourceItemId,
         sourceClipId: target.clipId,
@@ -143,26 +144,16 @@ async function performStemImport(
     if (signal.aborted || !itemId) {
       return false
     }
-    // Stems are sample-aligned with the source, so reuse its analysis instead of
-    // re-detecting: instant, accurate, and resolves any pending auto-warp. A
-    // clip-scoped separation only covers [inMs, …) of the source, so the grid is
-    // shifted back by that window start (see inheritSourceAnalysis).
-    // (Sample/music classification is NOT copied — it defers to the source.)
-    inheritSourceAnalysis(library, itemId, sourceItem, (target.sourceInMs ?? 0) / 1000)
     const audio = library.getItem(itemId)
     if (!audio) {
       return false
     }
+    job.imported.add(stem)
+    inheritSourceAnalysis(library, itemId, sourceItem, (target.sourceInMs ?? 0) / 1000)
 
-    // Library-source separation imports the stems only; placing them on the
-    // timeline is a manual step the user takes later.
     if (target.clipId !== undefined) {
-      // New track, its name, and the stem clip placement are ONE undo step.
-      runInUndoGroup(`Add ${label} stem`, () => {
-        const trackId = project.addTrack()
-        project.setTrackName(trackId, `${label} ${STEM_NAME_SEPARATOR} ${target.sourceName}`)
-        project.addClipFromLibrary(trackId, libraryItemToClipPlacement(audio), target.startMs ?? 0, 'exact')
-      })
+      if (await placeStemClip(target, audio, label, name, signal)) job.placed.add(stem)
+      else if (!signal.aborted) log.error('stems', `Could not place ${stem} on the timeline`)
     }
     return true
   } catch (err) {
@@ -174,13 +165,12 @@ async function performStemImport(
 }
 
 function startStemImport(job: StemJob, stemFile: StemFile): Promise<boolean> {
-  if (job.placed.has(stemFile.stem)) return Promise.resolve(false)
   const existing = job.imports.get(stemFile.stem)
   if (existing) return existing
+  if (job.imported.has(stemFile.stem)) return Promise.resolve(false)
 
   const tracked = performStemImport(job, stemFile).then((imported) => {
     job.imports.delete(stemFile.stem)
-    if (imported) job.placed.add(stemFile.stem)
     return imported
   })
   job.imports.set(stemFile.stem, tracked)
@@ -191,7 +181,7 @@ function startStemImport(job: StemJob, stemFile: StemFile): Promise<boolean> {
  *  user sees results appear while the remaining stems are still separating. */
 export async function createTrackFromStem(payload: StemPartialPayload): Promise<void> {
   const job = jobs.get(payload.jobId)
-  if (!job || job.placed.has(payload.stem) || job.imports.has(payload.stem)) return
+  if (!job || job.imported.has(payload.stem) || job.imports.has(payload.stem)) return
   const started = performance.now()
   useLibraryStore().beginImportBatch(1)
   const imported = await startStemImport(job, payload)
@@ -211,17 +201,13 @@ export async function createTracksFromStems(payload: StemReadyPayload): Promise<
   const library = useLibraryStore()
   const notifications = useNotificationsStore()
 
-  const unresolved = payload.stems.filter(({ stem }) => !job.placed.has(stem))
-  const inFlightAtReady = unresolved.filter(({ stem }) => job.imports.has(stem))
-  const missing = unresolved.filter(({ stem }) => !job.imports.has(stem))
-  await Promise.all(
-    inFlightAtReady.map((stemFile) => startStemImport(job, stemFile))
-  )
+  const inFlightAtReady = job.imports.size
+  await Promise.all(job.imports.values())
   if (job.controller.signal.aborted) return
 
   // A failed partial import is eligible for the final ready payload's one retry.
-  const retries = inFlightAtReady.filter(({ stem }) => !job.placed.has(stem))
-  const pending = [...retries, ...missing]
+  const files = new Map(payload.stems.map((file) => [file.stem, file]))
+  const pending = [...files.values()].filter(({ stem }) => !job.imported.has(stem))
   if (pending.length > 0) library.beginImportBatch(pending.length)
   // Drain every reserved slot, including unread files if the job is abandoned.
   for (const stemFile of pending) {
@@ -229,22 +215,32 @@ export async function createTracksFromStems(payload: StemReadyPayload): Promise<
   }
   if (job.controller.signal.aborted) return
 
-  const created = job.placed.size
   const onTimeline = job.target.clipId !== undefined
+  const created = onTimeline ? job.placed.size : job.imported.size
+  const failed = job.requested.filter((stem) => !job.imported.has(stem))
+  const unplaced = onTimeline ? [...job.imported].filter((stem) => !job.placed.has(stem)) : []
   const sourceName = job.target.sourceName
   jobs.delete(payload.jobId)
   log.info(
     'stem-perf',
-    `ready-imports job=${payload.jobId} missing=${missing.length} awaited=${inFlightAtReady.length} ` +
+    `ready-imports job=${payload.jobId} missing=${pending.length} awaited=${inFlightAtReady} ` +
       `created=${created} ` +
       `durationMs=${(performance.now() - started).toFixed(1)}`
   )
-  if (created > 0) {
-    notifications.pushInfo(
-      onTimeline
-        ? `Added ${created} stem ${created === 1 ? 'track' : 'tracks'} from ${sourceName}`
-        : `Extracted ${created} ${created === 1 ? 'stem' : 'stems'} from ${sourceName} to the library`
-    )
+  const summary = onTimeline
+    ? `Added ${created} stem ${created === 1 ? 'track' : 'tracks'} from ${sourceName}`
+    : `Extracted ${created} ${created === 1 ? 'stem' : 'stems'} from ${sourceName} to the library`
+  if (failed.length || unplaced.length) {
+    const labels = (stems: StemName[]): string => stems.map((stem) => STEM_TRACK_LABEL[stem]).join(', ')
+    const failure = unplaced.length
+      ? `Could not add stem tracks from ${sourceName}`
+      : `Could not create stems from ${sourceName}`
+    const details = [created ? summary : failure]
+    if (failed.length) details.push(`Could not import: ${labels(failed)}`)
+    if (unplaced.length) details.push(`In the library but not placed on tracks: ${labels(unplaced)}`)
+    notifications.pushError(details.join('. '))
+  } else if (created > 0) {
+    notifications.pushInfo(summary)
   } else {
     notifications.pushError(`Could not create stems from ${sourceName}`)
   }

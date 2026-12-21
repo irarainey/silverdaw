@@ -4,12 +4,14 @@
 import { useProjectStore } from '@/stores/projectStore'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { log } from '@/lib/log'
+import { confirmStemClipPlacement } from '@/lib/stems/stemClipPlacement'
 import type { AutomationParamId } from '@shared/bridge-protocol'
 import type { BridgeInboundHandler, BridgeInboundHandlers } from '@/lib/bridge/handlerTypes'
 
 // CLIP_ADDED and CLIP_ADD_FAILED share one reconciliation path; failures remove and toast.
 const handleClipAddResult: BridgeInboundHandler<'CLIP_ADDED' | 'CLIP_ADD_FAILED'> = (payload) => {
   useProjectStore().confirmClipAdd(payload.trackId, payload.clipId, payload.ok, payload.error)
+  confirmStemClipPlacement(payload.clipId, payload.ok)
 }
 
 export const trackClipBridgeHandlers: BridgeInboundHandlers<

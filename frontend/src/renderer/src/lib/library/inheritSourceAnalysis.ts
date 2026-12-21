@@ -24,10 +24,9 @@ export function inheritSourceAnalysis(
   // from such an item with no grid at all (ADR 0024: one resolver per process).
   const sourceBpm = source ? libraryItemSourceBpm(source, library.byId) : undefined
   if (!source || sourceBpm === undefined || !(sourceBpm > 0)) return
-  const shift = windowStartSec > 0 ? windowStartSec : 0
   const grid = libraryItemAnalysisSource(source, library.byId)
-  const anchor = (grid.beatAnchorSec ?? grid.beats?.[0] ?? 0) - shift
-  let beats = grid.beats ? grid.beats.map((b) => b - shift).filter((b) => b >= 0) : []
+  const anchor = (grid.beatAnchorSec ?? grid.beats?.[0] ?? 0) - windowStartSec
+  let beats = grid.beats ? grid.beats.map((b) => b - windowStartSec).filter((b) => b >= 0) : []
   // A window that begins after the source's last detected beat drops every beat
   // above, leaving an empty list even though the inherited tempo + phase fully
   // describe the grid. `setItemAnalysis` treats an empty list as "no grid" and
@@ -47,7 +46,8 @@ export function inheritSourceAnalysis(
     beats,
     grid.variableTempo === true,
     undefined,
-    false
+    false,
+    /*align=*/ false
   )
   if (source.key) library.setItemKey(targetId, source.key)
 }

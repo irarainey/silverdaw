@@ -153,7 +153,21 @@ export async function requestStemSeparationForClip(clipId: string): Promise<void
     sourceName: stripExtension(name),
     clipId,
     startMs: clip.startMs,
-    sourceInMs: clip.inMs
+    sourceInMs: clip.inMs,
+    playback: {
+      durationMs: clip.durationMs,
+      reversed: clip.reversed,
+      beatOffsetMs: clip.beatOffsetMs,
+      warpEnabled: clip.warpEnabled,
+      warpMode: clip.warpMode,
+      tempoRatio: clip.tempoRatio,
+      semitones: clip.semitones,
+      cents: clip.cents,
+      pendingAutoWarp: clip.pendingAutoWarp,
+      effectiveDurationMs: clip.effectiveDurationMs,
+      effectiveTempoRatio: clip.effectiveTempoRatio,
+      effectiveWarpActive: clip.effectiveWarpActive
+    }
   })
 }
 
@@ -423,7 +437,7 @@ async function dispatchSeparation(request: SeparationRequest): Promise<void> {
   const preparationStarted = performance.now()
   const notifications = useNotificationsStore()
   const jobId = crypto.randomUUID()
-  registerStemJob(jobId, target)
+  registerStemJob(jobId, target, stems)
   beginStemSeparation(jobId, target, stems)
   try {
     const [modelDir, gpu, vocalPackPath, rhythmPackPath] = await Promise.all([

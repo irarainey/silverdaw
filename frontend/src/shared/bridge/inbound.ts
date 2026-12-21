@@ -842,7 +842,9 @@ export const LibraryItemAnalysisPayloadSchema = z.object({
   /** Set when this analysis is a user-driven manual tempo (not automatic detection),
    *  so the renderer skips auto-aligning placed clips on this echo — manual grid
    *  edits re-align only on Clip Editor Save. */
-  manual: z.boolean().optional()
+  manual: z.boolean().optional(),
+  /** A copied grid describes existing placement, not a new detection to align to. */
+  inherited: z.boolean().optional()
 })
 export type LibraryItemAnalysisPayload = z.infer<typeof LibraryItemAnalysisPayloadSchema>
 
