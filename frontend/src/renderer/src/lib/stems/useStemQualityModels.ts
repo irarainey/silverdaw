@@ -6,17 +6,17 @@ import {
   type DownloadRunHandle,
   type DownloadSource
 } from './stemModelDownloadRunner'
-import type { EnsureStemModelResult } from '@shared/types'
+import type { EnsureStemModelResult, StemModelState } from '@shared/types'
 
 // Downloads belong to the renderer session, not a mounted Preferences tab.
-const vocalInstalled = ref(false)
-const rhythmInstalled = ref(false)
+const vocalState = ref<StemModelState | null>(null)
+const rhythmState = ref<StemModelState | null>(null)
 const qualityBusy = ref(false)
 const qualityPercent = ref(0)
 const qualityError = ref<string | null>(null)
-const qualityInstalled = computed(() => vocalInstalled.value && rhythmInstalled.value)
+const qualityInstalled = computed(() => !!vocalState.value?.installed && !!rhythmState.value?.installed)
 const qualityPartlyInstalled = computed(
-  () => (vocalInstalled.value || rhythmInstalled.value) && !qualityInstalled.value
+  () => !!vocalState.value?.installed !== !!rhythmState.value?.installed
 )
 let activeDownload: DownloadRunHandle | null = null
 let cancelRequested = false
@@ -30,8 +30,8 @@ async function refreshQuality(): Promise<void> {
       MODEL_SOURCES.rhythmPack.getState()
     ])
     if (id !== refreshId) return
-    vocalInstalled.value = vocal.installed
-    rhythmInstalled.value = rhythm.installed
+    vocalState.value = vocal
+    rhythmState.value = rhythm
   } catch (error) {
     log.warn('stems', `Could not check quality models: ${String(error)}`)
     if (id === refreshId) qualityError.value = 'Could not check installed separation models.'
@@ -115,8 +115,8 @@ function cancelQualityDownload(): void {
 
 export function useStemQualityModels() {
   return {
-    vocalInstalled,
-    rhythmInstalled,
+    vocalState,
+    rhythmState,
     qualityBusy,
     qualityPercent,
     qualityError,

@@ -1,71 +1,81 @@
-// Live (non-transactional) state for the backup (htdemucs) model on the
-// Preferences "Stems" tab: GPU availability, the on-disk model location/status,
-// and the "locate an existing copy" flow. Mirrors how the audio tab drives live
-// device actions rather than the dialog's deferred Save model — locating a model
-// has an immediate side effect. The backup is otherwise fetched on demand by the
-// separation flow, so there is no manual download action here.
+import { computed, ref } from 'vue'
+import type { StemGpuStatus, StemModelInfo, StemModelKind } from '@shared/types'
+import { log } from '@/lib/log'
+import { useStemSeparationState } from '@/lib/stemSeparationState'
+import { MODEL_LABELS, MODEL_SOURCES } from './stemModelSources'
+import { useStemQualityModels } from './useStemQualityModels'
 
-import { computed, ref, type ComputedRef, type Ref } from 'vue'
-import type { StemGpuStatus, StemModelInfo } from '@shared/types'
+// File operations take effect immediately, independently of the Preferences Save button.
+const changing = ref<StemModelKind | null>(null)
 
-export interface StemModelManager {
-  gpu: Ref<StemGpuStatus>
-  modelInfo: Ref<StemModelInfo | null>
-  busy: Ref<boolean>
-  error: Ref<string | null>
-  installed: ComputedRef<boolean>
-  refresh: () => Promise<void>
-  locate: () => Promise<void>
-}
-
-export function useStemModelManager(): StemModelManager {
+export function useStemModelManager() {
   const gpu = ref<StemGpuStatus>({ available: false, name: null })
   const modelInfo = ref<StemModelInfo | null>(null)
-  const busy = ref(false)
   const error = ref<string | null>(null)
+  const separation = useStemSeparationState()
+  const quality = useStemQualityModels()
+  const busy = computed(() => !!changing.value || quality.qualityBusy.value || !!separation.value)
+  const models = computed(() => ({
+    vocalPack: quality.vocalState.value,
+    rhythmPack: quality.rhythmState.value,
+    htdemucs: modelInfo.value
+  }))
 
-  const installed = computed(() => modelInfo.value?.installed === true)
+  async function refreshBackup(): Promise<void> {
+    modelInfo.value = await window.silverdaw.getStemModelInfo()
+  }
 
   async function refresh(): Promise<void> {
     try {
-      const [gpuStatus, info] = await Promise.all([
+      const [gpuStatus] = await Promise.all([
         window.silverdaw.getStemGpuStatus(),
-        window.silverdaw.getStemModelInfo()
+        refreshBackup(),
+        quality.refreshQuality()
       ])
       gpu.value = gpuStatus
-      modelInfo.value = info
     } catch (err) {
-      error.value = err instanceof Error ? err.message : String(err)
+      log.warn('stems', `Could not check separation models: ${String(err)}`)
+      error.value = 'Could not check installed separation models.'
     }
   }
 
-  async function locate(): Promise<void> {
+  async function change(kind: StemModelKind, action: 'remove' | 'locate'): Promise<void> {
     if (busy.value) return
+    changing.value = kind
     error.value = null
-    const dir = await window.silverdaw.chooseDirectory({
-      title: 'Locate stem-separation model folder',
-      defaultPath: modelInfo.value?.directory || undefined
-    })
-    if (!dir) return
-    busy.value = true
+    quality.qualityError.value = null
     try {
-      const result = await window.silverdaw.locateStemModel(dir)
-      if (!result.ok) error.value = result.error
+      if (action === 'locate') {
+        const dir = await window.silverdaw.chooseDirectory({
+          title: `Locate ${MODEL_LABELS[kind].toLowerCase()} folder`,
+          defaultPath: kind === 'htdemucs' ? modelInfo.value?.directory : undefined
+        })
+        if (!dir) return
+        const result = await MODEL_SOURCES[kind].locate(dir)
+        if (!result.ok) error.value = result.error
+      } else {
+        const result = await window.silverdaw.removeStemModel(kind)
+        if (!result.ok) error.value = result.error
+      }
+      if (kind === 'htdemucs') await refreshBackup()
+      else await quality.refreshQuality()
     } catch (err) {
-      error.value = err instanceof Error ? err.message : String(err)
+      log.warn('stems', `Could not ${action} ${kind}: ${String(err)}`)
+      error.value = `Could not ${action} the model. Try again.`
     } finally {
-      busy.value = false
-      await refresh()
+      changing.value = null
     }
   }
 
   return {
+    ...quality,
     gpu,
-    modelInfo,
+    models,
     busy,
+    changing,
     error,
-    installed,
     refresh,
-    locate
+    locate: (kind: StemModelKind) => change(kind, 'locate'),
+    remove: (kind: StemModelKind) => change(kind, 'remove')
   }
 }

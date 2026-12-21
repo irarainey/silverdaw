@@ -1690,9 +1690,13 @@ Design converged via rubber-duck across Gemini 3.1 Pro, MAI-Code, and GPT-5.5.
 
 ### 7.7 Stem Separation
 - Triggered from the clip context menu (**Transform ▸ Separate Stems**) or from a source or
-  sample library item's context menu; it is hidden for stems, and a one-time
-  model download is offered on first use
-- When the required models are missing, the one-time download prompt is shown **first**; the stem picker (vocals / drums / bass / other, nothing ticked by default so you pick only what you need) opens once the download completes — or immediately when the models are already installed. Only the chosen stems are separated, which proportionally shortens the run. The picker also carries an optional per-run **Remove Reverb & Echo** tick nested under Vocals (Light / Medium / Strong), a fresh choice each run rather than a saved preference
+  sample library item's context menu
+- The stem picker opens first with nothing ticked. Starting a separation offers
+  to download only missing models needed for the selected stems. The picker also
+  carries an optional per-run **Remove Reverb & Echo** tick under Vocals
+  (Light / Medium / Strong), a fresh choice each run rather than a saved preference
+- **Preferences ▸ Stems** lets users remove individual downloads without
+  deleting located copies or previously separated audio
 - A **Fast / Balanced / Best** speed control (drives the inference/chunk overlap on both the RoFormer packs and the htdemucs backup; Best also adds vocal shifts on the htdemucs vocal path); **Preferences ▸ Stems** offers a single combined **Download models** action (the RoFormer vocal + rhythm models, ~1 GB, used automatically once installed), an **Always use the backup model** override (forces htdemucs), and optional, model-aware per-stem cleanup/enhancement (vocal de-bleed/denoise/expander on htdemucs vocals — de-bleed skipped and gentled for the RoFormer vocal — plus purpose-built drum / bass / other enhancers, themselves gentled for the RoFormer rhythm stems)
 - Progress shown in a non-blocking dialog driven by `STEM_PROGRESS` events; the counter reflects the selected stems
 - Stems are imported to the library as top-level **stem** items. When started

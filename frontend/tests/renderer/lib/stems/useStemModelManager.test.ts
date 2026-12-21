@@ -1,15 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useStemModelManager } from '@/lib/stems/useStemModelManager'
 
+const downloaded = { installed: true, located: false, presentBytes: 10, totalBytes: 10, fileCount: 1 }
+const missing = { ...downloaded, installed: false, presentBytes: 0 }
+
 function stubSilverdaw(overrides: Record<string, unknown> = {}): void {
-  ;(globalThis as unknown as { window: unknown }).window = {
+  vi.stubGlobal('window', {
     silverdaw: {
       getStemGpuStatus: vi.fn(async () => ({ available: true, name: 'Test GPU' })),
+      getVocalPackState: vi.fn(async () => downloaded),
+      getRhythmPackState: vi.fn(async () => downloaded),
       getStemModelInfo: vi.fn(async () => ({
         directory: 'C:/models/htdemucs-ft',
-        located: false,
-        installed: false
+        ...missing
       })),
+      removeStemModel: vi.fn(async () => ({ ok: true })),
       ensureStemModel: vi.fn(async () => ({ ok: true })),
       cancelStemModelDownload: vi.fn(),
       onStemModelDownloadProgress: vi.fn(() => () => {}),
@@ -17,7 +22,7 @@ function stubSilverdaw(overrides: Record<string, unknown> = {}): void {
       chooseDirectory: vi.fn(async () => 'D:/models'),
       ...overrides
     }
-  }
+  })
 }
 
 describe('useStemModelManager', () => {
@@ -28,13 +33,13 @@ describe('useStemModelManager', () => {
     const mgr = useStemModelManager()
     await mgr.refresh()
     expect(mgr.gpu.value).toEqual({ available: true, name: 'Test GPU' })
-    expect(mgr.modelInfo.value?.directory).toBe('C:/models/htdemucs-ft')
-    expect(mgr.installed.value).toBe(false)
+    expect(mgr.models.value.htdemucs?.directory).toBe('C:/models/htdemucs-ft')
+    expect(mgr.models.value.htdemucs?.installed).toBe(false)
   })
 
   it('locate validates a chosen directory and refreshes', async () => {
     const mgr = useStemModelManager()
-    await mgr.locate()
+    await mgr.locate('htdemucs')
     expect(window.silverdaw.chooseDirectory).toHaveBeenCalledOnce()
     expect(window.silverdaw.locateStemModel).toHaveBeenCalledWith('D:/models')
     expect(window.silverdaw.getStemModelInfo).toHaveBeenCalled()
@@ -43,7 +48,28 @@ describe('useStemModelManager', () => {
   it('locate is a no-op when the picker is cancelled', async () => {
     stubSilverdaw({ chooseDirectory: vi.fn(async () => null) })
     const mgr = useStemModelManager()
-    await mgr.locate()
+    await mgr.locate('htdemucs')
     expect(window.silverdaw.locateStemModel).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the rows and combined status after removing one download', async () => {
+    stubSilverdaw({ getVocalPackState: vi.fn().mockResolvedValueOnce(downloaded).mockResolvedValue(missing) })
+    const mgr = useStemModelManager()
+    await mgr.refresh()
+    expect(mgr.qualityInstalled.value).toBe(true)
+    await mgr.remove('vocalPack')
+    expect(window.silverdaw.removeStemModel).toHaveBeenCalledWith('vocalPack')
+    expect(mgr.models.value.vocalPack?.installed).toBe(false)
+    expect(mgr.models.value.rhythmPack?.installed).toBe(true)
+    expect(mgr.qualityPartlyInstalled.value).toBe(true)
+  })
+
+  it('shows removal failures and leaves the installed model available for retry', async () => {
+    stubSilverdaw({ removeStemModel: vi.fn().mockResolvedValue({ ok: false, error: 'File in use' }) })
+    const mgr = useStemModelManager()
+    await mgr.remove('rhythmPack')
+    expect(mgr.error.value).toBe('File in use')
+    expect(mgr.models.value.rhythmPack?.installed).toBe(true)
+    expect(mgr.busy.value).toBe(false)
   })
 })

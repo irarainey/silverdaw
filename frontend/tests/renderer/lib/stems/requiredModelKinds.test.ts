@@ -14,15 +14,16 @@ describe('requiredModelKinds', () => {
     ])
   })
 
-  it('still fetches both packs together for a pack-covered partial selection', () => {
-    expect(requiredModelKinds(['vocals'], false)).toEqual(['vocalPack', 'rhythmPack'])
-    expect(requiredModelKinds(['drums', 'bass'], false)).toEqual(['vocalPack', 'rhythmPack'])
+  it('requires only the pack for the selected stems', () => {
+    expect(requiredModelKinds(['vocals'], false)).toEqual(['vocalPack'])
+    expect(requiredModelKinds(['drums'], false)).toEqual(['rhythmPack'])
+    expect(requiredModelKinds(['bass'], false)).toEqual(['rhythmPack'])
+    expect(requiredModelKinds(['drums', 'bass'], false)).toEqual(['rhythmPack'])
   })
 
   it('adds the backup when "other" is requested without the full four-stem set', () => {
-    expect(requiredModelKinds(['other'], false)).toEqual(['vocalPack', 'rhythmPack', 'htdemucs'])
+    expect(requiredModelKinds(['other'], false)).toEqual(['htdemucs'])
     expect(requiredModelKinds(['drums', 'bass', 'other'], false)).toEqual([
-      'vocalPack',
       'rhythmPack',
       'htdemucs'
     ])

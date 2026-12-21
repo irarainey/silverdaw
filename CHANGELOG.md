@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Preferences ▸ Stems lets you remove individual downloaded models.
+
+### Changed
+
+- Stem separation asks for only the missing models needed for the stems you select.
+
 ## 1.14.0
 
 ### Added

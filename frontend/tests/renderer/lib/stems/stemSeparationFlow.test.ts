@@ -374,9 +374,7 @@ describe('stem selection dialog', () => {
     await vi.waitFor(() => expect(registerStemJob).toHaveBeenCalledWith('job-123', expect.anything()))
 
     expect(snapshotStemSeparationState()).toMatchObject({ jobId: 'job-123', stage: 'prepare' })
-    // One read determines model requirements before dispatch; preparation itself adds
-    // exactly one snapshot shared by GPU, cleanup, and backup-model decisions.
-    expect(api.getStemPrefs).toHaveBeenCalledTimes(preferenceReadsBeforeDispatch + 2)
+    expect(api.getStemPrefs).toHaveBeenCalledTimes(preferenceReadsBeforeDispatch + 1)
     expect(api.getStemGpuStatus).toHaveBeenCalledTimes(1)
     expect(api.getVocalPackPath).toHaveBeenCalledTimes(1)
     expect(api.getRhythmPackPath).toHaveBeenCalledTimes(1)
@@ -469,17 +467,17 @@ describe('stem selection dialog', () => {
   })
 
   it('carries the dereverb choice through a model download to dispatch', async () => {
-    // Packs missing → the download dialog opens first; the picker (where vocals +
-    // dereverb are ticked) opens only after the download, then dispatch must still send it.
     packsMissing(800, 400)
     packsInstallOnEnsure()
 
     await requestStemSeparationForClip('c1')
-    await confirmModelDownload()
     toggleStemSelection('vocals')
     toggleStemDereverb()
     await confirmStemSelection()
+    expect(useStemModelFlow().value?.totalBytes).toBe(800)
+    await confirmModelDownload()
 
+    expect(api.ensureRhythmPack).not.toHaveBeenCalled()
     expect(sendMock).toHaveBeenCalledWith(
       'STEM_SEPARATE',
       expect.objectContaining({ dereverb: true })
@@ -534,42 +532,95 @@ describe('stemSeparationFlow', () => {
     expect(sendMock.mock.calls.filter((c) => c[0] === 'STEM_SEPARATE')).toHaveLength(1)
   })
 
-  it('shows the download dialog BEFORE the picker when the packs are absent', async () => {
+  it('waits for the selection before checking or offering any downloads', async () => {
     packsMissing(800, 400)
 
     await requestStemSeparationForClip('c1')
+    expect(useStemSelection().value).not.toBeNull()
+    expect(useStemModelFlow().value).toBeNull()
+    expect(api.getVocalPackState).not.toHaveBeenCalled()
+    expect(api.getRhythmPackState).not.toHaveBeenCalled()
+    toggleStemSelection('bass')
+    await confirmStemSelection()
 
     const flow = useStemModelFlow().value
     expect(flow?.phase).toBe('confirm')
-    expect(flow?.totalBytes).toBe(1200)
-    // The picker has not opened yet, and nothing is dispatched.
+    expect(flow?.totalBytes).toBe(400)
+    expect(flow?.models).toEqual(['rhythmPack'])
     expect(useStemSelection().value).toBeNull()
     expect(sendMock).not.toHaveBeenCalled()
   })
 
-  it('opens the picker after the pre-selection download completes (no dispatch yet)', async () => {
-    packsMissing(800, 400)
-    packsInstallOnEnsure()
+  it('rechecks the disk after removal and restores only the missing pack', async () => {
+    await startClipSeparation()
+    clearStemSeparationState()
+    sendMock.mockClear()
+    api.getRhythmPackState.mockResolvedValue({ ...INSTALLED_STATE, installed: false, presentBytes: 0 })
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
+    expect(useStemModelFlow().value?.models).toEqual(['rhythmPack'])
     await confirmModelDownload()
 
-    expect(api.ensureVocalPack).toHaveBeenCalled()
-    expect(api.ensureRhythmPack).toHaveBeenCalled()
+    expect(api.ensureVocalPack).not.toHaveBeenCalled()
+    expect(api.ensureRhythmPack).toHaveBeenCalledOnce()
+    expect(api.ensureStemModel).not.toHaveBeenCalled()
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', FULL_DISPATCH)
+  })
+
+  it('does not prompt to restore a removed pack unrelated to the selected stems', async () => {
+    api.getVocalPackState.mockResolvedValue({ ...INSTALLED_STATE, installed: false, presentBytes: 0 })
+    api.getVocalPackPath.mockResolvedValue('')
+    await requestStemSeparationForLibraryItem('i1')
+    toggleStemSelection('drums')
+    await confirmStemSelection()
     expect(useStemModelFlow().value).toBeNull()
-    // Picker is now open; dispatch waits for the user to confirm stems.
-    expect(useStemSelection().value).not.toBeNull()
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({
+      stems: ['drums'], roformerModelPath: undefined, rhythmModelPath: FULL_DISPATCH.rhythmModelPath
+    }))
+  })
+
+  it('offers only a missing backup for Other alone', async () => {
+    packsMissing(800, 400)
+    api.getStemModelState.mockResolvedValue({ ...INSTALLED_STATE, installed: false, presentBytes: 0 })
+    await requestStemSeparationForClip('c1')
+    toggleStemSelection('other')
+    await confirmStemSelection()
+    expect(useStemModelFlow().value?.models).toEqual(['htdemucs'])
+    await confirmModelDownload()
+    expect(api.ensureStemModel).toHaveBeenCalledOnce()
+    expect(api.ensureVocalPack).not.toHaveBeenCalled()
+    expect(api.ensureRhythmPack).not.toHaveBeenCalled()
+  })
+
+  it('keeps a forced backup selection through download and dispatch', async () => {
+    api.getStemPrefs.mockResolvedValueOnce({ ...PREFS, useBackupModel: true })
+    api.getStemModelState.mockResolvedValue({ ...INSTALLED_STATE, installed: false, presentBytes: 0 })
+    await startClipSeparation()
+    expect(useStemModelFlow().value?.models).toEqual(['htdemucs'])
+    await confirmModelDownload()
+    expect(api.getVocalPackState).not.toHaveBeenCalled()
+    expect(api.getRhythmPackState).not.toHaveBeenCalled()
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', {
+      ...FULL_DISPATCH, roformerModelPath: undefined, rhythmModelPath: undefined
+    })
+  })
+
+  it('does not suggest a backup download when model preferences cannot be read', async () => {
+    api.getStemPrefs.mockRejectedValueOnce(new Error('Unavailable'))
+    api.getStemModelState.mockResolvedValue({ ...INSTALLED_STATE, installed: false, presentBytes: 0 })
+    await startClipSeparation()
+    expect(pushError).toHaveBeenCalledOnce()
+    expect(useStemModelFlow().value).toBeNull()
     expect(sendMock).not.toHaveBeenCalled()
   })
 
-  it('dispatches once stems are confirmed after the pre-selection download', async () => {
+  it('dispatches the chosen stems after both downloads complete', async () => {
     packsMissing(800, 400)
     packsInstallOnEnsure()
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
+    expect(useStemModelFlow().value?.totalBytes).toBe(1200)
     await confirmModelDownload()
-    for (const stem of ALL_STEMS) toggleStemSelection(stem as never)
-    await confirmStemSelection()
 
     expect(api.ensureStemModel).not.toHaveBeenCalled()
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', FULL_DISPATCH)
@@ -582,7 +633,7 @@ describe('stemSeparationFlow', () => {
     let resolveRhythm!: (v: EnsureResult) => void
     api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveRhythm = res }))
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     const downloading = confirmModelDownload()
 
     // Vocal fails → rhythm is cancelled; wait for that, then let it resolve
@@ -609,7 +660,7 @@ describe('stemSeparationFlow', () => {
         })
     )
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     const confirming = confirmModelDownload()
     expect(useStemModelFlow().value?.phase).toBe('downloading')
 
@@ -665,7 +716,7 @@ describe('model download concurrency', () => {
     api.ensureVocalPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveVocal = res }))
     api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveRhythm = res }))
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     const downloading = confirmModelDownload()
 
     // Both ensure() calls are in flight before either resolves
@@ -677,16 +728,11 @@ describe('model download concurrency', () => {
     await downloading
 
     expect(useStemModelFlow().value).toBeNull()
-    expect(useStemSelection().value).not.toBeNull()
+    expect(sendMock).toHaveBeenCalledOnce()
   })
 
   it('third source waits until a slot is free (concurrency limit of 2)', async () => {
-    // Pre-selection check sees packs as installed (picker opens directly)
-    api.getVocalPackState.mockResolvedValueOnce(INSTALLED_STATE)
-    api.getRhythmPackState.mockResolvedValueOnce(INSTALLED_STATE)
-    // Post-selection check (vocals + other, partial → requires all 3 sources) sees all missing
-    api.getVocalPackState.mockResolvedValue({ installed: false, presentBytes: 0, totalBytes: 800, fileCount: 2 })
-    api.getRhythmPackState.mockResolvedValue({ installed: false, presentBytes: 0, totalBytes: 400, fileCount: 1 })
+    packsMissing(800, 400)
     api.getStemModelState.mockResolvedValue({ installed: false, presentBytes: 0, totalBytes: 600, fileCount: 1 })
 
     let resolveVocal!: (v: EnsureResult) => void
@@ -695,10 +741,11 @@ describe('model download concurrency', () => {
     api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveRhythm = res }))
     api.ensureStemModel.mockResolvedValue({ ok: true })
 
-    await requestStemSeparationForClip('c1')  // picker opens (pre-check sees installed)
+    await requestStemSeparationForClip('c1')
     toggleStemSelection('vocals')
+    toggleStemSelection('bass')
     toggleStemSelection('other')  // partial selection → htdemucs also required
-    confirmStemSelection()
+    await confirmStemSelection()
 
     await vi.waitFor(() => expect(useStemModelFlow().value?.phase).toBe('confirm'))
     const downloading = confirmModelDownload()
@@ -715,7 +762,7 @@ describe('model download concurrency', () => {
     resolveRhythm({ ok: true })
     await downloading
 
-    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ stems: ['vocals', 'other'] }))
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ stems: ['vocals', 'bass', 'other'] }))
   })
 
   it('interleaved and regressing progress events produce monotonic aggregate bytes', async () => {
@@ -725,7 +772,7 @@ describe('model download concurrency', () => {
     api.ensureVocalPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveVocal = res }))
     api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveRhythm = res }))
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     confirmModelDownload()
 
     // Handlers are registered synchronously during confirmModelDownload
@@ -754,7 +801,7 @@ describe('model download concurrency', () => {
     let resolveRhythm!: (v: EnsureResult) => void
     api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveRhythm = res }))
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     const downloading = confirmModelDownload()
 
     // Vocal failure triggers rhythm cancellation
@@ -776,7 +823,7 @@ describe('model download concurrency', () => {
     api.ensureVocalPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveVocal = res }))
     api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveRhythm = res }))
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     const downloading = confirmModelDownload()
 
     cancelModelFlow()
@@ -800,17 +847,15 @@ describe('model download concurrency', () => {
     api.ensureVocalPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveVocal = res }))
     api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveRhythm = res }))
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     const downloading = confirmModelDownload()
 
     resolveVocal({ ok: true })
     resolveRhythm({ ok: true })
     await downloading
 
-    // Continuation (open picker) ran exactly once
     expect(useStemModelFlow().value).toBeNull()
-    expect(useStemSelection().value).not.toBeNull()
-    expect(sendMock).not.toHaveBeenCalled()
+    expect(sendMock).toHaveBeenCalledOnce()
   })
 
   it('cancel→re-enter: old promises settling do not affect the new flow', async () => {
@@ -820,7 +865,7 @@ describe('model download concurrency', () => {
     api.ensureVocalPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveVocalOld = res }))
     api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveRhythmOld = res }))
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     const firstRun = confirmModelDownload()
     expect(useStemModelFlow().value?.phase).toBe('downloading')
 
@@ -831,7 +876,7 @@ describe('model download concurrency', () => {
     // Re-enter: start a new download (same missing packs scenario)
     packsMissing(800, 400)
     packsInstallOnEnsure()
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     expect(useStemModelFlow().value?.phase).toBe('confirm')
     const secondRun = confirmModelDownload()
 
@@ -843,7 +888,7 @@ describe('model download concurrency', () => {
     // Second run should complete successfully, not be stuck in error
     await secondRun
     expect(useStemModelFlow().value).toBeNull()
-    expect(useStemSelection().value).not.toBeNull()
+    expect(sendMock).toHaveBeenCalledOnce()
   })
 
   it('cancel→re-enter: late progress from old run does not update new flow', async () => {
@@ -852,7 +897,7 @@ describe('model download concurrency', () => {
     api.ensureVocalPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveVocalOld = res }))
     api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>(() => {}))
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     confirmModelDownload()
 
     // Capture the old progress handler before cancel disposes it
@@ -866,7 +911,7 @@ describe('model download concurrency', () => {
     let resolveRhythmNew!: (v: EnsureResult) => void
     api.ensureVocalPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveVocalNew = res }))
     api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>((res) => { resolveRhythmNew = res }))
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     confirmModelDownload()
     expect(useStemModelFlow().value?.phase).toBe('downloading')
     expect(useStemModelFlow().value?.receivedBytes).toBe(0)
@@ -892,7 +937,7 @@ describe('model download concurrency', () => {
     // Rhythm never settles — simulates a hung IPC peer
     api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>(() => {}))
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     const downloading = confirmModelDownload()
 
     // Must resolve with error without waiting for the stuck peer
@@ -920,7 +965,7 @@ describe('model download concurrency', () => {
       fileCount: 1
     })
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     // confirm dialog shows sum of presentBytes (capped per-source by the runner)
     const flowState = useStemModelFlow().value
     expect(flowState?.phase).toBe('confirm')
@@ -946,11 +991,10 @@ describe('model download concurrency', () => {
     api.ensureVocalPack.mockResolvedValue({ ok: true })
     api.ensureRhythmPack.mockResolvedValue({ ok: true })
 
-    await requestStemSeparationForClip('c1')
+    await startClipSeparation()
     await confirmModelDownload()
 
-    // Flow completed — picker opened
     expect(useStemModelFlow().value).toBeNull()
-    expect(useStemSelection().value).not.toBeNull()
+    expect(sendMock).toHaveBeenCalledOnce()
   })
 })

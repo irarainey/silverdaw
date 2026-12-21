@@ -12,8 +12,8 @@
 
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, rename, rm, stat, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, realpath, rename, rm, stat, readFile, writeFile } from 'node:fs/promises'
+import { join, relative } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as WebReadableStream } from 'node:stream/web'
@@ -79,6 +79,19 @@ export class ModelStore {
     this.manifest = deps.manifest
     this.modelDir = deps.modelDir
     this.fetchImpl = deps.fetchImpl ?? defaultFetch
+  }
+
+  /** Never follow a redirected model folder or remove unrelated files beside a download. */
+  static async removeDownload(root: string, manifest: ModelManifest): Promise<void> {
+    const dir = join(root, manifest.id)
+    if (relative(dir, await realpath(dir)) !== '') {
+      throw new Error('The model folder is redirected. Remove the files manually.')
+    }
+    for (const { fileName } of manifest.files) {
+      await rm(join(dir, fileName), { force: true })
+      await rm(join(dir, `${fileName}.part`), { force: true })
+    }
+    await rm(join(dir, SENTINEL_FILE), { force: true })
   }
 
   /** Absolute path a committed model file resolves to. */

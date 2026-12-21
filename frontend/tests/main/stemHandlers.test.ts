@@ -1,0 +1,102 @@
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { registerStemHandlers } from '@main/ipc/stemHandlers'
+import { getManagedModelsRoot } from '@main/preferences'
+import { PrefsService } from '@main/prefsService'
+import { MEL_BAND_ROFORMER_MANIFEST as vocal } from '@main/stems/melBandRoformerModel'
+import { ModelStore } from '@main/stems/modelStore'
+import { IPC } from '@shared/ipc-channels'
+
+let home: string
+const handlers = new Map<string, (...args: unknown[]) => unknown>()
+vi.mock('electron', () => ({
+  app: { getPath: () => home, getName: () => 'silverdaw' },
+  ipcMain: {
+    handle: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn),
+    on: vi.fn()
+  }
+}))
+vi.mock('@main/log', () => ({ logMain: vi.fn() }))
+vi.mock(import('@main/stems/melBandRoformerModel'), async (importOriginal) => {
+  const original = await importOriginal()
+  const manifest = original.MEL_BAND_ROFORMER_MANIFEST
+  return {
+    ...original,
+    MEL_BAND_ROFORMER_MANIFEST: {
+      ...manifest,
+      files: manifest.files.map((file) => ({ ...file, sizeBytes: 1 })),
+      totalBytes: manifest.files.length
+    }
+  }
+})
+
+function invoke(channel: string, ...args: unknown[]): unknown {
+  const handler = handlers.get(channel)
+  if (!handler) throw new Error(`Missing handler: ${channel}`)
+  return handler({}, ...args)
+}
+
+async function seedVocal(dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true })
+  for (const file of vocal.files) await writeFile(join(dir, file.fileName), 'x')
+}
+
+describe('stem model removal IPC', () => {
+  let dir: string
+  const channels = IPC.stems
+
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'silverdaw-stems-'))
+    dir = join(getManagedModelsRoot(), vocal.id)
+    registerStemHandlers({ getMainWindow: () => null, prefs: new PrefsService() })
+  })
+
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    handlers.clear()
+    await rm(home, { recursive: true, force: true })
+  })
+
+  it('removes only the selected manifest, its partial files and sentinel', async () => {
+    await seedVocal(dir)
+    await writeFile(join(dir, 'keep.wav'), 'audio')
+    await writeFile(join(dir, `${vocal.files[0].fileName}.part`), 'partial')
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({ installed: true, located: false })
+    expect(await invoke(channels.getVocalPackPath)).not.toBe('')
+
+    expect(await invoke(channels.removeModel, 'vocalPack')).toEqual({ ok: true })
+    expect(await readdir(dir)).toEqual(['keep.wav'])
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({ installed: false, presentBytes: 0 })
+    expect(await invoke(channels.getVocalPackPath)).toBe('')
+  })
+
+  it('rejects paths and never deletes a located copy', async () => {
+    const external = join(home, 'external')
+    await seedVocal(external)
+    expect(await invoke(channels.locateVocalPack, external)).toMatchObject({ ok: true })
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({ installed: true, located: true })
+    expect(await invoke(channels.removeModel, external)).toMatchObject({ ok: false })
+    expect(await invoke(channels.removeModel, 'vocalPack')).toMatchObject({ ok: false })
+    expect(await invoke(channels.getVocalPackPath)).not.toBe('')
+  })
+
+  it('refuses to follow a junction from the download folder', async () => {
+    const external = join(home, 'external')
+    await seedVocal(external)
+    await mkdir(getManagedModelsRoot(), { recursive: true })
+    await symlink(external, dir, 'junction')
+    expect(await invoke(channels.removeModel, 'vocalPack')).toMatchObject({ ok: false })
+    expect(await readFile(join(external, vocal.files[0].fileName), 'utf8')).toBe('x')
+  })
+
+  it('does not remove files while a download is in flight', async () => {
+    await seedVocal(dir)
+    vi.spyOn(ModelStore.prototype, 'ensureDownloaded').mockResolvedValue(undefined)
+    const pending = invoke(channels.ensureVocalPack)
+    expect(await invoke(channels.removeModel, 'vocalPack')).toMatchObject({ ok: false })
+    await pending
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({ installed: true })
+  })
+})
