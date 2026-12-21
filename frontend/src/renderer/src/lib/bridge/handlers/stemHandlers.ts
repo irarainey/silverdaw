@@ -38,7 +38,7 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
 
   STEM_PARTIAL: (payload) => {
     const tracked = snapshotStemSeparationState()
-    if (tracked && tracked.jobId !== payload.jobId) return
+    if (tracked?.jobId !== payload.jobId) return
     log.info('stems', `partial jobId=${payload.jobId} stem=${payload.stem}`)
     // Fire-and-forget: place this one stem's track now for live feedback.
     void createTrackFromStem(payload)
@@ -46,7 +46,7 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
 
   STEM_READY: async (payload) => {
     const tracked = snapshotStemSeparationState()
-    if (tracked && tracked.jobId !== payload.jobId) return
+    if (tracked?.jobId !== payload.jobId) return
     log.info(
       'stems',
       `ready jobId=${payload.jobId} clipId=${payload.clipId} stems=${payload.stems
@@ -69,7 +69,7 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
   STEM_FAILED: (payload) => {
     forgetStemJob(payload.jobId)
     const tracked = snapshotStemSeparationState()
-    if (tracked && tracked.jobId !== payload.jobId) return
+    if (tracked?.jobId !== payload.jobId) return
     clearStemSeparationState()
     if (payload.code === 'cancelled') {
       useNotificationsStore().pushInfo('Stem separation cancelled')

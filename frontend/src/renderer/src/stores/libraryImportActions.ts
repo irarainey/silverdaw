@@ -136,7 +136,7 @@ export const importActions = {
       const project = useProjectStore()
       let blocked = 0
       for (const clip of Object.values(project.clips)) {
-        if (clip.libraryItemId === itemId && clip.pendingAutoWarp !== true) {
+        if (clip.libraryItemId === itemId && !clip.pendingAutoWarp && !clip.skipAnalysisAlignment) {
           if (project.alignClipToBarGrid(clip.id) === 'blocked') blocked++
         }
       }

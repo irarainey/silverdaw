@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cmath>
 #include <vector>
 
 #include <onnxruntime_cxx_api.h>
@@ -130,11 +129,7 @@ struct BsRoformerRhythm::Impl
         std::vector<float> bassAcc(static_cast<size_t>(Spec::kChannels) * numSamples, 0.0f);
         std::vector<float> counter(static_cast<size_t>(numSamples), 0.0f);
 
-        std::vector<float> hwin(static_cast<size_t>(Spec::kChunkSamples));
-        for (int i = 0; i < Spec::kChunkSamples; ++i)
-            hwin[static_cast<size_t>(i)] =
-                0.5f - 0.5f * std::cos(2.0f * juce::MathConstants<float>::pi * static_cast<float>(i) /
-                                       static_cast<float>(Spec::kChunkSamples));
+        const auto hwin = rhythmOverlapWindow(Spec::kChunkSamples);
 
         const std::array<int64_t, 4> inShape{1, Spec::kChannels, Spec::kBins, Spec::kFrames};
         const std::array<int64_t, 5> outShape{1, Spec::kNumStems, Spec::kChannels, Spec::kBins,

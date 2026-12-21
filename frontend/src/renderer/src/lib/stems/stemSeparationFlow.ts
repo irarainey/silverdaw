@@ -7,6 +7,7 @@ import {
   beginStemSeparation,
   clearStemSeparationState,
   snapshotStemSeparationState,
+  stemClipTiming,
   type StemSeparationTarget
 } from '@/lib/stemSeparationState'
 import { forgetStemJob, registerStemJob } from '@/lib/stems/createStemTracks'
@@ -124,7 +125,7 @@ function beginRequest(target: StemSeparationTarget): void {
     useNotificationsStore().pushInfo('A stem separation is already running.')
     return
   }
-  if (flow.value !== null || selection.value !== null || resolvingGate) return
+  if (isStemFlowBusy()) return
   openPicker(target)
 }
 
@@ -152,22 +153,7 @@ export async function requestStemSeparationForClip(clipId: string): Promise<void
     sourceItemId,
     sourceName: stripExtension(name),
     clipId,
-    startMs: clip.startMs,
-    sourceInMs: clip.inMs,
-    playback: {
-      durationMs: clip.durationMs,
-      reversed: clip.reversed,
-      beatOffsetMs: clip.beatOffsetMs,
-      warpEnabled: clip.warpEnabled,
-      warpMode: clip.warpMode,
-      tempoRatio: clip.tempoRatio,
-      semitones: clip.semitones,
-      cents: clip.cents,
-      pendingAutoWarp: clip.pendingAutoWarp,
-      effectiveDurationMs: clip.effectiveDurationMs,
-      effectiveTempoRatio: clip.effectiveTempoRatio,
-      effectiveWarpActive: clip.effectiveWarpActive
-    }
+    ...stemClipTiming(clip)
   })
 }
 
@@ -237,19 +223,23 @@ export async function confirmStemSelection(): Promise<void> {
   const dereverb: DereverbStrength | null =
     current.dereverb && current.selected.vocals ? current.dereverbStrength : null
   selection.value = null
-  resolvingGate = true
+  const gate = Symbol('stem-model-check')
+  resolvingGate.value = gate
   try {
     // Use the same backup preference for the download decision and the eventual job.
     const prefs = await window.silverdaw.getStemPrefs()
+    if (resolvingGate.value !== gate) return
     const request = { target: current.target, stems, quality, dereverb, prefs }
     const missing = await resolveMissingModels(request)
+    if (resolvingGate.value !== gate) return
     if (missing.length) showDownloadFlow(request, missing)
     else return dispatchSeparation(request)
   } catch (err) {
+    if (resolvingGate.value !== gate) return
     useNotificationsStore().pushError('Could not check the stem-separation models. Try again.')
     log.error('stems', `Model state check failed: ${String(err)}`)
   } finally {
-    resolvingGate = false
+    if (resolvingGate.value === gate) resolvingGate.value = null
   }
 }
 
@@ -276,7 +266,24 @@ export interface StemModelFlowState {
 
 const flow: Ref<StemModelFlowState | null> = ref(null)
 let flowNext: SeparationRequest | null = null
-let resolvingGate = false
+const resolvingGate = ref<symbol | null>(null)
+
+/** Include the gap between dismissing the picker and resolving the model check. */
+export function isStemFlowBusy(): boolean {
+  return selection.value !== null || resolvingGate.value !== null || flow.value !== null ||
+    snapshotStemSeparationState() !== null
+}
+
+/** A replacement snapshot invalidates every continuation from the previous project. */
+export function resetStemFlowForProject(): void {
+  resolvingGate.value = null
+  cancelStemSelection()
+  cancelModelFlow()
+  if (snapshotStemSeparationState()) {
+    cancelActiveStemSeparation()
+    clearStemSeparationState()
+  }
+}
 
 export function useStemModelFlow(): Readonly<Ref<StemModelFlowState | null>> {
   return readonly(flow)
@@ -457,6 +464,8 @@ async function dispatchSeparation(request: SeparationRequest): Promise<void> {
       log.info('stems', `skipped dispatch for abandoned preparation jobId=${jobId}`)
       return
     }
+    const clip = target.clipId ? useProjectStore().clips[target.clipId] : undefined
+    if (clip && clip.libraryItemId === target.sourceItemId) Object.assign(target, stemClipTiming(clip))
     if (
       !sendBridge('STEM_SEPARATE', {
       jobId,

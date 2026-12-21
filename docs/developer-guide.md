@@ -3011,8 +3011,9 @@ is skipped and `other = mixture − (vocals + drums + bass)` is synthesised inst
 — a mixture-consistency residual that is faster and loses no energy. Separation
 runs on a background thread and never touches the audio callback; progress is
 reported via `STEM_PROGRESS` at most every 100 ms while stage changes and the
-terminal update pass through immediately. Each stem lands as soon as its WAV is
-written (`STEM_PARTIAL`), and `STEM_READY` waits for in-flight imports before
+terminal update pass through immediately. Before publishing a stem
+(`STEM_PARTIAL`), the engine reopens the closed WAV and checks its format,
+frame count and audio data length. `STEM_READY` waits for in-flight imports before
 backfilling the rest and reporting completion. The renderer opens the preparing
 state before resolving request settings, reads the stem preferences once for
 dispatch, and resolves independent model paths and GPU status concurrently.
@@ -3206,8 +3207,10 @@ dialog reports that separation is continuing on the CPU. The dialog stays open
 through a final **"Writing files…"** phase: on `STEM_READY` the
 renderer marks the job finalising (`markStemSeparationFinalizing`) and only
 clears the state — dismissing the dialog — once the stems have been read,
-imported, and placed on the timeline. This stops the dialog from vanishing
-seconds before the new clips appear during the (main-thread-bound) import.
+imported, and their placement requests have settled. Opening a project from
+Explorer waits for the stem workflow to finish before checking for unsaved
+changes. A replacement project snapshot cancels any remaining work from the
+previous project.
 
 A **timeline** separation (started from a placed clip) also lands each stem on its
 own new track aligned to the source clip's start; a **library** separation
@@ -3222,14 +3225,19 @@ separation only processes the **clip's own time window** (`[inMs, inMs + duratio
 of its library item, sent as the `clipId` whose window the backend reads from
 `ProjectState`). The WAVs include silence where the clip extends beyond the
 file. Each new clip keeps the original position, duration, reverse, warp,
-pitch and beat offset instead of applying drop-time defaults. The completion
-message counts confirmed placements separately from library imports and
-identifies any missing or unplaced stems. A library separation has no clip and
+pitch and beat offset instead of applying drop-time defaults. Placement uses
+the latest timing for the extracted window if source analysis has finished
+in the meantime. The completion message counts confirmed placements separately
+from library imports and identifies missing or unplaced stems. After 15 seconds
+without a clip acknowledgement, placement remains unconfirmed until a late
+reply or project snapshot settles it. A library separation has no clip and
 separates the **whole track**. Either way the source is untouched
 (non-destructive) and each stem is added to the library as a top-level **stem**
 item. Because each stem is sample-aligned with its source it
 **inherits** the source's analysis (BPM, beat grid, key, variable-tempo flag)
-rather than being re-analysed. On disk each separation writes its WAVs into a
+when available. If the source has no tempo, fallback detection on the stem
+does not snap its exact placement to the grid. On disk each separation writes
+its WAVs into a
 `stems\<sourceFileName>-stems` folder named after the original source file
 (disambiguated with `-2`/`-3`… for repeat runs), so it matches the
 `samples/<sourceFileName>/` grouping and travels with the project folder when it

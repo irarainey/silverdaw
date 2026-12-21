@@ -16,7 +16,7 @@
 // the summary. A per-job set dedupes the two paths.
 
 import { importAudioIntoLibrary } from '@/lib/importAudio'
-import { placeStemClip } from './stemClipPlacement'
+import { placeStemClip, type StemPlacement } from './stemClipPlacement'
 import { resolveLibraryItemMediaId, useLibraryStore } from '@/stores/libraryStore'
 import { STEM_NAME_SEPARATOR } from '@/stores/libraryItemHelpers'
 import { inheritSourceAnalysis } from '@/lib/library/inheritSourceAnalysis'
@@ -44,7 +44,7 @@ interface StemJob {
   sourceMediaId?: string
   requested: readonly StemName[]
   imported: Set<StemName>
-  placed: Set<StemName>
+  placements: Map<StemName, StemPlacement>
   imports: Map<StemName, Promise<boolean>>
   sourceMetadata?: Promise<AudioMetadata | null>
 }
@@ -62,7 +62,7 @@ export function registerStemJob(jobId: string, target: StemSeparationTarget, req
     sourceMediaId: resolveLibraryItemMediaId(library.getItem(target.sourceItemId), library.byId),
     requested,
     imported: new Set<StemName>(),
-    placed: new Set<StemName>(),
+    placements: new Map<StemName, StemPlacement>(),
     imports: new Map<StemName, Promise<boolean>>()
   })
 }
@@ -152,8 +152,9 @@ async function performStemImport(
     inheritSourceAnalysis(library, itemId, sourceItem, (target.sourceInMs ?? 0) / 1000)
 
     if (target.clipId !== undefined) {
-      if (await placeStemClip(target, audio, label, name, signal)) job.placed.add(stem)
-      else if (!signal.aborted) log.error('stems', `Could not place ${stem} on the timeline`)
+      const result = await placeStemClip(target, audio, label, name, signal)
+      job.placements.set(stem, result)
+      if (result.status === 'failed' && !signal.aborted) log.error('stems', `Could not place ${stem} on the timeline`)
     }
     return true
   } catch (err) {
@@ -216,9 +217,12 @@ export async function createTracksFromStems(payload: StemReadyPayload): Promise<
   if (job.controller.signal.aborted) return
 
   const onTimeline = job.target.clipId !== undefined
-  const created = onTimeline ? job.placed.size : job.imported.size
+  const placements = [...job.placements.values()]
+  const created = onTimeline ? placements.filter((p) => p.status === 'placed').length : job.imported.size
   const failed = job.requested.filter((stem) => !job.imported.has(stem))
-  const unplaced = onTimeline ? [...job.imported].filter((stem) => !job.placed.has(stem)) : []
+  const unplaced = onTimeline
+    ? [...job.imported].filter((stem) => (job.placements.get(stem)?.status ?? 'failed') === 'failed')
+    : []
   const sourceName = job.target.sourceName
   jobs.delete(payload.jobId)
   log.info(
@@ -241,7 +245,7 @@ export async function createTracksFromStems(payload: StemReadyPayload): Promise<
     notifications.pushError(details.join('. '))
   } else if (created > 0) {
     notifications.pushInfo(summary)
-  } else {
+  } else if (!placements.some((p) => p.status === 'unconfirmed')) {
     notifications.pushError(`Could not create stems from ${sourceName}`)
   }
 }

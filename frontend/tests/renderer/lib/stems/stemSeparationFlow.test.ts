@@ -12,6 +12,8 @@ import {
   confirmModelDownload,
   cancelModelFlow,
   useStemModelFlow,
+  isStemFlowBusy,
+  resetStemFlowForProject,
   abandonActiveStemSeparation,
   cancelActiveStemSeparation,
   loadStemQualityPreference
@@ -259,6 +261,19 @@ afterEach(() => {
 })
 
 describe('stem selection dialog', () => {
+  it('keeps opens deferred during the model check and invalidates it on replacement', async () => {
+    await requestStemSeparationForClip('c1')
+    toggleStemSelection('vocals')
+    const checking = confirmStemSelection()
+    expect(useStemSelection().value).toBeNull()
+    expect(isStemFlowBusy()).toBe(true)
+    resetStemFlowForProject()
+    await checking
+    expect(isStemFlowBusy()).toBe(false)
+    expect(sendMock).not.toHaveBeenCalled()
+    expect(registerStemJob).not.toHaveBeenCalled()
+  })
+
   it('opens with all stems unticked and a stripped source name', async () => {
     await requestStemSeparationForClip('c1')
     const selection = useStemSelection().value

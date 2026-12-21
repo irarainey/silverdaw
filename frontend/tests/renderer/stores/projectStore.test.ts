@@ -1875,6 +1875,29 @@ describe('projectStore', () => {
     expect(project.clips[exact ?? '']?.startMs).toBe(500)
   })
 
+  it('keeps exact stems in place through fallback detection without suppressing normal drops', () => {
+    const project = useProjectStore()
+    const library = useLibraryStore()
+    useTransportStore().bpm = 120
+    useTransportStore().bpmSeeded = true
+    useUiStore().matchProjectTempoOnDrop = false
+    useUiStore().alignClipsToGridOnAnalysis = true
+    const item = {
+      id: 'stem', kind: 'stem' as const, fileName: 'drums.wav', filePath: 'C:\\drums.wav',
+      derivedFrom: { sourceItemId: 'src', sourceClipId: 'clip', inMs: 0, durationMs: 0 },
+      durationMs: 2000, sampleRate: 44100, channelCount: 2, peaks: new Float32Array([0, 1])
+    }
+    library.addItem(item)
+    const exact = project.addClipFromLibrary(project.addTrack(), item, 427.045, 'exact')
+    const dropped = project.addClipFromLibrary(project.addTrack(), item, 427.045)
+    const analysis = { itemId: item.id, beatAnchorSec: 0, variableTempo: false }
+    libraryBridgeHandlers.LIBRARY_ITEM_ANALYSIS({ ...analysis, bpm: 0, beats: [], inherited: true })
+    libraryBridgeHandlers.LIBRARY_ITEM_ANALYSIS({ ...analysis, bpm: 120, beats: [0, 0.5, 1] })
+    library.flushGridAlignAfterBpm()
+    expect(project.clips[exact ?? '']?.startMs).toBe(427.045)
+    expect(project.clips[dropped ?? '']?.startMs).toBe(500)
+  })
+
   it('places saved library clips using their source trim window', () => {
     const project = useProjectStore()
     const trackId = project.addTrack()

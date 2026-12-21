@@ -1,5 +1,8 @@
 #include "StemAudioPreparation.h"
 
+#include <cmath>
+#include <limits>
+
 namespace silverdaw
 {
 
@@ -14,6 +17,18 @@ std::vector<int> roformerChunkStarts(int numSamples, int chunkSamples, double ov
         starts.push_back(offset);
     starts.push_back(last);
     return starts;
+}
+
+std::vector<float> rhythmOverlapWindow(int chunkSamples)
+{
+    std::vector<float> window(static_cast<size_t>(chunkSamples));
+    for (int i = 0; i < chunkSamples; ++i)
+    {
+        const float phase = juce::MathConstants<float>::twoPi * static_cast<float>(i) / static_cast<float>(chunkSamples);
+        // No neighbouring chunk can make up for a zero weight at the outer edges.
+        window[static_cast<size_t>(i)] = juce::jmax(std::numeric_limits<float>::epsilon(), 0.5f - 0.5f * std::cos(phase));
+    }
+    return window;
 }
 
 juce::AudioBuffer<float> denormaliseStemMixture(

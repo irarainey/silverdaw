@@ -8,6 +8,7 @@ import ScratchEditorDialog from '@/components/ScratchEditorDialog.vue'
 import StatusBar from '@/components/StatusBar.vue'
 import NotificationToasts from '@/components/NotificationToasts.vue'
 import {
+  isStemFlowBusy,
   loadStemQualityPreference,
   useStemModelFlow,
   useStemSelection
@@ -205,9 +206,7 @@ function isInteractionBlocked(): boolean {
     midiMonitorOpen.value ||
     library.imports.length > 0 ||
     mixdownState.value !== null ||
-    stemSelection.value !== null ||
-    stemModelFlow.value !== null ||
-    stemSeparationState.value !== null ||
+    isStemFlowBusy() ||
     channelSplitSelection.value !== null ||
     audioUnavailableOpen.value ||
     sampleRatePromptState.value.open ||
@@ -379,7 +378,9 @@ function onRecoveryDiscarded(projectId: string): void {
  * work the user has already done (such as picking a file in the open dialog).
  */
 function whenBridgeReady(run: () => void): void {
-  if (transport.bridgeReady) {
+  // Explorer hand-offs bypass the modal backdrop. Guard unsaved changes after imports settle.
+  const readyForProjectAction = (): boolean => transport.bridgeReady && !isStemFlowBusy()
+  if (readyForProjectAction()) {
     run()
     return
   }
@@ -391,9 +392,9 @@ function whenBridgeReady(run: () => void): void {
   }
   deferredProjectAction = run
   if (stopDeferredOpen === null) {
-    log.info('app', 'deferring project action until bridge ready')
+    log.info('app', 'deferring project action until the engine is ready and stem separation is idle')
     stopDeferredOpen = watch(
-      () => transport.bridgeReady,
+      readyForProjectAction,
       (ready) => {
         if (!ready) return
         stopDeferredOpen?.()
@@ -520,6 +521,7 @@ onBeforeUnmount(() => {
   unsubscribeMenu = null
   unsubscribeOpenFromPath?.()
   unsubscribeOpenFromPath = null
+  stopDeferredOpen?.()
   unsubscribeBackendStatus?.()
   unsubscribeBackendStatus = null
   unregisterShortcuts?.()

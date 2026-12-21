@@ -51,6 +51,28 @@ export interface StemSeparationActiveState {
   detail?: string
 }
 
+/** Snapshot only the timing fields; analysis can settle while the picker is open. */
+export function stemClipTiming(clip: Clip): Pick<StemSeparationTarget, 'startMs' | 'sourceInMs' | 'playback'> {
+  return {
+    startMs: clip.startMs,
+    sourceInMs: clip.inMs,
+    playback: {
+      durationMs: clip.durationMs,
+      reversed: clip.reversed,
+      beatOffsetMs: clip.beatOffsetMs,
+      warpEnabled: clip.warpEnabled,
+      warpMode: clip.warpMode,
+      tempoRatio: clip.tempoRatio,
+      semitones: clip.semitones,
+      cents: clip.cents,
+      pendingAutoWarp: clip.pendingAutoWarp,
+      effectiveDurationMs: clip.effectiveDurationMs,
+      effectiveTempoRatio: clip.effectiveTempoRatio,
+      effectiveWarpActive: clip.effectiveWarpActive
+    }
+  }
+}
+
 const state: Ref<StemSeparationActiveState | null> = ref(null)
 
 export function useStemSeparationState(): Readonly<Ref<StemSeparationActiveState | null>> {

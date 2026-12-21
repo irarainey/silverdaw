@@ -15,6 +15,8 @@ import { useScratchSessionStore } from '@/stores/scratchSessionStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import * as engineRecovery from '@/lib/engineRecovery'
+import { resetStemFlowForProject } from '@/lib/stems/stemSeparationFlow'
+import { reconcileStemPlacements } from '@/lib/stems/stemClipPlacement'
 import { clearAutosaveBucket } from '@/lib/autosave'
 import { log } from '@/lib/log'
 import type { BridgeInboundHandlers } from '@/lib/bridge/handlerTypes'
@@ -35,6 +37,7 @@ export const projectBridgeHandlers: BridgeInboundHandlers<
 > = {
   PROJECT_STATE: (payload) => {
     if (payload.reset === true) {
+      resetStemFlowForProject()
       // Queue the main-process root switch before snapshot hydration issues any media IPC.
       window.silverdaw.confirmActiveProject(payload.filePath, payload.name, true)
       useScratchEditorStore().close()
@@ -42,6 +45,7 @@ export const projectBridgeHandlers: BridgeInboundHandlers<
     }
     // Authoritative snapshot after AUTH reconciles optimistic state.
     useProjectStore().applyProjectStateSnapshot(payload)
+    reconcileStemPlacements(payload)
     useAppStore().finishRecentProjectOpen()
     // Only a replacement snapshot means the requested new/opened project has landed.
     // The initial boot snapshot arrives in the same tick that releases a deferred

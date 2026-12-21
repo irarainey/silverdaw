@@ -54,6 +54,8 @@ export interface Clip {
   envelopePoints?: ClipEnvelopePoint[]
   /** Clip dropped before its BPM was detected; cleared by LIBRARY_ITEM_ANALYSIS or a manual warp edit. */
   pendingAutoWarp?: boolean
+  /** Exact placement is not a provisional drop while awaiting fallback detection. */
+  skipAnalysisAlignment?: boolean
   /** Backend-authoritative effective timing (rendered footprint); `durationMs` is source-time. */
   effectiveDurationMs?: number
   effectiveTempoRatio?: number

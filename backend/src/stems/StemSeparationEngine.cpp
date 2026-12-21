@@ -142,7 +142,12 @@ void runStemSeparationJob(const StemSeparationRequest& request, StemSeparator& s
         performance.recordPartial(stem.stem.toRawUTF8());
         stem_bridge::broadcastPartial(bridge, jobId, clipId, sourceName, stem, request.attribution);
     };
-    const StemCancelFn shouldCancel = [&cancelFlag]() { return cancelFlag.load(); };
+    // ONNX and cleanup may check cancellation from a different thread.
+    const auto* poolJob = juce::ThreadPoolJob::getCurrentThreadPoolJob();
+    const StemCancelFn shouldCancel = [&cancelFlag, poolJob]
+    {
+        return cancelFlag.load() || (poolJob != nullptr && poolJob->shouldExit());
+    };
 
     // Release the single-slot busy flag on EVERY exit path — even if broadcasting or
     // logging a failure throws — so a stem failure can never wedge the engine into a

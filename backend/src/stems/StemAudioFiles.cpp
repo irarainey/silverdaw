@@ -1,5 +1,6 @@
 #include "StemAudioFiles.h"
 
+#include <array>
 #include <cmath>
 #include <cwchar>
 #include <limits>
@@ -10,6 +11,8 @@ namespace silverdaw
 {
 namespace
 {
+constexpr int kStemBitsPerSample = 24;
+
 // JUCE's WAV reader reports success even when it had to zero-fill a short read.
 bool hasCompleteWavData(juce::InputStream& input)
 {
@@ -38,6 +41,18 @@ bool hasCompleteWavData(juce::InputStream& input)
         pos += size + (size & 1);
     }
     return false;
+}
+
+void verifyStemWav(const juce::File& file, const StemResultFile& stem)
+{
+    juce::WavAudioFormat wav;
+    auto input = file.createInputStream();
+    std::unique_ptr<juce::AudioFormatReader> reader(input ? wav.createReaderFor(input.release(), true) : nullptr);
+    const auto frames = std::llround(stem.durationMs * kModelSampleRate / 1000.0);
+    if (!reader || reader->sampleRate != kModelSampleRate || reader->numChannels != kModelChannels
+        || reader->bitsPerSample != kStemBitsPerSample || frames <= 0 || reader->lengthInSamples != frames
+        || !hasCompleteWavData(*reader->input))
+        throw StemSeparationError(StemFailureCode::Io, "Incomplete stem WAV: " + file.getFullPathName());
 }
 } // namespace
 
@@ -102,8 +117,14 @@ juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double
     for (int ch = 0; ch < kModelChannels; ++ch)
     {
         juce::LagrangeInterpolator interpolator;
-        interpolator.process(ratio, decoded.getReadPointer(ch),
-                             resampled.getWritePointer(ch), resampledLength, sourceLength, 0);
+        // Prime at unity so the delay is removed in input samples, even for fractional ratios.
+        constexpr int latency = static_cast<int>(juce::LagrangeInterpolator::getBaseLatency());
+        std::array<float, latency> discarded{};
+        const auto* input = decoded.getReadPointer(ch);
+        const int used = interpolator.process(1.0, input, discarded.data(), latency, sourceLength, 0);
+        const float silence = 0.0f;
+        interpolator.process(ratio, used < sourceLength ? input + used : &silence,
+                             resampled.getWritePointer(ch), resampledLength, juce::jmax(1, sourceLength - used), 0);
     }
     overhang.clearFrom(resampled);
     return resampled;
@@ -148,7 +169,7 @@ void writeStemWav(const juce::File& tempFile, const juce::AudioBuffer<float>& bu
     const auto writerOptions = juce::AudioFormatWriterOptions{}
                                    .withSampleRate(kModelSampleRate)
                                    .withNumChannels(kModelChannels)
-                                   .withBitsPerSample(24);
+                                   .withBitsPerSample(kStemBitsPerSample);
     std::unique_ptr<juce::AudioFormatWriter> writer(wavFormat.createWriterFor(stream, writerOptions));
     if (writer == nullptr)
         throw StemSeparationError(StemFailureCode::Io,
@@ -161,7 +182,11 @@ void writeStemWav(const juce::File& tempFile, const juce::AudioBuffer<float>& bu
 void StemWavOutputs::publish(const StemResultFile& stem, const StemCancelFn& shouldCancel,
                             const StemReadyFn& onReady)
 {
-    const auto& tempPath = pending.at(stem.file).getFile().getFullPathName();
+    const auto& tempFile = pending.at(stem.file).getFile();
+    throwIfStemCancelled(shouldCancel);
+    // JUCE finalises the header and flushes buffered writes during destruction.
+    verifyStemWav(tempFile, stem);
+    const auto& tempPath = tempFile.getFullPathName();
     const auto& outputPath = stem.file.getFullPathName();
     throwIfStemCancelled(shouldCancel);
     // Same-directory rename, without replacing an existing stem on a name collision.

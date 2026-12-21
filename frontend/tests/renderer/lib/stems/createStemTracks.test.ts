@@ -7,6 +7,7 @@ import {
 } from '@/lib/stems/createStemTracks'
 import type { StemSeparationTarget } from '@/lib/stemSeparationState'
 import { trackClipBridgeHandlers } from '@/lib/bridge/handlers/trackClipHandlers'
+import { reconcileStemPlacements } from '@/lib/stems/stemClipPlacement'
 import type { StemPartialPayload, StemReadyPayload } from '@shared/bridge-protocol'
 
 const importAudioIntoLibrary = vi.fn()
@@ -14,7 +15,7 @@ vi.mock('@/lib/importAudio', () => ({
   importAudioIntoLibrary: (...args: unknown[]) => importAudioIntoLibrary(...args),
   libraryItemToClipPlacement: (item: { id: string }) => ({ id: item.id })
 }))
-vi.mock('@/lib/log', () => ({ log: { info: vi.fn(), error: vi.fn() } }))
+vi.mock('@/lib/log', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() } }))
 // Undo grouping is exercised in undoGroup.test.ts; here it must just run the body so the
 // placement store calls are observable without a live bridge.
 vi.mock('@/lib/undo/undoGroup', () => ({
@@ -25,14 +26,21 @@ const addTrack = vi.fn(() => 'track-new')
 const setTrackName = vi.fn()
 const addClipFromLibrary = vi.fn()
 const removeTrack = vi.fn()
+const confirmClipAdd = vi.fn()
 const setClipWarp = vi.fn()
 const setClipReversed = vi.fn()
 const setClipBeatOffset = vi.fn()
 vi.mock('@/stores/projectStore', () => ({
   useProjectStore: () => ({
-    clips: { src: { startMs: 4000, libraryItemId: 'src-item' } },
+    clips: {
+      optimistic: { libraryItemId: 'item-1' },
+      src: {
+        startMs: 4000, libraryItemId: 'src-item', durationMs: 50000, inMs: 0,
+        warpEnabled: true, warpMode: 'rhythmic', effectiveTempoRatio: 1.2
+      }
+    },
     tracks: [{ id: 'track-new', clipIds: [] }],
-    confirmClipAdd: vi.fn(),
+    confirmClipAdd,
     addTrack,
     removeTrack,
     setClipWarp,
@@ -249,6 +257,41 @@ describe('createTracksFromStems (timeline target)', () => {
     )
   })
 
+  it('uses the resolved warp and start when source analysis finishes during separation', async () => {
+    registerStemJob('job-1', {
+      ...timelineTarget, sourceInMs: 0, playback: { durationMs: 50000, pendingAutoWarp: true }
+    }, ['vocals', 'drums'])
+    await createTracksFromStems(payload())
+    expect(addClipFromLibrary).toHaveBeenCalledWith(
+      'track-new', { id: 'item-1', durationMs: 50000 }, 4000, 'exact'
+    )
+    expect(setClipWarp).toHaveBeenCalledWith('clip-new', expect.objectContaining({
+      warpEnabled: true, warpMode: 'rhythmic', effectiveTempoRatio: 1.2
+    }))
+  })
+
+  it.each([true, false])('reconciles a late placement reply (accepted: %s) without retrying', async (ok) => {
+    vi.useFakeTimers()
+    try {
+      registerStemJob('job-1', timelineTarget, ['vocals'])
+      addClipFromLibrary.mockReturnValueOnce('late')
+      const ready = createTracksFromStems({ ...payload(), stems: payload().stems.slice(0, 1) })
+      await vi.advanceTimersByTimeAsync(15_000)
+      await ready
+      expect(pushError).not.toHaveBeenCalled()
+      expect(pushInfo).toHaveBeenCalledWith(expect.stringContaining('Waiting for the audio engine'))
+      expect(removeTrack).not.toHaveBeenCalled()
+      const reply = { trackId: 'track-new', clipId: 'late', libraryItemId: 'item-1', ok }
+      if (ok) trackClipBridgeHandlers.CLIP_ADDED(reply)
+      else trackClipBridgeHandlers.CLIP_ADD_FAILED(reply)
+      expect(removeTrack).toHaveBeenCalledTimes(ok ? 0 : 1)
+      expect(addTrack).toHaveBeenCalledOnce()
+      if (ok) expect(pushInfo).toHaveBeenCalledWith('Added stem track: Vocals — Song')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('waits for engine acceptance and reports a rejected clip instead of counting it', async () => {
     addClipFromLibrary.mockReturnValueOnce('pending')
     const ready = createTracksFromStems(payload())
@@ -268,6 +311,24 @@ describe('createTracksFromStems (timeline target)', () => {
     expect(addClipFromLibrary).toHaveBeenCalledOnce()
     expect(removeTrack).not.toHaveBeenCalled()
     expect(pushError).toHaveBeenCalledWith(expect.stringContaining('not placed on tracks: Vocals'))
+  })
+
+  it('reconciles a lost reply against the snapshot rather than the optimistic local clip', async () => {
+    vi.useFakeTimers()
+    try {
+      addClipFromLibrary.mockReturnValueOnce('optimistic')
+      const partialImport = createTrackFromStem(partial('vocals'))
+      await vi.advanceTimersByTimeAsync(15_000)
+      await partialImport
+      reconcileStemPlacements({ filePath: null, name: 'Song', tracks: [] })
+      expect(confirmClipAdd).toHaveBeenCalledWith('track-new', 'optimistic', false, expect.any(String))
+      expect(removeTrack).toHaveBeenCalledExactlyOnceWith('track-new')
+      await createTracksFromStems(payload())
+      expect(pushError).toHaveBeenCalledWith(expect.stringContaining('not placed on tracks: Vocals'))
+      expect(importAudioIntoLibrary).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('abandons a pending confirmation without waiting for a disconnected engine', async () => {

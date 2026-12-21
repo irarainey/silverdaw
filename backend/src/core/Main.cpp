@@ -286,7 +286,7 @@ int runBackend(int argc, char* argv[])
 
     silverdaw::PeakJobCoordinator peakJobs;
 
-    // Declared before `bridge` so captured references outlive worker jobs.
+    // The pool is drained explicitly before the bridge goes out of scope.
     juce::ThreadPool peakPool(kPeakWorkerCount);
 
     // Freeze bridge callbacks at construction so I/O-thread reads are race-free.
@@ -434,8 +434,8 @@ int runBackend(int argc, char* argv[])
     silverdaw::log::markStartupComplete();
     juce::MessageManager::getInstance()->runDispatchLoop();
 
-    // Drain worker jobs before captured bridge/cache/engine references destruct.
-    peakPool.removeAllJobs(false, 5000);
+    // A model load can outlast a timed drain. Never tear down a live worker's dependencies.
+    peakPool.removeAllJobs(true, -1);
 
     emitter.stopTimer();
     bridge.stop();

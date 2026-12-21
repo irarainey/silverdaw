@@ -200,6 +200,10 @@ export const clipLibraryActions = {
         positionMs
       )
       if (!clipId) return null
+      if (placement === 'exact' && !sourceBpm) {
+        const clip = this.clips[clipId]
+        if (clip) clip.skipAnalysisAlignment = true
+      }
 
       // One undo step for the whole drop: clip add, inherited name, drop-time warp, inherited
       // envelope, and the track-gain re-push all fold into a single transaction.

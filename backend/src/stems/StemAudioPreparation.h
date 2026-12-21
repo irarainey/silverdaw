@@ -8,6 +8,7 @@ namespace silverdaw
 {
 
 std::vector<int> roformerChunkStarts(int numSamples, int chunkSamples, double overlap);
+std::vector<float> rhythmOverlapWindow(int chunkSamples);
 
 juce::AudioBuffer<float> denormaliseStemMixture(
     const juce::AudioBuffer<float>& mixture, int channelCount, float mean, float standardDeviation);

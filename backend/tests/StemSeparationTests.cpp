@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "BridgeServer.h"
+#include "BsRoformerSpectral.h"
 #include "ChannelSplitDsp.h"
 #include "ProjectSession.h"
 #include "StemSeparationCommands.h"
@@ -46,6 +47,7 @@ class FakeSeparator : public silverdaw::StemSeparator
     bool sawProgress = false;
     bool sawStemReady = false;
     bool cancelObserved = false;
+    std::function<void()> beforeCancelCheck;
 
     silverdaw::StemSeparationResult separate(const silverdaw::StemSeparationRequest& request,
                                              const silverdaw::StemProgressFn& onProgress,
@@ -55,6 +57,7 @@ class FakeSeparator : public silverdaw::StemSeparator
         ++calls;
         onProgress("prepare", 0.0, "");
         sawProgress = true;
+        if (beforeCancelCheck) beforeCancelCheck();
         if (shouldCancel())
         {
             cancelObserved = true;
@@ -113,6 +116,29 @@ void testJobRunsSeparatorAndClearsBusy()
     require(separator.sawStemReady, "per-stem ready callback fired");
     require(! busy.load(), "busy flag cleared after success");
     require(dir.getChildFile("vocals.wav").existsAsFile(), "stem file written");
+}
+
+void testStemShutdownCancelsWorker()
+{
+    auto bridge = makeSilentBridge();
+    FakeSeparator separator;
+    std::atomic<bool> busy{false};
+    std::atomic<bool> cancel{false};
+    juce::WaitableEvent started, resume;
+    separator.beforeCancelCheck = [&]
+    {
+        started.signal();
+        resume.wait(5000);
+    };
+    juce::ThreadPool pool(1);
+    runStemSeparationAsync(makeRequest(makeTempDir("stem-stop")), separator, pool, bridge, cancel, busy);
+    const bool running = started.wait(5000);
+    const bool drained = pool.removeAllJobs(true, 0);
+    resume.signal();
+    pool.removeAllJobs(true, -1);
+    require(running && !drained, "shutdown interrupts a running separation");
+    require(separator.cancelObserved && !separator.sawStemReady && !busy.load(),
+            "worker observes pool shutdown without a user cancel");
 }
 
 void testJobPropagatesCancel()
@@ -292,6 +318,28 @@ void testStemDecodePreservesOverhangs()
     require(outside.getNumSamples() == 441 && outside.getMagnitude(0, 441) == 0, "fully outside clip is silent");
 }
 
+void testStemResamplingTiming()
+{
+    juce::TemporaryFile file(".wav");
+    juce::AudioBuffer<float> source(2, 480);
+    source.clear();
+    source.setSample(0, 0, 0.5f);
+    source.setSample(0, 160, 0.75f);
+    source.setSample(1, 479, -0.5f);
+    writeStemWav(file.getFile(), source, {});
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatReader> reader(wav.createReaderFor(file.getFile().createInputStream().release(), true));
+    require(reader != nullptr, "impulse WAV opens");
+    reader->sampleRate = 48000;
+    const auto result = decodeStereo44k(*reader, 0, 10);
+    require(result.getNumSamples() == 441, "resampled window retains its duration");
+    requireNear(result.getSample(0, 0), 0.5, 1e-6, "first impulse has no interpolation delay");
+    requireNear(result.getSample(0, 147), 0.75, 1e-6, "fractional ratio does not shift interior impulses");
+    require(result.getSample(1, 440) < -0.4f, "last impulse survives resampling");
+    const auto single = decodeStereo44k(*reader, 0, 1000.0 / 48000);
+    requireNear(single.getSample(0, 0), 0.5, 1e-6, "shorter than interpolator latency");
+}
+
 void testStemDecodeRejectsTruncatedWav()
 {
     juce::TemporaryFile file(".wav");
@@ -325,12 +373,51 @@ void testRoformerChunkStarts()
     require(roformerChunkStarts(201, 80, 0.25) == std::vector<int>{0, 60, 120, 121}, "one-sample tail covered");
 }
 
+void testRhythmWindowEdges()
+{
+    const auto weights = rhythmOverlapWindow(BsRoformerSpectral::kChunkSamples);
+    for (const auto weight : weights)
+        require(weight > 0.0f && weight <= 1.0f, "every rhythm sample must contribute to overlap-add");
+    requireNear(weights[weights.size() / 4], 0.5, 1e-6, "overlap still uses a Hann crossfade");
+}
+
+void testIncompleteStemPublication()
+{
+    const auto dir = makeTempDir("stem-incomplete");
+    const StemResultFile stem{"drums", dir.getChildFile("drums.wav"), kModelSampleRate, 10.0, kModelChannels};
+    for (const bool truncate : {false, true})
+    {
+        StemWavOutputs outputs;
+        const auto temp = outputs.stage(stem.file);
+        juce::AudioBuffer<float> buffer(2, truncate ? 441 : 440);
+        buffer.clear();
+        writeStemWav(temp, buffer, {});
+        if (truncate)
+        {
+            auto stream = temp.createOutputStream();
+            require(stream != nullptr && stream->setPosition(temp.getSize() - 1) && stream->truncate().wasOk(),
+                    "truncate the staged audio without changing the header");
+        }
+        bool rejected = false;
+        bool notified = false;
+        try
+        {
+            outputs.publish(stem, {}, [&](const StemResultFile&) { notified = true; });
+        }
+        catch (const StemSeparationError& error)
+        {
+            rejected = error.code == StemFailureCode::Io;
+        }
+        require(rejected && !notified && !stem.file.exists(), "incomplete WAV must never be published");
+    }
+}
+
 void testCancelledStemPublication()
 {
     const auto dir = makeTempDir("stem-publish");
-    const StemResultFile vocals{"vocals", dir.getChildFile("vocals.wav")};
-    const StemResultFile other{"other", dir.getChildFile("other.wav")};
-    juce::AudioBuffer<float> buffer(2, 256);
+    const StemResultFile vocals{"vocals", dir.getChildFile("vocals.wav"), kModelSampleRate, 10.0, kModelChannels};
+    const StemResultFile other{"other", dir.getChildFile("other.wav"), kModelSampleRate, 10.0, kModelChannels};
+    juce::AudioBuffer<float> buffer(2, 441);
     buffer.clear();
     int published = 0;
     const auto ready = [&](const StemResultFile& file)
@@ -643,6 +730,7 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem failure code strings", testFailureCodeStrings});
     tests.push_back({"stem job runs separator and clears busy", testJobRunsSeparatorAndClearsBusy});
     tests.push_back({"stem job propagates cancel", testJobPropagatesCancel});
+    tests.push_back({"stem job observes pool shutdown", testStemShutdownCancelsWorker});
     tests.push_back({"stem progress coalesces without hiding transitions", testProgressCoalescing});
     tests.push_back({"stem GPU fallback targets the affected driver only", testUnsafeStemGpuDriver});
     tests.push_back({"stem GPU fallback quarantine persists", testGpuFallbackQuarantine});
@@ -652,8 +740,11 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem long filenames preserve identity", testLongStemNamesKeepTheirIdentity});
     tests.push_back({"stem decode rejects short reads", testStemDecodeRejectsShortReads});
     tests.push_back({"stem decode preserves clip overhangs", testStemDecodePreservesOverhangs});
+    tests.push_back({"stem resampling preserves impulse timing", testStemResamplingTiming});
     tests.push_back({"stem decode rejects truncated WAV", testStemDecodeRejectsTruncatedWav});
     tests.push_back({"stem RoFormer windows cover the tail only once", testRoformerChunkStarts});
+    tests.push_back({"stem rhythm overlap preserves outer edges", testRhythmWindowEdges});
+    tests.push_back({"stem publication rejects incomplete WAVs", testIncompleteStemPublication});
     tests.push_back({"stem cancellation preserves only published files", testCancelledStemPublication});
     tests.push_back({"stem other cleanup honours cancellation", testOtherCleanupHonoursCancellation});
     tests.push_back({"stem raw mixture denormalisation preserves samples", testStemMixtureDenormalisation});
