@@ -12,8 +12,8 @@
 
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, realpath, rename, rm, stat, readFile, writeFile } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { lstat, mkdir, rename, rm, stat, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as WebReadableStream } from 'node:stream/web'
@@ -84,8 +84,11 @@ export class ModelStore {
   /** Never follow a redirected model folder or remove unrelated files beside a download. */
   static async removeDownload(root: string, manifest: ModelManifest): Promise<void> {
     const dir = join(root, manifest.id)
-    if (relative(dir, await realpath(dir)) !== '') {
-      throw new Error('The model folder is redirected. Remove the files manually.')
+    // realpath also expands Windows 8.3 names, which are aliases, not redirects.
+    for (let path = dir; path !== dirname(path); path = dirname(path)) {
+      if ((await lstat(path)).isSymbolicLink()) {
+        throw new Error('The model folder is redirected. Remove the files manually.')
+      }
     }
     for (const { fileName } of manifest.files) {
       await rm(join(dir, fileName), { force: true })

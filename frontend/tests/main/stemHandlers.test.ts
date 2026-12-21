@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerStemHandlers } from '@main/ipc/stemHandlers'
 import { getManagedModelsRoot } from '@main/preferences'
@@ -82,14 +82,19 @@ describe('stem model removal IPC', () => {
     expect(await invoke(channels.getVocalPackPath)).not.toBe('')
   })
 
-  it('refuses to follow a junction from the download folder', async () => {
-    const external = join(home, 'external')
-    await seedVocal(external)
-    await mkdir(getManagedModelsRoot(), { recursive: true })
-    await symlink(external, dir, 'junction')
-    expect(await invoke(channels.removeModel, 'vocalPack')).toMatchObject({ ok: false })
-    expect(await readFile(join(external, vocal.files[0].fileName), 'utf8')).toBe('x')
-  })
+  it.each(['model folder', 'models root'])(
+    'refuses to follow a junction at the %s',
+    async (location) => {
+      const external = join(home, 'external')
+      const link = location === 'model folder' ? dir : getManagedModelsRoot()
+      const target = location === 'model folder' ? external : join(external, vocal.id)
+      await seedVocal(target)
+      await mkdir(dirname(link), { recursive: true })
+      await symlink(external, link, 'junction')
+      expect(await invoke(channels.removeModel, 'vocalPack')).toMatchObject({ ok: false })
+      expect(await readFile(join(target, vocal.files[0].fileName), 'utf8')).toBe('x')
+    }
+  )
 
   it('does not remove files while a download is in flight', async () => {
     await seedVocal(dir)
