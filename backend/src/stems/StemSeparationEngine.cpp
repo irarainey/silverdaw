@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 
+#include "DecodedCache.h"
 #include "Log.h"
 #include "StemBroadcast.h"
 #include "StemProgressCoalescer.h"
@@ -116,8 +117,8 @@ const char* stemFailureCodeToString(StemFailureCode code) noexcept
     return "invalid";
 }
 
-void runStemSeparationJob(const StemSeparationRequest& request, StemSeparator& separator, BridgeServer& bridge,
-                          std::atomic<bool>& cancelFlag, std::atomic<bool>& busyFlag)
+void runStemSeparationJob(StemSeparationRequest request, StemSeparator& separator, BridgeServer& bridge,
+                          const DecodedCache& decodedCache, std::atomic<bool>& cancelFlag, std::atomic<bool>& busyFlag)
 {
     const auto jobId = request.jobId;
     const auto clipId = request.clipId;
@@ -166,6 +167,18 @@ void runStemSeparationJob(const StemSeparationRequest& request, StemSeparator& s
 
     try
     {
+        // On a cache miss, match the gapless MP3 timeline used by playback (ADR 0029).
+        if (request.sourceFile.hasFileExtension("mp3"))
+        {
+            throwIfStemCancelled(shouldCancel);
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            const auto decoded = decodedCache.ensureDecoded(request.sourceFile, formats);
+            throwIfStemCancelled(shouldCancel);
+            if (!decoded.existsAsFile())
+                throw StemSeparationError(StemFailureCode::Decode, "Could not decode the source MP3.");
+            request.sourceFile = decoded;
+        }
         auto result = separator.separate(request, onProgress, onStemReady, shouldCancel);
         throwIfStemCancelled(shouldCancel);
         stem_bridge::broadcastReady(bridge, jobId, clipId, sourceName, result.stems, request.attribution);
@@ -221,14 +234,15 @@ void runStemSeparationAsync(StemSeparationRequest request,
                             StemSeparator& separator,
                             juce::ThreadPool& pool,
                             BridgeServer& bridge,
+                            const DecodedCache& decodedCache,
                             std::atomic<bool>& cancelFlag,
                             std::atomic<bool>& busyFlag)
 {
     busyFlag.store(true);
     cancelFlag.store(false);
 
-    pool.addJob([request = std::move(request), &separator, &bridge, &cancelFlag, &busyFlag]() mutable
-                { runStemSeparationJob(request, separator, bridge, cancelFlag, busyFlag); });
+    pool.addJob([request = std::move(request), &separator, &bridge, &decodedCache, &cancelFlag, &busyFlag]() mutable
+                { runStemSeparationJob(std::move(request), separator, bridge, decodedCache, cancelFlag, busyFlag); });
 }
 
 } // namespace silverdaw

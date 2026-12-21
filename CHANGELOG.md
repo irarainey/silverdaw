@@ -16,6 +16,8 @@
 - Separated stems now stay aligned with the source clip, and cancelling stops further imports.
 - Stem separation now preserves clip playback settings and reports incomplete results.
 - Opening another project no longer interrupts stem separation.
+- Stem separation now uses the current recording and keeps trimmed stems in time.
+- Closing Silverdaw during stem separation now asks before cancelling.
 - Stem separation now checks output files and preserves audio at clip boundaries.
 - Fixed stem files overwriting one another when a track had a long name.
 

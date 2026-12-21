@@ -49,6 +49,8 @@ export interface StemSeparationActiveState {
   stage: StemStage
   /** Optional per-step context (e.g. the stem name currently being separated). */
   detail?: string
+  cancelling?: boolean
+  closeRequest?: { confirmed: boolean; proceed: () => void }
 }
 
 /** Snapshot only the timing fields; analysis can settle while the picker is open. */
@@ -105,9 +107,30 @@ export function applyStemProgress(payload: StemProgressPayload): void {
   }
 }
 
-/** Clear the active state. Called on ready, fail, or cancel. */
+/** Defer exit until this job has released its files and finished any imports. */
+export function guardStemClose(proceed: () => void): void {
+  const active = state.value
+  if (!active) {
+    proceed()
+    return
+  }
+  active.closeRequest ??= { confirmed: active.cancelling === true || active.stage === 'write', proceed }
+}
+
+export function dismissStemClose(): void {
+  if (state.value?.closeRequest?.confirmed === false) state.value.closeRequest = undefined
+}
+
+/** A reset or disconnect is not confirmation that the worker cleaned up. */
 export function clearStemSeparationState(): void {
   state.value = null
+}
+
+export function finishStemSeparation(jobId: string): void {
+  if (state.value?.jobId !== jobId) return
+  const close = state.value.closeRequest
+  clearStemSeparationState()
+  if (close?.confirmed) close.proceed()
 }
 
 /**

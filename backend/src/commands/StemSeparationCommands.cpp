@@ -276,7 +276,7 @@ void handleStemSeparate(const juce::var& payload,
             (request.dereverb.enabled ? juce::String(dereverbStrengthToString(request.dereverb.strength))
                                       : juce::String("0")) +
             " source=" + sourceFile.getFullPathName());
-    runStemSeparationAsync(std::move(request), separator, pool, bridge, cancelFlag, busyFlag);
+    runStemSeparationAsync(std::move(request), separator, pool, bridge, decodedCache, cancelFlag, busyFlag);
 }
 
 void handleStemSeparateCancel(const juce::var& payload,

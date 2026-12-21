@@ -2311,6 +2311,29 @@ void testProjectStateMetronomeRoundTrip()
     require(! state.isDirty(), "turning the metronome back off must remain silent (not dirty)");
 }
 
+void testStemFollowsOffGridTrim()
+{
+    silverdaw::ProjectState state;
+    silverdaw::AudioEngine engine;
+    auto bridge = makeSilentBridge();
+    state.setBpm(128.0);
+    state.setBpmSeeded(true);
+    require(state.addLibraryItem("src", "C:\\audio\\song.wav", "song.wav", 30000, 44100, 2)
+                && state.setLibraryItemBpm("src", 120.0), "source has a trusted tempo");
+    require(state.addLibraryItem("stem", "C:\\audio\\stem.wav", "stem.wav", 12020, 44100, 2,
+                                 "", "", "stem", "Drums", "src", "clip", 0.0, 0.0), "trimmed stem adds");
+    silverdaw::inheritAnalysisFromSource("stem", "src", engine, state, bridge);
+    require(state.getLibraryItemMusicalBeats("stem") == 0, "24.04 beats must not round to 24");
+    for (const auto* id : {"src", "stem"})
+    {
+        require(state.addTrack(id) && state.addClip(id, id, id, 0.0, 12020.0), "clip adds");
+        require(state.setClipWarp(id, true, std::nullopt, std::nullopt, false, std::nullopt,
+                                  std::nullopt, std::nullopt), "clip follows project BPM");
+    }
+    requireNear(state.getClipEffectiveTiming("stem").durationMs, state.getClipEffectiveTiming("src").durationMs,
+                1e-6, "stem and source end together");
+}
+
 void testStemInheritsSynthesisedGridPastLastBeat()
 {
     // Regression: a clip-scoped stem whose window begins after the source's last
@@ -2336,6 +2359,7 @@ void testStemInheritsSynthesisedGridPastLastBeat()
 
     silverdaw::inheritAnalysisFromSource("stem", "src", engine, state, bridge);
 
+    require(state.getLibraryItemMusicalBeats("stem") == 16, "whole-beat stems retain their musical length");
     const auto library = state.getTree().getChildWithName(juce::Identifier{"LIBRARY"});
     juce::ValueTree stem;
     for (int i = 0; i < library.getNumChildren(); ++i)
@@ -2700,6 +2724,7 @@ void addProjectStateTests(std::vector<TestCase>& tests)
     tests.push_back({"Duplicate-clip group undoes in one step", testDuplicateClipGroupUndoesInOneStep});
     tests.push_back({"Clip effect after a group is a separate undo step", testClipEffectAfterGroupIsSeparateUndoStep});
     tests.push_back({"ProjectState metronome toggle persists silently", testProjectStateMetronomeRoundTrip});
+    tests.push_back({"Stem follows a warped off-grid trim", testStemFollowsOffGridTrim});
     tests.push_back({"Stem inherits a synthesised grid past the last source beat",
                      testStemInheritsSynthesisedGridPastLastBeat});
     tests.push_back({"Variable-tempo analysis applies pending auto-warp",

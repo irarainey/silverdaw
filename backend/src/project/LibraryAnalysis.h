@@ -91,7 +91,7 @@ ClipTempoRederiveReport applyManualTempo(const juce::String& itemId, double bpm,
 // Never overwrites an existing count; the first writer measured the true window.
 // Runs on the message thread.
 int recordMusicalLength(const juce::String& itemId, double sourceBpm, double windowDurationMs,
-                        ProjectState& projectState);
+                        ProjectState& projectState, int stemSampleRate = 0);
 
 // Background-decodes missing WAV caches so playback can use cheap PCM.
 void ensureDecodedCache(const juce::String& sourceFilePath, AudioEngine& engine, ProjectState& projectState,

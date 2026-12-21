@@ -18,7 +18,8 @@ import {
   cancelActiveStemSeparation,
   loadStemQualityPreference
 } from '@/lib/stems/stemSeparationFlow'
-import { clearStemSeparationState, snapshotStemSeparationState } from '@/lib/stemSeparationState'
+import { clearStemSeparationState, guardStemClose, snapshotStemSeparationState } from '@/lib/stemSeparationState'
+import { stemBridgeHandlers } from '@/lib/bridge/handlers/stemHandlers'
 
 // `send` returns false when the bridge is down; the flow now treats that as a
 // dispatch failure, so the default mock has to report success.
@@ -410,6 +411,31 @@ describe('stem selection dialog', () => {
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE_CANCEL', { jobId: 'job-123' })
     expect(forgetStemJob).toHaveBeenCalledWith('job-123')
     expect(snapshotStemSeparationState()?.jobId).toBe('job-123')
+  })
+
+  it('waits for the matching terminal event before resuming a confirmed exit', async () => {
+    await startClipSeparation()
+    const close = vi.fn()
+    guardStemClose(close)
+    expect(sendMock).not.toHaveBeenCalledWith('STEM_SEPARATE_CANCEL', expect.anything())
+    cancelActiveStemSeparation(true)
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE_CANCEL', { jobId: 'job-123' })
+    stemBridgeHandlers.STEM_FAILED({ jobId: 'older', code: 'cancelled', error: 'Cancelled' })
+    expect(close).not.toHaveBeenCalled()
+    stemBridgeHandlers.STEM_FAILED({ jobId: 'job-123', code: 'cancelled', error: 'Cancelled' })
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(snapshotStemSeparationState()).toBeNull()
+  })
+
+  it('does not exit on a lost connection in place of a cancellation acknowledgement', async () => {
+    await startClipSeparation()
+    const close = vi.fn()
+    guardStemClose(close)
+    sendMock.mockReturnValueOnce(false)
+    cancelActiveStemSeparation(true)
+    expect(close).not.toHaveBeenCalled()
+    expect(pushError).toHaveBeenCalled()
+    expect(snapshotStemSeparationState()).toBeNull()
   })
 
   it('does not dispatch when the user cancels during preparation', async () => {

@@ -12,7 +12,12 @@
 #include "BridgeServer.h"
 #include "BsRoformerSpectral.h"
 #include "ChannelSplitDsp.h"
+#include "DecodedCache.h"
+#include "EnginePlaybackPath.h"
+#include "LamePath.h"
+#include "Mp3Export.h"
 #include "ProjectSession.h"
+#include "ProjectState.h"
 #include "StemSeparationCommands.h"
 #include "StemSeparationEngine.h"
 #include "StemSeparator.h"
@@ -47,6 +52,7 @@ class FakeSeparator : public silverdaw::StemSeparator
     bool sawProgress = false;
     bool sawStemReady = false;
     bool cancelObserved = false;
+    juce::File sourceFile;
     std::function<void()> beforeCancelCheck;
 
     silverdaw::StemSeparationResult separate(const silverdaw::StemSeparationRequest& request,
@@ -55,6 +61,7 @@ class FakeSeparator : public silverdaw::StemSeparator
                                              const silverdaw::StemCancelFn& shouldCancel) override
     {
         ++calls;
+        sourceFile = request.sourceFile;
         onProgress("prepare", 0.0, "");
         sawProgress = true;
         if (beforeCancelCheck) beforeCancelCheck();
@@ -109,13 +116,48 @@ void testJobRunsSeparatorAndClearsBusy()
     std::atomic<bool> busy{true};
     std::atomic<bool> cancel{false};
 
-    silverdaw::runStemSeparationJob(makeRequest(dir), separator, bridge, cancel, busy);
+    silverdaw::runStemSeparationJob(makeRequest(dir), separator, bridge, DecodedCache{}, cancel, busy);
 
     require(separator.calls == 1, "separator invoked exactly once");
     require(separator.sawProgress, "progress callback fired");
     require(separator.sawStemReady, "per-stem ready callback fired");
     require(! busy.load(), "busy flag cleared after success");
     require(dir.getChildFile("vocals.wav").existsAsFile(), "stem file written");
+}
+
+void testStemMp3Decode()
+{
+    const auto dir = makeTempDir("stem-mp3");
+    juce::ScopeGuard cleanup{[&] { dir.deleteRecursively(); }};
+    const DecodedCache cache;
+    const auto source = dir.getChildFile("song.mp3");
+    require(source.replaceWithText("previous recording"), "old source created");
+    const auto previous = cache.getCacheFilePath(source);
+    juce::ScopeGuard clearPrevious{[&] { previous.deleteFile(); }};
+    juce::AudioBuffer<float> pcm(2, kModelSampleRate);
+    pcm.clear();
+    writeStemWav(previous, pcm, {});
+    ProjectState project;
+    require(project.addLibraryItem("song", source.getFullPathName(), "song.mp3", 1000, kModelSampleRate, 2,
+                                   previous.getFullPathName()), "source has a persisted decode");
+
+    std::atomic<bool> cancel{false}, busy{true};
+    MixdownOptions options;
+    options.outputSampleRate = kModelSampleRate;
+    require(mixdown_export::encodeMp3(findLameExecutable(), previous, source, options, pcm.getNumSamples(),
+                                       cancel).wasOk(), "replace the source at the same path");
+    const auto current = cache.getCacheFilePath(source);
+    juce::ScopeGuard clearCurrent{[&] { current.deleteFile(); }};
+    auto request = makeRequest(dir);
+    request.sourceFile = juce::File(resolveEnginePlaybackPath(source.getFullPathName(), project, cache));
+    require(request.sourceFile == source, "a stale playback WAV must not mask a cache miss");
+    auto bridge = makeSilentBridge();
+    FakeSeparator separator;
+    runStemSeparationJob(request, separator, bridge, cache, cancel, busy);
+    require(separator.calls == 1 && separator.sourceFile == current && decodedWavIsUsable(current),
+            "the worker must supply the current decoded WAV, never the raw MP3");
+    requireEqual(resolveEnginePlaybackPath(source.getFullPathName(), project, cache), current.getFullPathName(),
+                 "playback and separation share the new decode");
 }
 
 void testStemShutdownCancelsWorker()
@@ -131,7 +173,8 @@ void testStemShutdownCancelsWorker()
         resume.wait(5000);
     };
     juce::ThreadPool pool(1);
-    runStemSeparationAsync(makeRequest(makeTempDir("stem-stop")), separator, pool, bridge, cancel, busy);
+    const DecodedCache cache;
+    runStemSeparationAsync(makeRequest(makeTempDir("stem-stop")), separator, pool, bridge, cache, cancel, busy);
     const bool running = started.wait(5000);
     const bool drained = pool.removeAllJobs(true, 0);
     resume.signal();
@@ -149,7 +192,7 @@ void testJobPropagatesCancel()
     std::atomic<bool> busy{true};
     std::atomic<bool> cancel{true};
 
-    silverdaw::runStemSeparationJob(makeRequest(dir), separator, bridge, cancel, busy);
+    silverdaw::runStemSeparationJob(makeRequest(dir), separator, bridge, DecodedCache{}, cancel, busy);
 
     require(separator.cancelObserved, "separator observed the cancel flag");
     require(! busy.load(), "busy flag cleared after cancel");
@@ -730,6 +773,7 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem failure code strings", testFailureCodeStrings});
     tests.push_back({"stem job runs separator and clears busy", testJobRunsSeparatorAndClearsBusy});
     tests.push_back({"stem job propagates cancel", testJobPropagatesCancel});
+    tests.push_back({"stem MP3 separation decodes the current source revision", testStemMp3Decode});
     tests.push_back({"stem job observes pool shutdown", testStemShutdownCancelsWorker});
     tests.push_back({"stem progress coalesces without hiding transitions", testProgressCoalescing});
     tests.push_back({"stem GPU fallback targets the affected driver only", testUnsafeStemGpuDriver});

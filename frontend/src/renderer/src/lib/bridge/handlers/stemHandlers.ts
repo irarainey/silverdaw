@@ -7,7 +7,7 @@
 
 import {
   applyStemProgress,
-  clearStemSeparationState,
+  finishStemSeparation,
   markStemSeparationFinalizing,
   snapshotStemSeparationState
 } from '@/lib/stemSeparationState'
@@ -62,7 +62,7 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
     try {
       await createTracksFromStems(payload)
     } finally {
-      if (snapshotStemSeparationState()?.jobId === payload.jobId) clearStemSeparationState()
+      finishStemSeparation(payload.jobId)
     }
   },
 
@@ -70,7 +70,7 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
     forgetStemJob(payload.jobId)
     const tracked = snapshotStemSeparationState()
     if (tracked?.jobId !== payload.jobId) return
-    clearStemSeparationState()
+    finishStemSeparation(payload.jobId)
     if (payload.code === 'cancelled') {
       useNotificationsStore().pushInfo('Stem separation cancelled')
       log.info('stems', `cancelled jobId=${payload.jobId}`)

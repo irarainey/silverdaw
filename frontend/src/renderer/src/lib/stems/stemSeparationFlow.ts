@@ -6,6 +6,7 @@ import { send as sendBridge } from '@/lib/bridgeService'
 import {
   beginStemSeparation,
   clearStemSeparationState,
+  finishStemSeparation,
   snapshotStemSeparationState,
   stemClipTiming,
   type StemSeparationTarget
@@ -87,14 +88,20 @@ export function abandonActiveStemSeparation(reason: string): void {
   log.warn('stems', `active separation abandoned jobId=${active.jobId}: ${reason}`)
 }
 
-export function cancelActiveStemSeparation(): void {
+export function cancelActiveStemSeparation(closeAfterCancel = false): void {
   const active = snapshotStemSeparationState()
-  if (active === null) return
+  if (!active || active.cancelling) return
+  if (closeAfterCancel) {
+    if (!active.closeRequest) return
+    active.closeRequest.confirmed = true
+    if (active.stage === 'write') return
+  }
+  active.cancelling = true
   // Stop pending imports now, not when the worker acknowledges cancellation.
   forgetStemJob(active.jobId)
   if (activePreparation !== null) {
     activePreparation = null
-    clearStemSeparationState()
+    finishStemSeparation(active.jobId)
     log.info('stems', `cancelled during preparation jobId=${active.jobId}`)
     return
   }

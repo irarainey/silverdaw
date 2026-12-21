@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import { useAppMenuActions, type AppMenuActionsDeps } from '@/lib/app/useAppMenuActions'
+import {
+  beginStemSeparation,
+  dismissStemClose,
+  finishStemSeparation,
+  markStemSeparationFinalizing,
+  snapshotStemSeparationState
+} from '@/lib/stemSeparationState'
 import type { DiagnosticLogsResult } from '@shared/types'
 
 const sendBridge = vi.fn()
@@ -251,6 +258,31 @@ describe('useAppMenuActions — handleMenuAction', () => {
     handleMenuAction('app.requestClose')
     expect(h.guard).not.toHaveBeenCalled()
     expect(menuAction).toHaveBeenCalledWith('app.confirmClose')
+  })
+
+  it.each(['file.exit', 'app.requestClose'])('keeps separating when %s is declined', (action) => {
+    const h = makeDeps()
+    beginStemSeparation('job', { sourceItemId: 'src', sourceName: 'Song' }, ['vocals'])
+    useAppMenuActions(h.deps).handleMenuAction(action)
+    expect(snapshotStemSeparationState()?.closeRequest?.confirmed).toBe(false)
+    dismissStemClose()
+    finishStemSeparation('job')
+    expect(h.guard).not.toHaveBeenCalled()
+    expect(menuAction).not.toHaveBeenCalled()
+  })
+
+  it('runs the unsaved-changes guard only once after final imports finish', () => {
+    const h = makeDeps()
+    const { handleMenuAction } = useAppMenuActions(h.deps)
+    beginStemSeparation('job', { sourceItemId: 'src', sourceName: 'Song' }, ['drums'])
+    markStemSeparationFinalizing('job')
+    handleMenuAction('app.requestClose')
+    handleMenuAction('file.exit')
+    expect(h.guard).not.toHaveBeenCalled()
+    expect(menuAction).not.toHaveBeenCalled()
+    finishStemSeparation('job')
+    expect(h.guard).toHaveBeenCalledTimes(1)
+    expect(menuAction).toHaveBeenCalledExactlyOnceWith('app.confirmClose')
   })
 
   it('drops non-essential actions while the bridge is not ready', () => {

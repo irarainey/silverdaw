@@ -522,7 +522,7 @@ void ensureBpmDetection(const juce::String& filePath, AudioEngine& engine, Proje
 }
 
 int recordMusicalLength(const juce::String& itemId, double sourceBpm, double windowDurationMs,
-                        ProjectState& projectState)
+                        ProjectState& projectState, int stemSampleRate)
 {
     if (itemId.isEmpty() || sourceBpm <= 0.0 || windowDurationMs <= 0.0) return 0;
     // Never overwrite: the first writer is the one that measured the window against a
@@ -532,12 +532,10 @@ int recordMusicalLength(const juce::String& itemId, double sourceBpm, double win
 
     const double exact = (windowDurationMs * sourceBpm) / 60000.0;
     const int whole = static_cast<int>(std::llround(exact));
-    // Only a window that really is a whole number of beats gets a musical length. One
-    // that is not keeps none, rather than being rounded onto the grid — that would bend
-    // the tempo of an excerpt that is legitimately not a whole number of bars. The
-    // tolerance tightens with length so the implied stretch always stays under ~1%.
-    if (whole < 1
-        || std::abs(exact - static_cast<double>(whole)) > juce::jmin(0.05, 0.01 * static_cast<double>(whole)))
+    // Stems must follow the source warp. Only tolerate rounding to the nearest WAV frame.
+    const double tolerance = stemSampleRate > 0 ? 0.5 * sourceBpm / (60.0 * stemSampleRate)
+                                                : juce::jmin(0.05, 0.01 * static_cast<double>(whole));
+    if (whole < 1 || std::abs(exact - static_cast<double>(whole)) > tolerance)
         return 0;
 
     if (!projectState.setLibraryItemMusicalBeats(itemId, whole)) return 0;
@@ -635,7 +633,10 @@ void inheritAnalysisFromSource(const juce::String& itemId, const juce::String& s
         static_cast<double>(stem.getProperty(juce::Identifier{"sourceDurationMs"}, 0.0));
     const double windowMs = recordedWindowMs > 0.0 ? recordedWindowMs
                                                    : projectState.getLibraryItemDurationMs(itemId);
-    recordMusicalLength(itemId, bpm, windowMs, projectState);
+    const bool isStem = stem.getProperty("kind").toString() == "stem";
+    const int stemRate = isStem ? static_cast<int>(stem.getProperty("sampleRate", 0)) : 0;
+    if (!isStem || stemRate > 0)
+        recordMusicalLength(itemId, bpm, windowMs, projectState, stemRate);
     // A stem has no independent confidence measurement; leave its lowConfidence
     // unset so it defers its sample/music classification to the source (the stem
     // carries derivedFrom.sourceItemId). This keeps a stem visible as music

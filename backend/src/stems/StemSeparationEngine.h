@@ -15,16 +15,18 @@ namespace silverdaw
 {
 
 class BridgeServer;
+class DecodedCache;
 
 void runStemSeparationAsync(StemSeparationRequest request,
                             StemSeparator& separator,
                             juce::ThreadPool& pool,
                             BridgeServer& bridge,
+                            const DecodedCache& decodedCache,
                             std::atomic<bool>& cancelFlag,
                             std::atomic<bool>& busyFlag);
 
 // Synchronous job body, exposed for the test harness to exercise without a pool.
-void runStemSeparationJob(const StemSeparationRequest& request, StemSeparator& separator, BridgeServer& bridge,
-                          std::atomic<bool>& cancelFlag, std::atomic<bool>& busyFlag);
+void runStemSeparationJob(StemSeparationRequest request, StemSeparator& separator, BridgeServer& bridge,
+                          const DecodedCache& decodedCache, std::atomic<bool>& cancelFlag, std::atomic<bool>& busyFlag);
 
 } // namespace silverdaw

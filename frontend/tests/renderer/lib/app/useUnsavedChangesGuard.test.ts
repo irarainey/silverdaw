@@ -47,6 +47,22 @@ describe('useUnsavedChangesGuard', () => {
     expect(proceed).toHaveBeenCalledTimes(1)
   })
 
+  it('prompts if a final stem import dirties the project during the view-state save', async () => {
+    const project = useProjectStore()
+    project.currentFilePath = 'C:\\songs\\mix.silverdaw'
+    project.isDirty = false
+    useTransportStore().bridgeReady = true
+    vi.spyOn(project, 'saveViewStateAndWait').mockImplementation(async () => {
+      project.isDirty = true
+      return { ok: true }
+    })
+    const guard = useUnsavedChangesGuard()
+    const proceed = vi.fn()
+    guard.guardAgainstUnsavedChanges(proceed)
+    await vi.waitFor(() => expect(guard.unsavedPromptOpen.value).toBe(true))
+    expect(proceed).not.toHaveBeenCalled()
+  })
+
   it('opens the prompt and defers the action for a dirty project', () => {
     const project = useProjectStore()
     project.isDirty = true

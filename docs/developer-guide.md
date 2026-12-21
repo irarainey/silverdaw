@@ -3023,6 +3023,16 @@ authoritative geometry and the source's cached project media to skip file
 metadata extraction, sample-rate probing, musical-key detection, playback-path
 resolution, and repeated project-media reads.
 
+Separation uses the current decoded cache entry, not an older WAV saved with
+the project. On an MP3 cache miss the worker decodes through `DecodedCache`
+before extracting the window (ADR 0029). A stem inherits the source tempo;
+only a whole number of beats within half an output frame is recorded as its
+musical length, so an off-grid trim follows the same warp as the source.
+
+Closing during separation asks before cancelling. The renderer waits for the
+job's terminal event or the end of final imports before checking for unsaved
+changes. A project reset or lost connection drops the pending exit.
+
 **The Separate Stems dialog** lets the user tick which of **vocals / drums / bass /
 other** to extract. It opens with **nothing ticked** (Start stays disabled until at
 least one stem is chosen), so a run processes only the parts the user picks rather

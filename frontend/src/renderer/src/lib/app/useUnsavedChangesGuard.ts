@@ -37,14 +37,15 @@ export function useUnsavedChangesGuard(): UnsavedChangesGuard {
 
   /** Gate destructive navigation on unsaved changes; clean projects still flush view state. */
   function guardAgainstUnsavedChanges(proceed: () => void | Promise<void>): void {
-    if (!project.isDirty) {
-      void persistCleanViewState()
-        .then(proceed)
-        .catch((err) => log.warn('app', `deferred navigation action failed: ${String(err)}`))
-      return
+    function prompt(): void {
+      pendingAfterDiscard = proceed
+      unsavedPromptOpen.value = true
     }
-    pendingAfterDiscard = proceed
-    unsavedPromptOpen.value = true
+    if (project.isDirty) return prompt()
+    // A final library import can report PROJECT_DIRTY during the view-state round trip.
+    void persistCleanViewState()
+      .then(() => project.isDirty ? prompt() : proceed())
+      .catch((err) => log.warn('app', `deferred navigation action failed: ${String(err)}`))
   }
 
   async function persistCleanViewState(): Promise<void> {
