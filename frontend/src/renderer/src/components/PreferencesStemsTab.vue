@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted } from 'vue'
 import { useStemModelManager } from '@/lib/stems/useStemModelManager'
-import type { StemModelKind } from '@shared/types'
 import StemModelRow from '@/components/StemModelRow.vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
 import type { StemEnhanceStrength } from '@shared/bridge-protocol'
@@ -57,8 +56,6 @@ const {
   cancelQualityDownload
 } = useStemModelManager()
 
-const confirming = ref<StemModelKind | null>(null)
-
 onMounted(refresh)
 </script>
 
@@ -86,6 +83,23 @@ onMounted(refresh)
               : 'bg-amber-500/15 text-amber-300'
           "
         >{{ qualityInstalled ? 'Installed' : qualityPartlyInstalled ? 'Partly installed' : 'Not downloaded' }}</span>
+        <button
+          v-if="qualityBusy"
+          type="button"
+          class="dialog-btn-cancel ml-auto py-1 text-[11px] outline-none focus:border-sky-500"
+          @click="cancelQualityDownload"
+        >
+          Cancel Download
+        </button>
+        <button
+          v-else-if="!qualityInstalled"
+          type="button"
+          :disabled="busy"
+          class="dialog-btn-primary ml-auto py-1 text-[11px] outline-none focus:border-sky-400"
+          @click="downloadQualityModels"
+        >
+          {{ qualityPartlyInstalled ? 'Download Remaining Model' : 'Download Models (~1 GB)' }}
+        </button>
       </div>
 
       <div
@@ -111,37 +125,10 @@ onMounted(refresh)
         {{ qualityError }}
       </p>
 
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          v-if="qualityBusy"
-          type="button"
-          class="dialog-btn-cancel py-1 text-[11px] outline-none focus:border-sky-500"
-          @click="cancelQualityDownload"
-        >
-          Cancel Download
-        </button>
-        <template v-else>
-          <button
-            v-if="!qualityInstalled"
-            type="button"
-            :disabled="busy || !!confirming || !models.vocalPack || !models.rhythmPack"
-            class="dialog-btn-primary py-1 text-[11px] outline-none focus:border-sky-400"
-            @click="downloadQualityModels"
-          >
-            {{ qualityPartlyInstalled ? 'Download Remaining Model' : 'Download Models (~1 GB)' }}
-          </button>
-          <span
-            v-else
-            class="text-xs text-emerald-400"
-          >Installed and used automatically</span>
-        </template>
-      </div>
-
       <div class="mt-3 space-y-1.5 border-t border-zinc-800 pt-3">
         <StemModelRow
           v-for="(model, kind) in models"
           :key="kind"
-          v-model:confirming="confirming"
           :kind="kind"
           :model="model"
           :busy="busy"

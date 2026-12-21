@@ -2,12 +2,15 @@
 import { computed, nextTick, ref } from 'vue'
 import type { StemModelKind, StemModelState } from '@shared/types'
 import { formatModelSize, MODEL_LABELS } from '@/lib/stems/stemModelSources'
+import { useFocusTrap } from '@/lib/useFocusTrap'
 
 const props = defineProps<{ kind: StemModelKind; model: StemModelState | null; busy: boolean }>()
 const emit = defineEmits<{ locate: []; remove: [] }>()
-const confirming = defineModel<StemModelKind | null>('confirming', { required: true })
-const removeButton = ref<HTMLButtonElement | null>(null)
+const confirming = ref(false)
+const dialog = ref<HTMLDivElement | null>(null)
 const cancelButton = ref<HTMLButtonElement | null>(null)
+useFocusTrap(dialog, confirming)
+
 const label = computed(() => MODEL_LABELS[props.kind])
 const status = computed(() => {
   const model = props.model
@@ -16,15 +19,14 @@ const status = computed(() => {
   return model.presentBytes > 0 ? 'Incomplete' : 'Not installed'
 })
 
-async function showConfirmation(show: boolean): Promise<void> {
-  confirming.value = show ? props.kind : null
+async function showConfirmation(): Promise<void> {
+  confirming.value = true
   await nextTick()
-  const button = show ? cancelButton : removeButton
-  button.value?.focus()
+  cancelButton.value?.focus()
 }
 
 function confirmRemoval(): void {
-  confirming.value = null
+  confirming.value = false
   emit('remove')
 }
 </script>
@@ -43,48 +45,71 @@ function confirmRemoval(): void {
       >{{ status }}</span>
       <button
         v-if="model && !model.located && model.presentBytes > 0"
-        ref="removeButton"
         type="button"
-        :disabled="busy || !!confirming"
+        :disabled="busy"
+        aria-haspopup="dialog"
         class="dialog-btn-cancel px-2 py-1 text-[11px] outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
-        @click="showConfirmation(true)"
+        @click="showConfirmation"
       >
         Remove…
       </button>
       <button
         type="button"
-        :disabled="busy || !!confirming"
+        :disabled="busy"
         class="dialog-btn-cancel px-2 py-1 text-[11px] outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
         @click="emit('locate')"
       >
         Locate…
       </button>
     </div>
-    <div
-      v-if="confirming === kind && model"
-      class="mt-2 flex items-center gap-2 rounded bg-zinc-950/40 p-2"
-      @keydown.esc.stop.prevent="showConfirmation(false)"
-    >
-      <p class="mr-auto text-zinc-300">
-        Remove the {{ label.toLowerCase() }} now ({{ formatModelSize(model.presentBytes) }})?
-        You can download it again. Existing stems won't change.
-      </p>
-      <button
-        ref="cancelButton"
-        type="button"
-        class="dialog-btn-cancel outline-none focus:border-sky-500"
-        @click="showConfirmation(false)"
+    <Teleport to="body">
+      <div
+        v-if="confirming && model"
+        ref="dialog"
+        class="dialog-backdrop z-1200 outline-none"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="remove-model-title"
+        aria-describedby="remove-model-description"
+        tabindex="-1"
+        @keydown.esc.stop.prevent="confirming = false"
       >
-        Cancel
-      </button>
-      <button
-        type="button"
-        :disabled="busy"
-        class="dialog-btn-destructive outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
-        @click="confirmRemoval"
-      >
-        Remove
-      </button>
-    </div>
+        <div class="dialog-card w-[min(420px,90vw)]">
+          <div class="dialog-header">
+            <h2
+              id="remove-model-title"
+              class="dialog-title"
+            >
+              Remove Separation Model
+            </h2>
+          </div>
+          <div
+            id="remove-model-description"
+            class="dialog-body space-y-2 text-zinc-300"
+          >
+            <p>Remove the {{ label.toLowerCase() }} now and free up {{ formatModelSize(model.presentBytes) }}?</p>
+            <p>Existing stems won't change. You can download the model again when you need it.</p>
+          </div>
+          <div class="dialog-footer">
+            <button
+              ref="cancelButton"
+              type="button"
+              class="dialog-btn-cancel outline-none focus:border-sky-500"
+              @click="confirming = false"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              :disabled="busy"
+              class="dialog-btn-destructive outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+              @click="confirmRemoval"
+            >
+              Remove
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
