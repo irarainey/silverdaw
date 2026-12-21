@@ -13,6 +13,8 @@
 ### Fixed
 
 - Fixed a crash that could occur during GPU-accelerated stem separation.
+- Separated stems now stay aligned with the source clip, and cancelling stops further imports.
+- Fixed stem files overwriting one another when a track had a long name.
 
 ## 1.14.0
 

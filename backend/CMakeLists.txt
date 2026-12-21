@@ -580,6 +580,7 @@ add_library(silverdaw_backend_core STATIC
     src/plugins/PluginScanWorker.cpp
     # stems (bridge/job plumbing — ONNX-free, always built)
     src/stems/RoformerPerformance.cpp
+    src/stems/StemAudioFiles.cpp
     src/stems/StemAudioPreparation.cpp
     src/stems/StemBroadcast.cpp
     src/stems/StemGpuFallback.cpp

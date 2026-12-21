@@ -247,6 +247,7 @@ export function libraryItemToClipPlacement(audio: LibraryItem): {
 }
 
 export interface AudioImportOptions {
+  signal?: AbortSignal
   attribution?: LibraryItem['attribution']
   kind?: LibraryItem['kind']
   name?: string
@@ -323,6 +324,7 @@ export async function importAudioIntoLibrary(
     const generatedAudio = options?.generatedAudio
     const { decoded, metadata, detectedKey, trueSampleRate, playbackFilePath } =
       await prepareAudioImport(opened, generatedAudio)
+    options?.signal?.throwIfAborted()
     const enrichedMetadata = withDetectedKey(metadata, detectedKey)
     // Media GUID: a root import mints a new one and saves the file's tags + cover into
     // the project media store; a derived item (a stem) carries over its source's GUID,
@@ -340,6 +342,7 @@ export async function importAudioIntoLibrary(
     const media = sourceMediaId
       ? options && 'inheritedMetadata' in options ? options.inheritedMetadata : await getProjectMedia(mediaId)
       : stored ? { ...enrichedMetadata, ...stored } : enrichedMetadata
+    options?.signal?.throwIfAborted()
     const tags = stored ?? media
     const sourceTags = tags
       ? { title: tags.title, artist: tags.artist, album: tags.album, isrc: tags.isrc,
@@ -369,6 +372,10 @@ export async function importAudioIntoLibrary(
     library.markImportAnalyzing(importEntryId, itemId)
     return itemId
   } catch (err) {
+    if (options?.signal?.aborted) {
+      library.finishImport(importEntryId, 'cancelled')
+      return null
+    }
     log.error('import', `library decode failed: ${String(err)}`)
     library.finishImport(importEntryId, 'failed')
     return null

@@ -385,6 +385,15 @@ describe('stem selection dialog', () => {
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', FULL_DISPATCH)
   })
 
+  it('stops accepting imports immediately while the backend acknowledges cancel', async () => {
+    await startClipSeparation()
+    cancelActiveStemSeparation()
+
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE_CANCEL', { jobId: 'job-123' })
+    expect(forgetStemJob).toHaveBeenCalledWith('job-123')
+    expect(snapshotStemSeparationState()?.jobId).toBe('job-123')
+  })
+
   it('does not dispatch when the user cancels during preparation', async () => {
     let resolveModelDir: ((path: string) => void) | undefined
     api.getStemModelDir.mockReturnValueOnce(

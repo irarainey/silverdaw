@@ -41,6 +41,7 @@ const STEM_TRACK_LABEL: Record<StemName, string> = {
 
 interface StemJob {
   target: StemSeparationTarget
+  controller: AbortController
   sourceMediaId?: string
   // Completed imports and their in-flight promises are separate so STEM_READY
   // can await partial imports before reporting completion.
@@ -55,8 +56,10 @@ const jobs = new Map<string, StemJob>()
  *  separation flow right after STEM_SEPARATE is dispatched. */
 export function registerStemJob(jobId: string, target: StemSeparationTarget): void {
   const library = useLibraryStore()
+  forgetStemJob(jobId)
   jobs.set(jobId, {
     target,
+    controller: new AbortController(),
     sourceMediaId: resolveLibraryItemMediaId(library.getItem(target.sourceItemId), library.byId),
     placed: new Set<StemName>(),
     imports: new Map<StemName, Promise<boolean>>()
@@ -66,6 +69,7 @@ export function registerStemJob(jobId: string, target: StemSeparationTarget): vo
 /** Forget a job's placement state without placing anything. Used when a job is
  *  abandoned (e.g. the backend restarted) so no stale registry entry lingers. */
 export function forgetStemJob(jobId: string): void {
+  jobs.get(jobId)?.controller.abort()
   jobs.delete(jobId)
 }
 
@@ -76,12 +80,14 @@ async function performStemImport(
   stemFile: StemFile
 ): Promise<boolean> {
   const { stem, filePath } = stemFile
+  const { signal } = job.controller
   const library = useLibraryStore()
   // The caller reserved one batch slot per stem. `importAudioIntoLibrary` notes
   // its own completion, so balance the slot ourselves only when we bail out
   // before delegating to it (otherwise the import-progress counter never resets).
   let delegatedImport = false
   try {
+    if (signal.aborted) return false
     const project = useProjectStore()
     const { target } = job
     const sourceItem = library.getItem(target.sourceItemId)
@@ -95,6 +101,7 @@ async function performStemImport(
       window.silverdaw.readAudioFile(filePath),
       job.sourceMetadata
     ])
+    if (signal.aborted) return false
     if (!opened) {
       log.error('stems', `could not read stem file ${filePath}`)
       return false
@@ -102,6 +109,7 @@ async function performStemImport(
     const label = STEM_TRACK_LABEL[stem]
     delegatedImport = true
     const itemId = await importAudioIntoLibrary(opened, {
+      signal,
       attribution: stemFile.attribution,
       kind: 'stem',
       // Name mirrors the stem's track name ("<part> — <source>") so the library
@@ -132,7 +140,7 @@ async function performStemImport(
       inheritedMetadata: sourceMetadata,
       inheritedMediaId: job.sourceMediaId
     })
-    if (!itemId) {
+    if (signal.aborted || !itemId) {
       return false
     }
     // Stems are sample-aligned with the source, so reuse its analysis instead of
@@ -153,7 +161,7 @@ async function performStemImport(
       runInUndoGroup(`Add ${label} stem`, () => {
         const trackId = project.addTrack()
         project.setTrackName(trackId, `${label} ${STEM_NAME_SEPARATOR} ${target.sourceName}`)
-        project.addClipFromLibrary(trackId, libraryItemToClipPlacement(audio), target.startMs ?? 0)
+        project.addClipFromLibrary(trackId, libraryItemToClipPlacement(audio), target.startMs ?? 0, 'exact')
       })
     }
     return true
@@ -209,21 +217,17 @@ export async function createTracksFromStems(payload: StemReadyPayload): Promise<
   await Promise.all(
     inFlightAtReady.map((stemFile) => startStemImport(job, stemFile))
   )
+  if (job.controller.signal.aborted) return
 
   // A failed partial import is eligible for the final ready payload's one retry.
   const retries = inFlightAtReady.filter(({ stem }) => !job.placed.has(stem))
-  if (retries.length > 0) {
-    library.beginImportBatch(retries.length)
-    for (const stemFile of retries) {
-      await startStemImport(job, stemFile)
-    }
+  const pending = [...retries, ...missing]
+  if (pending.length > 0) library.beginImportBatch(pending.length)
+  // Drain every reserved slot, including unread files if the job is abandoned.
+  for (const stemFile of pending) {
+    await startStemImport(job, stemFile)
   }
-  if (missing.length > 0) {
-    library.beginImportBatch(missing.length)
-    for (const stemFile of missing) {
-      await startStemImport(job, stemFile)
-    }
-  }
+  if (job.controller.signal.aborted) return
 
   const created = job.placed.size
   const onTimeline = job.target.clipId !== undefined

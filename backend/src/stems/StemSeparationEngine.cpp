@@ -162,6 +162,7 @@ void runStemSeparationJob(const StemSeparationRequest& request, StemSeparator& s
     try
     {
         auto result = separator.separate(request, onProgress, onStemReady, shouldCancel);
+        throwIfStemCancelled(shouldCancel);
         stem_bridge::broadcastReady(bridge, jobId, clipId, sourceName, result.stems, request.attribution);
         outcome = "ready";
         silverdaw::log::info("stems", "STEM_READY job=" + jobId + " clip=" + clipId +

@@ -29,6 +29,8 @@
 // and make multiple passes) and is a guaranteed no-op when disabled, empty,
 // silent, invalid, or non-finite.
 
+#include <functional>
+
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <juce_core/juce_core.h>
@@ -70,8 +72,10 @@ struct OtherEnhanceOptions
 class OtherEnhancer
 {
 public:
+    // The offline caller may throw from a checkpoint to abandon the working buffer.
     static void process(juce::AudioBuffer<float>& buffer, double sampleRate,
-                        const OtherEnhanceOptions& options);
+                        const OtherEnhanceOptions& options,
+                        const std::function<void()>& checkpoint = {});
 };
 
 } // namespace silverdaw

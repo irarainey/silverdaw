@@ -17,6 +17,7 @@
 #include "StemSeparator.h"
 #include "StemShifts.h"
 #include "StemMetrics.h"
+#include "StemAudioFiles.h"
 #include "StemAudioPreparation.h"
 #include "StemGpuFallback.h"
 #include "StemProgressCoalescer.h"
@@ -213,6 +214,109 @@ void testRecoverableGpuFaultMessages()
             "unrelated ONNX failures are not recoverable GPU faults");
     require(! silverdaw::isRecoverableGpuFaultMessage("Cancelled"),
             "cancellation does not quarantine the GPU");
+}
+
+void testLongStemNamesKeepTheirIdentity()
+{
+    StemSeparationRequest request;
+    request.sourceName = juce::String::repeatedString("Long:Title?", 25);
+    request.fileNameToken = juce::Uuid().toDashedString();
+    request.outputDir = juce::File("C:\\Projects").getChildFile(juce::String::repeatedString("x", 128) + "-stems");
+    for (const auto* stem : {"vocals", "drums", "bass", "other"})
+    {
+        const auto name = stemFileName(request, stem);
+        require(name.endsWith(juce::String(" - ") + stem + " - " + request.fileNameToken + ".wav"),
+                "long titles must preserve both the stem and the complete job token");
+        requireEqual(juce::File::createLegalFileName(name), name, "stem filename is safe without further truncation");
+        require(request.outputDir.getChildFile(name).getFullPathName().length() < 260,
+                "repeated source titles fit the Windows path limit");
+    }
+    request.fileNameToken.clear();
+    require(stemFileName(request, "bass").endsWith(" - bass.wav"), "legacy names retain the stem");
+}
+
+void testStemDecodeRejectsShortReads()
+{
+    struct ShortReader final : juce::AudioFormatReader
+    {
+        ShortReader() : AudioFormatReader(nullptr, "Short")
+        {
+            sampleRate = 44100;
+            numChannels = 2;
+            usesFloatingPointData = true;
+            lengthInSamples = 1000;
+        }
+
+        bool readSamples(int* const*, int, int, juce::int64 start, int count) override
+        {
+            return start + count <= 500;
+        }
+    } reader;
+    require(decodeStereo44k(reader, 0, 10).getNumSamples() == 441, "readable clip window succeeds");
+    try
+    {
+        decodeStereo44k(reader, 0, 0);
+    }
+    catch (const StemSeparationError& error)
+    {
+        require(error.code == StemFailureCode::Decode, "short reads are decode failures");
+        return;
+    }
+    require(false, "a failed read must not send a partially silent buffer to inference");
+}
+
+void testCancelledStemPublication()
+{
+    const auto dir = makeTempDir("stem-publish");
+    const StemResultFile vocals{"vocals", dir.getChildFile("vocals.wav")};
+    const StemResultFile other{"other", dir.getChildFile("other.wav")};
+    juce::AudioBuffer<float> buffer(2, 256);
+    buffer.clear();
+    int published = 0;
+    const auto ready = [&](const StemResultFile& file)
+    {
+        require(file.file.getSize() > 0, "WAV exists before notification");
+        ++published;
+    };
+    juce::File pending;
+    bool cancelled = false;
+    try
+    {
+        StemWavOutputs outputs;
+        writeStemWav(outputs.stage(vocals.file), buffer, {});
+        outputs.publish(vocals, {}, ready);
+        pending = outputs.stage(other.file);
+        writeStemWav(pending, buffer, {});
+        outputs.publish(other, [] { return true; }, ready);
+    }
+    catch (const StemSeparationError& error)
+    {
+        cancelled = error.code == StemFailureCode::Cancelled;
+    }
+    require(cancelled && published == 1, "cancellation stops publication after the first stem");
+    require(vocals.file.existsAsFile(), "already delivered stems survive cancellation");
+    require(! pending.exists() && ! other.file.exists(), "unpublished temporary and final files are absent");
+}
+
+void testOtherCleanupHonoursCancellation()
+{
+    juce::AudioBuffer<float> buffer(2, 8192);
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        juce::FloatVectorOperations::fill(buffer.getWritePointer(ch), 0.25f, buffer.getNumSamples());
+
+    int polls = 0;
+    const StemCancelFn cancel = [&] { return ++polls >= 5; };
+    try
+    {
+        OtherEnhancer::process(buffer, 44100, {true, OtherEnhanceStrength::Strong},
+                               [&] { throwIfStemCancelled(cancel); });
+    }
+    catch (const StemSeparationError& error)
+    {
+        require(error.code == StemFailureCode::Cancelled, "residual cleanup propagates cancellation");
+        return;
+    }
+    require(false, "residual cleanup must poll during spectral processing");
 }
 
 void testStemMixtureDenormalisation()
@@ -485,6 +589,10 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem GPU fallback retry progress is monotonic", testGpuFallbackRetryProgress});
     tests.push_back({"stem GPU attempt publishes transactionally", testGpuAttemptPublishesTransactionally});
     tests.push_back({"stem GPU fallback classifies recoverable faults", testRecoverableGpuFaultMessages});
+    tests.push_back({"stem long filenames preserve identity", testLongStemNamesKeepTheirIdentity});
+    tests.push_back({"stem decode rejects short reads", testStemDecodeRejectsShortReads});
+    tests.push_back({"stem cancellation preserves only published files", testCancelledStemPublication});
+    tests.push_back({"stem other cleanup honours cancellation", testOtherCleanupHonoursCancellation});
     tests.push_back({"stem raw mixture denormalisation preserves samples", testStemMixtureDenormalisation});
     tests.push_back({"stem raw mixture follows the selected execution plan", testRawStemMixturePlanning});
     tests.push_back({"stem vocal cleanup honours cancellation", testVocalCleanupHonoursCancellation});

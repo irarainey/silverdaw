@@ -15,10 +15,6 @@
 
 #include <onnxruntime_cxx_api.h>
 
-#if JUCE_WINDOWS
-#include <windows.h>
-#endif
-
 #include "Log.h"
 #include "StemOnnxProvider.h"
 #include "OnnxLogging.h"
@@ -26,6 +22,7 @@
 #include "StemShifts.h"
 #include "BsRoformerRhythm.h"
 #include "MelRoformerVocals.h"
+#include "StemAudioFiles.h"
 #include "StemAudioPreparation.h"
 #include "StemGpuFallback.h"
 #include "StemRhythmOverlap.h"
@@ -35,21 +32,6 @@ namespace silverdaw
 {
 namespace
 {
-
-constexpr int kModelSampleRate = 44100;
-constexpr int kModelChannels = 2;
-
-bool replaceStemFileAtomically(const juce::File& tempFile, const juce::File& outputFile)
-{
-#if JUCE_WINDOWS
-    const auto& tempPath = tempFile.getFullPathName();
-    const auto& outputPath = outputFile.getFullPathName();
-    return ::MoveFileExW(tempPath.toWideCharPointer(), outputPath.toWideCharPointer(),
-                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-#else
-    return tempFile.moveFileTo(outputFile);
-#endif
-}
 
 // htdemucs-ft is a "bag" of four specialist models — one .onnx per source. Every
 // specialist still emits all four demucs sources in the fixed order
@@ -128,92 +110,7 @@ juce::AudioBuffer<float> decodeStereo44k(const juce::File& sourceFile, double st
         throw StemSeparationError(StemFailureCode::Decode,
                                   "Could not read source audio: " + sourceFile.getFullPathName());
 
-    const auto totalLength = static_cast<juce::int64>(reader->lengthInSamples);
-    if (totalLength <= 0)
-        throw StemSeparationError(StemFailureCode::Decode, "Source audio is empty.");
-
-    // Resolve the requested window into [startSample, startSample+numSamples) in the
-    // reader's native sample rate, clamped to the file. A non-positive length spans
-    // to the end (full-track separation).
-    const double readerRate = reader->sampleRate > 0.0 ? reader->sampleRate : kModelSampleRate;
-    juce::int64 startSample = startMs > 0.0
-                                  ? static_cast<juce::int64>(startMs * readerRate / 1000.0)
-                                  : 0;
-    startSample = juce::jlimit<juce::int64>(0, totalLength, startSample);
-    juce::int64 windowSamples = lengthMs > 0.0
-                                    ? static_cast<juce::int64>(lengthMs * readerRate / 1000.0)
-                                    : (totalLength - startSample);
-    windowSamples = juce::jlimit<juce::int64>(0, totalLength - startSample, windowSamples);
-    const auto sourceLength = static_cast<int>(windowSamples);
-    if (sourceLength <= 0)
-        throw StemSeparationError(StemFailureCode::Decode, "Selected source window is empty.");
-
-    juce::AudioBuffer<float> decoded(kModelChannels, sourceLength);
-    decoded.clear();
-    reader->read(&decoded, 0, sourceLength, startSample, true, reader->numChannels > 1);
-    // Mono sources fill only channel 0; mirror it so the model sees stereo.
-    if (reader->numChannels == 1)
-        decoded.copyFrom(1, 0, decoded, 0, 0, sourceLength);
-
-    if (static_cast<int>(reader->sampleRate) == kModelSampleRate)
-        return decoded;
-
-    const double ratio = reader->sampleRate / kModelSampleRate;
-    const auto resampledLength = static_cast<int>(std::ceil(sourceLength / ratio));
-    juce::AudioBuffer<float> resampled(kModelChannels, resampledLength);
-    resampled.clear();
-    for (int ch = 0; ch < kModelChannels; ++ch)
-    {
-        juce::LagrangeInterpolator interpolator;
-        interpolator.process(ratio, decoded.getReadPointer(ch),
-                             resampled.getWritePointer(ch), resampledLength);
-    }
-    return resampled;
-}
-
-void writeStemWav(const juce::File& outputFile, const juce::AudioBuffer<float>& buffer)
-{
-    const auto tempFile = outputFile.getSiblingFile(outputFile.getFileName() + ".tmp");
-    if (tempFile.existsAsFile() && !tempFile.deleteFile())
-        throw StemSeparationError(StemFailureCode::Io,
-                                  "Could not replace stale stem temp file: " + tempFile.getFullPathName());
-
-    juce::WavAudioFormat wavFormat;
-    std::unique_ptr<juce::OutputStream> stream(tempFile.createOutputStream());
-    if (stream == nullptr)
-        throw StemSeparationError(StemFailureCode::Io,
-                                  "Could not open stem temp output: " + tempFile.getFullPathName());
-
-    const auto writerOptions = juce::AudioFormatWriterOptions{}
-                                   .withSampleRate(kModelSampleRate)
-                                   .withNumChannels(kModelChannels)
-                                   .withBitsPerSample(24);
-
-    std::unique_ptr<juce::AudioFormatWriter> writer(wavFormat.createWriterFor(stream, writerOptions));
-    if (writer == nullptr)
-    {
-        stream.reset();
-        tempFile.deleteFile();
-        throw StemSeparationError(StemFailureCode::Io,
-                                  "Could not create WAV writer: " + outputFile.getFullPathName());
-    }
-
-    // The writer took ownership of the stream on success.
-    if (! writer->writeFromAudioSampleBuffer(buffer, 0, buffer.getNumSamples()))
-    {
-        writer.reset();
-        tempFile.deleteFile();
-        throw StemSeparationError(StemFailureCode::Io,
-                                  "Failed writing stem: " + outputFile.getFullPathName());
-    }
-
-    writer.reset();
-    if (!replaceStemFileAtomically(tempFile, outputFile))
-    {
-        tempFile.deleteFile();
-        throw StemSeparationError(StemFailureCode::Io,
-                                  "Could not finalise stem output: " + outputFile.getFullPathName());
-    }
+    return silverdaw::decodeStereo44k(*reader, startMs, lengthMs);
 }
 
 // Triangular overlap-add window (demucs `apply_model`): rises 1..L/2 then falls
@@ -307,7 +204,7 @@ class OnnxStemSeparator : public StemSeparator
         // instead of a hard failure. The CPU provider never triggers TDR and draws
         // on ample system RAM, so a single fallback cannot loop. Already-written
         // GPU stem notifications are staged until the attempt succeeds. A failed
-        // attempt discards them before the CPU retry overwrites the output files.
+        // attempt discards its temporary files before the CPU retry.
         if (effectiveRequest.useGpu)
         {
             double gpuPercent = 0.0;
@@ -317,15 +214,9 @@ class OnnxStemSeparator : public StemSeparator
                 gpuPercent = std::max(gpuPercent, percent);
                 onProgress(stage, percent, detail);
             };
-            StemReadyTransaction gpuOutputs(onStemReady);
             try
             {
-                auto result = runSeparation(
-                    effectiveRequest, gpuProgress,
-                    [&](const StemResultFile& stem) { gpuOutputs.stage(stem); },
-                    shouldCancel, false);
-                gpuOutputs.commit();
-                return result;
+                return runSeparation(effectiveRequest, gpuProgress, onStemReady, shouldCancel, false);
             }
             catch (const Ort::Exception& e)
             {
@@ -405,7 +296,7 @@ class OnnxStemSeparator : public StemSeparator
                                               modelFileFor(request.modelDir, stem).getFullPathName());
         }
 
-        if (shouldCancel()) throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
+        throwIfStemCancelled(shouldCancel);
 
         auto stepStarted = PerformanceClock::now();
         auto mixture = decodeStereo44k(request.sourceFile, request.startMs, request.lengthMs);
@@ -552,19 +443,29 @@ class OnnxStemSeparator : public StemSeparator
             logPerformance(request.jobId, "raw-mixture", rawMixtureStarted);
         }
 
-        PendingStemVocalCleanup vocalCleanup(
-            shouldCancel,
-            [&](const StemResultFile& resultFile)
-            {
-                result.stems.push_back(resultFile);
-                onStemReady(resultFile);
-            });
+        // Keep the files alive until the vocal worker joins, including on failure.
+        StemWavOutputs outputs;
+        const auto publish = [&](const StemResultFile& file)
+        {
+            outputs.publish(file, shouldCancel, onStemReady);
+        };
+        StemReadyTransaction gpuOutputs(publish);
+        const auto finishStem = [&](const StemResultFile& file)
+        {
+            throwIfStemCancelled(shouldCancel);
+            result.stems.push_back(file);
+            if (request.useGpu)
+                gpuOutputs.stage(file);
+            else
+                publish(file);
+        };
+        PendingStemVocalCleanup vocalCleanup(shouldCancel, finishStem);
 
         for (size_t s = 0; s < kStemNames.size(); ++s)
         {
             const auto* stem = kStemNames[s];
             if (! isSelected(stem)) continue;
-            if (shouldCancel()) throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
+            throwIfStemCancelled(shouldCancel);
             const double stemBase = stemBandBase[s];
             const double stemSpan = stemBandSpan[s];
             // The rhythm pack yields drums AND bass from ONE run, so label the
@@ -757,11 +658,12 @@ class OnnxStemSeparator : public StemSeparator
             logPerformance(request.jobId, "separate", separationStarted,
                            "stem=" + juce::String(stem));
 
-            const auto stemBaseName = request.fileNameToken.isNotEmpty()
-                ? request.sourceName + " - " + stem + " - " + request.fileNameToken
-                : request.sourceName + " - " + stem;
-            const auto outFile = request.outputDir.getChildFile(
-                juce::File::createLegalFileName(stemBaseName + ".wav"));
+            throwIfStemCancelled(shouldCancel);
+            const auto outFile = request.outputDir.getChildFile(stemFileName(request, stem));
+            const auto tempFile = outputs.stage(outFile);
+            const StemResultFile resultFile{
+                juce::String(stem), outFile, kModelSampleRate,
+                static_cast<double>(numSamples) * 1000.0 / kModelSampleRate, kModelChannels};
             const bool overlapVocalCleanup =
                 juce::String(stem) == "vocals" && haveVocalPack && useRhythmPack &&
                 (request.vocalEnhance.enabled || request.dereverb.enabled);
@@ -773,9 +675,8 @@ class OnnxStemSeparator : public StemSeparator
                 // Inference leaves two processors free, so this single cleanup
                 // worker uses reserved capacity instead of oversubscribing ORT.
                 vocalCleanup.start(
-                    [vocal = std::move(vocal), &mixture, requestSnapshot, outFile,
-                     mixtureMean = norm.mean, mixtureStd = norm.std,
-                     numSamples](const StemCancelFn& cancel) mutable
+                    [vocal = std::move(vocal), &mixture, requestSnapshot, resultFile, tempFile,
+                     mixtureMean = norm.mean, mixtureStd = norm.std](const StemCancelFn& cancel) mutable
                     {
                         const auto cleanupStarted = PerformanceClock::now();
                         processStemVocalCleanup(
@@ -784,15 +685,10 @@ class OnnxStemSeparator : public StemSeparator
                         logPerformance(
                             requestSnapshot.jobId, "cleanup", cleanupStarted, "stem=vocals");
                         const auto writeStarted = PerformanceClock::now();
-                        writeStemWav(outFile, vocal);
+                        writeStemWav(tempFile, vocal, cancel);
                         logPerformance(
                             requestSnapshot.jobId, "write-wav", writeStarted, "stem=vocals");
-                        return StemResultFile{
-                            "vocals",
-                            outFile,
-                            kModelSampleRate,
-                            static_cast<double>(numSamples) * 1000.0 / kModelSampleRate,
-                            2};
+                        return resultFile;
                     });
                 continue;
             }
@@ -859,28 +755,21 @@ class OnnxStemSeparator : public StemSeparator
                                          + otherEnhanceStrengthToString(request.otherEnhance.strength)
                                          + (otherOpts.cleanModel ? " (clean-model)" : ""));
                 onProgress("cleanup", cleanupBase, stem);
-                OtherEnhancer::process(stemBuffer, kModelSampleRate, otherOpts);
+                OtherEnhancer::process(stemBuffer, kModelSampleRate, otherOpts,
+                                       [&] { throwIfStemCancelled(shouldCancel); });
                 onProgress("cleanup", stemBase + stemSpan, stem);
             }
             logPerformance(request.jobId, "cleanup", cleanupStarted,
                            "stem=" + juce::String(stem));
             const auto writeStarted = PerformanceClock::now();
-            writeStemWav(outFile, stemBuffer);
+            writeStemWav(tempFile, stemBuffer, shouldCancel);
             logPerformance(request.jobId, "write-wav", writeStarted,
                            "stem=" + juce::String(stem));
-            const StemResultFile resultFile{
-                juce::String(stem),
-                outFile,
-                kModelSampleRate,
-                static_cast<double>(numSamples) * 1000.0 / kModelSampleRate,
-                2};
-            result.stems.push_back(resultFile);
-            // CPU jobs publish immediately; GPU jobs stage notifications until
-            // the attempt succeeds so fallback cannot race an in-flight import.
-            onStemReady(resultFile);
+            finishStem(resultFile);
         }
 
         vocalCleanup.publishIfReady(true);
+        gpuOutputs.commit();
         onProgress("write", 100.0, "");
         return result;
     }
@@ -965,7 +854,7 @@ class OnnxStemSeparator : public StemSeparator
 
             for (int start = 0; start < effLen; start += stride)
             {
-                if (shouldCancel()) throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
+                throwIfStemCancelled(shouldCancel);
                 const int valid = std::min(kSegmentSamples, effLen - start);
 
                 // Real (non-zero) content within this window is [contentBegin,

@@ -173,6 +173,12 @@ struct StemSeparationError : std::runtime_error
     StemFailureCode code;
 };
 
+inline void throwIfStemCancelled(const StemCancelFn& shouldCancel)
+{
+    if (shouldCancel && shouldCancel())
+        throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
+}
+
 class StemSeparator
 {
   public:

@@ -29,6 +29,18 @@ beforeEach(() => {
   clearStemSeparationState()
 })
 
+it('does not clear a replacement job when the old ready handler resumes', async () => {
+  const target = { sourceItemId: 'item-1', sourceName: 'Song' }
+  beginStemSeparation('job-old', target, ['vocals'])
+  const ready = stemBridgeHandlers.STEM_READY({
+    jobId: 'job-old', clipId: 'clip', sourceName: 'Song', stems: []
+  })
+  clearStemSeparationState()
+  beginStemSeparation('job-new', target, ['drums'])
+  await ready
+  expect(snapshotStemSeparationState()?.jobId).toBe('job-new')
+})
+
 describe('stem failure handler', () => {
   it.each(['cancelled', 'inference'] as const)('forgets a %s job', (code) => {
     beginStemSeparation('job-1', { sourceItemId: 'item-1', sourceName: 'Song' }, ['vocals'])

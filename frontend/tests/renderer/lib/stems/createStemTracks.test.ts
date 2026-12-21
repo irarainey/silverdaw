@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createTracksFromStems,
   createTrackFromStem,
+  forgetStemJob,
   registerStemJob
 } from '@/lib/stems/createStemTracks'
 import type { StemSeparationTarget } from '@/lib/stemSeparationState'
@@ -76,7 +77,7 @@ const timelineTarget: StemSeparationTarget = {
   sourceItemId: 'src-item',
   sourceName: 'Song',
   clipId: 'src',
-  startMs: 4000
+  startMs: 427.045
 }
 
 const libraryTarget: StemSeparationTarget = {
@@ -140,7 +141,7 @@ describe('createTracksFromStems (timeline target)', () => {
     expect(addTrack).toHaveBeenCalledTimes(2)
     expect(setTrackName).toHaveBeenNthCalledWith(1, 'track-new', 'Vocals — Song')
     expect(setTrackName).toHaveBeenNthCalledWith(2, 'track-new', 'Drums — Song')
-    expect(addClipFromLibrary).toHaveBeenCalledWith('track-new', { id: 'item-1' }, 4000)
+    expect(addClipFromLibrary).toHaveBeenCalledWith('track-new', { id: 'item-1' }, 427.045, 'exact')
     expect(pushInfo).toHaveBeenCalledWith('Added 2 stem tracks from Song')
   })
 
@@ -221,6 +222,44 @@ describe('createTracksFromStems (timeline target)', () => {
     expect(addTrack).toHaveBeenCalledTimes(2)
     expect(setTrackName).toHaveBeenNthCalledWith(2, 'track-new', 'Drums — Song')
     expect(pushInfo).toHaveBeenCalledWith('Added 2 stem tracks from Song')
+  })
+
+  it('discards pending reads and drains the entire batch when abandoned', async () => {
+    let finishRead: (() => void) | undefined
+    readAudioFile.mockReturnValueOnce(new Promise((resolve) => {
+      finishRead = () => resolve({ filePath: 'x', fileName: 'x.wav', data: new ArrayBuffer(0) })
+    }))
+    const ready = createTracksFromStems(payload())
+    await vi.waitFor(() => expect(readAudioFile).toHaveBeenCalledTimes(1))
+    forgetStemJob('job-1')
+    finishRead?.()
+    await ready
+
+    expect(readAudioFile).toHaveBeenCalledTimes(1)
+    expect(importAudioIntoLibrary).not.toHaveBeenCalled()
+    expect(noteImportFinished).toHaveBeenCalledTimes(2)
+    expect(pushInfo).not.toHaveBeenCalled()
+    expect(pushError).not.toHaveBeenCalled()
+  })
+
+  it('does not place, retry or report an abandoned partial when its import resolves', async () => {
+    let finish: ((id: string) => void) | undefined
+    importAudioIntoLibrary.mockReturnValueOnce(new Promise<string>((resolve) => { finish = resolve }))
+    const first = createTrackFromStem(partial('vocals'))
+    await vi.waitFor(() => expect(importAudioIntoLibrary).toHaveBeenCalledOnce())
+    const ready = createTracksFromStems(payload())
+    forgetStemJob('job-1')
+    registerStemJob('job-1', timelineTarget)
+    finish?.('stale-item')
+    await Promise.all([first, ready])
+
+    expect(importAudioIntoLibrary.mock.calls[0]?.[1].signal.aborted).toBe(true)
+    expect(importAudioIntoLibrary).toHaveBeenCalledOnce()
+    expect(addTrack).not.toHaveBeenCalled()
+    expect(pushInfo).not.toHaveBeenCalled()
+    expect(pushError).not.toHaveBeenCalled()
+    await createTrackFromStem(partial('drums'))
+    expect(addTrack).toHaveBeenCalledOnce()
   })
 
   it('awaits an in-flight partial import before reporting completion', async () => {

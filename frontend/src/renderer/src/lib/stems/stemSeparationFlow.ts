@@ -79,6 +79,7 @@ export async function loadStemQualityPreference(): Promise<void> {
 export function abandonActiveStemSeparation(reason: string): void {
   const active = snapshotStemSeparationState()
   if (active === null) return
+  activePreparation = null
   forgetStemJob(active.jobId)
   clearStemSeparationState()
   useNotificationsStore().pushError(reason)
@@ -88,14 +89,17 @@ export function abandonActiveStemSeparation(reason: string): void {
 export function cancelActiveStemSeparation(): void {
   const active = snapshotStemSeparationState()
   if (active === null) return
+  // Stop pending imports now, not when the worker acknowledges cancellation.
+  forgetStemJob(active.jobId)
   if (activePreparation !== null) {
     activePreparation = null
-    forgetStemJob(active.jobId)
     clearStemSeparationState()
     log.info('stems', `cancelled during preparation jobId=${active.jobId}`)
     return
   }
-  sendBridge('STEM_SEPARATE_CANCEL', { jobId: active.jobId })
+  if (!sendBridge('STEM_SEPARATE_CANCEL', { jobId: active.jobId })) {
+    abandonActiveStemSeparation('Could not cancel stem separation — the audio engine is not connected.')
+  }
 }
 
 function stripExtension(name: string): string {
@@ -492,6 +496,7 @@ async function dispatchSeparation(request: SeparationRequest): Promise<void> {
   } catch (err) {
     // A preparation failure (prefs / model-dir / pack-path lookup) must not leave a
     // half-registered job or a stuck progress dialog — clean up and surface it.
+    if (activePreparation !== preparation) return
     forgetStemJob(jobId)
     clearStemSeparationState()
     notifications.pushError('Could not start stem separation.')

@@ -10,12 +10,6 @@ namespace silverdaw
 namespace
 {
 constexpr int kStemSampleRate = 44100;
-
-void throwIfCancelled(const StemCancelFn& shouldCancel)
-{
-    if (shouldCancel && shouldCancel())
-        throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
-}
 } // namespace
 
 void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
@@ -27,7 +21,7 @@ void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
 {
     const auto report = [&](double fraction)
     {
-        throwIfCancelled(shouldCancel);
+        throwIfStemCancelled(shouldCancel);
         if (onProgress) onProgress(fraction);
     };
     report(0.0);
@@ -50,7 +44,7 @@ void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
         }
         VocalDebleeder::process(
             vocal, instrumental, kStemSampleRate, request.vocalEnhance.strength);
-        throwIfCancelled(shouldCancel);
+        throwIfStemCancelled(shouldCancel);
     }
 
     float vocalReferenceLevel = 0.0f;
@@ -80,7 +74,7 @@ void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
             vocal, kStemSampleRate, wet,
             [&](double fraction) { report(dereverbBand + denoiseBand * fraction); });
         VocalEnhancer::process(vocal, kStemSampleRate, vocalOptions);
-        throwIfCancelled(shouldCancel);
+        throwIfStemCancelled(shouldCancel);
     }
 
     if (request.dereverb.enabled)

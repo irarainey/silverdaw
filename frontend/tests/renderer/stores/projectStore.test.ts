@@ -1833,6 +1833,27 @@ describe('projectStore', () => {
     expect(project.pendingRecoveredProjectId).toBeNull()
   })
 
+  it('preserves fractional stem starts in the project and engine while ordinary drops still snap', () => {
+    const project = useProjectStore()
+    const item = {
+      id: 'stem-1',
+      kind: 'stem' as const,
+      filePath: 'C:\\audio\\vocals.wav',
+      fileName: 'vocals.wav',
+      durationMs: 1500,
+      sampleRate: 44100,
+      channelCount: 2,
+      peaks: new Float32Array([0, 1])
+    }
+    const exact = project.addClipFromLibrary(project.addTrack(), item, 427.045, 'exact')
+    const dropped = project.addClipFromLibrary(project.addTrack(), item, 427.045)
+
+    expect(project.clips[exact ?? '']?.startMs).toBe(427.045)
+    expect(project.clips[dropped ?? '']?.startMs).toBe(427)
+    expect(sendMock).toHaveBeenCalledWith('CLIP_ADD', expect.objectContaining({ clipId: exact, positionMs: 427.045 }))
+    expect(sendMock).toHaveBeenCalledWith('CLIP_ADD', expect.objectContaining({ clipId: dropped, positionMs: 427 }))
+  })
+
   it('places saved library clips using their source trim window', () => {
     const project = useProjectStore()
     const trackId = project.addTrack()

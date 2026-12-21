@@ -62,7 +62,7 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
     try {
       await createTracksFromStems(payload)
     } finally {
-      clearStemSeparationState()
+      if (snapshotStemSeparationState()?.jobId === payload.jobId) clearStemSeparationState()
     }
   },
 

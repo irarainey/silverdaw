@@ -190,15 +190,17 @@ export const importActions = {
     },
 
     /** Finishes an import and briefly leaves the result visible. */
-    finishImport(id: string, stage: 'done' | 'failed'): void {
+    finishImport(id: string, stage: 'done' | 'failed' | 'cancelled'): void {
       const entry = this.imports.find((e) => e.id === id)
       if (!entry || entry.stage === 'done' || entry.stage === 'failed') return
-      entry.stage = stage
-      // Delay long enough to read, short enough not to clutter.
-      setTimeout(() => {
+      const dismiss = (): void => {
         const idx = this.imports.findIndex((e) => e.id === id)
         if (idx >= 0) this.imports.splice(idx, 1)
-      }, 1200)
+      }
+      if (stage === 'cancelled') return dismiss()
+      entry.stage = stage
+      // Delay long enough to read, short enough not to clutter.
+      setTimeout(dismiss, 1200)
     },
 
     /** Pair every queued file with one `noteImportFinished()` call. */

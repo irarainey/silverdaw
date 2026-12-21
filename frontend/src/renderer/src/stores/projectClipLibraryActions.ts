@@ -131,11 +131,12 @@ export const clipLibraryActions = {
         /** 'simple'-classified items never auto-warp on drop. */
         audioType?: 'simple' | 'music'
       },
-      startMs: number
+      startMs: number,
+      placement: 'drop' | 'exact' = 'drop'
     ): string | null {
       const track = this.tracks.find((t) => t.id === trackId)
       if (!track) return null
-      const snapped = Math.max(0, Math.floor(startMs))
+      const positionMs = Math.max(0, placement === 'exact' ? startMs : Math.floor(startMs))
       const clipInMs =
         libraryItem.kind === 'clip' ? Math.max(0, libraryItem.derivedFrom?.inMs ?? 0) : 0
       const clipDurationMs =
@@ -179,7 +180,7 @@ export const clipLibraryActions = {
           effectiveClipDurationMs = clipDurationMs / ratio
         }
       }
-      if (this.wouldClipOverlap(trackId, snapped, effectiveClipDurationMs)) return null
+      if (this.wouldClipOverlap(trackId, positionMs, effectiveClipDurationMs)) return null
 
       const inheritedName = libraryItem.name?.trim() || ''
       const clipId = this.addClipToTrack(
@@ -196,7 +197,7 @@ export const clipLibraryActions = {
           playbackFilePath: libraryItem.playbackFilePath,
           inMs: clipInMs
         },
-        snapped
+        positionMs
       )
       if (!clipId) return null
 
@@ -207,7 +208,7 @@ export const clipLibraryActions = {
           trackId,
           clipId,
           libraryItemId: libraryItem.id,
-          positionMs: snapped,
+          positionMs,
           ...(clipInMs > 0 || libraryItem.kind === 'clip' ? { inMs: clipInMs } : {}),
           ...(libraryItem.kind === 'clip' ? { durationMs: clipDurationMs } : {})
         })
@@ -234,7 +235,7 @@ export const clipLibraryActions = {
           if (sibling?.envelopePoints) this.setClipEnvelope(clipId, sibling.envelopePoints)
         }
       })
-      log.info('project', `addClipFromLibrary track=${trackId} clip=${clipId} pos=${snapped}ms`)
+      log.info('project', `addClipFromLibrary track=${trackId} clip=${clipId} pos=${positionMs}ms`)
       return clipId
     },
 

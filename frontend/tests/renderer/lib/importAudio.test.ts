@@ -122,6 +122,25 @@ describe('importAudioIntoLibrary generated audio', () => {
     expect(mocks.setItemMetadata).toHaveBeenCalledWith('stem-item', inheritedMetadata)
   })
 
+  it('drains a cancelled stem import without adding it to the library after decode', async () => {
+    const controller = new AbortController()
+    const pending = importAudioIntoLibrary(
+      { filePath: 'C:\\stems\\bass.wav', fileName: 'bass.wav', data: new ArrayBuffer(0) },
+      {
+        kind: 'stem',
+        signal: controller.signal,
+        generatedAudio: { sampleRate: 44100, durationMs: 2000, channelCount: 2 }
+      }
+    )
+    controller.abort()
+
+    await expect(pending).resolves.toBeNull()
+    expect(mocks.saveProjectMedia).not.toHaveBeenCalled()
+    expect(mocks.addItem).not.toHaveBeenCalled()
+    expect(mocks.finishImport).toHaveBeenCalledWith('import-1', 'cancelled')
+    expect(mocks.noteImportFinished).toHaveBeenCalledOnce()
+  })
+
   it('marks a generated WAV as output even when no source media ID survives', async () => {
     const opened = { filePath: 'C:\\channels\\left.wav', fileName: 'left.wav', data: new ArrayBuffer(0) }
     await importAudioIntoLibrary(opened, {
