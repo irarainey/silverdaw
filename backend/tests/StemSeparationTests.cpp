@@ -152,6 +152,16 @@ void testProgressCoalescing()
             "terminal progress is emitted immediately");
 }
 
+void testUnsafeStemGpuDriver()
+{
+    using silverdaw::isUnsafeStemGpuDriver;
+    require(isUnsafeStemGpuDriver(0x8086, 0x7D51, "32.0.101.9150"), "affected Intel driver requires CPU");
+    require(!isUnsafeStemGpuDriver(0x8086, 0x7D51, "32.0.101.9151"), "driver updates can use DirectML");
+    require(!isUnsafeStemGpuDriver(0x8086, 0x7D51, {}), "unknown version is not a positive match");
+    require(!isUnsafeStemGpuDriver(0x8086, 0x7D55, "32.0.101.9150"), "other Intel devices are unaffected");
+    require(!isUnsafeStemGpuDriver(0x10DE, 0x7D51, "32.0.101.9150"), "device IDs are vendor-specific");
+}
+
 void testGpuFallbackQuarantine()
 {
     silverdaw::StemGpuFallbackState fallback;
@@ -470,6 +480,7 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem job runs separator and clears busy", testJobRunsSeparatorAndClearsBusy});
     tests.push_back({"stem job propagates cancel", testJobPropagatesCancel});
     tests.push_back({"stem progress coalesces without hiding transitions", testProgressCoalescing});
+    tests.push_back({"stem GPU fallback targets the affected driver only", testUnsafeStemGpuDriver});
     tests.push_back({"stem GPU fallback quarantine persists", testGpuFallbackQuarantine});
     tests.push_back({"stem GPU fallback retry progress is monotonic", testGpuFallbackRetryProgress});
     tests.push_back({"stem GPU attempt publishes transactionally", testGpuAttemptPublishesTransactionally});

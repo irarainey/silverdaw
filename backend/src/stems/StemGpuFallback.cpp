@@ -6,6 +6,12 @@
 namespace silverdaw
 {
 
+bool isUnsafeStemGpuDriver(unsigned int vendorId, unsigned int deviceId, const juce::String& driverVersion)
+{
+    // This Intel Arc 140T driver can fault inside igd12um64xeh.dll before ONNX can report an error.
+    return vendorId == 0x8086 && deviceId == 0x7D51 && driverVersion == "32.0.101.9150";
+}
+
 bool isRecoverableGpuFaultMessage(const juce::String& message)
 {
     const auto lower = message.toLowerCase();

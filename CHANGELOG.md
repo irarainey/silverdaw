@@ -10,6 +10,10 @@
 
 - Stem separation asks for only the missing models needed for the stems you select.
 
+### Fixed
+
+- Fixed a crash that could occur during GPU-accelerated stem separation.
+
 ## 1.14.0
 
 ### Added

@@ -3130,9 +3130,13 @@ on any Direct3D-12 adapter, so an integrated GPU that Chromium's probe reports a
 inactive or without a vendorId must still be offered. Provider configuration
 is shared in `stems/StemOnnxProvider.cpp`. DirectML requests a high-performance
 hardware GPU rather than adapter index zero, and
-logs the actual selected adapter's description, vendor/device IDs and dedicated
-memory. Preferences lists the adapters detected by Electron's safe `basic`
-probe; this is not a claim about the device selected by the backend.
+logs the actual selected adapter's description, vendor/device IDs, driver
+version and dedicated memory. Preferences lists the adapters detected by
+Electron's safe `basic` probe; this is not a claim about the device selected
+by the backend.
+If DirectML selects Intel `8086:7D51` with driver `32.0.101.9150`, the backend
+uses the CPU before loading any model. This driver can crash during vocal model
+loading without returning an ONNX error. The saved preference is unchanged.
 Graph fusion remains disabled: it breaks dynamic htdemucs compilation, and local
 real-model checks found large output differences between fused and unfused vocal
 and rhythm sessions.

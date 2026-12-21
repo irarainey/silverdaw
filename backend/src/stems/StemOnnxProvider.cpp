@@ -2,6 +2,7 @@
 
 #include "InferenceThreads.h"
 #include "Log.h"
+#include "StemGpuFallback.h"
 
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
 #include <dml_provider_factory.h>
@@ -21,7 +22,7 @@ void configureCpuOptions(Ort::SessionOptions& options)
 }
 
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
-void logSelectedAdapter(const OrtDmlApi& api, Ort::SessionOptions& options)
+bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options)
 {
     // ORT 1.24 GetDMLDevice returns a borrowed pointer owned by the options' factory.
     IDMLDevice* dmlDevice = nullptr;
@@ -30,7 +31,7 @@ void logSelectedAdapter(const OrtDmlApi& api, Ort::SessionOptions& options)
     {
         log::warn("stems", "Could not query the selected DirectML device" +
                                (status.IsOK() ? juce::String{} : ": " + juce::String(status.GetErrorMessage())));
-        return;
+        return false;
     }
 
     Microsoft::WRL::ComPtr<ID3D12Device> device;
@@ -43,13 +44,22 @@ void logSelectedAdapter(const OrtDmlApi& api, Ort::SessionOptions& options)
         FAILED(adapter->GetDesc1(&description)))
     {
         log::warn("stems", "Could not resolve the selected DirectML adapter description");
-        return;
+        return false;
     }
+    LARGE_INTEGER version{};
+    juce::String driverVersion;
+    if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version)))
+        driverVersion = juce::String(HIWORD(version.HighPart)) + "." + juce::String(LOWORD(version.HighPart)) + "." +
+                        juce::String(HIWORD(version.LowPart)) + "." + juce::String(LOWORD(version.LowPart));
+    else
+        log::warn("stems", "Could not query the selected DirectML driver version");
+
     log::info("stems",
-              "DirectML selected adapter: " + juce::String(description.Description) +
-                  " vendorId=" + juce::String(description.VendorId) +
-                  " deviceId=" + juce::String(description.DeviceId) + " dedicatedMemoryMiB=" +
+              "DirectML selected adapter: " + juce::String(description.Description) + " vendorId=" +
+                  juce::String(description.VendorId) + " deviceId=" + juce::String(description.DeviceId) +
+                  " driverVersion=" + driverVersion + " dedicatedMemoryMiB=" +
                   juce::String(static_cast<juce::int64>(description.DedicatedVideoMemory / (1024ULL * 1024ULL))));
+    return isUnsafeStemGpuDriver(description.VendorId, description.DeviceId, driverVersion);
 }
 #endif
 } // namespace
@@ -74,16 +84,19 @@ bool configureStemOnnxProvider(Ort::SessionOptions& options, bool useGpu)
                 throw Ort::Exception("DirectML provider API is unavailable", ORT_FAIL);
             OrtDmlDeviceOptions deviceOptions{OrtDmlPerformancePreference::HighPerformance, OrtDmlDeviceFilter::Gpu};
             Ort::ThrowOnError(api->SessionOptionsAppendExecutionProvider_DML2(options, &deviceOptions));
-            log::info("stems", "ONNX execution provider configured: DirectML; preference=high-performance "
-                               "graphFusion=off cpuSpinning=off");
-            logSelectedAdapter(*api, options);
-            return true;
+            if (!hasUnsafeSelectedDriver(*api, options))
+            {
+                log::info("stems", "ONNX execution provider configured: DirectML; preference=high-performance "
+                                   "graphFusion=off cpuSpinning=off");
+                return true;
+            }
+            log::warn("stems", "Selected DirectML driver can crash during model loading; using CPU.");
         }
         catch (const Ort::Exception& error)
         {
             log::warn("stems", "DirectML initialisation failed; using CPU: " + juce::String(error.what()));
-            configureCpuOptions(options);
         }
+        configureCpuOptions(options);
 #else
         log::warn("stems", "GPU requested but this build ships the CPU ONNX Runtime; using CPU.");
 #endif

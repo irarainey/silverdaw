@@ -9,6 +9,7 @@
 namespace silverdaw
 {
 
+bool isUnsafeStemGpuDriver(unsigned int vendorId, unsigned int deviceId, const juce::String& driverVersion);
 bool isRecoverableGpuFaultMessage(const juce::String& message);
 double mapStemRetryPercent(double completedPercent, double retryPercent) noexcept;
 
