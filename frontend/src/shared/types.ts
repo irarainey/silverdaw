@@ -256,6 +256,7 @@ export interface StemGpuStatus {
 /** Persisted stem-separation preferences surfaced to the renderer. */
 export interface StemPrefsDto {
   useGpu: boolean
+  preloadModels: boolean
   quality: StemQuality
   useBackupModel: boolean
   enhanceVocals: boolean

@@ -55,6 +55,7 @@ export interface StemSeparationActiveState {
   stage: StemStage
   /** Optional per-step context (e.g. the stem name currently being separated). */
   detail?: string
+  provider?: 'cpu' | 'gpu'
   providerNotice?: 'initial' | 'gpu-retry' | 'cpu-fallback'
   chunks?: StemProgressPayload['chunks']
   vocalCleanupPercent?: StemProgressPayload['vocalCleanupPercent']
@@ -118,10 +119,14 @@ export function beginStemSeparation(
 export function applyStemProgress(payload: StemProgressPayload): void {
   const active = state.value
   if (!active || active.jobId !== payload.jobId || active.stage === 'write') return
-  let providerNotice = active.providerNotice
-  if (payload.detail === 'gpu-fallback') {
+  let { provider, providerNotice } = active
+  if (payload.stage === 'prepare' && (payload.detail === 'cpu' || payload.detail === 'gpu')) {
+    provider = payload.detail
+  } else if (payload.detail === 'gpu-fallback') {
+    provider = 'cpu'
     providerNotice = payload.stage === 'prepare' ? 'initial' : 'cpu-fallback'
   } else if (payload.detail === 'gpu-retry') {
+    provider = 'gpu'
     providerNotice = 'gpu-retry'
   } else if (providerNotice === 'gpu-retry' && payload.chunks?.completed !== active.chunks?.completed) {
     providerNotice = undefined
@@ -142,6 +147,7 @@ export function applyStemProgress(payload: StemProgressPayload): void {
   state.value = {
     ...active,
     status,
+    provider,
     providerNotice,
     chunks: payload.chunks,
     vocalCleanupPercent: payload.vocalCleanupPercent,

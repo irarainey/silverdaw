@@ -59,6 +59,17 @@ describe('stemSeparationState', () => {
     clearStemSeparationState()
   })
 
+  it.each(['cpu', 'gpu'] as const)('keeps the engine-selected %s through model and chunk updates', (provider) => {
+    beginStemSeparation('j1', { sourceItemId: 's1', sourceName: 'Loop' }, ['vocals'])
+    expect(snapshotStemSeparationState()?.provider).toBeUndefined()
+    applyStemProgress({ jobId: 'j1', stage: 'prepare', detail: provider, percent: 0 })
+    applyStemProgress({ jobId: 'j1', stage: 'prepare', percent: 1 })
+    applyStemProgress({ jobId: 'j1', stage: 'separate', detail: 'vocals', percent: 2 })
+    applyStemProgress({ jobId: 'old', stage: 'load-model', detail: 'gpu-fallback', percent: 3 })
+    expect(snapshotStemSeparationState()?.provider).toBe(provider)
+    clearStemSeparationState()
+  })
+
   it('keeps the GPU retry notice until the failed chunk completes', () => {
     beginStemSeparation('j1', { sourceItemId: 's1', sourceName: 'Loop' }, ['bass'])
     const tick = { jobId: 'j1', percent: 20, chunks: { completed: 1, total: 5 } }
@@ -69,6 +80,7 @@ describe('stemSeparationState', () => {
     expect(snapshotStemSeparationState()?.providerNotice).toBe('gpu-retry')
     applyStemProgress({ ...tick, stage: 'separate', detail: 'drums+bass', percent: 40, chunks: { completed: 2, total: 5 } })
     expect(snapshotStemSeparationState()?.providerNotice).toBeUndefined()
+    expect(snapshotStemSeparationState()?.provider).toBe('gpu')
     clearStemSeparationState()
   })
 
@@ -83,7 +95,7 @@ describe('stemSeparationState', () => {
     applyStemProgress({ ...retry, stage: 'load-model', detail: 'gpu-fallback' })
     applyStemProgress({ ...retry, stage: 'separate', detail: 'drums+bass' })
     expect(snapshotStemSeparationState()).toMatchObject({
-      providerNotice: 'cpu-fallback', percent: 33.5, chunks: retry.chunks,
+      provider: 'cpu', providerNotice: 'cpu-fallback', percent: 33.5, chunks: retry.chunks,
       status: { vocals: 'placed', drums: 'processing', bass: 'processing' }
     })
     clearStemSeparationState()
@@ -95,9 +107,11 @@ describe('stemSeparationState', () => {
     applyStemProgress({ jobId: 'j1', stage: 'prepare', detail: 'gpu-fallback', percent: 0 })
     applyStemProgress({ jobId: 'j1', stage: 'separate', detail: 'vocals', percent: 1 })
     expect(snapshotStemSeparationState()?.providerNotice).toBe('initial')
+    expect(snapshotStemSeparationState()?.provider).toBe('cpu')
     clearStemSeparationState()
     beginStemSeparation('j2', target, ['vocals'])
     expect(snapshotStemSeparationState()?.providerNotice).toBeUndefined()
+    expect(snapshotStemSeparationState()?.provider).toBeUndefined()
     clearStemSeparationState()
   })
 

@@ -1,6 +1,7 @@
 #include "StemProgressPlan.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "BsRoformerSpectral.h"
 #include "MelRoformerSpectral.h"
@@ -11,8 +12,35 @@
 namespace silverdaw
 {
 
+void StemChunkTimings::record(bool gpu, const juce::String& model, double durationMs)
+{
+    if (!std::isfinite(durationMs) || durationMs <= 0.0) return;
+    if (model != "vocals" && model != "rhythm") return;
+    auto& provider = gpu ? gpuTimes : cpuTimes;
+    auto& average = model == "vocals" ? provider.vocals : provider.rhythm;
+    average.ms += (durationMs - average.ms) / ++average.count;
+}
+
+double StemChunkTimings::vocalWeight(bool gpu) const
+{
+    const auto& provider = gpu ? gpuTimes : cpuTimes;
+    if (provider.vocals.count && provider.rhythm.count)
+        return provider.vocals.ms / provider.rhythm.ms;
+    // Cold-start profiles: roughly 21 s vs 6 s on DirectML, comparable times on CPU.
+    return gpu ? 3.5 : 1.0;
+}
+
+double StemProgressBand::percentAtChunk(int completed) const
+{
+    if (completed <= 0) return base;
+    if (completed >= chunks) return base + separation;
+    if (completed <= vocalLead) return base + vocalLeadSpan * completed / vocalLead;
+    return base + vocalLeadSpan + (separation - vocalLeadSpan) * (completed - vocalLead) / (chunks - vocalLead);
+}
+
 StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int samples,
-                                      int stride, double overlap, bool vocalPack, bool rhythmPack)
+                                      int stride, double overlap, bool vocalPack, bool rhythmPack,
+                                      double vocalWeight)
 {
     const auto chunks = [&](int length)
     {
@@ -60,16 +88,25 @@ StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int 
     plan.chunks.sharedRhythm = rhythm && drums && bass;
     plan.chunks.byStem = {vocalBand.chunks, drumBand.chunks,
                           plan.chunks.sharedRhythm ? drumBand.chunks : bassBand.chunks, otherBand.chunks};
-    for (const auto& band : plan.bands) plan.chunks.total += band.chunks;
-    double total = plan.chunks.total;
-    for (const auto& band : plan.bands) total += band.cleanup;
+    // An internal vocal pass counts towards the rhythm row but takes vocal-model time.
+    const double vocalUnits = vocalPack && rhythm ? vocalWeight : 1.0;
+    for (auto& band : plan.bands)
+    {
+        plan.chunks.total += band.chunks;
+        band.vocalLeadSpan = band.vocalLead * vocalUnits;
+        band.separation = band.vocalLeadSpan + (band.chunks - band.vocalLead);
+    }
+    vocalBand.separation *= vocalUnits;
+    double total = 0.0;
+    for (const auto& band : plan.bands) total += band.separation + band.cleanup;
     // Leave one percent each for preparation and committing the results.
     const double perUnit = 98.0 / std::max(1.0, total);
     double position = 1.0;
     for (auto& band : plan.bands)
     {
         band.base = position;
-        band.separation = perUnit * band.chunks;
+        band.separation *= perUnit;
+        band.vocalLeadSpan *= perUnit;
         band.cleanup *= perUnit;
         position += band.separation + band.cleanup;
     }

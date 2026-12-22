@@ -17,16 +17,20 @@ import { useNotificationsStore } from '@/stores/notificationsStore'
 import { log } from '@/lib/log'
 import type { BridgeInboundHandlers } from '@/lib/bridge/handlerTypes'
 
-/** Yield to the browser so a pending reactive update paints before the caller
- *  starts a burst of synchronous work. Resolves after the next frame (falling
- *  back to a macrotask when no rAF is available, e.g. a backgrounded window). */
+const FINALISING_PAINT_TIMEOUT_MS = 100
+
+// A minimised window can stop delivering frames even after one has been requested.
 function nextPaint(): Promise<void> {
+  if (typeof requestAnimationFrame !== 'function' || globalThis.document?.hidden) return Promise.resolve()
   return new Promise((resolve) => {
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => resolve())
-    } else {
-      setTimeout(resolve, 0)
-    }
+    const timeout = setTimeout(() => {
+      cancelAnimationFrame(frame)
+      resolve()
+    }, FINALISING_PAINT_TIMEOUT_MS)
+    const frame = requestAnimationFrame(() => {
+      clearTimeout(timeout)
+      resolve()
+    })
   })
 }
 
@@ -52,6 +56,7 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
     // Let the finalising state paint before the remaining imports.
     markStemSeparationFinalizing(payload.jobId)
     await nextPaint()
+    if (snapshotStemSeparationState()?.jobId !== payload.jobId) return
     try {
       await createTracksFromStems(payload)
     } finally {

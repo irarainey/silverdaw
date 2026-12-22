@@ -8,8 +8,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <vector>
 
@@ -205,6 +207,18 @@ class StemSeparator
   public:
     virtual ~StemSeparator() = default;
 
+    // Message thread: only while the actual separation slot is idle.
+    void preloadAsync(StemSeparationRequest request, juce::ThreadPool& pool);
+    void cancelPreload(const juce::String& jobId, juce::ThreadPool& pool);
+    void claimPreload();
+
+    // Worker only: hand over the session cache, including on an early decode failure.
+    auto acquirePreload()
+    {
+        const std::scoped_lock lock(preloadMutex);
+        return juce::ScopeGuard{[this] { releasePreloadedModels(); }};
+    }
+
     // Runs synchronously on the caller's worker thread. Returns the written
     // stems on success or throws StemSeparationError. Implementations must poll
     // `shouldCancel` and throw StemSeparationError{Cancelled, ...} when set, and
@@ -213,6 +227,15 @@ class StemSeparator
                                           const StemProgressFn& onProgress,
                                           const StemReadyFn& onStemReady,
                                           const StemCancelFn& shouldCancel) = 0;
+
+  protected:
+    virtual int preloadModels(const StemSeparationRequest& /*request*/, const StemCancelFn& /*stop*/) { return 0; }
+    virtual void releasePreloadedModels() noexcept {}
+
+  private:
+    juce::String pickerJobId;
+    std::atomic<unsigned> preloadGeneration{0};
+    std::mutex preloadMutex;
 };
 
 // Returns the ONNX-backed separator when built with stem separation enabled,

@@ -65,16 +65,20 @@ type Progress = Pick<StemSeparationActiveState, 'jobId' | 'startedAt' | 'stage' 
 /** Measure consecutive separation intervals, not model loads or overlapping cleanup ticks. */
 export function createChunkPace() {
   let start: { ms: number; completed: number; percent: number } | undefined
+  let model: string | undefined
   let chunkMs = 0
   let span = 0
 
   return ({ stage, detail, percent, chunks }: Progress, nowMs: number): SmoothStepConfig | undefined => {
+    // The next model can have a very different duration and share of the bar per chunk.
+    if (stage === 'prepare' || detail !== model || (stage === 'load-model' && detail)) {
+      start = undefined
+      chunkMs = 0
+      span = 0
+      model = detail
+    }
     if (stage !== 'separate' || !chunks) {
       start = undefined
-      if (stage === 'prepare' || detail === 'gpu-fallback') {
-        chunkMs = 0
-        span = 0
-      }
       return undefined
     }
     const { completed, total } = chunks

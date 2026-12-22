@@ -28,6 +28,7 @@ const DEFAULTS = {
     useGpu: false,
     quality: 'balanced' as const,
     useBackupModel: false,
+    preloadModels: true,
     enhanceVocals: false,
     vocalEnhanceStrength: 'medium' as const,
     enhanceDrums: false,
@@ -197,6 +198,22 @@ describe('usePreferencesForm', () => {
     expect(window.silverdaw.setDebugPreferences).not.toHaveBeenCalled()
     expect(window.silverdaw.setAutosaveConfig).not.toHaveBeenCalled()
     expect(window.silverdaw.setStemPrefs).not.toHaveBeenCalled()
+  })
+
+  it('saves only the preload opt-out and restores it when preferences reopen', async () => {
+    const form = usePreferencesForm()
+    await form.loadCurrent()
+    form.preloadModels.value = false
+    expect(form.hasChanges.value).toBe(true)
+    await form.save()
+    expect(window.silverdaw.setStemPrefs).toHaveBeenCalledWith({ preloadModels: false })
+    vi.mocked(window.silverdaw.getStemPrefs).mockResolvedValueOnce({
+      ...DEFAULTS.stems, preloadModels: false
+    })
+    const reopened = usePreferencesForm()
+    await reopened.loadCurrent()
+    expect(reopened.preloadModels.value).toBe(false)
+    expect(reopened.hasChanges.value).toBe(false)
   })
 
   it('save persists a toggled stem GPU preference', async () => {

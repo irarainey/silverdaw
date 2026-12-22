@@ -96,12 +96,19 @@ function onCancel(): void {
         class="dialog-card w-[min(440px,88vw)]"
       >
         <div class="dialog-header">
-          <h1
-            id="stem-progress-title"
-            class="dialog-title"
-          >
-            {{ confirmingClose ? 'Cancel Stem Separation and Exit?' : 'Separating Stems' }}
-          </h1>
+          <div class="flex items-center justify-between gap-2">
+            <h1
+              id="stem-progress-title"
+              class="dialog-title"
+            >
+              {{ confirmingClose ? 'Cancel Stem Separation and Exit?' : 'Separating Stems' }}
+            </h1>
+            <span
+              v-if="!confirmingClose && state?.provider"
+              class="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 font-mono text-[11px] font-medium tracking-wide text-zinc-300"
+              role="status"
+            ><span class="sr-only">Separating on </span>{{ state.provider.toUpperCase() }}</span>
+          </div>
           <p
             v-if="!confirmingClose"
             class="mt-1 flex items-baseline gap-2 text-xs text-zinc-400"

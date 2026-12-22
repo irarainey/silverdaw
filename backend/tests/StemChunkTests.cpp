@@ -4,6 +4,7 @@
 
 #include "StemAudioFiles.h"
 #include "StemProgressPlan.h"
+#include "StemSeparationCommands.h"
 #if defined(SILVERDAW_STEM_SEPARATION)
 #include "StemOnnxSessions.h"
 #endif
@@ -12,6 +13,82 @@ namespace silverdaw::tests
 {
 namespace
 {
+class PreloadProbe final : public StemSeparator
+{
+  public:
+    juce::WaitableEvent started, resume, released;
+    juce::File loaded;
+    bool stopped = false;
+    int calls = 0;
+
+    int preloadModels(const StemSeparationRequest& request, const StemCancelFn& stop) override
+    {
+        ++calls;
+        loaded = request.roformerModelFile;
+        started.signal();
+        resume.wait(5000);
+        stopped = stop();
+        return 1;
+    }
+
+    void releasePreloadedModels() noexcept override
+    {
+        if (loaded == juce::File()) return;
+        loaded = {};
+        released.signal();
+    }
+
+    StemSeparationResult separate(const StemSeparationRequest&, const StemProgressFn&,
+                                  const StemReadyFn&, const StemCancelFn&) override
+    {
+        throw std::logic_error("preloading must not run inference");
+    }
+};
+
+void testStemPreloadHandoff()
+{
+    PreloadProbe probe;
+    juce::ThreadPool pool(1);
+    const auto model = makeTempDir("stem-preload").getChildFile("vocals.onnx");
+    juce::var payload(new juce::DynamicObject());
+    payload.getDynamicObject()->setProperty("jobId", "picker");
+    payload.getDynamicObject()->setProperty("useGpu", false);
+    payload.getDynamicObject()->setProperty("roformerModelPath", "relative.onnx");
+    handleStemPreload(payload, probe, pool);
+    require(pool.getNumJobs() == 0, "reject relative paths before scheduling work");
+    payload.getDynamicObject()->setProperty("roformerModelPath", model.getFullPathName());
+    handleStemPreload(payload, probe, pool);
+    require(probe.started.wait(5000), "a CPU preload must reach the worker");
+    probe.claimPreload();
+    probe.resume.signal();
+    {
+        const auto preload = probe.acquirePreload();
+        require(probe.stopped && probe.loaded == model, "Start stops further loads but keeps the in-flight model");
+    }
+    require(probe.released.wait(0), "unused sessions are released on job exit");
+}
+
+void testStemPreloadCancellation()
+{
+    PreloadProbe probe;
+    juce::ThreadPool pool(1);
+    StemSeparationRequest request;
+    request.jobId = "first";
+    request.roformerModelFile = makeTempDir("stem-preload-cancel").getChildFile("vocals.onnx");
+    probe.preloadAsync(request, pool);
+    require(probe.started.wait(5000), "first preload must be in flight");
+    probe.cancelPreload("first", pool);
+    request.jobId = "second";
+    probe.preloadAsync(request, pool);
+    probe.cancelPreload("first", pool);
+    probe.resume.signal();
+    require(probe.started.wait(5000), "a stale cancellation cannot stop the new picker");
+    require(probe.released.wait(0), "the superseded preload is discarded");
+    probe.cancelPreload("second", pool);
+    probe.resume.signal();
+    require(probe.released.wait(5000) && probe.calls == 2, "closing releases the active preload");
+}
+
 #if defined(SILVERDAW_STEM_SEPARATION)
 void testFailedChunkOnly()
 {
@@ -215,6 +292,45 @@ void testSharedPasses()
             "standalone vocal cleanup has its own progress");
 }
 
+void testModelWeightedProgress()
+{
+    StemChunkTimings timings;
+    StemSeparationRequest request;
+    constexpr int fullTrackSamples = 12'589'679;
+    const auto cold = makeStemProgressPlan(request, fullTrackSamples, 300000, 0.1, true, true, timings.vocalWeight(true));
+    const auto vocalEnd = cold.bands[0].percentAtChunk(cold.bands[0].chunks);
+    require(cold.chunks.total == 69 && vocalEnd > 65.0 && vocalEnd < 75.0,
+            "the first full-track GPU job should reflect the measured vocal share, not 29/69");
+
+    timings.record(true, "vocals", 18000);
+    timings.record(true, "vocals", 24000);
+    timings.record(true, "rhythm", 7000);
+    timings.record(false, "vocals", 10000);
+    timings.record(false, "rhythm", 20000);
+    const auto plan = [&](bool gpu)
+    {
+        return makeStemProgressPlan(request, 26 * kModelSampleRate, 300000, 0.1, true, true,
+                                    timings.vocalWeight(gpu));
+    };
+    const auto gpu = plan(true);
+    const auto cpu = plan(false);
+    require(gpu.chunks.total == 7 && gpu.chunks.byStem == cpu.chunks.byStem,
+            "changing the model pace must not change the displayed chunk counts");
+    requireNear(gpu.bands[0].separation / gpu.bands[1].separation, 9.0 / 4.0, 1e-6,
+                "three vocal windows take nine rhythm windows' worth of time");
+    requireNear(cpu.bands[0].separation / cpu.bands[1].separation, 1.5 / 4.0, 1e-6,
+                "CPU timings are independent of the GPU");
+
+    request.stems = {"bass"};
+    const auto bass = plan(true).bands[2];
+    requireNear(bass.percentAtChunk(3), gpu.bands[1].base, 1e-6,
+                "internal vocal removal takes the same share as a requested vocal pass");
+    requireNear(bass.percentAtChunk(4), gpu.bands[1].percentAtChunk(1), 1e-6,
+                "the first rhythm window advances at the rhythm rate");
+    requireNear(bass.percentAtChunk(7), bass.base + bass.separation, 1e-6,
+                "the last chunk reaches the cleanup boundary");
+}
+
 void testBackupWindows()
 {
     StemSeparationRequest request;
@@ -233,6 +349,8 @@ void testBackupWindows()
 
 void addStemChunkTests(std::vector<TestCase>& tests)
 {
+    tests.push_back({"stem preload hands an in-flight model to Start", testStemPreloadHandoff});
+    tests.push_back({"stem preload cancellation only releases the matching picker", testStemPreloadCancellation});
 #if defined(SILVERDAW_STEM_SEPARATION)
     tests.push_back({"stem GPU fallback retries only the failed chunk", testFailedChunkOnly});
     tests.push_back({"stem GPU memory retry can stay on the GPU", testGpuMemoryRetry});
@@ -241,6 +359,7 @@ void addStemChunkTests(std::vector<TestCase>& tests)
     tests.push_back({"stem chunk rejects non-finite model output before synthesis", testInvalidChunkOutput});
 #endif
     tests.push_back({"stem progress counts shared passes once", testSharedPasses});
+    tests.push_back({"stem progress weights chunks by model and provider", testModelWeightedProgress});
     tests.push_back({"stem progress accounts for shifted backup windows", testBackupWindows});
 }
 } // namespace silverdaw::tests

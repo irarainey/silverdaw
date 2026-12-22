@@ -131,6 +131,31 @@ Normalisation computeNormalisation(const juce::AudioBuffer<float>& mixture)
 class OnnxStemSeparator : public StemSeparator
 {
   public:
+    int preloadModels(const StemSeparationRequest& request, const StemCancelFn& stop) override
+    {
+        sessions.configure(request.useGpu);
+        int count = 0;
+        const auto warm = [&](const juce::String& model, const juce::File& file, size_t tensors, bool roformer)
+        {
+            if (stop() || (count > 0 && sessions.singleGpuModel()) || file == juce::File() || !file.existsAsFile()) return;
+            sessions.preload({request.jobId, model, file, 0, stop, {}, roformer}, tensors);
+            ++count;
+        };
+        if (request.modelDir != juce::File())
+        {
+            // The backup uses separate specialists. Don't load all four speculatively.
+            warm("htdemucs-vocals", modelFileFor(request.modelDir, "vocals"), 1, false);
+        }
+        else
+        {
+            warm("vocals", request.roformerModelFile, 1, true);
+            warm("rhythm", request.rhythmModelFile, 2, true);
+        }
+        return count;
+    }
+
+    void releasePreloadedModels() noexcept override { sessions.releasePreloaded(); }
+
     StemSeparationResult separate(const StemSeparationRequest& request,
                                   const StemProgressFn& report,
                                   const StemReadyFn& onStemReady,
@@ -141,8 +166,10 @@ class OnnxStemSeparator : public StemSeparator
         {
             if (!completed) sessions.clear();
         }};
+        throwIfStemCancelled(shouldCancel);
         const bool usingGpu = sessions.configure(request.useGpu);
-        report({"prepare", 0.0, request.useGpu && !usingGpu ? "gpu-fallback" : ""});
+        const char* provider = usingGpu ? "gpu" : "cpu";
+        report({"prepare", 0.0, request.useGpu && !usingGpu ? "gpu-fallback" : provider});
 
         // Which engine produces each stem. The optional RoFormer quality packs are
         // the primary engine when installed: vocals come from the vocal pack and
@@ -155,6 +182,14 @@ class OnnxStemSeparator : public StemSeparator
         const bool haveRhythmPack = request.rhythmModelFile != juce::File() &&
                                     request.rhythmModelFile.existsAsFile();
         const auto isSelected = [&request](const char* stem) { return request.selects(stem); };
+        const bool useRhythmPack = haveRhythmPack && (isSelected("drums") || isSelected("bass"));
+        // A rhythm-only job can still use the vocal pack to remove vocal bleed.
+        juce::File vocalSessionFile;
+        if (haveVocalPack && (isSelected("vocals") || useRhythmPack))
+            vocalSessionFile = request.roformerModelFile;
+        else if (isSelected("vocals"))
+            vocalSessionFile = modelFileFor(request.modelDir, "vocals");
+        sessions.releasePreloaded(vocalSessionFile, useRhythmPack ? request.rhythmModelFile : juce::File());
         const bool allFourSelected = isSelected("vocals") && isSelected("drums") &&
                                      isSelected("bass") && isSelected("other");
 
@@ -205,7 +240,8 @@ class OnnxStemSeparator : public StemSeparator
         const double overlap = std::clamp(request.overlap, 0.0, kMaxOverlap);
         const int stride = std::max(1, static_cast<int>(kSegmentSamples * (1.0 - overlap)));
 
-        const auto plan = makeStemProgressPlan(request, numSamples, stride, overlap, haveVocalPack, haveRhythmPack);
+        const auto plan = makeStemProgressPlan(request, numSamples, stride, overlap, haveVocalPack, haveRhythmPack,
+                                               sessions.vocalChunkWeight());
         StemProgress progress{"prepare", plan.bands.front().base, "", 0, plan.chunks};
         const auto onProgress = [&](const char* stage, double percent, const char* detail)
         {
@@ -239,7 +275,6 @@ class OnnxStemSeparator : public StemSeparator
         // Rhythm pack (4-stem BS-RoFormer) produces drums AND bass from a single
         // model run, so run it lazily on the first of the two and cache both; the
         // second stem is then served from the cache without a second inference.
-        const bool useRhythmPack = haveRhythmPack && (isSelected("drums") || isSelected("bass"));
         BsRoformerRhythmStems rhythmStems;
         bool rhythmDone = false;
 
@@ -292,7 +327,7 @@ class OnnxStemSeparator : public StemSeparator
             const auto chunkProgress = [&](int done)
             {
                 progress.completedChunks = before + done;
-                onProgress("separate", stemBase + band.separation * done / band.chunks, sepDetail);
+                onProgress("separate", band.percentAtChunk(done), sepDetail);
             };
             const auto modelState = [&](StemModelState state)
             {

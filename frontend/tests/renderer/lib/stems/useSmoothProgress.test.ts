@@ -81,6 +81,15 @@ describe('chunk timing', () => {
     expect(nextSmoothProgress(97, 97, false, 1, pace(tick(3, 97), 67_000))).toBe(97)
   })
 
+  it('does not project the larger vocal share into the first rhythm chunk', () => {
+    const pace = createChunkPace()
+    pace({ ...tick(0, 1), detail: 'vocals' }, 0)
+    pace({ ...tick(1, 61), detail: 'vocals' }, 18_000)
+    const rhythm = pace({ ...tick(1, 61), detail: 'drums+bass' }, 18_100)
+    expect(rhythm).toEqual(initialChunkPace(61, 3))
+    expect(pace({ ...tick(2, 79), detail: 'drums+bass' }, 24_100)).toEqual({ tricklePerSec: 3, cap: 97 })
+  })
+
   it('projects only one chunk after batched updates and resets for a CPU retry', () => {
     const pace = createChunkPace()
     pace(tick(0, 1), 0)

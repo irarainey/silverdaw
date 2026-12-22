@@ -19,6 +19,7 @@ import {
   type DownloadSource
 } from '@/lib/stems/stemModelDownloadRunner'
 import { MODEL_SOURCES, type StemModelKind, type StemModelSource } from '@/lib/stems/stemModelSources'
+import { resolveStemRuntime, startStemPreload } from '@/lib/stems/stemModelPreload'
 import { useProjectStore } from '@/stores/projectStore'
 import { useLibraryStore, libraryItemDisplayName } from '@/stores/libraryStore'
 import { useNotificationsStore } from '@/stores/notificationsStore'
@@ -47,6 +48,12 @@ export interface StemSelectionState {
 }
 
 const selection: Ref<StemSelectionState | null> = ref(null)
+let preload: ReturnType<typeof startStemPreload> | undefined
+
+function releasePickerPreload(): void {
+  preload?.release()
+  preload = undefined
+}
 
 // A token prevents duplicate preparation and invalidates pending IPC on cancellation.
 let activePreparation: symbol | null = null
@@ -85,6 +92,7 @@ export function abandonActiveStemSeparation(reason: string): void {
   const active = snapshotStemSeparationState()
   if (active === null) return
   activePreparation = null
+  releasePickerPreload()
   forgetStemJob(active.jobId)
   clearStemSeparationState()
   useNotificationsStore().pushError(reason)
@@ -105,6 +113,7 @@ export function cancelActiveStemSeparation(closeAfterCancel = false): void {
   forgetStemJob(active.jobId)
   if (activePreparation !== null) {
     activePreparation = null
+    releasePickerPreload()
     finishStemSeparation(active.jobId, 'cancelled')
     log.info('stems', `cancelled during preparation jobId=${active.jobId}`)
     return
@@ -132,6 +141,7 @@ function openPicker(target: StemSeparationTarget): void {
     dereverbStrength: 'medium'
   }
   logSelection('open')
+  preload = startStemPreload(selection.value.jobId)
 }
 
 function logSelection(action: string): void {
@@ -240,6 +250,7 @@ export function setStemDereverbStrength(strength: DereverbStrength): void {
 /** Dismiss the picker without starting anything. */
 export function cancelStemSelection(): void {
   logSelection('cancel')
+  releasePickerPreload()
   selection.value = null
 }
 
@@ -255,6 +266,7 @@ export async function confirmStemSelection(): Promise<void> {
   const dereverb: DereverbStrength | null =
     current.dereverb && current.selected.vocals ? current.dereverbStrength : null
   logSelection('confirm')
+  const pending = preload
   selection.value = null
   const gate = Symbol('stem-model-check')
   const { jobId } = current
@@ -264,21 +276,25 @@ export async function confirmStemSelection(): Promise<void> {
   resolvingGate.value = gate
   try {
     // Use the same backup preference for the download decision and the eventual job.
-    const prefs = await window.silverdaw.getStemPrefs()
+    const prefs = await (pending?.confirm() ?? window.silverdaw.getStemPrefs())
     if (resolvingGate.value !== gate) return
     const request = { jobId, target: current.target, stems, quality, dereverb, prefs }
     const missing = await resolveMissingModels(request)
     if (resolvingGate.value !== gate) return
     log.info('stem-perf', `${action} missing=${missing.length} durationMs=${(performance.now() - started).toFixed(1)}`)
     if (missing.length) showDownloadFlow(request, missing)
-    else return dispatchSeparation(request)
+    else {
+      // Preparation owns cancellation once the model check has finished.
+      resolvingGate.value = null
+      await dispatchSeparation(request)
+    }
   } catch (err) {
     if (resolvingGate.value !== gate) return
     useNotificationsStore().pushError('Could not check the stem-separation models. Try again.')
     log.error('stem-perf', `${action} outcome=failed durationMs=${(performance.now() - started).toFixed(1)} error=${String(err)}`)
   } finally {
+    if (preload === pending) releasePickerPreload()
     if (resolvingGate.value === gate) resolvingGate.value = null
-    else log.info('stem-perf', `${action} outcome=abandoned durationMs=${(performance.now() - started).toFixed(1)}`)
   }
 }
 
@@ -497,19 +513,11 @@ async function dispatchSeparation(request: SeparationRequest): Promise<void> {
   registerStemJob(jobId, target, stems)
   beginStemSeparation(jobId, target, stems)
   try {
-    const [modelDir, gpu, vocalPackPath, rhythmPackPath] = await Promise.all([
+    const [modelDir, runtime] = await Promise.all([
       window.silverdaw.getStemModelDir(),
-      window.silverdaw.getStemGpuStatus().catch((err) => {
-        log.warn(
-          'stems',
-          `getStemGpuStatus failed, defaulting to CPU: ${err instanceof Error ? err.message : String(err)}`
-        )
-        return { available: false, name: null }
-      }),
-      prefs.useBackupModel ? '' : window.silverdaw.getVocalPackPath(),
-      prefs.useBackupModel ? '' : window.silverdaw.getRhythmPackPath()
+      resolveStemRuntime(prefs)
     ])
-    const useGpu = prefs.useGpu && gpu.available
+    const { useGpu } = runtime
     if (activePreparation !== preparation || snapshotStemSeparationState()?.jobId !== jobId) {
       log.info('stems', `skipped dispatch for abandoned preparation jobId=${jobId}`)
       return
@@ -522,12 +530,10 @@ async function dispatchSeparation(request: SeparationRequest): Promise<void> {
       sourceItemId: target.sourceItemId,
       clipId: target.clipId,
       modelDir,
-      roformerModelPath: vocalPackPath || undefined,
-      rhythmModelPath: rhythmPackPath || undefined,
+      ...runtime,
       sourceName: target.sourceName,
       stems: [...stems],
       quality,
-      useGpu,
       enhanceVocals: prefs.enhanceVocals,
       vocalEnhanceStrength: prefs.vocalEnhanceStrength,
       enhanceDrums: prefs.enhanceDrums,
@@ -552,6 +558,7 @@ async function dispatchSeparation(request: SeparationRequest): Promise<void> {
       log.error('stems', `dispatch failed: bridge rejected STEM_SEPARATE jobId=${jobId}`)
       return
     }
+    if (preload?.jobId === jobId) preload = undefined
     log.info(
       'stem-perf',
       `dispatch job=${jobId} requested=${stems.length} preparationMs=${(performance.now() - preparationStarted).toFixed(1)}`

@@ -711,6 +711,8 @@ export interface BridgeOutboundMap {
   MIXDOWN_START: MixdownStartPayload
   TRACK_EXPORT_START: TrackExportStartPayload
   MIXDOWN_CANCEL: undefined
+  STEM_PRELOAD: StemPreloadPayload
+  STEM_PRELOAD_CANCEL: StemSeparateCancelPayload
   STEM_SEPARATE: StemSeparatePayload
   STEM_SEPARATE_CANCEL: StemSeparateCancelPayload
   PROJECT_MARKER_ADD: ProjectMarkerAddPayload
@@ -1041,6 +1043,10 @@ export type BassEnhanceStrength = StemEnhanceStrength
 export type OtherEnhanceStrength = StemEnhanceStrength
 /** Vocal reverb-reduction intensity (alias of {@link StemEnhanceStrength}). */
 export type DereverbStrength = StemEnhanceStrength
+
+/** Installed models only. No source, output directory or inference is needed while picking stems. */
+export type StemPreloadPayload = Pick<StemSeparatePayload,
+  'jobId' | 'roformerModelPath' | 'rhythmModelPath' | 'useGpu'> & { modelDir?: string }
 
 export interface StemSeparatePayload {
   jobId: string
@@ -1420,6 +1426,8 @@ export const bridgeOutboundPayloadKinds: {
   MIXDOWN_START: 'payload',
   TRACK_EXPORT_START: 'payload',
   MIXDOWN_CANCEL: 'none',
+  STEM_PRELOAD: 'payload',
+  STEM_PRELOAD_CANCEL: 'payload',
   STEM_SEPARATE: 'payload',
   STEM_SEPARATE_CANCEL: 'payload',
   PROJECT_MARKER_ADD: 'payload',

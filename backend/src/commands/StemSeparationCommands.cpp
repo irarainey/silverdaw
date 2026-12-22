@@ -90,6 +90,39 @@ juce::File stemsOutputBaseDir(const juce::String& projectPath)
     return projectArtifactsBaseDir(projectPath, "stems");
 }
 
+void handleStemPreload(const juce::var& payload, StemSeparator& separator, juce::ThreadPool& pool)
+{
+    const auto jobId = tryGetRequiredString(payload, "jobId");
+    const auto gpu = bridge::readOptionalBool(payload, "useGpu");
+    if (!jobId) return;
+    if (!gpu)
+    {
+        log::warn("stems", "Preload requires a GPU preference job=" + *jobId);
+        return;
+    }
+    StemSeparationRequest request;
+    request.jobId = *jobId;
+    request.useGpu = *gpu;
+    const auto readPath = [&](const char* field, juce::File& file, bool directory)
+    {
+        if (!payload.hasProperty(field)) return true;
+        const auto path = tryGetRequiredString(payload, field);
+        if (!path || !juce::File::isAbsolutePath(*path)) return false;
+        file = juce::File(*path);
+        return directory || file.hasFileExtension("onnx");
+    };
+    const bool hasPacks = payload.hasProperty("roformerModelPath") || payload.hasProperty("rhythmModelPath");
+    if (hasPacks == payload.hasProperty("modelDir") ||
+        !readPath("roformerModelPath", request.roformerModelFile, false) ||
+        !readPath("rhythmModelPath", request.rhythmModelFile, false) ||
+        !readPath("modelDir", request.modelDir, true))
+    {
+        log::warn("stems", "Invalid preload model paths job=" + *jobId);
+        return;
+    }
+    separator.preloadAsync(std::move(request), pool);
+}
+
 void handleStemSeparate(const juce::var& payload,
                         ProjectState& projectState,
                         BridgeServer& bridge,
@@ -104,6 +137,10 @@ void handleStemSeparate(const juce::var& payload,
     using silverdaw::bridge::readOptionalString;
 
     const auto jobId = tryGetRequiredString(payload, "jobId").value_or(juce::String{});
+    const juce::ScopeGuard releaseRejected{[&]
+    {
+        if (!busyFlag.load()) separator.cancelPreload(jobId, pool);
+    }};
     const auto sourceItemId = tryGetRequiredString(payload, "sourceItemId").value_or(juce::String{});
     const auto clipId = readOptionalString(payload, "clipId").value_or(juce::String{});
     const auto modelDirStr = tryGetRequiredString(payload, "modelDir").value_or(juce::String{});

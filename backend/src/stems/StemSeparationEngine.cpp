@@ -145,6 +145,53 @@ const char* stemFailureCodeToString(StemFailureCode code) noexcept
     return "invalid";
 }
 
+void StemSeparator::preloadAsync(StemSeparationRequest request, juce::ThreadPool& pool)
+{
+    pickerJobId = request.jobId;
+    const auto generation = ++preloadGeneration;
+    pool.addJob([this, generation, request = std::move(request)]
+    {
+        const std::scoped_lock lock(preloadMutex);
+        const auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
+        const auto stop = [&] { return generation != preloadGeneration.load() || (job && job->shouldExit()); };
+        if (stop()) return;
+        const StemStepTimer timer(request.jobId, "preload", "gpu=" + juce::String(static_cast<int>(request.useGpu)));
+        releasePreloadedModels();
+        try
+        {
+            const int count = preloadModels(request, stop);
+            timer.finish("models=" + juce::String(count));
+        }
+        catch (const std::exception& error)
+        {
+            releasePreloadedModels();
+            timer.finish("outcome=failed");
+            log::warn("stems", "Preload failed; will load on demand job=" + request.jobId + " error=" + error.what());
+        }
+    });
+}
+
+void StemSeparator::cancelPreload(const juce::String& jobId, juce::ThreadPool& pool)
+{
+    if (jobId != pickerJobId || jobId.isEmpty()) return;
+    pickerJobId.clear();
+    const auto generation = ++preloadGeneration;
+    pool.addJob([this, generation, jobId]
+    {
+        const std::scoped_lock lock(preloadMutex);
+        if (generation != preloadGeneration.load()) return;
+        const StemStepTimer timer(jobId, "preload-release", "cancelled=1");
+        releasePreloadedModels();
+        timer.finish();
+    });
+}
+
+void StemSeparator::claimPreload()
+{
+    pickerJobId.clear();
+    ++preloadGeneration;
+}
+
 void runStemSeparationJob(StemSeparationRequest request, StemSeparator& separator, BridgeServer& bridge,
                           const DecodedCache& decodedCache, std::atomic<bool>& cancelFlag, std::atomic<bool>& busyFlag)
 {
@@ -193,6 +240,7 @@ void runStemSeparationJob(StemSeparationRequest request, StemSeparator& separato
 
     try
     {
+        const auto preload = separator.acquirePreload();
         // On a cache miss, match the gapless MP3 timeline used by playback (ADR 0029).
         if (request.sourceFile.hasFileExtension("mp3"))
         {
@@ -267,6 +315,7 @@ void runStemSeparationAsync(StemSeparationRequest request,
                             std::atomic<bool>& busyFlag)
 {
     busyFlag.store(true);
+    separator.claimPreload();
     cancelFlag.store(false);
 
     pool.addJob([request = std::move(request), &separator, &bridge, &decodedCache, &cancelFlag, &busyFlag]() mutable

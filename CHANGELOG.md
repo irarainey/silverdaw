@@ -5,6 +5,7 @@
 ### Added
 
 - **Preferences ▸ Stems** lets you remove individual downloaded models.
+- Silverdaw can preload installed models while you choose stems.
 - **New Project** shows a spinner while the project opens.
 
 ### Changed
@@ -14,8 +15,9 @@
 - Separating just drums or bass skips reconstruction of the other stem.
 - GPU separation adds each stem to the timeline as soon as it's ready.
 - After a recoverable GPU failure, only the affected chunk runs again.
-- The stem progress dialog shows clip duration, elapsed time, chunk counts and
-  the status of each stem.
+- The stem progress dialog shows CPU or GPU use, clip duration, elapsed time,
+  chunk counts and the status of each stem.
+- The stem progress bar accounts for how long each model takes.
 - Silverdaw asks you to download only the missing models for your selected stems.
 - Stem diagnostics show timings, chunk counts and model input and output levels.
 
@@ -30,6 +32,7 @@
 - Silverdaw checks stem files before import and reports missing or unplaced stems.
 - Long track names no longer cause stem files to overwrite one another.
 - Cancelling separation stops further stem imports.
+- Stem separation can finish while Silverdaw is minimised.
 - Projects opened from File Explorer wait for stem separation to finish.
 - Silverdaw asks before cancelling stem separation when you close the app.
 

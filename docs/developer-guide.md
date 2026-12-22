@@ -2999,6 +2999,15 @@ only validates the htdemucs files for stems it will actually produce with the
 backup, and `other` is the residual `mixture − (vocals + drums + bass)` whenever
 all four stems are produced.
 
+**Preferences ▸ Stems ▸ Preload models when choosing stems** is on by default
+(`stems.preloadModels`). Opening the picker sends `STEM_PRELOAD` for installed
+packs only, or for the vocal specialist when the backup is forced. A worker
+creates ONNX sessions without running inference. Shared-memory GPUs and GPUs
+in low-memory retry mode preload at most one model. Start rechecks the selected
+models and reuses matching sessions. Closing the picker or opening a download
+prompt sends `STEM_PRELOAD_CANCEL` to release speculative sessions. Turning
+the preference off defers model loading until Start.
+
 Each htdemucs specialist model processes fixed 7.8 s stereo segments with a
 quality-selectable overlap (**Fast / Balanced / Best** → 0.10 / 0.25 / 0.50,
 sent as `quality` on `STEM_SEPARATE`) and triangular-window weighted overlap-add;
@@ -3016,6 +3025,10 @@ and total model chunks across all passes, including internal vocal removal.
 `chunks.byStem` shows each stem's total. When `chunks.sharedRhythm` is true,
 drums and bass show the same chunks, counted once in the job total. A residual
 `other` needs no extra chunks.
+The engine weights vocal and rhythm chunks by their average inference times
+in this process, separately for CPU and DirectML. Until both models have run,
+it estimates equal times on CPU and 3.5 rhythm chunks per vocal chunk on
+DirectML. Weights stay fixed within each job; retries don't train the estimate.
 The overall percentage estimates cleanup separately and does not double-count
 vocal cleanup that overlaps rhythm inference. `vocalCleanupPercent` tracks that
 work independently. The dialog marks a track as added only after confirmation.
@@ -3250,11 +3263,14 @@ session and **Processing chunk 3 of 3…** while the last of three chunks runs.
 The counter uses actual completions, not the animated bar. The bar estimates
 the next chunk from measured chunk durations in this attempt, excluding model
 loads and cleanup. The header shows the clip's trimmed source duration or the
-library item's full length. Elapsed time includes model loads and retries.
+library item's full length. Its CPU/GPU badge follows the engine's `prepare`
+detail (`cpu` or `gpu`), not the requested preference, and switches to CPU
+on `gpu-fallback`. Elapsed time includes model loads and retries.
 `load-model` with detail `gpu-retry` shows a notice until the chunk finishes;
 `gpu-fallback` identifies a CPU switch for the rest of the job. The dialog stays open
-through a final **Adding stems…** phase: on `STEM_READY` the
-renderer marks the job finalising (`markStemSeparationFinalizing`) and only
+through a final **Adding stems…** phase. On `STEM_READY` the renderer marks
+the job finalising (`markStemSeparationFinalizing`). A hidden window skips
+the paint wait; otherwise a 100 ms timer backs up the animation frame. It only
 clears the state — dismissing the dialog — once the stems have been read,
 imported, and their placement requests have settled. Opening a project from
 Explorer waits for the stem workflow to finish before checking for unsaved

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { stemBridgeHandlers } from '@/lib/bridge/handlers/stemHandlers'
+import { createTracksFromStems } from '@/lib/stems/createStemTracks'
 import { log } from '@/lib/log'
 import {
   beginStemSeparation,
@@ -30,6 +31,35 @@ beforeEach(() => {
   clearStemSeparationState()
 })
 
+it.each(['frame', 'timeout', 'hidden'])('finishes stem imports once (%s)', async (winner) => {
+  vi.useFakeTimers()
+  vi.stubGlobal('document', { hidden: winner === 'hidden' })
+  let paint: FrameRequestCallback | undefined
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => {
+    paint = fn
+    return 7
+  })
+  const cancel = vi.fn()
+  vi.stubGlobal('cancelAnimationFrame', cancel)
+  try {
+    beginStemSeparation('job', { sourceItemId: 'item', sourceName: 'Song' }, ['vocals'])
+    const ready = stemBridgeHandlers.STEM_READY({ jobId: 'job', sourceName: 'Song', stems: [] })
+    expect(snapshotStemSeparationState()?.stage).toBe('write')
+    if (winner === 'frame') paint?.(16)
+    else if (winner === 'timeout') {
+      await vi.advanceTimersByTimeAsync(100)
+      expect(cancel).toHaveBeenCalledWith(7)
+    } else expect(paint).toBeUndefined()
+    await ready
+    expect(vi.getTimerCount()).toBe(0)
+    expect(createTracksFromStems).toHaveBeenCalledOnce()
+    expect(snapshotStemSeparationState()).toBeNull()
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
 it('does not clear a replacement job when the old ready handler resumes', async () => {
   const target = { sourceItemId: 'item-1', sourceName: 'Song' }
   beginStemSeparation('job-old', target, ['vocals'])
@@ -39,6 +69,7 @@ it('does not clear a replacement job when the old ready handler resumes', async 
   clearStemSeparationState()
   beginStemSeparation('job-new', target, ['drums'])
   await ready
+  expect(createTracksFromStems).not.toHaveBeenCalled()
   expect(snapshotStemSeparationState()?.jobId).toBe('job-new')
 })
 

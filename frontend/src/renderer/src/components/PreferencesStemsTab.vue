@@ -6,6 +6,7 @@ import StemCleanupSection from '@/components/StemCleanupSection.vue'
 import type { StemEnhanceStrength } from '@shared/bridge-protocol'
 
 const useGpu = defineModel<boolean>('useGpuForStems', { required: true })
+const preloadModels = defineModel<boolean>('preloadModels', { required: true })
 const useBackupModel = defineModel<boolean>('useBackupModel', { required: true })
 const enhanceVocals = defineModel<boolean>('enhanceVocals', { required: true })
 const vocalEnhanceStrength = defineModel<StemEnhanceStrength>('vocalEnhanceStrength', {
@@ -149,6 +150,23 @@ onMounted(refresh)
           {{ error }}
         </p>
       </div>
+
+      <label class="mt-4 flex cursor-pointer items-start gap-3">
+        <input
+          v-model="preloadModels"
+          type="checkbox"
+          class="mt-0.5 h-4 w-4 cursor-pointer accent-sky-500"
+        >
+        <span class="flex-1">
+          <span class="block font-medium text-zinc-200">
+            Preload models when choosing stems
+          </span>
+          <span class="mt-0.5 block text-zinc-500">
+            Load installed models in the background to reduce the wait after
+            you click Start. Turn this off to use less memory while choosing stems.
+          </span>
+        </span>
+      </label>
 
       <label class="mt-4 flex cursor-pointer items-start gap-3">
         <input

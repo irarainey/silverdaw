@@ -121,6 +121,25 @@ bool StemOnnxSessions::configure(bool requestGpu)
     return usesGpu;
 }
 
+void StemOnnxSessions::preload(const StemModelPass& pass, size_t tensorCount)
+{
+    const auto it = models.find(pass.model);
+    if (it != models.end() && it->second.session && it->second.file == pass.file) return;
+    load(pass, 0, tensorCount, false).speculative = true;
+}
+
+void StemOnnxSessions::releasePreloaded(const juce::File& vocal, const juce::File& rhythm) noexcept
+{
+    for (auto it = models.begin(); it != models.end();)
+    {
+        const auto& model = it->second;
+        if (!model.session || (model.speculative && model.file != vocal && model.file != rhythm))
+            it = models.erase(it);
+        else
+            ++it;
+    }
+}
+
 StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int chunk,
                                                 size_t tensorCount, bool retry)
 {
@@ -170,6 +189,7 @@ double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Va
     const auto attempt = [&]
     {
         auto& model = load(pass, chunk, tensorCount, retry);
+        model.speculative = false;
         throwIfStemCancelled(pass.shouldCancel);
         const auto started = Clock::now();
         const juce::ScopeGuard recordTime{[&] { inferenceMs += elapsedMs(started); }};
@@ -200,7 +220,8 @@ double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Va
         if (pass.onModelState) pass.onModelState(StemModelState::CpuFallback);
         return configure(false);
     });
-    if (usesGpu && (unifiedMemory || lowMemoryRetry) && chunk == pass.totalChunks)
+    if (pass.roformer && !retry) timings.record(usesGpu, pass.model, inferenceMs);
+    if (singleGpuModel() && chunk == pass.totalChunks)
     {
         const auto started = Clock::now();
         models.erase(pass.model);
