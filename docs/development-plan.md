@@ -1383,7 +1383,7 @@ segments with a quality-selectable window overlap, and triangular-window weighte
 overlap-add reconstruction (`OnnxStemSeparator.cpp`). The stem dialog exposes a
 **Fast / Balanced / Best** quality preset that the renderer sends as
 `quality` on `STEM_SEPARATE`; the backend maps it to the inference overlap
-(0.10 / 0.25 / 0.50, balanced being the default and the fallback for an absent
+(5% / 15% / 25%, Balanced being the default and the fallback for an absent
 value). The **same preset overlap also drives the RoFormer packs' chunk stride**
 (threaded into the `MelRoformerVocals` / `BsRoformerRhythm` runners), so the
 speed/quality knob is meaningful on either engine. **Best** additionally applies
@@ -3886,7 +3886,7 @@ playable at every point):
 - [x] Stem output as new tracks (one per stem) beneath the source — `STEM_READY` reuses the existing library-import / track-add / clip-add flows; each stem lands on its own new track aligned to the source clip start, non-destructively
 - [x] Incremental placement — `STEM_PARTIAL` lands each stem the instant its WAV is written; `STEM_READY` backfills the rest (per-job dedupe)
 - [x] Stems stored as top-level `stem` items in the library; they inherit the source's analysis (BPM, beat grid, key, variable-tempo) instead of being re-analysed
-- [x] Quality presets (**Fast / Balanced / Best** → inference overlap 0.10 / 0.25 / 0.50) sent as `quality` on `STEM_SEPARATE`
+- [x] Quality presets (**Fast / Balanced / Best**) sent as `quality` on `STEM_SEPARATE`
 - [x] Mixture-consistency residual — when all four stems are requested, synthesise `other = mixture − (vocals + drums + bass)` and skip the `other` model run (~25 % faster)
 - [x] Vocal quality work — "Best" preset adds vocal-only demucs `shifts` test-time augmentation; optional cross-stem de-bleed (`VocalDebleeder`) + RNNoise + expander vocal cleanup; objective `SilverdawStemEval` SI-SDR/SDR harness
 - [x] Optional **Vocal Quality Pack** — MIT Mel-Band RoFormer vocal model (`MelRoformerVocals` + `MelRoformerSpectral`), downloaded on demand; hybrid path (RoFormer vocals + htdemucs drums/bass + residual other) with htdemucs fallback; validated end-to-end against a reference and unit-tested round-trip

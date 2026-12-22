@@ -12,6 +12,9 @@
 
 - **Stem separation** uses less memory on long recordings and skips duplicate
   work at the end of clips.
+- The Fast, Balanced and Best stem separation presets now vary the overlap
+  between audio sections to give you a clearer choice between speed and sound
+  quality.
 - Separating just drums or bass skips reconstruction of the other stem.
 - GPU separation adds each stem to the timeline as soon as it's ready.
 - After a recoverable GPU failure, only the affected chunk runs again.

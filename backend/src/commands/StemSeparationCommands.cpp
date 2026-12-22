@@ -231,8 +231,9 @@ void handleStemSeparate(const juce::var& payload,
     // saved project's Stems folder).
     request.fileNameToken = juce::Uuid().toDashedString();
     request.stems = std::move(selectedStems);
-    request.overlap = overlapForStemQuality(readOptionalString(payload, "quality").value_or(juce::String{}));
-    request.shifts = shiftsForStemQuality(readOptionalString(payload, "quality").value_or(juce::String{}));
+    const auto quality = readOptionalString(payload, "quality").value_or(juce::String{});
+    request.overlap = overlapForStemQuality(quality);
+    request.shifts = shiftsForStemQuality(quality);
     // Optional Mel-Band RoFormer ("Vocal Quality Pack") core .onnx. When the
     // renderer supplies it (the pack is installed and enabled), vocals use it.
     const auto roformerPath = readOptionalString(payload, "roformerModelPath").value_or(juce::String{});
@@ -333,15 +334,10 @@ void handleStemSeparateCancel(const juce::var& payload,
 
 double overlapForStemQuality(const juce::String& quality)
 {
-    // Window overlap per preset. The chunk overlap-add is counter-normalised
-    // (unity gain at any overlap), so overlap only affects seam smoothness, not
-    // level — and for the RoFormer packs the SDR difference between 0.50 and 0.25
-    // is negligible (<0.1 dB) while 0.50 costs ~1.5x the model runs. "best" was
-    // dropped from 0.50 to 0.25 (matching balanced) after per-window benchmarks
-    // showed the extra runs dominated wall-clock with no audible gain; the real
-    // "best" quality/speed headroom now comes from the model export, not overlap.
-    if (quality == "fast") return 0.10;
-    return 0.25; // best / balanced / unknown
+    if (quality == "fast") return 0.05;
+    // Higher overlap added model runs without an audible gain in RoFormer benchmarks.
+    if (quality == "best") return 0.25;
+    return StemSeparationRequest::kBalancedOverlap;
 }
 
 int shiftsForStemQuality(const juce::String& quality)

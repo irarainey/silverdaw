@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { stemChunkLabel, stemDurationLabel, stemStageLabel } from '@/lib/stems/stemStageLabel'
 
 describe('stemDurationLabel', () => {
-  it('distinguishes the audio length from the elapsed clock', () => {
-    expect(stemDurationLabel(10_176.928)).toBe('10.177 sec')
-    expect(stemDurationLabel(59_999.9)).toBe('1 min')
-    expect(stemDurationLabel(185_500)).toBe('3 min 5.5 sec')
-    expect(stemDurationLabel(0.1)).toBe('<1 ms')
+  it('rounds to the nearest second before splitting into minutes and seconds', () => {
+    expect(stemDurationLabel(10_176.928)).toBe('10 sec')
+    expect(stemDurationLabel(59_499.9)).toBe('59 sec')
+    expect(stemDurationLabel(59_500)).toBe('1 min')
+    expect(stemDurationLabel(185_500)).toBe('3 min 6 sec')
+  })
+
+  it('distinguishes very short audio from missing durations', () => {
+    expect(stemDurationLabel(499)).toBe('<1 sec')
+    expect(stemDurationLabel(500)).toBe('1 sec')
+    expect(stemDurationLabel(0)).toBe('')
     expect(stemDurationLabel(undefined)).toBe('')
   })
 })

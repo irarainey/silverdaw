@@ -17,6 +17,7 @@
 #include "EnginePlaybackPath.h"
 #include "LamePath.h"
 #include "Log.h"
+#include "MelRoformerSpectral.h"
 #include "Mp3Export.h"
 #include "ProjectSession.h"
 #include "ProjectState.h"
@@ -641,25 +642,25 @@ void testStemsOutputBaseDir()
 
 void testOverlapForStemQuality()
 {
-    // fast trades seam smoothness for fewer model runs; balanced and best share
-    // the long-standing 0.25 overlap. "best" was dropped from 0.50 to 0.25 after
-    // benchmarks showed the extra runs dominated wall-clock with no audible gain
-    // (the overlap-add is counter-normalised, so overlap only affects seams).
-    require(silverdaw::overlapForStemQuality("fast") < silverdaw::overlapForStemQuality("balanced"),
-            "fast overlaps less than balanced");
-    requireNear(silverdaw::overlapForStemQuality("best"),
-                silverdaw::overlapForStemQuality("balanced"), 1e-9,
-                "best and balanced share the same overlap");
-    requireNear(silverdaw::overlapForStemQuality("best"), 0.25, 1e-9,
-                "best uses the 0.25 overlap (no longer 0.50)");
-    requireNear(silverdaw::overlapForStemQuality("balanced"), 0.25, 1e-9,
-                "balanced preserves the long-standing default overlap");
-    // Absent / unknown values fall back to the balanced default so a malformed
-    // envelope is safe.
-    requireNear(silverdaw::overlapForStemQuality(""), 0.25, 1e-9,
-                "empty quality falls back to balanced");
-    requireNear(silverdaw::overlapForStemQuality("bogus"), 0.25, 1e-9,
-                "unknown quality falls back to balanced");
+    const auto check = [](const juce::String& quality, double expectedOverlap,
+                          size_t vocalChunks, size_t rhythmChunks)
+    {
+        constexpr int trackSamples = 12'589'679; // 4:45.48 at 44.1 kHz
+        const auto overlap = overlapForStemQuality(quality);
+        requireNear(overlap, expectedOverlap, 1e-9, "preset overlap");
+        require(roformerChunkStarts(trackSamples, MelRoformerSpectral::kChunkSamples, overlap).size() == vocalChunks,
+                "preset schedules the expected vocal windows");
+        require(roformerChunkStarts(trackSamples, BsRoformerSpectral::kChunkSamples, overlap).size() == rhythmChunks,
+                "preset schedules the expected shared rhythm windows");
+    };
+    check("fast", 0.05, 28, 38);
+    check("balanced", 0.15, 31, 42);
+    check("best", 0.25, 35, 48);
+
+    const auto balanced = overlapForStemQuality("balanced");
+    requireNear(StemSeparationRequest{}.overlap, balanced, 1e-9, "requests default to balanced");
+    requireNear(overlapForStemQuality(""), balanced, 1e-9, "empty quality falls back to balanced");
+    requireNear(overlapForStemQuality("bogus"), balanced, 1e-9, "unknown quality falls back to balanced");
 }
 
 void testShiftsForStemQuality()

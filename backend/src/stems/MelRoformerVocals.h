@@ -2,8 +2,8 @@
 
 // Mel-Band RoFormer ("Kim Vocal 2" / SYHFT) vocal separator. Wraps the ONNX
 // neural core with the host-side STFT/iSTFT engine (MelRoformerSpectral) and the
-// track-level chunk driver (8 s step / ~11 s window, Hamming overlap-add, peak
-// normalisation) that the model was exported for. Produces an isolated VOCAL
+// track-level chunk driver (~11 s windows, preset-dependent Hamming overlap-add,
+// peak normalisation). Produces an isolated VOCAL
 // stem at the SAME level as the input mixture, so the hybrid separator can keep
 // `other = mix - (vocals + drums + bass)` mixture-consistent.
 //

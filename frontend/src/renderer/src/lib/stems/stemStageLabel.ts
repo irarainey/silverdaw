@@ -37,10 +37,10 @@ export const STEM_STATUS_LABELS: Record<StemStatus, string> = {
 
 export function stemDurationLabel(durationMs: number | undefined): string {
   if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs <= 0) return ''
-  const ms = Math.round(durationMs)
-  if (ms === 0) return '<1 ms'
-  const minutes = Math.floor(ms / 60_000)
-  const seconds = (ms % 60_000) / 1000
+  const totalSeconds = Math.round(durationMs / 1000)
+  if (totalSeconds === 0) return '<1 sec'
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
   if (!minutes) return `${seconds} sec`
   return seconds ? `${minutes} min ${seconds} sec` : `${minutes} min`
 }

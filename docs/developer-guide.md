@@ -3012,12 +3012,12 @@ prompt sends `STEM_PRELOAD_CANCEL` to release speculative sessions. Turning
 the preference off defers model loading until Start.
 
 Each htdemucs specialist model processes fixed 7.8 s stereo segments with a
-quality-selectable overlap (**Fast / Balanced / Best** → 0.10 / 0.25 / 0.50,
+quality-selectable overlap (**Fast / Balanced / Best** → 5% / 15% / 25%,
 sent as `quality` on `STEM_SEPARATE`) and triangular-window weighted overlap-add;
 the same preset overlap now also drives the RoFormer packs' chunk stride, so the
 Fast/Balanced/Best knob is a real speed/quality control on either engine.
-"Best" also applies **vocal test-time augmentation** (the demucs `shifts` trick,
-4 deterministic time-shifts averaged — vocals only, so ~2× cost) to cut the
+On the htdemucs vocal path only, **Best** also applies **test-time augmentation**
+(the demucs `shifts` trick, four deterministic time-shifts averaged) to cut the
 "watery"/phase artefacts. When all four stems are requested the `other` model run
 is skipped and `other = mixture − (vocals + drums + bass)` is synthesised instead
 — a mixture-consistency residual that is faster and loses no energy. Separation

@@ -106,11 +106,9 @@ struct StemSeparationRequest
     {
         return stems.empty() || std::find(stems.begin(), stems.end(), juce::String(stem)) != stems.end();
     }
-    // Overlap-add window overlap fraction in [0, 1). Higher overlaps the
-    // inference windows more, smoothing segment seams at the cost of more
-    // model runs (slower). Resolved from the requested quality preset by the
-    // command layer; the default mirrors the "balanced" preset.
-    double overlap = 0.25;
+    // Higher overlap smooths window joins at the cost of more model runs.
+    static constexpr double kBalancedOverlap = 0.15;
+    double overlap = kBalancedOverlap;
     // Test-time augmentation passes (the demucs `shifts` trick) applied to the
     // VOCALS stem only — vocals are the artefact-sensitive stem and shifting the
     // other specialists would multiply cost for little gain. Each extra shift is
