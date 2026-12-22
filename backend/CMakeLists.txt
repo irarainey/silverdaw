@@ -364,6 +364,14 @@ if(SILVERDAW_ENABLE_STEM_SEPARATION)
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
         FetchContent_MakeAvailable(directml)
 
+        # Header-only Protobuf reader/writer for the in-memory vocal graph.
+        FetchContent_Declare(protozero
+            URL https://codeload.github.com/mapbox/protozero/tar.gz/refs/tags/v1.8.2
+            URL_HASH SHA256=68d1df951b4d8397355c8fc9ffed40d9c06282a877fe847403feac6edcee3ef1
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+            SOURCE_SUBDIR include)
+        FetchContent_MakeAvailable(protozero)
+
         set(ORT_INCLUDE_DIR "${onnxruntime_dml_SOURCE_DIR}/build/native/include")
         set(ORT_LIB "${onnxruntime_dml_SOURCE_DIR}/runtimes/win-x64/native/onnxruntime.lib")
         set(SILVERDAW_ONNXRUNTIME_DLL
@@ -650,6 +658,9 @@ if(SILVERDAW_ENABLE_STEM_SEPARATION)
     if(SILVERDAW_ONNXRUNTIME_DIRECTML)
         target_compile_definitions(silverdaw_backend_core PUBLIC SILVERDAW_ONNXRUNTIME_DIRECTML=1)
         target_link_libraries(silverdaw_backend_core PUBLIC dxgi)
+        target_sources(silverdaw_backend_core PRIVATE src/stems/DirectMLVocalGraph.cpp)
+        set_source_files_properties(src/stems/DirectMLVocalGraph.cpp PROPERTIES
+            INCLUDE_DIRECTORIES "${protozero_SOURCE_DIR}/include")
     endif()
     # The real ONNX inference is only compiled when stem separation is enabled;
     # the factory falls back to a stub otherwise.

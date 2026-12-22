@@ -1,6 +1,6 @@
 # Project Context — Silverdaw
 
-_Last reviewed: 2026-12-19 · Owner: @irarainey_
+_Last reviewed: 2026-12-22 · Owner: @irarainey_
 
 The small, always-on source of truth. Read this first. It is mostly an index —
 inline only what is `CRITICAL`; open the linked documents only when a task
@@ -84,6 +84,8 @@ known BPM, or **Simple** with no grid at all (ADR 0030,
 Rubber Band's transient and pitch options are now derived from the shift itself
 rather than from the warp mode alone, which changes how an already-released
 project that uses pitch shift sounds (ADR 0031).
+For changes since release, see [Unreleased](CHANGELOG.md#unreleased) and the
+[stem separation guide](docs/developer-guide.md#stem-separation).
 The **latest release is [1.14.0](docs/development-plan.md#release-acceptance-1140)**.
 It adds a selected clip count and fixes project saving, waveform rendering,
 effects, automation and export issues.

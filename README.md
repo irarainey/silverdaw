@@ -142,14 +142,12 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
 - **Metronome.** Toggle an audible click that follows the project tempo from the
   timing display, so you can check by ear whether a loop or beat sits in time
   with the BPM. It is off by default and its state is saved with the project.
-- **Stem separation.** Split a track into vocals, drums, bass, and other parts
-  and drop each onto its own track to remix and recombine — non-destructive, with
-  optional GPU acceleration. Each stem keeps the original's tempo, key, and
-  artwork. High-quality **RoFormer models** (~1 GB together) do the
-  separation by default, with a backup model available on demand. A
-  **Fast / Balanced / Best** speed control and optional one-click cleanup let you
-  trade speed for polish, and an optional per-run **reverb & echo removal** cleans
-  room reverb and slap-back off the vocal as it separates.
+- **Stem separation.** Choose vocals, drums, bass or other parts. Separate a
+  timeline clip to put each part on its own aligned track, or separate a whole
+  file in the Library to keep the parts there for later. **Fast**, **Balanced**
+  and **Best** use increasing overlap between sections to smooth the joins at
+  the cost of more processing. You can also enable GPU acceleration, clean up
+  individual parts or remove reverb and echo from vocals.
 - **Split stereo channels.** Use **Transform ▸ Split Stereo Channels…** on a
   stereo clip to split its **Left** and/or **Right** channel onto its own new
   track — each channel becomes a stereo clip carrying only that side (copied to
@@ -310,6 +308,9 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
 
 ## Stem separation models
 
+This section includes [unreleased changes](CHANGELOG.md#unreleased) to model
+management and GPU processing.
+
 Silverdaw's stem separation is powered by open, machine-learning models. To keep
 the download small, **no models ship inside the app**. Choose the stems you
 want first. Silverdaw then asks to download only the models you need that
@@ -321,13 +322,22 @@ from there:
 
 - **[huggingface.co/silverdaw](https://huggingface.co/silverdaw)**
 
-By default Silverdaw uses the higher-quality **RoFormer** models (vocals and
-drums/bass, ~1 GB total), with a **backup** model available on demand.
-Nothing is uploaded — separation runs entirely on your own machine.
+The default **RoFormer** models cover vocals and drums/bass (~1 GB together).
+Drums and bass share one model. When you choose all four parts, Silverdaw
+creates **Other** from what's left after subtracting vocals, drums and bass.
+Choosing **Other** without all three needs the backup model. Separation runs
+on your computer; your audio is never uploaded.
 
 In **Preferences ▸ Stems**, use **Locate…** to point Silverdaw at a model
 you already have, or **Remove…** to free up space taken by a download.
-Removing a model leaves existing stems and manually located copies untouched.
+Confirming removal deletes that download immediately, not when you click
+**Save**. Existing stems and manually located copies are untouched. You can
+download a missing model again the next time you need it.
+
+By default Silverdaw starts loading installed models while you choose stems.
+Turn off **Preload models when choosing stems** to wait until you click
+**Start**. GPU acceleration is optional. With it enabled, all three presets
+use the optimised vocal model on supported GPUs without another download.
 
 ## Documentation
 

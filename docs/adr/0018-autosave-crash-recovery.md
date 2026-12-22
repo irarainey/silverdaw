@@ -12,18 +12,18 @@ OS-level mechanism:
   the Electron `userData` directory under `autosave/<projectId>/`. The renderer
   requests an immediate first snapshot when the timer starts; `before-quit`
   flushes application preferences, not another project snapshot.
-- On launch, `RecoveryDialog` offers to restore any project whose autosave is
-  newer than its backing file (or whose backing file is missing/untitled).
-  Restoring loads the autosave and marks the project **dirty**, so the user must
-  explicitly Save.
+- On launch, `RecoveryDialog` offers completed snapshots for untitled projects
+  and projects whose backing file is missing. If the file exists, the snapshot
+  must be more than 500 ms newer. Restoring marks the project **dirty**, so the
+  user must explicitly Save.
 - A conscious discard ("Don't save" in the unsaved-changes prompt) clears that
   project's autosave bucket before exit, so a deliberate discard is never
   resurrected as recovery.
 
 Per-`projectId` buckets are what the mid-session recovery coordinator (ADR 0008)
-matches against when reloading into a freshly respawned engine. Full detail:
-`docs/developer-guide.md` autosave section and `docs/development-plan.md` →
-Auto-save & recovery.
+matches against when reloading into a freshly respawned engine. See
+[Project Save / Load](../development-plan.md#713-project-save--load) and the
+[recovery checks](../../frontend/src/main/ipc/autosaveHandlers.ts).
 
 ## Why
 

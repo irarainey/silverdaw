@@ -20,8 +20,8 @@ tags:
 
 A host-STFT ONNX export of a 4-stem **BS-RoFormer** music source-separation model
 (drums / bass / other / vocals), used by [Silverdaw](https://github.com/irarainey/silverdaw)
-as its optional higher-quality **drums + bass** model. Silverdaw runs the model
-once for **drums** and **bass** rather than running it separately for each.
+as its primary **drums + bass** model. Silverdaw runs the model once per
+window and reconstructs only the requested drums and bass outputs.
 It does not use this graph's vocals or `other` output. When all four stems
 are requested, `other` is the mixture minus vocals, drums and bass; a partial
 selection that includes `other` uses the htdemucs `other` model.

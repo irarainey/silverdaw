@@ -12,6 +12,7 @@
 
 - **Stem separation** uses less memory on long recordings and skips duplicate
   work at the end of clips.
+- GPU stem separation keeps more of the vocal processing on the graphics card.
 - The Fast, Balanced and Best stem separation presets now vary the overlap
   between audio sections to give you a clearer choice between speed and sound
   quality.

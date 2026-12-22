@@ -8,6 +8,9 @@
 #if defined(SILVERDAW_STEM_SEPARATION)
 #include "StemOnnxSessions.h"
 #endif
+#if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
+#include "DirectMLVocalGraph.h"
+#endif
 
 namespace silverdaw::tests
 {
@@ -265,6 +268,40 @@ void testInvalidChunkOutput()
 }
 #endif
 
+#if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
+void testVocalGraphConversion()
+{
+    // A 2x2 FP32 opset-23 RMSNormalization with scale [2, -1] and the pack's epsilon.
+    juce::MemoryOutputStream graph;
+    require(juce::Base64::convertFromBase64(
+                graph,
+                "CAo6mgEKTgoBeAoFc2NhbGUSAXkaBG5vcm0iEFJNU05vcm1hbGl6YXRpb24qFAoEYXhpcxj///////////8BoAECKhEKB2Vw"
+                "c2lsb24VzLyMK6ABARIHZml4dHVyZSoVCAIQASIIAAAAQAAAgL9CBXNjYWxlWhMKAXgSDgoMCAESCAoCCAIKAggCYhMKAXkS"
+                "DgoMCAESCAoCCAIKAggCQgQKABAXQhEKDWNvbS5taWNyb3NvZnQQAQ=="),
+            "decode vocal graph fixture");
+    const auto model =
+        stems::detail::lowerVocalGraphToOpset21({static_cast<const char*>(graph.getData()), graph.getDataSize()});
+    require(model.find("RMSNormalization") == std::string::npos, "the unsupported operator must be removed");
+    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "vocal-graph");
+    Ort::SessionOptions options;
+    Ort::Session session(env, model.data(), model.size(), options);
+    require(session.GetOpset("") == 21 && session.GetOpset("com.microsoft") == 1,
+            "lower the default opset only, leaving the attention operators unchanged");
+    const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    std::array<float, 4> samples{3, 4, 0, 1.0e-6f};
+    const int64_t shape[] = {2, 2};
+    const auto input = Ort::Value::CreateTensor<float>(memory, samples.data(), samples.size(), shape, 2);
+    const char* x = "x";
+    const char* y = "y";
+    const auto output = session.Run(Ort::RunOptions{}, &x, &input, 1, &y, 1);
+    const auto* values = output[0].GetTensorData<float>();
+    requireNear(values[0], 6.0 / std::sqrt(12.5), 1e-5, "normalise over the last axis");
+    requireNear(values[1], -4.0 / std::sqrt(12.5), 1e-5, "preserve per-bin scale");
+    requireNear(values[2], 0.0, 1e-5, "zero input stays zero");
+    requireNear(values[3], -1.0 / std::sqrt(1.5), 1e-5, "preserve the vocal pack epsilon near silence");
+}
+#endif
+
 void testSharedPasses()
 {
     StemSeparationRequest request;
@@ -299,8 +336,8 @@ void testModelWeightedProgress()
     constexpr int fullTrackSamples = 12'589'679;
     const auto cold = makeStemProgressPlan(request, fullTrackSamples, 300000, 0.1, true, true, timings.vocalWeight(true));
     const auto vocalEnd = cold.bands[0].percentAtChunk(cold.bands[0].chunks);
-    require(cold.chunks.total == 69 && vocalEnd > 65.0 && vocalEnd < 75.0,
-            "the first full-track GPU job should reflect the measured vocal share, not 29/69");
+    require(cold.chunks.total == 69 && vocalEnd > 43.0 && vocalEnd < 50.0,
+            "the optimised GPU vocal pass should take just under half the first job");
 
     timings.record(true, "vocals", 18000);
     timings.record(true, "vocals", 24000);
@@ -351,6 +388,9 @@ void addStemChunkTests(std::vector<TestCase>& tests)
 {
     tests.push_back({"stem preload hands an in-flight model to Start", testStemPreloadHandoff});
     tests.push_back({"stem preload cancellation only releases the matching picker", testStemPreloadCancellation});
+#if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
+    tests.push_back({"stem DirectML vocal graph preserves scaled normalisation", testVocalGraphConversion});
+#endif
 #if defined(SILVERDAW_STEM_SEPARATION)
     tests.push_back({"stem GPU fallback retries only the failed chunk", testFailedChunkOnly});
     tests.push_back({"stem GPU memory retry can stay on the GPU", testGpuMemoryRetry});

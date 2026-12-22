@@ -5,6 +5,9 @@
 
 #include "OnnxLogging.h"
 #include "StemOnnxProvider.h"
+#ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+#include "DirectMLVocalGraph.h"
+#endif
 
 namespace silverdaw
 {
@@ -15,6 +18,27 @@ using Clock = std::chrono::steady_clock;
 double elapsedMs(Clock::time_point start)
 {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+std::unique_ptr<Ort::Session> createStemSession(Ort::Env& env, const Ort::SessionOptions& options,
+                                                const StemModelPass& pass, bool usesGpu)
+{
+#ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+    if (usesGpu && pass.model == "vocals")
+    {
+        if (auto session = stems::tryDirectMLVocalSession(env, options, pass.file))
+            return session;
+    }
+#endif
+    const auto path = pass.file.getFullPathName();
+    if (!usesGpu && pass.roformer)
+    {
+        // RoFormer memory patterns can allocate a second multi-GiB workspace on chunk two.
+        auto cpuOptions = options.Clone();
+        cpuOptions.DisableMemPattern();
+        return std::make_unique<Ort::Session>(env, path.toWideCharPointer(), cpuOptions);
+    }
+    return std::make_unique<Ort::Session>(env, path.toWideCharPointer(), options);
 }
 } // namespace
 
@@ -150,18 +174,9 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
     {
         if (!retry && pass.onModelState) pass.onModelState(StemModelState::Loading);
         model = {};
-        const auto path = pass.file.getFullPathName();
         Model loaded;
         loaded.file = pass.file;
-        if (!usesGpu && pass.roformer)
-        {
-            // RoFormer memory patterns can allocate a second multi-GiB workspace on chunk two.
-            auto cpuOptions = options.Clone();
-            cpuOptions.DisableMemPattern();
-            loaded.session = std::make_unique<Ort::Session>(env, path.toWideCharPointer(), cpuOptions);
-        }
-        else
-            loaded.session = std::make_unique<Ort::Session>(env, path.toWideCharPointer(), options);
+        loaded.session = createStemSession(env, options, pass, usesGpu);
 
         Ort::AllocatorWithDefaultOptions allocator;
         for (size_t i = 0; i < tensorCount; ++i)

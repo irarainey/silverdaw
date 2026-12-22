@@ -26,8 +26,8 @@ double StemChunkTimings::vocalWeight(bool gpu) const
     const auto& provider = gpu ? gpuTimes : cpuTimes;
     if (provider.vocals.count && provider.rhythm.count)
         return provider.vocals.ms / provider.rhythm.ms;
-    // Cold-start profiles: roughly 21 s vs 6 s on DirectML, comparable times on CPU.
-    return gpu ? 3.5 : 1.0;
+    // Cold-start profiles: roughly 7.5 s vs 6.5 s on DirectML, comparable times on CPU.
+    return gpu ? 1.2 : 1.0;
 }
 
 double StemProgressBand::percentAtChunk(int completed) const

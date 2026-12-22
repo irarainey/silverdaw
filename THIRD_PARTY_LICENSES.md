@@ -70,6 +70,42 @@ SOFTWARE.
   BSD-3-Clause text is in
   `backend/build/_deps/ixwebsocket-src/LICENSE.txt`.
 
+### Protozero — © 2022 Mapbox
+
+- **Licence**: BSD 2-Clause.
+- **Source**: <https://github.com/mapbox/protozero>
+- **Notice**: Header-only Protobuf reader and writer for the DirectML vocal
+  graph. The licence from `backend/build/_deps/protozero-src/LICENSE.md` is:
+
+```text
+Copyright (C) 2022, Mapbox.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in
+   the documentation and/or other materials provided with the
+   distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ### Rubber Band Library — © Particular Programs Ltd. and contributors
 
 - **Licence**: GNU General Public License v2 or later (GPL-2.0+).
@@ -220,7 +256,8 @@ SOFTWARE.
 Managed downloads go under `%USERPROFILE%\Silverdaw\Models\<manifest-id>`,
 not in the release package. The downloader checks newly fetched files against
 pinned SHA-256 hashes. Adopting existing model files checks expected names and
-byte sizes; it does not rehash them.
+byte sizes; it does not rehash them. Separately, before optimising the vocal
+graph in memory, the DirectML loader checks the graph's size and SHA-256.
 
 ### htdemucs fine-tuned — 4-stem separation model (backup)
 
@@ -261,9 +298,9 @@ byte sizes; it does not rehash them.
   Architecture from `lucidrains/BS-RoFormer` (MIT). Silverdaw exports the
   checkpoint to a host-STFT ONNX (STFT/iSTFT stripped out of the graph) using an
   MIT export pipeline derived from `elicwhite/bs-roformer-web`.
-- **Use**: higher-quality drums + bass model, used automatically for drums and
-  bass once installed (in place of the htdemucs backup) unless the user forces
-  the backup. One model run extracts both drums and bass.
+- **Use**: primary drums and bass model unless the user forces the backup.
+  One inference pass covers both parts. Silverdaw reconstructs only the
+  requested drums and bass outputs.
 - **Source**: <https://github.com/ZFTurbo/Music-Source-Separation-Training>
   (checkpoint + config, v1.0.12). Silverdaw's host-STFT ONNX export is
   distributed at
