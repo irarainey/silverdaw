@@ -68,7 +68,7 @@ void handleLibraryAdd(const juce::var& payload, AudioEngine& engine, ProjectStat
     const int sampleRate = static_cast<int>(payload.getProperty("sampleRate", 0));
     const int channelCount = static_cast<int>(payload.getProperty("channelCount", 0));
     const juce::String playbackPath = tryGetRequiredString(payload, "playbackFilePath").value_or(juce::String{});
-    const juce::String key = tryGetRequiredString(payload, "key").value_or(juce::String{});
+    const juce::String key = readOptionalString(payload, "key").value_or(juce::String{});
     const juce::String kind = tryGetRequiredString(payload, "kind").value_or(juce::String{});
     // name/sourceItemId/sourceClipId are optional: only clips and stems carry provenance.
     const juce::String displayName = readOptionalString(payload, "name").value_or(juce::String{});
