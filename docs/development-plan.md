@@ -1,8 +1,13 @@
 # Silverdaw — Technical Design & Implementation Plan
 
-Latest release: **[1.14.0](#release-acceptance-1140)**.
-The design sections include [unreleased work](../CHANGELOG.md#unreleased).
+Latest release: **[1.15.0](#release-acceptance-1150)**.
 Release acceptance records describe the named versions, not the current build.
+
+## Release acceptance (1.15.0)
+
+The [1.15.0 changelog](../CHANGELOG.md#1150) covers selective model downloads,
+removal and preloading, stem quality presets, GPU processing and recovery,
+progress reporting, clip alignment and startup fixes.
 
 ## Release acceptance (1.14.0)
 
@@ -1155,7 +1160,7 @@ type-checked list of every currently-defined envelope.
 { "type": "PROJECT_SET_VIEW", "payload": { "pxPerSecond": 80.0, "scrollX": 1240 } }
 
 // Backend → Renderer (state updates and events)
-{ "type": "READY", "payload": { "version": "1.14.0" } }
+{ "type": "READY", "payload": { "version": "1.15.0" } }
 { "type": "PROJECT_STATE", "payload": { "filePath": null, "name": "Untitled",
   "bpm": 100, "projectLengthMs": 0, "viewPxPerSecond": 60,
   "viewScrollX": 0, "playheadMs": 0,

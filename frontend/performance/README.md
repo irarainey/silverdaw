@@ -1,6 +1,6 @@
 # Performance benchmarks
 
-[**1.14.0**](../../docs/development-plan.md#release-acceptance-1140) is the
+[**1.15.0**](../../docs/development-plan.md#release-acceptance-1150) is the
 latest release. The benchmarks below are historical, not measurements of this
 release. The [1.10.1 release record](../../docs/development-plan.md#release-acceptance-1101)
 documents the automated checks and local assets verified on 2026-11-16.

@@ -308,9 +308,6 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
 
 ## Stem separation models
 
-This section includes [unreleased changes](CHANGELOG.md#unreleased) to model
-management and GPU processing.
-
 Silverdaw's stem separation is powered by open, machine-learning models. To keep
 the download small, **no models ship inside the app**. Choose the stems you
 want first. Silverdaw then asks to download only the models you need that
