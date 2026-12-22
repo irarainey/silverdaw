@@ -105,28 +105,13 @@ struct BsRoformerRhythm::Impl
         out.drums.clear();
         out.bass.clear();
 
-        // Planar, RAW (mixture-level) input; mono mirrored to stereo if needed.
-        // The mask is scale-linear, so feeding the mixture directly yields stems
-        // at the mixture's level — keeping the residual `other` consistent.
-        std::vector<float> mixPlanar(static_cast<size_t>(Spec::kChannels) * numSamples, 0.0f);
-        for (int ch = 0; ch < Spec::kChannels; ++ch)
-        {
-            const int srcCh = std::min(ch, mixture.getNumChannels() - 1);
-            const float* src = mixture.getReadPointer(srcCh);
-            std::copy_n(src, numSamples, mixPlanar.data() + static_cast<size_t>(ch) * numSamples);
-        }
-
         std::vector<float> specReal(static_cast<size_t>(Spec::kSpecFloats));
         std::vector<float> specImag(static_cast<size_t>(Spec::kSpecFloats));
         std::vector<float> outReal(static_cast<size_t>(Spec::kOutFloats));
         std::vector<float> outImag(static_cast<size_t>(Spec::kOutFloats));
         std::vector<float> chunk(static_cast<size_t>(Spec::kChunkFloats));
         std::vector<float> sep(static_cast<size_t>(Spec::kChunkFloats));
-        // Overlap-add accumulators. `float` is ample (each output sample is a weighted sum
-        // of only a few overlapping chunks, not a long cumulative sum) and halves the
-        // largest per-run allocation on long songs; `counter` is channel-independent (mono).
-        std::vector<float> drumsAcc(static_cast<size_t>(Spec::kChannels) * numSamples, 0.0f);
-        std::vector<float> bassAcc(static_cast<size_t>(Spec::kChannels) * numSamples, 0.0f);
+        // Accumulate directly into the two outputs; the weights are common to both.
         std::vector<float> counter(static_cast<size_t>(numSamples), 0.0f);
 
         const auto hwin = rhythmOverlapWindow(Spec::kChunkSamples);
@@ -151,12 +136,12 @@ struct BsRoformerRhythm::Impl
         performance.setupMs = elapsedMs(setupStarted);
 
         // OLA one stem's reconstruction (already in `sep`) into its accumulator.
-        const auto overlapAdd = [&](std::vector<float>& acc, int cstart)
+        const auto overlapAdd = [&](juce::AudioBuffer<float>& acc, int cstart)
         {
             for (int ch = 0; ch < Spec::kChannels; ++ch)
             {
                 const float* s = sep.data() + static_cast<size_t>(ch) * Spec::kChunkSamples;
-                float* a = acc.data() + static_cast<size_t>(ch) * numSamples + cstart;
+                float* a = acc.getWritePointer(ch, cstart);
                 for (int i = 0; i < clen; ++i)
                     a[i] += s[i] * hwin[static_cast<size_t>(i)];
             }
@@ -168,15 +153,7 @@ struct BsRoformerRhythm::Impl
                 throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
 
             const auto hostPrepareStarted = Clock::now();
-            std::fill(chunk.begin(), chunk.end(), 0.0f);
-            for (int ch = 0; ch < Spec::kChannels; ++ch)
-            {
-                const float* src = mixPlanar.data() + static_cast<size_t>(ch) * numSamples + cstart;
-                std::copy_n(src, clen,
-                            chunk.begin()
-                                + static_cast<std::ptrdiff_t>(static_cast<size_t>(ch)
-                                                              * Spec::kChunkSamples));
-            }
+            prepareRoformerChunk(mixture, cstart, 1.0f, chunk);
 
             impl_analyze(specReal, specImag, chunk);
             performance.hostPrepareMs += elapsedMs(hostPrepareStarted);
@@ -195,7 +172,7 @@ struct BsRoformerRhythm::Impl
                                     sep.data());
             performance.synthesisMs += elapsedMs(synthesisStarted);
             auto overlapAddStarted = Clock::now();
-            overlapAdd(drumsAcc, cstart);
+            overlapAdd(out.drums, cstart);
             performance.overlapAddMs += elapsedMs(overlapAddStarted);
             const auto bassSynthesisStarted = Clock::now();
             spectral.synthesizeStem(outReal.data() + static_cast<size_t>(kBassIndex) * Spec::kSpecFloats,
@@ -203,7 +180,7 @@ struct BsRoformerRhythm::Impl
                                     sep.data());
             performance.synthesisMs += elapsedMs(bassSynthesisStarted);
             overlapAddStarted = Clock::now();
-            overlapAdd(bassAcc, cstart);
+            overlapAdd(out.bass, cstart);
 
             for (int i = 0; i < clen; ++i)
                 counter[static_cast<size_t>(cstart + i)] += hwin[static_cast<size_t>(i)];
@@ -213,19 +190,18 @@ struct BsRoformerRhythm::Impl
             if (onProgress) onProgress(static_cast<double>(performance.chunks) / static_cast<double>(starts.size()));
         }
 
-        const auto finalise = [&](std::vector<float>& acc, juce::AudioBuffer<float>& dst)
+        const auto finalise = [&](juce::AudioBuffer<float>& dst)
         {
             for (int ch = 0; ch < Spec::kChannels; ++ch)
             {
                 float* o = dst.getWritePointer(ch);
-                const float* a = acc.data() + static_cast<size_t>(ch) * numSamples;
                 for (int i = 0; i < numSamples; ++i)
-                    o[i] = a[i] / std::max(counter[static_cast<size_t>(i)], 1.0e-10f);
+                    o[i] /= std::max(counter[static_cast<size_t>(i)], 1.0e-10f);
             }
         };
         const auto finaliseStarted = Clock::now();
-        finalise(drumsAcc, out.drums);
-        finalise(bassAcc, out.bass);
+        finalise(out.drums);
+        finalise(out.bass);
         performance.finaliseMs = elapsedMs(finaliseStarted);
         logRoformerPerformance(performanceJobId, "rhythm", performance);
         if (onProgress) onProgress(1.0);

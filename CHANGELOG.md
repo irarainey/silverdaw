@@ -8,18 +8,23 @@
 
 ### Changed
 
-- Stem separation asks for only the missing models needed for the stems you select.
+- Silverdaw only asks you to download missing models for the stems you select.
+- Stem separation uses less memory on long recordings.
 
 ### Fixed
 
-- Fixed a crash that could occur during GPU-accelerated stem separation.
-- Separated stems now stay aligned with the source clip, and cancelling stops further imports.
-- Stem separation now preserves clip playback settings and reports incomplete results.
+- Fixed a crash when using the GPU to separate stems.
+- Separated stems now line up with the original clip.
+- Cancelling stem separation stops Silverdaw from importing more stems.
+- Separated stems keep the original clip's playback settings.
+- Silverdaw now tells you if any requested stems are missing.
 - Opening another project no longer interrupts stem separation.
-- Stem separation now uses the current recording and keeps trimmed stems in time.
-- Closing Silverdaw during stem separation now asks before cancelling.
-- Stem separation now checks output files and preserves audio at clip boundaries.
-- Fixed stem files overwriting one another when a track had a long name.
+- Stem separation now uses the current recording.
+- Trimmed stems stay in time.
+- Silverdaw asks before cancelling stem separation when you close the app.
+- Silverdaw now checks the files it creates during stem separation.
+- Separated stems keep the audio at the start and end of the clip.
+- Long track names no longer cause stem files to overwrite one another.
 
 ## 1.14.0
 

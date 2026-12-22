@@ -1,4 +1,5 @@
 #include "StemAudioPreparation.h"
+#include "StemAudioFiles.h"
 
 #include <cmath>
 #include <limits>
@@ -17,6 +18,26 @@ std::vector<int> roformerChunkStarts(int numSamples, int chunkSamples, double ov
         starts.push_back(offset);
     starts.push_back(last);
     return starts;
+}
+
+void prepareRoformerChunk(const juce::AudioBuffer<float>& mixture, int start, float scale,
+                          std::vector<float>& stereoChunk)
+{
+    const auto chunkSamples = static_cast<int>(stereoChunk.size() / kModelChannels);
+    jassert(chunkSamples > 0 && stereoChunk.size() % kModelChannels == 0);
+    jassert(start >= 0 && start < mixture.getNumSamples() && mixture.getNumChannels() > 0);
+    const int count = juce::jmin(chunkSamples, mixture.getNumSamples() - start);
+    for (int channel = 0; channel < kModelChannels; ++channel)
+    {
+        const auto* src = mixture.getReadPointer(juce::jmin(channel, mixture.getNumChannels() - 1), start);
+        auto* dst = stereoChunk.data() + static_cast<size_t>(channel) * chunkSamples;
+        if (scale == 1.0f)
+            juce::FloatVectorOperations::copy(dst, src, count);
+        else
+            juce::FloatVectorOperations::copyWithMultiply(dst, src, scale, count);
+        if (count < chunkSamples)
+            juce::FloatVectorOperations::clear(dst + count, chunkSamples - count);
+    }
 }
 
 std::vector<float> rhythmOverlapWindow(int chunkSamples)

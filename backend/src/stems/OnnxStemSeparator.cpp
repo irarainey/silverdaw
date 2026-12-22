@@ -357,16 +357,7 @@ class OnnxStemSeparator : public StemSeparator
         BsRoformerRhythmStems rhythmStems;
         bool rhythmDone = false;
 
-        // Cascaded separation: when both quality packs are in play, subtract the
-        // dedicated vocal pack's (high-SDR) vocal estimate from the mixture BEFORE
-        // the rhythm pack runs, so residual vocal energy can't bleed into drums /
-        // bass. The vocal is captured (unprocessed, at mixture level) the instant
-        // it is produced for output; if the user did not request vocals we run one
-        // internal vocal pass solely for this cancellation. Only meaningful when
-        // both RoFormer packs are active — the htdemucs backup path is unchanged.
         const bool removeVocalsBeforeRhythm = haveVocalPack && useRhythmPack;
-        juce::AudioBuffer<float> vocalForRemoval;
-        bool vocalForRemovalReady = false;
 
         // Whether a given stem has its optional post-separation cleanup enabled.
         const auto cleanupEnabledFor = [&request](const juce::String& st) -> bool
@@ -443,6 +434,13 @@ class OnnxStemSeparator : public StemSeparator
             rawMix = denormaliseStemMixture(mixture, kModelChannels, norm.mean, norm.std);
             logPerformance(request.jobId, "raw-mixture", rawMixtureStarted);
         }
+
+        // Only rhythm still needs rawMix after vocal inference. The residual uses mixture.
+        const auto subtractVocals = [&](const juce::AudioBuffer<float>& vocal)
+        {
+            for (int ch = 0; ch < kModelChannels; ++ch)
+                juce::FloatVectorOperations::subtract(rawMix.getWritePointer(ch), vocal.getReadPointer(ch), numSamples);
+        };
 
         // Keep the files alive until the vocal worker joins, including on failure.
         StemWavOutputs outputs;
@@ -531,14 +529,8 @@ class OnnxStemSeparator : public StemSeparator
                         },
                         request.jobId);
 
-                    // Capture this (unprocessed) vocal so the rhythm pack can be fed
-                    // a vocal-removed mixture — cleanup runs later and must not alter
-                    // the estimate used for cancellation.
-                    if (removeVocalsBeforeRhythm)
-                    {
-                        vocalForRemoval.makeCopyOf(stemBuffer);
-                        vocalForRemovalReady = true;
-                    }
+                    // Subtract the unprocessed estimate before handing it to cleanup.
+                    if (removeVocalsBeforeRhythm) subtractVocals(stemBuffer);
                 }
                 else if (useRhythmPack && (juce::String(stem) == "drums" ||
                                            juce::String(stem) == "bass"))
@@ -552,20 +544,15 @@ class OnnxStemSeparator : public StemSeparator
                     {
                         double rhythmBase = stemBase;
                         double rhythmSpan = sepSpan;
-                        juce::AudioBuffer<float> rhythmInput;
-                        const juce::AudioBuffer<float>* rhythmSource = &rawMix;
 
                         if (removeVocalsBeforeRhythm)
                         {
-                            // Need a vocal estimate to subtract. Normally captured
-                            // from the vocals output above; if vocals wasn't selected,
-                            // run one internal vocal pass (front 40% of the band).
-                            if (! vocalForRemovalReady)
+                            if (! isSelected("vocals"))
                             {
                                 const double vocalSpan = sepSpan * 0.4;
                                 silverdaw::log::info("stems",
                                     "pre-removing vocals for rhythm (internal vocal pass)");
-                                vocalForRemoval = roformerVocals.separate(
+                                const auto vocalForRemoval = roformerVocals.separate(
                                     request.roformerModelFile, rawMix, request.useGpu, overlap,
                                     [&](double f) { onProgress("separate", stemBase + vocalSpan * f, sepDetail); },
                                     shouldCancel,
@@ -575,20 +562,10 @@ class OnnxStemSeparator : public StemSeparator
                                                    loading ? "vocals" : sepDetail);
                                     },
                                     request.jobId);
-                                vocalForRemovalReady = true;
+                                subtractVocals(vocalForRemoval);
                                 rhythmBase = stemBase + vocalSpan;
                                 rhythmSpan = sepSpan - vocalSpan;
                             }
-                            rhythmInput.setSize(kModelChannels, numSamples);
-                            for (int ch = 0; ch < kModelChannels; ++ch)
-                            {
-                                const float* raw = rawMix.getReadPointer(ch);
-                                const float* voc = vocalForRemoval.getReadPointer(ch);
-                                float* d = rhythmInput.getWritePointer(ch);
-                                for (int i = 0; i < numSamples; ++i)
-                                    d[i] = raw[i] - voc[i];
-                            }
-                            rhythmSource = &rhythmInput;
                             silverdaw::log::info("stems",
                                 "drums/bass via BS-RoFormer rhythm pack (vocal-removed input)");
                         }
@@ -604,7 +581,7 @@ class OnnxStemSeparator : public StemSeparator
                         const char* rhythmDetail =
                             (isSelected("drums") && isSelected("bass")) ? "drums+bass" : stem;
                         rhythmStems = runStemRhythmWithVocalOverlap(
-                            roformerRhythm, request.rhythmModelFile, *rhythmSource,
+                            roformerRhythm, request.rhythmModelFile, rawMix,
                             request.useGpu, overlap, request.jobId, vocalCleanup,
                             {
                                 [&](double fraction)
@@ -622,8 +599,7 @@ class OnnxStemSeparator : public StemSeparator
                             });
                         rhythmDone = true;
                     }
-                    stemBuffer = juce::String(stem) == "drums" ? rhythmStems.drums
-                                                               : rhythmStems.bass;
+                    stemBuffer = std::move(juce::String(stem) == "drums" ? rhythmStems.drums : rhythmStems.bass);
                 }
                 else
                 {

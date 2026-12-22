@@ -416,6 +416,25 @@ void testRoformerChunkStarts()
     require(roformerChunkStarts(201, 80, 0.25) == std::vector<int>{0, 60, 120, 121}, "one-sample tail covered");
 }
 
+void testRoformerChunkPreparation()
+{
+    juce::AudioBuffer<float> source(2, 4);
+    source.clear();
+    source.setSample(0, 1, -0.25f);
+    source.setSample(1, 3, 0.5f);
+    std::vector<float> chunk(6);
+    prepareRoformerChunk(source, 1, 1.0f, chunk);
+    require(chunk == std::vector<float>{-0.25f, 0, 0, 0, 0, 0.5f},
+            "rhythm reads the requested planar stereo window without rescaling");
+
+    juce::AudioBuffer<float> mono(1, 2);
+    mono.setSample(0, 0, 0.5f);
+    mono.setSample(0, 1, -0.5f);
+    prepareRoformerChunk(mono, 0, 0.5f, chunk);
+    require(chunk == std::vector<float>{0.25f, -0.25f, 0, 0.25f, -0.25f, 0},
+            "vocals mirror mono, apply the track scale and clear stale samples in both tails");
+}
+
 void testRhythmWindowEdges()
 {
     const auto weights = rhythmOverlapWindow(BsRoformerSpectral::kChunkSamples);
@@ -787,6 +806,7 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem resampling preserves impulse timing", testStemResamplingTiming});
     tests.push_back({"stem decode rejects truncated WAV", testStemDecodeRejectsTruncatedWav});
     tests.push_back({"stem RoFormer windows cover the tail only once", testRoformerChunkStarts});
+    tests.push_back({"stem RoFormer chunks preserve channel layout, scale and padding", testRoformerChunkPreparation});
     tests.push_back({"stem rhythm overlap preserves outer edges", testRhythmWindowEdges});
     tests.push_back({"stem publication rejects incomplete WAVs", testIncompleteStemPublication});
     tests.push_back({"stem cancellation preserves only published files", testCancelledStemPublication});

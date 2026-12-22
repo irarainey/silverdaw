@@ -3170,11 +3170,12 @@ case the run falls back
 to the CPU; GPU acceleration is therefore treated as a best-effort,
 dedicated-GPU-oriented option rather than a guaranteed speed-up.
 
-The raw, denormalised stereo mixture used by the RoFormer packs is built once
-per job and shared by the vocal and rhythm paths. Backup-only htdemucs jobs do
-not build it. Fixed-shape ONNX tensor wrappers are also reused across chunks,
-and the rhythm spectral engine keeps its iSTFT working buffers for the next
-stem and chunk instead of reallocating them.
+The RoFormer packs prepare input one chunk at a time and accumulate directly
+into their output buffers. After vocal inference, the rhythm path subtracts
+the unprocessed vocal in place from the raw mixture. The normalised mixture
+remains available for backup models and residual reconstruction. Backup-only
+htdemucs jobs do not build the raw mixture. Fixed-shape ONNX tensor wrappers
+are reused across chunks, as are the rhythm spectral engine's iSTFT buffers.
 
 `inferenceIntraOpThreads()` (`stems/InferenceThreads.cpp`) counts physical
 cores via `GetLogicalProcessorInformationEx` and caps the worker count at

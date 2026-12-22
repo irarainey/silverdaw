@@ -109,26 +109,11 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
         peak = std::max(peak, mixture.getMagnitude(ch, 0, numSamples));
     const float scale = peak > 1.0e-9f ? 0.9f / peak : 1.0f;
 
-    // Planar, normalised mixture (mono mirrored to stereo if needed).
-    std::vector<float> mixN(static_cast<size_t>(Spec::kChannels) * numSamples, 0.0f);
-    for (int ch = 0; ch < Spec::kChannels; ++ch)
-    {
-        const int srcCh = std::min(ch, mixture.getNumChannels() - 1);
-        const float* src = mixture.getReadPointer(srcCh);
-        float* dst = mixN.data() + static_cast<size_t>(ch) * numSamples;
-        for (int i = 0; i < numSamples; ++i) dst[i] = src[i] * scale;
-    }
-
     std::vector<float> stft(static_cast<size_t>(Spec::kTensorFloats));
     std::vector<float> masks(static_cast<size_t>(Spec::kTensorFloats));
     std::vector<float> chunk(static_cast<size_t>(Spec::kChunkFloats));
     std::vector<float> sep(static_cast<size_t>(Spec::kChunkFloats));
-    // Overlap-add accumulators. `float` is ample here: each output sample is a weighted
-    // sum of only a handful of overlapping chunks (not a long cumulative sum), so float's
-    // precision is far below the audible/output resolution — and it halves the largest
-    // per-run allocation on long songs. `counter` is channel-independent (the recombination
-    // window is the same for every channel), so a single mono weight track suffices.
-    std::vector<float> target(static_cast<size_t>(Spec::kChannels) * numSamples, 0.0f);
+    // Accumulate into the output with one shared weight per stereo frame.
     std::vector<float> counter(static_cast<size_t>(numSamples), 0.0f);
 
     // Hamming chunk-recombination window (reference host uses Hamming here, Hann
@@ -156,15 +141,7 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
             throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
 
         const auto hostPrepareStarted = Clock::now();
-        std::fill(chunk.begin(), chunk.end(), 0.0f);
-        for (int ch = 0; ch < Spec::kChannels; ++ch)
-        {
-            const float* src = mixN.data() + static_cast<size_t>(ch) * numSamples + cstart;
-            std::copy_n(src, clen,
-                        chunk.begin()
-                            + static_cast<std::ptrdiff_t>(static_cast<size_t>(ch)
-                                                          * Spec::kChunkSamples));
-        }
+        prepareRoformerChunk(mixture, cstart, scale, chunk);
 
         impl->spectral.analyze(chunk.data(), stft.data());
         performance.hostPrepareMs += elapsedMs(hostPrepareStarted);
@@ -183,7 +160,7 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
         for (int ch = 0; ch < Spec::kChannels; ++ch)
         {
             const float* s = sep.data() + static_cast<size_t>(ch) * Spec::kChunkSamples;
-            float* t = target.data() + static_cast<size_t>(ch) * numSamples + cstart;
+            float* t = vocals.getWritePointer(ch, cstart);
             for (int i = 0; i < clen; ++i)
                 t[i] += s[i] * hwin[static_cast<size_t>(i)];
         }
@@ -205,9 +182,8 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
     for (int ch = 0; ch < Spec::kChannels; ++ch)
     {
         float* out = vocals.getWritePointer(ch);
-        const float* t = target.data() + static_cast<size_t>(ch) * numSamples;
         for (int i = 0; i < numSamples; ++i)
-            out[i] = (t[i] / std::max(counter[static_cast<size_t>(i)], 1.0e-10f)) * inv;
+            out[i] = (out[i] / std::max(counter[static_cast<size_t>(i)], 1.0e-10f)) * inv;
     }
     performance.finaliseMs = elapsedMs(finaliseStarted);
     logRoformerPerformance(performanceJobId, "vocals", performance);
