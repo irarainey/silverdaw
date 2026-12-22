@@ -46,11 +46,13 @@ export const projectBridgeHandlers: BridgeInboundHandlers<
     // Authoritative snapshot after AUTH reconciles optimistic state.
     useProjectStore().applyProjectStateSnapshot(payload)
     reconcileStemPlacements(payload)
-    useAppStore().finishRecentProjectOpen()
-    // Only a replacement snapshot means the requested new/opened project has landed.
-    // The initial boot snapshot arrives in the same tick that releases a deferred
-    // start-screen action, so clearing on it would unlock the buttons mid-flight.
-    if (payload.reset === true) useAppStore().finishProjectAction()
+    const app = useAppStore()
+    app.finishRecentProjectOpen()
+    // The boot snapshot releases deferred requests but does not complete them.
+    if (payload.reset === true) {
+      if (payload.filePath === null) app.dismissStartScreen()
+      app.finishProjectAction()
+    }
     const transport = useTransportStore()
     const isInitialBridgeSnapshot = !transport.bridgeReady
     // Only a snapshot that replaces the project (load / new) or that follows an
@@ -64,7 +66,7 @@ export const projectBridgeHandlers: BridgeInboundHandlers<
       transport.resetPlaybackForProjectChange()
     }
     transport.setBridgeReady(true)
-    if (payload.reset === true && payload.filePath) void useAppStore().refreshRecentProjects()
+    if (payload.reset === true && payload.filePath) void app.refreshRecentProjects()
     if (isInitialBridgeSnapshot) {
       useAudioDeviceStore().requestInitialList()
       void useMidiDeviceStore().applyEnabledInputsOnReady()

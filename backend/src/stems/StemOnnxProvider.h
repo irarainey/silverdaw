@@ -5,7 +5,12 @@
 namespace silverdaw
 {
 
-// Returns the configured mode, including CPU fallback after GPU initialisation fails.
-bool configureStemOnnxProvider(Ort::SessionOptions& options, bool useGpu);
+struct StemOnnxProvider
+{
+    bool usesGpu = false;
+    bool unifiedMemory = false;
+};
+
+StemOnnxProvider configureStemOnnxProvider(Ort::SessionOptions& options, bool useGpu);
 
 } // namespace silverdaw

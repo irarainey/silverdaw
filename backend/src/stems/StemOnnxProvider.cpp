@@ -22,7 +22,7 @@ void configureCpuOptions(Ort::SessionOptions& options)
 }
 
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
-bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options)
+bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options, bool& unifiedMemory)
 {
     // ORT 1.24 GetDMLDevice returns a borrowed pointer owned by the options' factory.
     IDMLDevice* dmlDevice = nullptr;
@@ -46,6 +46,12 @@ bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options)
         log::warn("stems", "Could not resolve the selected DirectML adapter description");
         return false;
     }
+    D3D12_FEATURE_DATA_ARCHITECTURE architecture{};
+    if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture))))
+        unifiedMemory = architecture.UMA != FALSE;
+    else
+        log::warn("stems", "Could not query DirectML memory architecture");
+
     LARGE_INTEGER version{};
     juce::String driverVersion;
     if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version)))
@@ -57,14 +63,15 @@ bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options)
     log::info("stems",
               "DirectML selected adapter: " + juce::String(description.Description) + " vendorId=" +
                   juce::String(description.VendorId) + " deviceId=" + juce::String(description.DeviceId) +
-                  " driverVersion=" + driverVersion + " dedicatedMemoryMiB=" +
+                  " driverVersion=" + driverVersion + " unifiedMemory=" + (unifiedMemory ? "1" : "0") +
+                  " dedicatedMemoryMiB=" +
                   juce::String(static_cast<juce::int64>(description.DedicatedVideoMemory / (1024ULL * 1024ULL))));
     return isUnsafeStemGpuDriver(description.VendorId, description.DeviceId, driverVersion);
 }
 #endif
 } // namespace
 
-bool configureStemOnnxProvider(Ort::SessionOptions& options, bool useGpu)
+StemOnnxProvider configureStemOnnxProvider(Ort::SessionOptions& options, bool useGpu)
 {
     configureCpuOptions(options);
     if (useGpu)
@@ -82,13 +89,16 @@ bool configureStemOnnxProvider(Ort::SessionOptions& options, bool useGpu)
                 Ort::GetApi().GetExecutionProviderApi("DML", ORT_API_VERSION, reinterpret_cast<const void**>(&api)));
             if (api == nullptr)
                 throw Ort::Exception("DirectML provider API is unavailable", ORT_FAIL);
-            OrtDmlDeviceOptions deviceOptions{OrtDmlPerformancePreference::HighPerformance, OrtDmlDeviceFilter::Gpu};
-            Ort::ThrowOnError(api->SessionOptionsAppendExecutionProvider_DML2(options, &deviceOptions));
-            if (!hasUnsafeSelectedDriver(*api, options))
+            // Driver metacommands can zero entire RoFormer projections before attention produces NaNs.
+            options.AppendExecutionProvider("DML", {{"performance_preference", "high_performance"},
+                                                     {"device_filter", "gpu"},
+                                                     {"disable_metacommands", "True"}});
+            bool unifiedMemory = false;
+            if (!hasUnsafeSelectedDriver(*api, options, unifiedMemory))
             {
                 log::info("stems", "ONNX execution provider configured: DirectML; preference=high-performance "
-                                   "graphFusion=off cpuSpinning=off");
-                return true;
+                                   "graphFusion=off metacommands=off cpuSpinning=off");
+                return {true, unifiedMemory};
             }
             log::warn("stems", "Selected DirectML driver can crash during model loading; using CPU.");
         }
@@ -103,7 +113,7 @@ bool configureStemOnnxProvider(Ort::SessionOptions& options, bool useGpu)
     }
     log::info("stems", "ONNX execution provider configured: CPU (" + juce::String(stems::inferenceIntraOpThreads()) +
                            " intra-op threads)");
-    return false;
+    return {};
 }
 
 } // namespace silverdaw

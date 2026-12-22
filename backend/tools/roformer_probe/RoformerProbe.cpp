@@ -8,6 +8,7 @@
 
 #include "../../src/core/Log.h"
 #include "../../src/stems/MelRoformerVocals.h"
+#include "../../src/stems/StemOnnxSessions.h"
 
 #include <cmath>
 #include <cstdio>
@@ -53,8 +54,10 @@ int main(int argc, char** argv)
     juce::AudioBuffer<float> vocals;
     try
     {
+        silverdaw::StemOnnxSessions sessions;
+        sessions.configure(useGpu);
         vocals = roformer.separate(
-            modelFile, mix, useGpu, 0.25,
+            modelFile, mix, sessions, 0.25,
             [](double f) { std::printf("\r  progress %.0f%%", f * 100.0); std::fflush(stdout); },
             [] { return false; });
     }

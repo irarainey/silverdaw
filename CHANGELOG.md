@@ -4,27 +4,34 @@
 
 ### Added
 
-- Preferences ▸ Stems lets you remove individual downloaded models.
+- **Preferences ▸ Stems** lets you remove individual downloaded models.
+- **New Project** shows a spinner while the project opens.
 
 ### Changed
 
-- Silverdaw only asks you to download missing models for the stems you select.
-- Stem separation uses less memory on long recordings.
+- **Stem separation** uses less memory on long recordings and skips duplicate
+  work at the end of clips.
+- Separating just drums or bass skips reconstruction of the other stem.
+- GPU separation adds each stem to the timeline as soon as it's ready.
+- After a recoverable GPU failure, only the affected chunk runs again.
+- The stem progress dialog shows clip duration, elapsed time, chunk counts and
+  the status of each stem.
+- Silverdaw asks you to download only the missing models for your selected stems.
+- Stem diagnostics show timings, chunk counts and model input and output levels.
 
 ### Fixed
 
-- Fixed a crash when using the GPU to separate stems.
-- Separated stems now line up with the original clip.
-- Cancelling stem separation stops Silverdaw from importing more stems.
-- Separated stems keep the original clip's playback settings.
-- Silverdaw now tells you if any requested stems are missing.
-- Opening another project no longer interrupts stem separation.
-- Stem separation now uses the current recording.
-- Trimmed stems stay in time.
-- Silverdaw asks before cancelling stem separation when you close the app.
-- Silverdaw now checks the files it creates during stem separation.
-- Separated stems keep the audio at the start and end of the clip.
+- GPU stem separation no longer crashes or produces silent stems on affected
+  graphics cards.
+- Stems stay in sync with trimmed clips and keep their pitch, warp and reverse
+  settings.
+- Separated stems preserve audio at both ends of the clip.
+- Stem separation uses the latest recording instead of an older cached copy.
+- Silverdaw checks stem files before import and reports missing or unplaced stems.
 - Long track names no longer cause stem files to overwrite one another.
+- Cancelling separation stops further stem imports.
+- Projects opened from File Explorer wait for stem separation to finish.
+- Silverdaw asks before cancelling stem separation when you close the app.
 
 ## 1.14.0
 

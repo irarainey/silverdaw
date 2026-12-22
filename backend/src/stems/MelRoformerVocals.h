@@ -17,8 +17,12 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
 
+#include "StemGpuFallback.h"
+
 namespace silverdaw
 {
+
+class MelRoformerSpectral;
 
 class MelRoformerVocals
 {
@@ -34,15 +38,14 @@ public:
     // boundaries and, when true, throws StemSeparationError{Cancelled}. Returns a
     // stereo buffer of the same length as `mixture`, at the mixture's level.
     juce::AudioBuffer<float> separate(const juce::File& modelFile,
-                                      const juce::AudioBuffer<float>& mixture, bool useGpu,
+                                      const juce::AudioBuffer<float>& mixture, StemOnnxSessions& sessions,
                                       double overlap, const std::function<void(double)>& onProgress,
                                       const std::function<bool()>& shouldCancel,
-                                      const std::function<void(bool)>& onModelLoadState = {},
+                                      const StemModelStateFn& onModelState = {},
                                       const juce::String& performanceJobId = {});
 
 private:
-    struct Impl;
-    std::unique_ptr<Impl> impl;
+    std::unique_ptr<MelRoformerSpectral> spectral;
 };
 
 } // namespace silverdaw

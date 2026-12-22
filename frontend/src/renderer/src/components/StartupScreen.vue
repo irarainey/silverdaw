@@ -8,6 +8,7 @@ import { useTransportStore } from '@/stores/transportStore'
 import logoUrl from '@resources/icons/256x256.png'
 import { projectNameFromPath as projectName } from '@/lib/project/projectPath'
 import AppTitleBarWindowControls from '@/components/AppTitleBarWindowControls.vue'
+import BusySpinner from '@/components/BusySpinner.vue'
 
 const props = defineProps<{
   open: boolean
@@ -30,8 +31,9 @@ const transport = useTransportStore()
 const MAX_STARTUP_RECENTS = 3
 const recents = computed(() => app.recentProjects.slice(0, MAX_STARTUP_RECENTS))
 const projectOpenPending = computed(
-  () => app.openingRecentProjectPath !== null || app.projectActionPending
+  () => app.openingRecentProjectPath !== null || app.pendingProjectAction !== null
 )
+const creatingProject = computed(() => app.pendingProjectAction === 'new')
 
 // Initial-connect timeout swaps the screen to focused error mode.
 const bridgeFailed = computed(() => transport.bridgeFailureMessage !== null)
@@ -266,11 +268,17 @@ onBeforeUnmount(() => {
           <button
             ref="newButtonEl"
             type="button"
-            class="rounded bg-sky-600 px-4 py-2 text-sm font-medium text-zinc-50 hover:bg-sky-500 focus:ring-2 focus:ring-sky-400 focus:outline-none"
+            class="relative flex items-center justify-center rounded bg-sky-600 px-4 py-2 text-sm font-medium text-zinc-50 hover:bg-sky-500 focus:ring-2 focus:ring-sky-400 focus:outline-none disabled:cursor-wait"
             :disabled="projectOpenPending"
+            :aria-busy="creatingProject"
             @click="newProject"
           >
             New Project
+            <BusySpinner
+              v-if="creatingProject"
+              size="md"
+              class="absolute right-4"
+            />
           </button>
           <button
             type="button"

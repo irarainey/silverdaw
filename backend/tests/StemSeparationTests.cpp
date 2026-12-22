@@ -6,6 +6,7 @@
 #include "TestRegistry.h"
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <vector>
 
@@ -15,6 +16,7 @@
 #include "DecodedCache.h"
 #include "EnginePlaybackPath.h"
 #include "LamePath.h"
+#include "Log.h"
 #include "Mp3Export.h"
 #include "ProjectSession.h"
 #include "ProjectState.h"
@@ -62,7 +64,7 @@ class FakeSeparator : public silverdaw::StemSeparator
     {
         ++calls;
         sourceFile = request.sourceFile;
-        onProgress("prepare", 0.0, "");
+        onProgress({"prepare", 0.0, ""});
         sawProgress = true;
         if (beforeCancelCheck) beforeCancelCheck();
         if (shouldCancel())
@@ -72,6 +74,9 @@ class FakeSeparator : public silverdaw::StemSeparator
         }
 
         silverdaw::StemSeparationResult result;
+        const StemChunkTotals chunks{2, {2, 0, 0, 0}};
+        onProgress({"separate", 50.0, "vocals", 1, chunks});
+        onProgress({"separate", 98.0, "vocals", 2, chunks});
         const auto file = request.outputDir.getChildFile("vocals.wav");
         file.create();
         const silverdaw::StemResultFile stem{juce::String("vocals"), file, 44100.0, 1000.0, 2};
@@ -116,8 +121,17 @@ void testJobRunsSeparatorAndClearsBusy()
     std::atomic<bool> busy{true};
     std::atomic<bool> cancel{false};
 
-    silverdaw::runStemSeparationJob(makeRequest(dir), separator, bridge, DecodedCache{}, cancel, busy);
-
+    log::initialise(dir.getFullPathName());
+    juce::ScopeGuard closeLog{[] { log::shutdown(); }};
+    auto request = makeRequest(dir);
+    request.stems = {"vocals"};
+    silverdaw::runStemSeparationJob(request, separator, bridge, DecodedCache{}, cancel, busy);
+    const auto trace = dir.getChildFile("backend.log").loadFileAsString();
+    require(trace.contains("phase=separate/vocals chunks=1/2") && trace.contains("phase=separate/vocals chunks=2/2"),
+            "trace every chunk even when progress broadcasts are coalesced");
+    require(trace.contains("partial job=job-1 stem=vocals chunks=2/2 partials=1 requested=1 elapsedMs=") &&
+                trace.contains("summary job=job-1 outcome=ready chunks=2/2 partials=1 requested=1 totalMs="),
+            "time the handoff and final outcome with actual counts");
     require(separator.calls == 1, "separator invoked exactly once");
     require(separator.sawProgress, "progress callback fired");
     require(separator.sawStemReady, "per-stem ready callback fired");
@@ -243,45 +257,17 @@ void testGpuFallbackQuarantine()
     require(! fallback.shouldUseGpu(true), "later GPU requests route to CPU");
 }
 
-void testGpuFallbackRetryProgress()
-{
-    requireNear(silverdaw::mapStemRetryPercent(40.0, 0.0), 40.0, 1e-9,
-                "CPU retry begins at the completed GPU percentage");
-    requireNear(silverdaw::mapStemRetryPercent(40.0, 50.0), 70.0, 1e-9,
-                "CPU retry maps into the remaining progress range");
-    requireNear(silverdaw::mapStemRetryPercent(40.0, 100.0), 100.0, 1e-9,
-                "CPU retry still ends at 100 percent");
-}
-
-void testGpuAttemptPublishesTransactionally()
-{
-    int published = 0;
-    const silverdaw::StemResultFile stem{
-        "vocals", juce::File("vocals.wav"), 44100.0, 1000.0, 2};
-
-    {
-        silverdaw::StemReadyTransaction failedAttempt(
-            [&](const silverdaw::StemResultFile&) { ++published; });
-        failedAttempt.stage(stem);
-    }
-    require(published == 0, "failed GPU attempt does not publish staged stems");
-
-    silverdaw::StemReadyTransaction successfulAttempt(
-        [&](const silverdaw::StemResultFile&) { ++published; });
-    successfulAttempt.stage(stem);
-    successfulAttempt.commit();
-    require(published == 1, "successful GPU attempt publishes each staged stem");
-}
-
 void testRecoverableGpuFaultMessages()
 {
-    require(silverdaw::isRecoverableGpuFaultMessage("DXGI_ERROR_DEVICE_HUNG 0x887A0006"),
+    using silverdaw::classifyStemGpuFault;
+    using silverdaw::StemGpuFault;
+    require(classifyStemGpuFault("DXGI_ERROR_DEVICE_HUNG 0x887A0006") == StemGpuFault::DeviceLost,
             "device loss is recoverable");
-    require(silverdaw::isRecoverableGpuFaultMessage("E_OUTOFMEMORY 0x8007000E"),
+    require(classifyStemGpuFault("E_OUTOFMEMORY 0x8007000E") == StemGpuFault::OutOfMemory,
             "GPU out of memory is recoverable");
-    require(! silverdaw::isRecoverableGpuFaultMessage("Invalid model input dimensions"),
+    require(classifyStemGpuFault("Invalid model input dimensions") == StemGpuFault::Other,
             "unrelated ONNX failures are not recoverable GPU faults");
-    require(! silverdaw::isRecoverableGpuFaultMessage("Cancelled"),
+    require(classifyStemGpuFault("Cancelled") == StemGpuFault::Other,
             "cancellation does not quarantine the GPU");
 }
 
@@ -623,7 +609,7 @@ void testDefaultSeparatorFailsFastWithoutModel()
     try
     {
         silverdaw::StemSeparationRequest request; // empty modelDir -> no weights
-        separator->separate(request, [](const char*, double, const char*) {},
+        separator->separate(request, [](StemProgress) {},
                             [](const silverdaw::StemResultFile&) {}, [] { return false; });
     }
     catch (const silverdaw::StemSeparationError& e)
@@ -797,8 +783,6 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem progress coalesces without hiding transitions", testProgressCoalescing});
     tests.push_back({"stem GPU fallback targets the affected driver only", testUnsafeStemGpuDriver});
     tests.push_back({"stem GPU fallback quarantine persists", testGpuFallbackQuarantine});
-    tests.push_back({"stem GPU fallback retry progress is monotonic", testGpuFallbackRetryProgress});
-    tests.push_back({"stem GPU attempt publishes transactionally", testGpuAttemptPublishesTransactionally});
     tests.push_back({"stem GPU fallback classifies recoverable faults", testRecoverableGpuFaultMessages});
     tests.push_back({"stem long filenames preserve identity", testLongStemNamesKeepTheirIdentity});
     tests.push_back({"stem decode rejects short reads", testStemDecodeRejectsShortReads});

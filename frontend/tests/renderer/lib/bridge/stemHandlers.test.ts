@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { stemBridgeHandlers } from '@/lib/bridge/handlers/stemHandlers'
+import { log } from '@/lib/log'
 import {
   beginStemSeparation,
   clearStemSeparationState,
@@ -44,11 +45,17 @@ it('does not clear a replacement job when the old ready handler resumes', async 
 describe('stem failure handler', () => {
   it.each(['cancelled', 'inference'] as const)('forgets a %s job', (code) => {
     beginStemSeparation('job-1', { sourceItemId: 'item-1', sourceName: 'Song' }, ['vocals'])
+    stemBridgeHandlers.STEM_PROGRESS({
+      jobId: 'job-1', stage: 'separate', percent: 79, chunks: { completed: 2, total: 3 }
+    })
 
     stemBridgeHandlers.STEM_FAILED({ jobId: 'job-1', code, error: 'Stopped' })
 
     expect(forgetStemJob).toHaveBeenCalledExactlyOnceWith('job-1')
     expect(snapshotStemSeparationState()).toBeNull()
+    expect(log.info).toHaveBeenCalledWith('stem-perf', expect.stringContaining(
+      `summary outcome=${code} job=job-1 stage=separate requested=1 chunks=2/3 percent=79.0 elapsedMs=`
+    ))
     if (code === 'cancelled') expect(pushInfo).toHaveBeenCalledWith('Stem separation cancelled')
     else expect(pushError).toHaveBeenCalledWith('Stem separation failed: Stopped')
   })

@@ -8,20 +8,15 @@
 #include <onnxruntime_cxx_api.h>
 
 #include "BsRoformerSpectral.h"
-#include "Log.h"
-#include "OnnxLogging.h"
 #include "RoformerPerformance.h"
 #include "StemAudioPreparation.h"
-#include "StemRunCancellation.h"
-#include "StemSeparator.h"
-#include "StemOnnxProvider.h"
+#include "StemOnnxSessions.h"
 
 namespace silverdaw
 {
 namespace
 {
 using Spec = BsRoformerSpectral;
-constexpr int kModelSampleRate = 44100;
 // The 4-stem model emits [drums, bass, other, vocals]; we keep drums + bass.
 constexpr int kDrumsIndex = 0;
 constexpr int kBassIndex = 1;
@@ -29,60 +24,15 @@ constexpr int kBassIndex = 1;
 
 struct BsRoformerRhythm::Impl
 {
-    Ort::Env env{makeOrtEnv("silverdaw-bsroformer")};
-    Ort::SessionOptions sessionOptions;
-    std::unique_ptr<Ort::Session> session;
-    juce::String sessionPath;
-    bool epConfigured = false;
-    bool epUsesGpu = false;
     BsRoformerSpectral spectral;
 
-    void configureProvider(bool useGpu)
-    {
-        if (epConfigured && epUsesGpu == useGpu && session != nullptr) return;
-        session.reset();
-        sessionPath = {};
-        epUsesGpu = configureStemOnnxProvider(sessionOptions, useGpu);
-        epConfigured = true;
-    }
-
-    Ort::Session& sessionFor(const juce::File& modelFile)
-    {
-        const auto& path = modelFile.getFullPathName();
-        const bool cacheHit = session != nullptr && sessionPath == path;
-        const auto started = std::chrono::steady_clock::now();
-        if (session == nullptr || sessionPath != path)
-        {
-            session = std::make_unique<Ort::Session>(env, path.toWideCharPointer(), sessionOptions);
-            sessionPath = path;
-        }
-        const auto duration = std::chrono::duration<double, std::milli>(
-                                  std::chrono::steady_clock::now() - started)
-                                  .count();
-        silverdaw::log::info(
-            "stem-perf",
-            "session model=" + modelFile.getFileNameWithoutExtension() +
-                " configuredProvider=" + (epUsesGpu ? juce::String("directml") : juce::String("cpu")) +
-                " cache=" + (cacheHit ? juce::String("hit") : juce::String("miss")) +
-                " durationMs=" + juce::String(duration, 1));
-        return *session;
-    }
-
-    // One full separation pass on the configured provider. May throw
-    // Ort::Exception (e.g. DirectML out-of-memory); the caller retries on CPU.
     BsRoformerRhythmStems run(const juce::File& modelFile, const juce::AudioBuffer<float>& mixture,
-                              bool useGpu, double overlap,
+                              StemOnnxSessions& sessions, double overlap,
                               const std::function<void(double)>& onProgress,
-                              const std::function<void(bool)>& onModelLoadState,
+                              const StemModelStateFn& onModelState,
                               const std::function<bool()>& shouldCancel,
-                              const juce::String& performanceJobId)
+                              const juce::String& performanceJobId, RhythmSelection selection)
     {
-        configureProvider(useGpu);
-        const bool cacheMiss = session == nullptr || sessionPath != modelFile.getFullPathName();
-        if (cacheMiss && onModelLoadState) onModelLoadState(true);
-        Ort::Session& sess = sessionFor(modelFile);
-        if (cacheMiss && onModelLoadState) onModelLoadState(false);
-
         using Clock = std::chrono::steady_clock;
         const auto elapsedMs = [](Clock::time_point started)
         {
@@ -91,19 +41,17 @@ struct BsRoformerRhythm::Impl
         RoformerPerformance performance;
         const auto setupStarted = Clock::now();
 
-        Ort::AllocatorWithDefaultOptions allocator;
-        const auto inRealName = sess.GetInputNameAllocated(0, allocator);
-        const auto inImagName = sess.GetInputNameAllocated(1, allocator);
-        const auto outRealName = sess.GetOutputNameAllocated(0, allocator);
-        const auto outImagName = sess.GetOutputNameAllocated(1, allocator);
         const auto memInfo = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
 
         const int numSamples = mixture.getNumSamples();
         BsRoformerRhythmStems out;
-        out.drums.setSize(Spec::kChannels, numSamples);
-        out.bass.setSize(Spec::kChannels, numSamples);
-        out.drums.clear();
-        out.bass.clear();
+        const auto prepareOutput = [numSamples](juce::AudioBuffer<float>& buffer)
+        {
+            buffer.setSize(Spec::kChannels, numSamples);
+            buffer.clear();
+        };
+        if (selection.drums) prepareOutput(out.drums);
+        if (selection.bass) prepareOutput(out.bass);
 
         std::vector<float> specReal(static_cast<size_t>(Spec::kSpecFloats));
         std::vector<float> specImag(static_cast<size_t>(Spec::kSpecFloats));
@@ -129,15 +77,20 @@ struct BsRoformerRhythm::Impl
                                             outShape.data(), outShape.size()),
             Ort::Value::CreateTensor<float>(memInfo, outImag.data(), outImag.size(),
                                             outShape.data(), outShape.size())};
-        const char* inNames[] = {inRealName.get(), inImagName.get()};
-        const char* outNames[] = {outRealName.get(), outImagName.get()};
         const auto starts = roformerChunkStarts(numSamples, Spec::kChunkSamples, overlap);
+        const StemModelPass pass{performanceJobId, "rhythm", modelFile, static_cast<int>(starts.size()),
+                                 shouldCancel, onModelState, true};
         const int clen = std::min(numSamples, Spec::kChunkSamples);
         performance.setupMs = elapsedMs(setupStarted);
 
-        // OLA one stem's reconstruction (already in `sep`) into its accumulator.
-        const auto overlapAdd = [&](juce::AudioBuffer<float>& acc, int cstart)
+        // The model output is fixed, but only selected stems need full-track accumulators.
+        const auto reconstruct = [&](juce::AudioBuffer<float>& acc, int index, int cstart)
         {
+            const auto synthesisStarted = Clock::now();
+            const auto offset = static_cast<size_t>(index) * Spec::kSpecFloats;
+            spectral.synthesizeStem(outReal.data() + offset, outImag.data() + offset, sep.data());
+            performance.synthesisMs += elapsedMs(synthesisStarted);
+            const auto overlapAddStarted = Clock::now();
             for (int ch = 0; ch < Spec::kChannels; ++ch)
             {
                 const float* s = sep.data() + static_cast<size_t>(ch) * Spec::kChunkSamples;
@@ -145,6 +98,7 @@ struct BsRoformerRhythm::Impl
                 for (int i = 0; i < clen; ++i)
                     a[i] += s[i] * hwin[static_cast<size_t>(i)];
             }
+            performance.overlapAddMs += elapsedMs(overlapAddStarted);
         };
 
         for (int cstart : starts)
@@ -155,33 +109,16 @@ struct BsRoformerRhythm::Impl
             const auto hostPrepareStarted = Clock::now();
             prepareRoformerChunk(mixture, cstart, 1.0f, chunk);
 
-            impl_analyze(specReal, specImag, chunk);
+            spectral.analyze(chunk.data(), specReal.data(), specImag.data());
             performance.hostPrepareMs += elapsedMs(hostPrepareStarted);
 
-            const auto inferenceStarted = Clock::now();
-            stems::runCancellable(shouldCancel, [&](Ort::RunOptions& runOptions) {
-                sess.Run(runOptions, inNames, inputs.data(), inputs.size(), outNames,
-                         outputs.data(), outputs.size());
-            });
-            performance.inferenceMs += elapsedMs(inferenceStarted);
+            performance.inferenceMs += sessions.run(pass, performance.chunks + 1,
+                                                     inputs.data(), outputs.data(), inputs.size());
 
-            // Reconstruct drums + bass from their output-tensor slices.
-            const auto synthesisStarted = Clock::now();
-            spectral.synthesizeStem(outReal.data() + static_cast<size_t>(kDrumsIndex) * Spec::kSpecFloats,
-                                    outImag.data() + static_cast<size_t>(kDrumsIndex) * Spec::kSpecFloats,
-                                    sep.data());
-            performance.synthesisMs += elapsedMs(synthesisStarted);
-            auto overlapAddStarted = Clock::now();
-            overlapAdd(out.drums, cstart);
-            performance.overlapAddMs += elapsedMs(overlapAddStarted);
-            const auto bassSynthesisStarted = Clock::now();
-            spectral.synthesizeStem(outReal.data() + static_cast<size_t>(kBassIndex) * Spec::kSpecFloats,
-                                    outImag.data() + static_cast<size_t>(kBassIndex) * Spec::kSpecFloats,
-                                    sep.data());
-            performance.synthesisMs += elapsedMs(bassSynthesisStarted);
-            overlapAddStarted = Clock::now();
-            overlapAdd(out.bass, cstart);
+            if (selection.drums) reconstruct(out.drums, kDrumsIndex, cstart);
+            if (selection.bass) reconstruct(out.bass, kBassIndex, cstart);
 
+            const auto overlapAddStarted = Clock::now();
             for (int i = 0; i < clen; ++i)
                 counter[static_cast<size_t>(cstart + i)] += hwin[static_cast<size_t>(i)];
             performance.overlapAddMs += elapsedMs(overlapAddStarted);
@@ -200,18 +137,12 @@ struct BsRoformerRhythm::Impl
             }
         };
         const auto finaliseStarted = Clock::now();
-        finalise(out.drums);
-        finalise(out.bass);
+        if (selection.drums) finalise(out.drums);
+        if (selection.bass) finalise(out.bass);
         performance.finaliseMs = elapsedMs(finaliseStarted);
         logRoformerPerformance(performanceJobId, "rhythm", performance);
         if (onProgress) onProgress(1.0);
         return out;
-    }
-
-    void impl_analyze(std::vector<float>& specReal, std::vector<float>& specImag,
-                      const std::vector<float>& chunk)
-    {
-        spectral.analyze(chunk.data(), specReal.data(), specImag.data());
     }
 };
 
@@ -219,16 +150,16 @@ BsRoformerRhythm::BsRoformerRhythm() : impl(std::make_unique<Impl>()) {}
 BsRoformerRhythm::~BsRoformerRhythm() = default;
 
 BsRoformerRhythmStems BsRoformerRhythm::separate(
-    const juce::File& modelFile, const juce::AudioBuffer<float>& mixture, bool useGpu,
+    const juce::File& modelFile, const juce::AudioBuffer<float>& mixture, StemOnnxSessions& sessions,
     double overlap, const std::function<void(double)>& onProgress,
     const std::function<bool()>& shouldCancel,
-    const std::function<void(bool)>& onModelLoadState,
-    const juce::String& performanceJobId)
+    const StemModelStateFn& onModelState,
+    const juce::String& performanceJobId, RhythmSelection selection)
 {
     if (mixture.getNumSamples() <= 0) return {};
     return impl->run(
-        modelFile, mixture, useGpu, overlap, onProgress, onModelLoadState, shouldCancel,
-        performanceJobId);
+        modelFile, mixture, sessions, overlap, onProgress, onModelState, shouldCancel,
+        performanceJobId, selection);
 }
 
 } // namespace silverdaw

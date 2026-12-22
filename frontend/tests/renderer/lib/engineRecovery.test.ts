@@ -18,6 +18,7 @@ import {
   resetEngineRecovery
 } from '@/lib/engineRecovery'
 import { useTransportStore } from '@/stores/transportStore'
+import { useAppStore } from '@/stores/appStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { beginTrackExport, snapshotMixdownState } from '@/lib/mixdownState'
 import type { ProjectStatePayload } from '@shared/bridge-protocol'
@@ -51,8 +52,19 @@ describe('engineRecovery state machine', () => {
   })
 
   it('ignores connection loss before the engine has ever been ready', () => {
+    useAppStore().beginProjectAction('new')
     onConnectionLost()
     expect(useTransportStore().engineRecovery).toBe('ok')
+    expect(useAppStore().pendingProjectAction).toBe('new')
+  })
+
+  it('allows retrying New Project if the engine dies before confirming it', () => {
+    markReady()
+    const app = useAppStore()
+    app.beginProjectAction('new')
+    onConnectionLost()
+    expect(app.pendingProjectAction).toBeNull()
+    expect(app.startScreenDismissed).toBe(false)
   })
 
   it('begins a recovery cycle on mid-session connection loss', () => {

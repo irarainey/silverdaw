@@ -585,6 +585,7 @@ add_library(silverdaw_backend_core STATIC
     src/stems/StemBroadcast.cpp
     src/stems/StemGpuFallback.cpp
     src/stems/StemProgressCoalescer.cpp
+    src/stems/StemProgressPlan.cpp
     src/stems/StemSeparationEngine.cpp
     src/stems/StemVocalCleanup.cpp
     src/stems/MelRoformerSpectral.cpp
@@ -655,6 +656,7 @@ if(SILVERDAW_ENABLE_STEM_SEPARATION)
     target_sources(silverdaw_backend_core PRIVATE
         src/stems/InferenceThreads.cpp
         src/stems/StemOnnxProvider.cpp
+        src/stems/StemOnnxSessions.cpp
         src/stems/OnnxStemSeparator.cpp
         src/stems/MelRoformerVocals.cpp
         src/stems/BsRoformerRhythm.cpp
@@ -890,6 +892,7 @@ if(SILVERDAW_BUILD_TESTS)
         tests/BeatRepeatTests.cpp
 tests/MixdownRenderTests.cpp
         tests/StemSeparationTests.cpp
+        tests/StemChunkTests.cpp
         tests/BpmDetectorTests.cpp
         tests/VocalEnhancerTests.cpp
         tests/VocalDenoiserTests.cpp

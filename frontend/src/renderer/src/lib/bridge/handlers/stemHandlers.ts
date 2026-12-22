@@ -8,6 +8,7 @@
 import {
   applyStemProgress,
   finishStemSeparation,
+  logStemAction,
   markStemSeparationFinalizing,
   snapshotStemSeparationState
 } from '@/lib/stemSeparationState'
@@ -39,7 +40,7 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
   STEM_PARTIAL: (payload) => {
     const tracked = snapshotStemSeparationState()
     if (tracked?.jobId !== payload.jobId) return
-    log.info('stems', `partial jobId=${payload.jobId} stem=${payload.stem}`)
+    logStemAction(tracked, `partial stem=${payload.stem}`)
     // Fire-and-forget: place this one stem's track now for live feedback.
     void createTrackFromStem(payload)
   },
@@ -47,16 +48,8 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
   STEM_READY: async (payload) => {
     const tracked = snapshotStemSeparationState()
     if (tracked?.jobId !== payload.jobId) return
-    log.info(
-      'stems',
-      `ready jobId=${payload.jobId} clipId=${payload.clipId} stems=${payload.stems
-        .map((s) => s.stem)
-        .join(',')}`
-    )
-    // Keep the progress dialog up in a "Writing files…" state while the stems are
-    // read, imported, and placed on tracks, so it never disappears seconds before
-    // the clips actually land on the timeline. Yield one frame first so that state
-    // paints before the (main-thread-blocking) import/placement work begins.
+    logStemAction(tracked, `ready files=${payload.stems.length} stems=${payload.stems.map((s) => s.stem).join(',')}`)
+    // Let the finalising state paint before the remaining imports.
     markStemSeparationFinalizing(payload.jobId)
     await nextPaint()
     try {
@@ -70,7 +63,7 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
     forgetStemJob(payload.jobId)
     const tracked = snapshotStemSeparationState()
     if (tracked?.jobId !== payload.jobId) return
-    finishStemSeparation(payload.jobId)
+    finishStemSeparation(payload.jobId, payload.code)
     if (payload.code === 'cancelled') {
       useNotificationsStore().pushInfo('Stem separation cancelled')
       log.info('stems', `cancelled jobId=${payload.jobId}`)

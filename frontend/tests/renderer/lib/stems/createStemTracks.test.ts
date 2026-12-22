@@ -5,8 +5,14 @@ import {
   forgetStemJob,
   registerStemJob
 } from '@/lib/stems/createStemTracks'
-import type { StemSeparationTarget } from '@/lib/stemSeparationState'
+import {
+  beginStemSeparation,
+  clearStemSeparationState,
+  snapshotStemSeparationState,
+  type StemSeparationTarget
+} from '@/lib/stemSeparationState'
 import { trackClipBridgeHandlers } from '@/lib/bridge/handlers/trackClipHandlers'
+import { log } from '@/lib/log'
 import { reconcileStemPlacements } from '@/lib/stems/stemClipPlacement'
 import type { StemPartialPayload, StemReadyPayload } from '@shared/bridge-protocol'
 
@@ -315,12 +321,16 @@ describe('createTracksFromStems (timeline target)', () => {
 
   it('reconciles a lost reply against the snapshot rather than the optimistic local clip', async () => {
     vi.useFakeTimers()
+    beginStemSeparation('job-1', timelineTarget, ['vocals', 'drums'])
     try {
       addClipFromLibrary.mockReturnValueOnce('optimistic')
       const partialImport = createTrackFromStem(partial('vocals'))
       await vi.advanceTimersByTimeAsync(15_000)
       await partialImport
+      expect(snapshotStemSeparationState()?.status.vocals).toBe('unconfirmed')
       reconcileStemPlacements({ filePath: null, name: 'Song', tracks: [] })
+      expect(snapshotStemSeparationState()?.status.vocals).toBe('library')
+      clearStemSeparationState()
       expect(confirmClipAdd).toHaveBeenCalledWith('track-new', 'optimistic', false, expect.any(String))
       expect(removeTrack).toHaveBeenCalledExactlyOnceWith('track-new')
       await createTracksFromStems(payload())
@@ -352,7 +362,12 @@ describe('createTracksFromStems (timeline target)', () => {
   })
 
   it('places a stem incrementally and does not duplicate it on STEM_READY', async () => {
-    await createTrackFromStem(partial('vocals'))
+    beginStemSeparation('job-1', timelineTarget, ['vocals', 'drums'])
+    const importing = createTrackFromStem(partial('vocals'))
+    expect(snapshotStemSeparationState()?.status).toEqual({ vocals: 'adding' })
+    await importing
+    expect(snapshotStemSeparationState()?.status).toEqual({ vocals: 'placed' })
+    clearStemSeparationState()
 
     expect(addTrack).toHaveBeenCalledTimes(1)
     expect(setTrackName).toHaveBeenNthCalledWith(1, 'track-new', 'Vocals — Song')
@@ -360,6 +375,11 @@ describe('createTracksFromStems (timeline target)', () => {
     await createTracksFromStems(payload())
 
     // Vocals is not re-created; only the remaining drums stem is added.
+    const imports = vi.mocked(log.info).mock.calls.map(([, line]) => line).filter((line) => line.startsWith('import job='))
+    expect(imports).toEqual([
+      expect.stringMatching(/stem=vocals source=partial .*placement=placed .*count=1 durationMs=/),
+      expect.stringMatching(/stem=drums source=ready .*placement=placed .*count=2 durationMs=/)
+    ])
     expect(addTrack).toHaveBeenCalledTimes(2)
     expect(setTrackName).toHaveBeenNthCalledWith(2, 'track-new', 'Drums — Song')
     expect(pushInfo).toHaveBeenCalledWith('Added 2 stem tracks from Song')

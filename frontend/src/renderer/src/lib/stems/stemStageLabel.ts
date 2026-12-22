@@ -1,44 +1,66 @@
-import type { StemStage } from '@/lib/stemSeparationState'
+import type { StemName, StemProgressPayload } from '@shared/bridge-protocol'
+import type { StemSeparationActiveState, StemStage, StemStatus } from '@/lib/stemSeparationState'
+
+export const PROVIDER_NOTICES: Record<NonNullable<StemSeparationActiveState['providerNotice']>, string> = {
+  initial: 'GPU unavailable. Using the CPU.',
+  'gpu-retry': 'Retrying with less GPU memory.',
+  'cpu-fallback': 'Finishing separation on the CPU.'
+}
 
 // User-facing progress text for a stem separation. Kept out of the dialog so the
 // wording is unit-testable.
 export const STAGE_LABELS: Record<StemStage, string> = {
-  prepare: 'Preparing audio...',
-  'load-model': 'Loading models...',
-  separate: 'Separating stems...',
-  cleanup: 'Cleaning up stems...',
-  write: 'Writing files...'
+  prepare: 'Preparing audio…',
+  'load-model': 'Loading models…',
+  separate: 'Processing audio…',
+  cleanup: 'Finishing stems…',
+  write: 'Adding stems…'
 }
 
 // Friendly labels keep backend stem names out of user-facing text.
-export const STEM_LABELS: Record<string, string> = {
+export const STEM_LABELS: Record<StemName, string> = {
   vocals: 'Vocals',
   drums: 'Drums',
   bass: 'Bass',
-  other: 'Other',
-  // The rhythm quality pack separates drums and bass in a single pass.
-  'drums+bass': 'Drums and Bass'
+  other: 'Other'
 }
 
-// Per-stem verbs for the stages that carry a stem name in `detail`.
-const STEM_STAGE_VERBS: Partial<Record<StemStage, string>> = {
-  separate: 'Separating',
-  cleanup: 'Cleaning up'
+export const STEM_STATUS_LABELS: Record<StemStatus, string> = {
+  processing: 'Separating…',
+  finishing: 'Finishing…',
+  adding: 'Adding…',
+  placed: 'Complete',
+  library: 'In library',
+  unconfirmed: 'Awaiting confirmation…',
+  retry: 'Waiting to retry…'
 }
 
-export function stemStageLabel(stage: StemStage | undefined, detail?: string): string {
+export function stemDurationLabel(durationMs: number | undefined): string {
+  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs <= 0) return ''
+  const ms = Math.round(durationMs)
+  if (ms === 0) return '<1 ms'
+  const minutes = Math.floor(ms / 60_000)
+  const seconds = (ms % 60_000) / 1000
+  if (!minutes) return `${seconds} sec`
+  return seconds ? `${minutes} min ${seconds} sec` : `${minutes} min`
+}
+
+export function stemChunkLabel(stem: StemName, chunks: StemProgressPayload['chunks']): string {
+  const count = chunks?.byStem?.[stem]
+  if (count === undefined) return ''
+  if (count === 0) return 'No extra chunks'
+  const shared = chunks?.sharedRhythm && (stem === 'drums' || stem === 'bass')
+  return `${count} ${shared ? 'shared ' : ''}${count === 1 ? 'chunk' : 'chunks'}`
+}
+
+export function stemStageLabel(
+  stage: StemStage | undefined,
+  chunks?: StemProgressPayload['chunks']
+): string | { current: number; total: number } {
   if (!stage) return ''
-  if (stage === 'prepare' && detail === 'gpu-fallback') {
-    return 'GPU unavailable. Continuing on CPU...'
-  }
-  // Model loading is not named per stem: a job may load a model the user did not
-  // ask for (the rhythm pack works on vocal-removed input), which reads as wrong.
-  if (stage === 'load-model') {
-    return STAGE_LABELS[stage]
-  }
-  const verb = STEM_STAGE_VERBS[stage]
-  if (verb && detail && STEM_LABELS[detail]) {
-    return `${verb} ${STEM_LABELS[detail]}...`
+  if (stage === 'separate' && chunks) {
+    if (chunks.completed >= chunks.total) return STAGE_LABELS.cleanup
+    return { current: chunks.completed + 1, total: chunks.total }
   }
   return STAGE_LABELS[stage]
 }

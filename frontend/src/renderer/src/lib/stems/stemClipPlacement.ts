@@ -11,6 +11,7 @@ const CLIP_ACK_TIMEOUT_MS = 15_000
 const pending = new Map<string, (ok: boolean) => void>()
 export interface StemPlacement {
   status: 'placed' | 'failed' | 'unconfirmed'
+  onConfirmed?: (placed: boolean) => void
 }
 const unconfirmed = new Map<string, { trackId: string; name: string; placement: StemPlacement }>()
 
@@ -26,6 +27,7 @@ export function confirmStemClipPlacement(clipId: string, ok: boolean): void {
   if (!late) return
   unconfirmed.delete(clipId)
   late.placement.status = ok ? 'placed' : 'failed'
+  late.placement.onConfirmed?.(ok)
   if (ok) useNotificationsStore().pushInfo(`Added stem track: ${late.name}`)
   else removeEmptyTrack(late.trackId)
 }

@@ -223,32 +223,35 @@ describe('project bridge handlers', () => {
     // ready, so clearing the lock on it would unlock the start screen in the very
     // tick the action fires — letting a second click replace the first.
     const app = useAppStore()
-    app.beginProjectAction()
+    app.beginProjectAction('new')
 
     projectBridgeHandlers.PROJECT_STATE(emptySnapshot)
 
-    expect(app.projectActionPending).toBe(true)
+    expect(app.pendingProjectAction).toBe('new')
+    expect(app.startScreenDismissed).toBe(false)
   })
 
   it('releases a pending start-screen action once the requested project replaces state', () => {
     const app = useAppStore()
-    app.beginProjectAction()
+    app.beginProjectAction('new')
 
     projectBridgeHandlers.PROJECT_STATE({ ...emptySnapshot, reset: true })
 
-    expect(app.projectActionPending).toBe(false)
+    expect(app.pendingProjectAction).toBeNull()
+    expect(app.startScreenDismissed).toBe(true)
   })
 
   it('releases a pending start-screen action when the load fails', () => {
     const app = useAppStore()
-    app.beginProjectAction()
+    app.beginProjectAction('open')
 
     projectBridgeHandlers.PROJECT_LOAD_FAILED({
       filePath: 'C:\\projects\\Broken.silverdaw',
       error: 'Unreadable project file'
     })
 
-    expect(app.projectActionPending).toBe(false)
+    expect(app.pendingProjectAction).toBeNull()
+    expect(app.startScreenDismissed).toBe(false)
   })
 
   // Background tempo analysis lands seconds after the drop that started it, so it can

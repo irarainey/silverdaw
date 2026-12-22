@@ -15,8 +15,9 @@ namespace silverdaw
 struct StemRhythmOverlapCallbacks
 {
     std::function<void(double)> onProgress;
-    std::function<void(bool)> onModelLoadState;
+    StemModelStateFn onModelState;
     StemCancelFn shouldCancel;
+    std::function<void()> drainVocalProgress;
 };
 
 class PendingStemVocalCleanup
@@ -38,9 +39,8 @@ private:
 };
 
 BsRoformerRhythmStems runStemRhythmWithVocalOverlap(
-    BsRoformerRhythm& separator, const juce::File& modelFile,
-    const juce::AudioBuffer<float>& mixture, bool useGpu, double overlap,
-    const juce::String& performanceJobId,
+    BsRoformerRhythm& separator, const StemSeparationRequest& request,
+    const juce::AudioBuffer<float>& mixture, StemOnnxSessions& sessions, double overlap,
     PendingStemVocalCleanup& vocalCleanup,
     const StemRhythmOverlapCallbacks& callbacks);
 

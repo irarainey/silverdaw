@@ -440,7 +440,7 @@ function openChosenProjectPath(filePath: string): void {
   if (!filePath) return
   // The user has committed to a file, so lock the start screen behind that choice
   // for as long as it takes the engine to become ready and load it.
-  appStore.beginProjectAction()
+  appStore.beginProjectAction('open')
   whenBridgeReady(() => void loadProjectPath(filePath))
 }
 
@@ -472,11 +472,7 @@ async function openRecentPath(filePath: string): Promise<void> {
 }
 
 function onStartScreenNew(): void {
-  // No eager dismissal: the dispatcher dismisses once the new project is actually
-  // requested, so an early click leaves the start screen up rather than dropping the
-  // user on a bare timeline with no project behind it. Locking the buttons meanwhile
-  // means this first choice is the one that follows through.
-  appStore.beginProjectAction()
+  appStore.beginProjectAction('new')
   handleMenuAction('file.newProject')
 }
 

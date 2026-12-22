@@ -8,6 +8,7 @@
 
 #include "../../src/core/Log.h"
 #include "../../src/stems/BsRoformerRhythm.h"
+#include "../../src/stems/StemOnnxSessions.h"
 
 #include <cstdio>
 #include <iostream>
@@ -76,8 +77,10 @@ int main(int argc, char** argv)
     silverdaw::BsRoformerRhythmStems stems;
     try
     {
+        silverdaw::StemOnnxSessions sessions;
+        sessions.configure(useGpu);
         stems = rhythm.separate(
-            modelFile, mix, useGpu, 0.5,
+            modelFile, mix, sessions, 0.5,
             [](double f) { std::printf("\r  progress %.0f%%", f * 100.0); std::fflush(stdout); },
             [] { return false; });
     }

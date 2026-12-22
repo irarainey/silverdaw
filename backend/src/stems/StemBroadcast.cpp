@@ -25,18 +25,31 @@ void addStemFile(juce::DynamicObject& obj, const StemResultFile& stem, const juc
 void broadcastProgress(BridgeServer& bridge,
                        const juce::String& jobId,
                        const juce::String& clipId,
-                       const char* stage,
-                       double percent,
-                       const juce::String& detail)
+                       StemProgress progress)
 {
     auto* obj = new juce::DynamicObject();
     obj->setProperty("jobId", jobId);
     if (clipId.isNotEmpty())
         obj->setProperty("clipId", clipId);
-    obj->setProperty("stage", juce::String(stage));
-    obj->setProperty("percent", juce::jlimit(0.0, 100.0, percent));
+    obj->setProperty("stage", juce::String(progress.stage));
+    obj->setProperty("percent", juce::jlimit(0.0, 100.0, progress.percent));
+    const juce::String detail(progress.detail);
     if (detail.isNotEmpty())
         obj->setProperty("detail", detail);
+    if (progress.chunks.total > 0)
+    {
+        auto* chunks = new juce::DynamicObject();
+        chunks->setProperty("completed", progress.completedChunks);
+        chunks->setProperty("total", progress.chunks.total);
+        auto* byStem = new juce::DynamicObject();
+        for (size_t i = 0; i < kStemNames.size(); ++i)
+            byStem->setProperty(kStemNames[i], progress.chunks.byStem[i]);
+        chunks->setProperty("byStem", juce::var(byStem));
+        chunks->setProperty("sharedRhythm", progress.chunks.sharedRhythm);
+        obj->setProperty("chunks", juce::var(chunks));
+    }
+    if (progress.vocalCleanupPercent >= 0)
+        obj->setProperty("vocalCleanupPercent", progress.vocalCleanupPercent);
     bridge.broadcast("STEM_PROGRESS", juce::var(obj));
 }
 

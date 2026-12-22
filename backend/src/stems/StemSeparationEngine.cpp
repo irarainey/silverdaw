@@ -12,6 +12,7 @@
 #include "Log.h"
 #include "StemBroadcast.h"
 #include "StemProgressCoalescer.h"
+#include "StemStepTimer.h"
 
 namespace silverdaw
 {
@@ -20,19 +21,34 @@ namespace
 class StemPerformanceTrace
 {
   public:
-    explicit StemPerformanceTrace(juce::String job) : jobId(std::move(job)) {}
-
-    void recordProgress(const char* stage, const char* detail)
+    explicit StemPerformanceTrace(const StemSeparationRequest& request)
+        : jobId(request.jobId),
+          requested(static_cast<int>(request.stems.empty() ? kStemNames.size() : request.stems.size()))
     {
+        log::info("stem-perf", "start job=" + jobId + " requested=" + juce::String(requested));
+    }
+
+    void recordProgress(const StemProgress& progress, bool emitted)
+    {
+        ++progressUpdates;
+        if (!emitted && completed == progress.completedChunks && total == progress.chunks.total) return;
         const auto now = Clock::now();
         const auto elapsed = elapsedMs(now);
-        accountPhase(now);
-
-        const juce::String stageText = stage != nullptr ? stage : "";
-        const juce::String detailText = detail != nullptr ? detail : "";
-        currentPhase = detailText.isNotEmpty() ? stageText + "/" + detailText : stageText;
-        phaseStarted = now;
-
+        const juce::String stage = progress.stage;
+        const juce::String detail = progress.detail;
+        const auto phase = detail.isNotEmpty() ? stage + "/" + detail : stage;
+        if (phase != currentPhase || completed != progress.completedChunks || total != progress.chunks.total)
+        {
+            accountPhase(now);
+            currentPhase = phase;
+            completed = progress.completedChunks;
+            total = progress.chunks.total;
+            phaseStarted = now;
+            log::info("stem-perf", "progress job=" + jobId + " phase=" + phase + counts() +
+                          " percent=" + juce::String(progress.percent, 1) +
+                          " elapsedMs=" + juce::String(elapsed, 1));
+        }
+        if (!emitted) return;
         ++progressMessages;
         const auto bucket = static_cast<int>(elapsed / kBurstWindowMs);
         if (bucket != currentBurstBucket)
@@ -43,11 +59,13 @@ class StemPerformanceTrace
         maxProgressBurst = std::max(maxProgressBurst, ++currentBurstCount);
     }
 
-    void recordPartial(const char* stem)
+    void recordPartial(const juce::String& stem)
     {
         ++partials;
-        partialTimings.add((stem != nullptr ? juce::String(stem) : juce::String("unknown")) +
-                           "@" + juce::String(elapsedMs(Clock::now()), 1));
+        const auto elapsed = juce::String(elapsedMs(Clock::now()), 1);
+        partialTimings.add(stem + "@" + elapsed);
+        log::info("stem-perf", "partial job=" + jobId + " stem=" + stem + counts() +
+                      " elapsedMs=" + elapsed);
     }
 
     void complete(const juce::String& outcome)
@@ -61,11 +79,11 @@ class StemPerformanceTrace
 
         silverdaw::log::info(
             "stem-perf",
-            "summary job=" + jobId + " outcome=" + outcome +
+            "summary job=" + jobId + " outcome=" + outcome + counts() +
                 " totalMs=" + juce::String(elapsedMs(now), 1) +
+                " progressUpdates=" + juce::String(progressUpdates) +
                 " progressMessages=" + juce::String(progressMessages) +
                 " maxProgressPer100ms=" + juce::String(maxProgressBurst) +
-                " partials=" + juce::String(partials) +
                 " partialAtMs=" + partialTimings.joinIntoString(",") +
                 " phaseMs=" + phases.joinIntoString(","));
     }
@@ -73,6 +91,12 @@ class StemPerformanceTrace
   private:
     using Clock = std::chrono::steady_clock;
     static constexpr double kBurstWindowMs = 100.0;
+
+    juce::String counts() const
+    {
+        return " chunks=" + juce::String(completed) + "/" + juce::String(total) +
+               " partials=" + juce::String(partials) + " requested=" + juce::String(requested);
+    }
 
     double elapsedMs(Clock::time_point time) const
     {
@@ -90,11 +114,15 @@ class StemPerformanceTrace
     }
 
     juce::String jobId;
+    int requested;
+    int completed = 0;
+    int total = 0;
     const Clock::time_point started = Clock::now();
     Clock::time_point phaseStarted = started;
     juce::String currentPhase;
     std::map<std::string, double> phaseDurations;
     juce::StringArray partialTimings;
+    int progressUpdates = 0;
     int progressMessages = 0;
     int partials = 0;
     int currentBurstBucket = -1;
@@ -123,24 +151,22 @@ void runStemSeparationJob(StemSeparationRequest request, StemSeparator& separato
     const auto jobId = request.jobId;
     const auto clipId = request.clipId;
     const auto sourceName = request.sourceName;
-    StemPerformanceTrace performance(jobId);
+    StemPerformanceTrace performance(request);
     StemProgressCoalescer progressCoalescer;
     juce::String outcome{"unknown"};
 
     const StemProgressFn onProgress =
-        [&bridge, &jobId, &clipId, &performance, &progressCoalescer](
-            const char* stage, double percent, const char* detail)
+        [&bridge, &jobId, &clipId, &performance, &progressCoalescer](StemProgress progress)
     {
-        if (! progressCoalescer.shouldEmit(stage, percent, detail))
-            return;
-        performance.recordProgress(stage, detail);
-        stem_bridge::broadcastProgress(bridge, jobId, clipId, stage, percent,
-                                       detail != nullptr ? juce::String(detail) : juce::String());
+        const bool emit = progressCoalescer.shouldEmit(progress.stage, progress.percent, progress.detail);
+        performance.recordProgress(progress, emit);
+        if (!emit) return;
+        stem_bridge::broadcastProgress(bridge, jobId, clipId, progress);
     };
     const StemReadyFn onStemReady =
         [&bridge, &jobId, &clipId, &sourceName, &performance, &request](const StemResultFile& stem)
     {
-        performance.recordPartial(stem.stem.toRawUTF8());
+        performance.recordPartial(stem.stem);
         stem_bridge::broadcastPartial(bridge, jobId, clipId, sourceName, stem, request.attribution);
     };
     // ONNX and cleanup may check cancellation from a different thread.
@@ -171,9 +197,11 @@ void runStemSeparationJob(StemSeparationRequest request, StemSeparator& separato
         if (request.sourceFile.hasFileExtension("mp3"))
         {
             throwIfStemCancelled(shouldCancel);
+            const StemStepTimer decode(request.jobId, "mp3-cache", "files=1");
             juce::AudioFormatManager formats;
             formats.registerBasicFormats();
             const auto decoded = decodedCache.ensureDecoded(request.sourceFile, formats);
+            decode.finish();
             throwIfStemCancelled(shouldCancel);
             if (!decoded.existsAsFile())
                 throw StemSeparationError(StemFailureCode::Decode, "Could not decode the source MP3.");

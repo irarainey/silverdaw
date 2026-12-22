@@ -3,14 +3,46 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <optional>
 #include <thread>
 
 #include <onnxruntime_cxx_api.h>
+#include <onnxruntime_run_options_config_keys.h>
 
+#include "Log.h"
 #include "StemSeparator.h"
 
 namespace silverdaw::stems
 {
+
+struct InferenceChunk
+{
+    const juce::String& jobId;
+    juce::String model;
+    bool usesGpu;
+    int number;
+    int total;
+};
+
+struct InferenceTensors
+{
+    const Ort::Value* inputs;
+    const Ort::Value* outputs;
+    size_t count;
+};
+
+std::optional<size_t> inspectStemTensors(const Ort::Value* tensors, size_t count,
+                                         const juce::String& fields, bool isInput);
+
+struct InvalidStemOutput final : StemSeparationError
+{
+    InvalidStemOutput(const InferenceChunk& chunk, size_t tensor)
+        : StemSeparationError(StemFailureCode::Inference,
+              "The " + chunk.model + " model returned non-finite values in output " +
+                  juce::String(static_cast<int>(tensor + 1)) + " of chunk " + juce::String(chunk.number) + ".")
+    {
+    }
+};
 
 // Runs one ONNX inference with prompt, mid-run cancellation.
 //
@@ -27,9 +59,14 @@ namespace silverdaw::stems
 // normal cancellation path rather than being reported as an inference failure.
 // Any genuine ONNX error is rethrown unchanged.
 template <typename RunFn>
-void runCancellable(const std::function<bool()>& shouldCancel, RunFn&& runFn)
+void runCancellable(const InferenceChunk& chunk, const std::function<bool()>& shouldCancel,
+                    const InferenceTensors& tensors,
+                    RunFn&& runFn)
 {
     Ort::RunOptions runOptions;
+    // Cached sessions otherwise retain a full pass's scratch space while the next model runs.
+    if (!chunk.usesGpu && chunk.number == chunk.total)
+        runOptions.AddConfigEntry(kOrtRunOptionsConfigEnableMemoryArenaShrinkage, "cpu:0");
     std::atomic<bool> stopWatcher{false};
     std::thread watcher;
 
@@ -63,16 +100,40 @@ void runCancellable(const std::function<bool()>& shouldCancel, RunFn&& runFn)
         }
     } join{stopWatcher, watcher};
 
+    // Flush the start before entering ONNX so a stalled call leaves a trace.
+    const auto fields = " job=" + chunk.jobId + " model=" + chunk.model +
+                        " provider=" + (chunk.usesGpu ? "directml" : "cpu") +
+                        " chunk=" + juce::String(chunk.number) + "/" + juce::String(chunk.total);
+    if (inspectStemTensors(tensors.inputs, tensors.count, fields, true))
+        throw StemSeparationError(StemFailureCode::Inference, "The input audio contains invalid values.");
+    log::info("stem-perf", "inference-start" + fields);
+    const auto started = std::chrono::steady_clock::now();
+    const auto finish = [&](const char* outcome)
+    {
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        log::info("stem-perf", "inference-end" + fields + " outcome=" + outcome +
+                      " durationMs=" + juce::String(std::chrono::duration<double, std::milli>(elapsed).count(), 1));
+    };
     try
     {
         runFn(runOptions);
     }
     catch (const Ort::Exception&)
     {
-        if (shouldCancel && shouldCancel())
+        const bool cancelled = shouldCancel && shouldCancel();
+        finish(cancelled ? "cancelled" : "failed");
+        if (cancelled)
             throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
         throw;
     }
+    // DirectML can report success with NaNs that would poison the residual and later passes.
+    if (const auto invalid = inspectStemTensors(tensors.outputs, tensors.count, fields, false))
+    {
+        finish("invalid-output");
+        throwIfStemCancelled(shouldCancel);
+        throw InvalidStemOutput(chunk, *invalid);
+    }
+    finish("complete");
 }
 
 } // namespace silverdaw::stems

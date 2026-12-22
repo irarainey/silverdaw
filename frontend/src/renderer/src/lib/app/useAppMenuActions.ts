@@ -130,8 +130,10 @@ export function useAppMenuActions(deps: AppMenuActionsDeps): AppMenuActions {
     if (action === 'file.newProject') {
       deps.whenEngineReady(() => {
         deps.guardAgainstUnsavedChanges(() => {
-          project.requestNewProject()
-          appStore.dismissStartScreen()
+          if (!project.requestNewProject()) {
+            appStore.finishProjectAction()
+            notifications.pushError('Could not start a new project. Try again when the audio engine reconnects.')
+          }
         })
       })
       return

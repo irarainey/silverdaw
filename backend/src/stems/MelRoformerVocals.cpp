@@ -8,72 +8,21 @@
 
 #include <onnxruntime_cxx_api.h>
 
-#include "Log.h"
 #include "MelRoformerSpectral.h"
-#include "OnnxLogging.h"
 #include "RoformerPerformance.h"
 #include "StemAudioPreparation.h"
-#include "StemRunCancellation.h"
-#include "StemSeparator.h"
-#include "StemOnnxProvider.h"
+#include "StemOnnxSessions.h"
 
 namespace silverdaw
 {
-namespace
-{
-constexpr int kModelSampleRate = 44100;
-} // namespace
-
-struct MelRoformerVocals::Impl
-{
-    Ort::Env env{makeOrtEnv("silverdaw-roformer")};
-    Ort::SessionOptions sessionOptions;
-    std::unique_ptr<Ort::Session> session;
-    juce::String sessionPath;
-    bool epConfigured = false;
-    bool epUsesGpu = false;
-    MelRoformerSpectral spectral;
-
-    void configureProvider(bool useGpu)
-    {
-        if (epConfigured && epUsesGpu == useGpu) return;
-        session.reset();
-        sessionPath = {};
-        epUsesGpu = configureStemOnnxProvider(sessionOptions, useGpu);
-        epConfigured = true;
-    }
-
-    Ort::Session& sessionFor(const juce::File& modelFile)
-    {
-        const auto& path = modelFile.getFullPathName();
-        const bool cacheHit = session != nullptr && sessionPath == path;
-        const auto started = std::chrono::steady_clock::now();
-        if (session == nullptr || sessionPath != path)
-        {
-            session = std::make_unique<Ort::Session>(env, path.toWideCharPointer(), sessionOptions);
-            sessionPath = path;
-        }
-        const auto duration = std::chrono::duration<double, std::milli>(
-                                  std::chrono::steady_clock::now() - started)
-                                  .count();
-        silverdaw::log::info(
-            "stem-perf",
-            "session model=" + modelFile.getFileNameWithoutExtension() +
-                " configuredProvider=" + (epUsesGpu ? juce::String("directml") : juce::String("cpu")) +
-                " cache=" + (cacheHit ? juce::String("hit") : juce::String("miss")) +
-                " durationMs=" + juce::String(duration, 1));
-        return *session;
-    }
-};
-
-MelRoformerVocals::MelRoformerVocals() : impl(std::make_unique<Impl>()) {}
+MelRoformerVocals::MelRoformerVocals() : spectral(std::make_unique<MelRoformerSpectral>()) {}
 MelRoformerVocals::~MelRoformerVocals() = default;
 
 juce::AudioBuffer<float> MelRoformerVocals::separate(
-    const juce::File& modelFile, const juce::AudioBuffer<float>& mixture, bool useGpu,
+    const juce::File& modelFile, const juce::AudioBuffer<float>& mixture, StemOnnxSessions& sessions,
     double overlap, const std::function<void(double)>& onProgress,
     const std::function<bool()>& shouldCancel,
-    const std::function<void(bool)>& onModelLoadState,
+    const StemModelStateFn& onModelState,
     const juce::String& performanceJobId)
 {
     using Spec = MelRoformerSpectral;
@@ -81,13 +30,6 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
     juce::AudioBuffer<float> vocals(Spec::kChannels, numSamples);
     vocals.clear();
     if (numSamples <= 0) return vocals;
-
-    impl->configureProvider(useGpu);
-    const bool cacheMiss =
-        impl->session == nullptr || impl->sessionPath != modelFile.getFullPathName();
-    if (cacheMiss && onModelLoadState) onModelLoadState(true);
-    Ort::Session& session = impl->sessionFor(modelFile);
-    if (cacheMiss && onModelLoadState) onModelLoadState(false);
 
     using Clock = std::chrono::steady_clock;
     const auto elapsedMs = [](Clock::time_point started)
@@ -97,9 +39,6 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
     RoformerPerformance performance;
     const auto setupStarted = Clock::now();
 
-    Ort::AllocatorWithDefaultOptions allocator;
-    const auto inputName = session.GetInputNameAllocated(0, allocator);
-    const auto outputName = session.GetOutputNameAllocated(0, allocator);
     const auto memInfo = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
 
     // Peak-normalise the whole mixture to 0.9 (the model's expected input scale);
@@ -129,9 +68,9 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
                                                        shape.data(), shape.size());
     auto outputTensor = Ort::Value::CreateTensor<float>(memInfo, masks.data(), masks.size(),
                                                         shape.data(), shape.size());
-    const char* inNames[] = {inputName.get()};
-    const char* outNames[] = {outputName.get()};
     const auto starts = roformerChunkStarts(numSamples, Spec::kChunkSamples, overlap);
+    const StemModelPass pass{performanceJobId, "vocals", modelFile, static_cast<int>(starts.size()),
+                             shouldCancel, onModelState, true};
     const int clen = std::min(numSamples, Spec::kChunkSamples);
     performance.setupMs = elapsedMs(setupStarted);
 
@@ -143,17 +82,13 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
         const auto hostPrepareStarted = Clock::now();
         prepareRoformerChunk(mixture, cstart, scale, chunk);
 
-        impl->spectral.analyze(chunk.data(), stft.data());
+        spectral->analyze(chunk.data(), stft.data());
         performance.hostPrepareMs += elapsedMs(hostPrepareStarted);
 
-        const auto inferenceStarted = Clock::now();
-        stems::runCancellable(shouldCancel, [&](Ort::RunOptions& runOptions) {
-            session.Run(runOptions, inNames, &inputTensor, 1, outNames, &outputTensor, 1);
-        });
-        performance.inferenceMs += elapsedMs(inferenceStarted);
+        performance.inferenceMs += sessions.run(pass, performance.chunks + 1, &inputTensor, &outputTensor, 1);
 
         const auto synthesisStarted = Clock::now();
-        impl->spectral.synthesize(stft.data(), masks.data(), sep.data());
+        spectral->synthesize(stft.data(), masks.data(), sep.data());
         performance.synthesisMs += elapsedMs(synthesisStarted);
 
         const auto overlapAddStarted = Clock::now();

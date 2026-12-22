@@ -6,6 +6,8 @@
 // on). Keeping the interface free of any ONNX include lets the engine and its
 // tests build and run with an injected fake separator on every platform.
 
+#include <algorithm>
+#include <array>
 #include <functional>
 #include <memory>
 #include <stdexcept>
@@ -98,6 +100,10 @@ struct StemSeparationRequest
     // Canonical names of the stems the user chose to extract. Empty means all
     // four; implementations skip inference for any stem not listed.
     std::vector<juce::String> stems;
+    bool selects(const char* stem) const
+    {
+        return stems.empty() || std::find(stems.begin(), stems.end(), juce::String(stem)) != stems.end();
+    }
     // Overlap-add window overlap fraction in [0, 1). Higher overlaps the
     // inference windows more, smoothing segment seams at the cost of more
     // model runs (slower). Resolved from the requested quality preset by the
@@ -152,10 +158,25 @@ struct StemSeparationRequest
     OtherEnhanceOptions otherEnhance{};
 };
 
-// Progress sink: stage is one of "prepare" / "separate" / "write"; percent 0..100.
-// `detail` carries optional context for the current step (e.g. the stem name
-// being separated) so the UI can show real per-stem progress; "" when n/a.
-using StemProgressFn = std::function<void(const char* stage, double percent, const char* detail)>;
+inline constexpr std::array<const char*, 4> kStemNames{"vocals", "drums", "bass", "other"};
+
+struct StemChunkTotals
+{
+    int total = 0;
+    std::array<int, kStemNames.size()> byStem{};
+    bool sharedRhythm = false;
+};
+
+struct StemProgress
+{
+    const char* stage;
+    double percent;
+    const char* detail;
+    int completedChunks = 0;
+    StemChunkTotals chunks{};
+    int vocalCleanupPercent = -1;
+};
+using StemProgressFn = std::function<void(StemProgress)>;
 // Per-stem completion sink: invoked on the worker thread the instant a stem's
 // WAV is written, so the UI can place its track while later stems still run.
 using StemReadyFn = std::function<void(const StemResultFile& stem)>;

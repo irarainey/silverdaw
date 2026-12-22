@@ -98,7 +98,7 @@ function makeDeps(overrides: { bridgeReady?: boolean; modalOpen?: boolean } = {}
     notifications: { pushError: vi.fn(), pushInfo: vi.fn() },
     appStore: {
       recentProjects: [] as { path: string; name: string }[],
-      dismissStartScreen: vi.fn(),
+      finishProjectAction: vi.fn(),
       refreshRecentProjects: vi.fn()
     }
   }
@@ -129,6 +129,7 @@ function makeDeps(overrides: { bridgeReady?: boolean; modalOpen?: boolean } = {}
     openExportTracks: vi.fn(),
     diagnosticsBusy: refs.diagnosticsBusy,
     guardAgainstUnsavedChanges: guard,
+    whenEngineReady: (run: () => void) => run(),
     isModalOpen: () => overrides.modalOpen === true,
     openRecentPath
   } as unknown as AppMenuActionsDeps
@@ -159,6 +160,14 @@ beforeEach(() => {
 })
 
 describe('useAppMenuActions — handleMenuAction', () => {
+  it('unlocks the project picker if the engine cannot accept New Project', () => {
+    const { deps } = makeDeps()
+    vi.mocked(deps.project.requestNewProject).mockReturnValue(false)
+    useAppMenuActions(deps).handleMenuAction('file.newProject')
+    expect(deps.appStore.finishProjectAction).toHaveBeenCalledOnce()
+    expect(deps.notifications.pushError).toHaveBeenCalledOnce()
+  })
+
   it('opens the About dialog even before the bridge is ready', () => {
     const h = makeDeps({ bridgeReady: false })
     const { handleMenuAction } = useAppMenuActions(h.deps)

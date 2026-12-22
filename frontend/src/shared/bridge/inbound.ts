@@ -1086,6 +1086,19 @@ export const StemProgressPayloadSchema = z.object({
   clipId: z.string().min(1).optional(),
   stage: z.enum(['prepare', 'load-model', 'separate', 'cleanup', 'write']),
   percent: z.number(),
+  chunks: z.object({
+    completed: z.number().int().nonnegative(),
+    total: z.number().int().positive(),
+    byStem: z.record(StemNameSchema, z.number().int().nonnegative()).optional(),
+    sharedRhythm: z.boolean().optional()
+  }).refine(({ completed, total, byStem, sharedRhythm }) => {
+    if (completed > total) return false
+    if (!byStem) return !sharedRhythm
+    if (sharedRhythm && (byStem.drums === 0 || byStem.drums !== byStem.bass)) return false
+    return byStem.vocals + byStem.drums + (sharedRhythm ? 0 : byStem.bass) + byStem.other === total
+  }).optional(),
+  // Vocal cleanup can advance at the same time as the rhythm sections.
+  vocalCleanupPercent: z.number().int().min(0).max(100).optional(),
   // Optional context for the current step (e.g. the stem name being separated).
   detail: z.string().optional()
 })

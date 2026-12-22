@@ -27,7 +27,7 @@ void writeStemWav(const juce::File& tempFile, const juce::AudioBuffer<float>& bu
                   const StemCancelFn& shouldCancel);
 
 // One separation attempt owns the temporary WAVs until their partial notifications.
-// Unwinding a cancelled job or failed GPU attempt discards only unpublished files.
+// Unwinding a cancelled or failed job discards only unpublished files.
 class StemWavOutputs
 {
   public:

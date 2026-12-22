@@ -55,7 +55,7 @@ vi.mock('@/stores/projectStore', () => ({
 vi.mock('@/stores/libraryStore', () => ({
   useLibraryStore: () => ({
     byId: {
-      i1: { id: 'i1', fileName: 'song.wav' },
+      i1: { id: 'i1', fileName: 'song.wav', durationMs: 180_000 },
       stem1: {
         id: 'stem1',
         kind: 'stem',
@@ -282,6 +282,7 @@ describe('stem selection dialog', () => {
       sourceItemId: 'i1',
       sourceName: 'song',
       clipId: 'c1',
+      playback: { durationMs: 5000, effectiveDurationMs: 4000 },
       startMs: 4000
     })
     expect(selection?.selected).toEqual({ vocals: false, drums: false, bass: false, other: false })
@@ -299,6 +300,7 @@ describe('stem selection dialog', () => {
     await requestStemSeparationForLibraryItem('i1')
     const selection = useStemSelection().value
     expect(selection?.target.sourceItemId).toBe('i1')
+    expect(selection?.target.libraryDurationMs).toBe(180_000)
     expect(selection?.target.clipId).toBeUndefined()
     expect(selection?.target.startMs).toBeUndefined()
   })

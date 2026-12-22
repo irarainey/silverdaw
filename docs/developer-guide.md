@@ -3011,7 +3011,16 @@ is skipped and `other = mixture − (vocals + drums + bass)` is synthesised inst
 — a mixture-consistency residual that is faster and loses no energy. Separation
 runs on a background thread and never touches the audio callback; progress is
 reported via `STEM_PROGRESS` at most every 100 ms while stage changes and the
-terminal update pass through immediately. Before publishing a stem
+terminal update pass through immediately. Optional `chunks` counts completed
+and total model chunks across all passes, including internal vocal removal.
+`chunks.byStem` shows each stem's total. When `chunks.sharedRhythm` is true,
+drums and bass show the same chunks, counted once in the job total. A residual
+`other` needs no extra chunks.
+The overall percentage estimates cleanup separately and does not double-count
+vocal cleanup that overlaps rhythm inference. `vocalCleanupPercent` tracks that
+work independently. The dialog marks a track as added only after confirmation.
+
+Before publishing a stem
 (`STEM_PARTIAL`), the engine reopens the closed WAV and checks its format,
 frame count and audio data length. `STEM_READY` waits for in-flight imports before
 backfilling the rest and reporting completion. The renderer opens the preparing
@@ -3152,29 +3161,52 @@ uses the CPU before loading any model. This driver can crash during vocal model
 loading without returning an ONNX error. The saved preference is unchanged.
 Graph fusion remains disabled: it breaks dynamic htdemucs compilation, and local
 real-model checks found large output differences between fused and unfused vocal
-and rhythm sessions.
-ONNX warnings are retained in diagnostics so partial CPU placement is no longer
-hidden.
+and rhythm sessions. The DirectML provider also sets `disable_metacommands`
+to `True` so it uses standard GPU kernels. With driver metacommands enabled,
+a real-model trace on Intel Arc 140T (32.0.101.9261) returned all zeros from
+the first vocal attention projection, followed later by NaNs. Changing just
+this option restored close agreement with CPU output. Disabling the GPU
+memory arena alone produced finite but incorrect audio.
 
-The path is hardened against recoverable GPU faults — both a timeout/TDR device
-reset **and** running
-out of (often shared, integrated-GPU) memory transparently retry the whole job on
-the CPU so the user still gets their stems. After either failure, the backend
-quarantines DirectML for the lifetime of that process. Later jobs route directly
-to the CPU instead of retrying a GPU already known to fail; restarting the
-backend clears the quarantine. Model, decode, cancellation, and unrelated ONNX
-inference errors do not quarantine the GPU. Failure to initialise the GPU
-provider also selects and retains the CPU fallback. On memory-constrained
-integrated GPUs the fixed-shape RoFormer models may simply not fit, in which
-case the run falls back
-to the CPU; GPU acceleration is therefore treated as a best-effort,
-dedicated-GPU-oriented option rather than a guaranteed speed-up.
+Diagnostic logs include the ONNX Runtime version, provider settings and ONNX
+warnings. Each `stem-perf` tensor entry identifies the job, model, provider,
+chunk and input or output number. It reports the value count, zeros, NaNs,
+infinities, first invalid index (zero-based, if any), and peak and RMS of
+finite values. No tensor contents are written.
+
+`StemOnnxSessions` owns the provider and model cache for all three paths.
+Recovery happens before synthesis or overlap-add, so a failed load or run
+retries only the current chunk with the same input. Completed chunks, vocal
+subtraction, cleanup and published stems are not repeated.
+
+On a GPU memory error, the backend drops all sessions and provider options
+and retries once with a fresh DirectML provider. It disables CPU arena
+caching for that provider's CPU operators and releases each model after its
+last chunk. On unified-memory GPUs, including integrated adapters, it releases
+each model after its last chunk even before a failure. This trades warm model
+loads for lower memory use. It cannot shrink fixed model inputs.
+
+Every input and output tensor is checked for non-finite values. Invalid
+input fails before inference rather than retrying the same corrupt input. A
+successful GPU call can still return invalid numbers, which would otherwise
+spread from the vocal estimate into the rhythm input and residual. Silence is
+valid. Invalid CPU output fails the job.
+
+Device loss or non-finite GPU output sends the chunk straight to the CPU.
+If the low-memory retry also fails with a recoverable error, the same chunk
+runs on CPU. DirectML stays disabled for the rest
+of the process, including later jobs. GPU initialisation failure also selects
+CPU. Cancellation, invalid models and unrelated errors do not trigger retries.
+Cancelled or failed jobs drop their sessions. CPU passes request arena
+shrinkage on their last chunk, and CPU RoFormer sessions disable memory
+pattern caching to avoid a second large workspace.
 
 The RoFormer packs prepare input one chunk at a time and accumulate directly
 into their output buffers. After vocal inference, the rhythm path subtracts
 the unprocessed vocal in place from the raw mixture. The normalised mixture
 remains available for backup models and residual reconstruction. Backup-only
-htdemucs jobs do not build the raw mixture. Fixed-shape ONNX tensor wrappers
+htdemucs jobs do not build the raw mixture. Only requested rhythm stems get
+full-length output buffers and reconstruction. Fixed-shape ONNX tensor wrappers
 are reused across chunks, as are the rhythm spectral engine's iSTFT buffers.
 
 `inferenceIntraOpThreads()` (`stems/InferenceThreads.cpp`) counts physical
@@ -3182,6 +3214,9 @@ cores via `GetLogicalProcessorInformationEx` and caps the worker count at
 `logical − 2`, with a minimum of one. If it cannot count physical cores it
 uses the capped logical count. This avoids assigning a worker to every
 hyperthread sibling and leaves headroom for the bridge and message threads.
+The count includes efficiency cores. A performance-core-only cap reduced the
+pool from 14 to 6 on a non-hyperthreaded Core Ultra 9 285H and made separation
+about 2.5 times slower in the July 2026 trial.
 GPU sessions keep this pool
 for operators that DirectML cannot execute, but disable idle thread spinning so
 workers sleep rather than consume CPU while waiting for work. This applies to
@@ -3199,8 +3234,7 @@ When the vocal and rhythm quality packs are both active, vocal cleanup runs on
 one reserved processor while rhythm inference uses the model worker pool. The
 separation thread continues to own progress and stem-ready callbacks, so the
 vocal can be published as soon as cleanup finishes without concurrent bridge
-callbacks. Cancellation stops both tasks, and a failed GPU attempt still
-discards its staged notifications before the CPU retry.
+callbacks. Cancellation stops both tasks and leaves published stems intact.
 
 Cancellation aborts the **in-flight** ONNX run rather than waiting for the
 current chunk (which can take tens of seconds on a slow CPU) to finish. Each
@@ -3211,11 +3245,15 @@ boundary and the resulting `Ort::Exception` is translated to a normal
 `StemFailureCode::Cancelled`. So `STEM_SEPARATE_CANCEL` lands in well under a
 second instead of up to a whole chunk later.
 
-The separation-progress dialog is driven by the reactive `stemSeparationState`
-and reports **"Loading … model…"** while an uncached ONNX session is being
-created. Cached sessions skip that stage. If DirectML has fallen back, the
-dialog reports that separation is continuing on the CPU. The dialog stays open
-through a final **"Writing files…"** phase: on `STEM_READY` the
+The separation-progress dialog shows **Loading models…** for an uncached ONNX
+session and **Processing chunk 3 of 3…** while the last of three chunks runs.
+The counter uses actual completions, not the animated bar. The bar estimates
+the next chunk from measured chunk durations in this attempt, excluding model
+loads and cleanup. The header shows the clip's trimmed source duration or the
+library item's full length. Elapsed time includes model loads and retries.
+`load-model` with detail `gpu-retry` shows a notice until the chunk finishes;
+`gpu-fallback` identifies a CPU switch for the rest of the job. The dialog stays open
+through a final **Adding stems…** phase: on `STEM_READY` the
 renderer marks the job finalising (`markStemSeparationFinalizing`) and only
 clears the state — dismissing the dialog — once the stems have been read,
 imported, and their placement requests have settled. Opening a project from
@@ -3316,13 +3354,16 @@ only shapes the freshly written stem WAVs and never touches the user's source, a
 it is a guaranteed no-op when disabled, empty, or silent. See
 [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) for RNNoise attribution.
 
-When verbose diagnostic logging is enabled, `stem-perf` entries record renderer
-preparation and import durations, backend decode, normalisation, separation and
-WAV-write durations, ONNX session cache hits or misses, progress-message counts
-and each job's total duration. RoFormer profile entries further split each run
-into setup, host STFT/tensor preparation, ONNX inference, synthesis,
-overlap-add, and finalisation. These timings are emitted in Release builds and
-run only on the existing stem worker or renderer orchestration paths.
+With diagnostic logging enabled, filter for `stem-perf` and follow `job=` across
+`renderer.log` and `backend.log`. The renderer records model checks, preparation,
+progress, cancellations, imports and track placement. The backend records
+decoding, model loads, separation, cleanup, WAV writes and publication. Each
+`inference-start` is flushed before the model runs; look for its `inference-end`
+and duration. `chunk=` counts calls within that model pass, while `chunks=`
+counts the whole attempt, including shared rhythm work only once. Job summaries
+give the outcome, counts and elapsed time. Overlapping cleanup and inference
+times are not additive. `main.log` records model checks, downloads, location
+and removal by model ID, including timings, file counts and byte totals.
 
 ## Decoding compressed sources
 

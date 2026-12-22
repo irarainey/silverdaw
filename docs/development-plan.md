@@ -1354,12 +1354,12 @@ non-blocking progress dialog; the audio engine keeps playing during separation.
 ONNX inference runs on one thread per physical core (bounded by `logical − 2`),
 dropping the hyperthread siblings that slow hybrid CPUs down rather than
 oversubscribing every logical processor — and it leaves headroom so the progress
-bar keeps repainting. Cancel terminates the in-flight ONNX run immediately, and
-the progress bar is weighted by each stem's real compute cost and creeps at the
-observed pace, so it never looks stuck or stalls partway on slow machines. The
-dialog stays open through
-a final "Writing files…" phase until the stems have been placed, so it never
-vanishes before the new clips appear.
+bar keeps repainting. Cancel interrupts the in-flight ONNX run. The dialog
+shows the audio duration, elapsed time and current chunk. Recoverable GPU
+errors retry only that chunk, preserving completed work. The bar estimates
+progress between updates from completed chunk timings. The dialog stays open
+through the final "Adding stems…"
+phase until imports and placement requests have settled.
 Stems appear **incrementally**: the backend emits a `STEM_PARTIAL` envelope the
 instant each stem's WAV is written, so its track lands on the timeline while the
 remaining stems are still separating — the user sees steady progress rather than

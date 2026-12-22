@@ -9,26 +9,61 @@ import BusySpinner from '@/components/BusySpinner.vue'
 import { dismissStemClose, useStemSeparationState } from '@/lib/stemSeparationState'
 import { useFocusTrap } from '@/lib/useFocusTrap'
 import { cancelActiveStemSeparation } from '@/lib/stems/stemSeparationFlow'
-import { stemStageLabel } from '@/lib/stems/stemStageLabel'
+import {
+  PROVIDER_NOTICES,
+  STEM_LABELS,
+  STEM_STATUS_LABELS,
+  stemChunkLabel,
+  stemDurationLabel,
+  stemStageLabel
+} from '@/lib/stems/stemStageLabel'
 import { useSmoothProgress } from '@/lib/stems/useSmoothProgress'
+import { formatTime } from '@/lib/musicTime'
 import { log } from '@/lib/log'
 
 const state = useStemSeparationState()
 
 const visible = computed(() => state.value !== null)
-// The backend delivers progress in bursts (websocket flushes stall during sustained inference),
-// so drive the bar through a smoothing layer that keeps it moving and snaps to each real value.
-const { displayPercent } = useSmoothProgress({
-  target: () => state.value?.percent ?? 0,
-  active: () => state.value !== null,
-  done: () => state.value?.stage === 'write'
+const { displayPercent, elapsedSeconds } = useSmoothProgress(state)
+const rows = computed(() => {
+  const active = state.value
+  if (!active) return []
+  return active.stems.map((stem) => {
+    const status = active.status[stem]
+    const cleanup = stem === 'vocals' && status === 'finishing' && active.vocalCleanupPercent !== 100
+      ? active.vocalCleanupPercent
+      : undefined
+    const message = status ? STEM_STATUS_LABELS[status] : 'Waiting'
+    return {
+      label: STEM_LABELS[stem],
+      chunks: stemChunkLabel(stem, active.chunks),
+      separating: status === 'processing' && active.stage === 'separate' && !active.cancelling,
+      message: cleanup !== undefined ? 'Cleaning up…' : message,
+      cleanup,
+      added: status === 'placed' || (status === 'library' && !active.target.clipId)
+    }
+  })
 })
-const percent = computed(() => Math.round(displayPercent.value))
+const percent = computed(() => Math.min(
+  rows.value.every((row) => row.added) ? 100 : 99,
+  displayPercent.value
+))
 // Once finalising (reading + placing stems), the backend job is done, so there
 // is nothing left to cancel — the button is disabled for that phase.
 const canCancel = computed(() => state.value?.stage !== 'write')
-const stageLabel = computed(() => stemStageLabel(state.value?.stage, state.value?.detail))
+const stageLabel = computed(() => {
+  const active = state.value
+  if (active?.cancelling) return 'Cancelling…'
+  if (active?.stage === 'cleanup' && active.chunks && active.chunks.completed < active.chunks.total) {
+    return stemStageLabel('separate')
+  }
+  return stemStageLabel(active?.stage, active?.chunks)
+})
 const sourceName = computed(() => state.value?.target.sourceName ?? '')
+const sourceDuration = computed(() => {
+  const target = state.value?.target
+  return stemDurationLabel(target?.playback?.durationMs ?? target?.libraryDurationMs)
+})
 
 const cancelling = computed(() => state.value?.cancelling === true)
 const confirmingClose = computed(() => canCancel.value && state.value?.closeRequest?.confirmed === false)
@@ -67,6 +102,19 @@ function onCancel(): void {
           >
             {{ confirmingClose ? 'Cancel Stem Separation and Exit?' : 'Separating Stems' }}
           </h1>
+          <p
+            v-if="!confirmingClose"
+            class="mt-1 flex items-baseline gap-2 text-xs text-zinc-400"
+          >
+            <span
+              class="truncate"
+              :title="sourceName"
+            >{{ sourceName }}</span>
+            <span
+              v-if="sourceDuration"
+              class="shrink-0 font-mono tabular-nums"
+            >({{ sourceDuration }})</span>
+          </p>
         </div>
 
         <div
@@ -79,14 +127,27 @@ function onCancel(): void {
           v-else
           class="dialog-body flex flex-col gap-3"
         >
-          <div class="flex items-baseline justify-between gap-3">
-            <span class="text-zinc-300">{{ stageLabel }}</span>
-            <span class="font-mono text-xs tabular-nums text-zinc-400">{{ percent }}%</span>
+          <div class="flex items-baseline justify-between gap-3 text-xs text-zinc-300">
+            <span role="status">
+              <template v-if="typeof stageLabel === 'string'">
+                {{ stageLabel }}
+              </template>
+              <template v-else>
+                Processing chunk <span class="mr-0.5 font-mono tabular-nums">{{ stageLabel.current }}</span>
+                of <span class="ml-0.5 font-mono tabular-nums">{{ stageLabel.total }}</span>…
+              </template>
+            </span>
+            <span
+              class="shrink-0 font-mono tabular-nums"
+              role="timer"
+              aria-label="Elapsed time"
+            >{{ formatTime(elapsedSeconds * 1000) }}</span>
           </div>
           <div
             class="h-2 w-full overflow-hidden rounded bg-zinc-800"
             role="progressbar"
-            :aria-valuenow="percent"
+            aria-labelledby="stem-progress-title"
+            :aria-valuenow="Math.round(percent)"
             aria-valuemin="0"
             aria-valuemax="100"
           >
@@ -95,12 +156,32 @@ function onCancel(): void {
               :style="{ width: `${percent}%` }"
             />
           </div>
-          <div
-            class="truncate font-mono text-[10px] text-zinc-500"
-            :title="sourceName"
+          <ul
+            class="space-y-1 text-xs"
+            aria-label="Stem status"
+            aria-live="polite"
           >
-            {{ sourceName }}
-          </div>
+            <li
+              v-for="row in rows"
+              :key="row.label"
+              class="flex items-center gap-3"
+            >
+              <span class="w-12 text-zinc-200">{{ row.label }}</span>
+              <span class="font-mono tabular-nums text-zinc-400">{{ row.chunks }}</span>
+              <span
+                class="ml-auto inline-flex items-center gap-1.5"
+                :class="row.added ? 'text-emerald-400' : 'text-zinc-400'"
+              >
+                {{ row.message }}
+                <BusySpinner v-if="row.separating" />
+                <span
+                  v-if="row.cleanup !== undefined"
+                  class="font-mono tabular-nums"
+                  aria-live="off"
+                >{{ row.cleanup }}%</span>
+              </span>
+            </li>
+          </ul>
         </div>
 
         <div
@@ -127,6 +208,12 @@ function onCancel(): void {
           v-else
           class="dialog-footer"
         >
+          <p
+            class="mr-auto text-xs text-amber-200"
+            role="status"
+          >
+            {{ state?.providerNotice ? PROVIDER_NOTICES[state.providerNotice] : '' }}
+          </p>
           <button
             type="button"
             class="dialog-btn-cancel inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed"

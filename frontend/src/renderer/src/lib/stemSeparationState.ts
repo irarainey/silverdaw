@@ -5,10 +5,13 @@
 // means no separation in progress.
 
 import { ref, readonly, type Ref } from 'vue'
+import { log } from '@/lib/log'
 import type { StemName, StemProgressPayload, StemReadyPayload } from '@shared/bridge-protocol'
 import type { Clip } from '@/stores/projectTypes'
 
 export type StemStage = StemProgressPayload['stage']
+export type StemImportStatus = 'adding' | 'placed' | 'library' | 'unconfirmed' | 'retry'
+export type StemStatus = 'processing' | 'finishing' | StemImportStatus
 
 /** What a separation produces and where (if anywhere) its stems are placed. The
  *  renderer is the single source of truth for this so the bridge envelopes stay
@@ -18,6 +21,8 @@ export interface StemSeparationTarget {
   sourceItemId: string
   /** Friendly source name for filenames, track names, and the dialog. */
   sourceName: string
+  /** Full source length for library requests. Clips use their trimmed playback.durationMs. */
+  libraryDurationMs?: number
   /** Present for timeline separations: place stems on new tracks aligned to this
    *  clip. Absent for library-source separations (stems imported to library only). */
   clipId?: string
@@ -37,8 +42,9 @@ export interface StemSeparationTarget {
 }
 
 export interface StemSeparationActiveState {
-  /** Correlation id minted by the renderer when dispatching STEM_SEPARATE. */
+  /** Correlates the picker, model check, engine work and imports. */
   jobId: string
+  startedAt: number
   /** Source and placement intent; the source is never mutated. */
   target: StemSeparationTarget
   /** Stems being extracted, in canonical order; drives the progress counter. */
@@ -49,6 +55,10 @@ export interface StemSeparationActiveState {
   stage: StemStage
   /** Optional per-step context (e.g. the stem name currently being separated). */
   detail?: string
+  providerNotice?: 'initial' | 'gpu-retry' | 'cpu-fallback'
+  chunks?: StemProgressPayload['chunks']
+  vocalCleanupPercent?: StemProgressPayload['vocalCleanupPercent']
+  status: Partial<Record<StemName, StemStatus>>
   cancelling?: boolean
   closeRequest?: { confirmed: boolean; proceed: () => void }
 }
@@ -77,20 +87,28 @@ export function stemClipTiming(clip: Clip): Pick<StemSeparationTarget, 'startMs'
 
 const state: Ref<StemSeparationActiveState | null> = ref(null)
 
+export function logStemAction(active: StemSeparationActiveState, action: string): void {
+  const { jobId, startedAt, stems, stage, chunks, percent } = active
+  log.info(
+    'stem-perf',
+    `${action} job=${jobId} stage=${stage} requested=${stems.length} ` +
+      `chunks=${chunks?.completed ?? 0}/${chunks?.total ?? 0} percent=${percent.toFixed(1)} ` +
+      `elapsedMs=${(performance.now() - startedAt).toFixed(1)}`
+  )
+}
+
 export function useStemSeparationState(): Readonly<Ref<StemSeparationActiveState | null>> {
   return readonly(state)
 }
 
-/**
- * Start tracking a new separation. Called right after the renderer dispatches
- * STEM_SEPARATE so the progress dialog opens immediately.
- */
+/** Open progress before dispatch so preparation time is included. */
 export function beginStemSeparation(
   jobId: string,
   target: StemSeparationTarget,
   stems: readonly StemName[]
 ): void {
-  state.value = { jobId, target, stems: [...stems], percent: 0, stage: 'prepare' }
+  state.value = { jobId, startedAt: performance.now(), target, stems: [...stems], percent: 0, stage: 'prepare', status: {} }
+  logStemAction(state.value, 'prepare')
 }
 
 /**
@@ -98,12 +116,49 @@ export function beginStemSeparation(
  * belongs to a different (stale) job — guards against late ticks after cancel.
  */
 export function applyStemProgress(payload: StemProgressPayload): void {
-  if (!state.value || state.value.jobId !== payload.jobId) return
+  const active = state.value
+  if (!active || active.jobId !== payload.jobId || active.stage === 'write') return
+  let providerNotice = active.providerNotice
+  if (payload.detail === 'gpu-fallback') {
+    providerNotice = payload.stage === 'prepare' ? 'initial' : 'cpu-fallback'
+  } else if (payload.detail === 'gpu-retry') {
+    providerNotice = 'gpu-retry'
+  } else if (providerNotice === 'gpu-retry' && payload.chunks?.completed !== active.chunks?.completed) {
+    providerNotice = undefined
+  }
+  const status: StemSeparationActiveState['status'] = payload.stage === 'prepare' ? {} : { ...active.status }
+  for (const stem of active.stems) {
+    const previous = status[stem]
+    // Once a WAV is handed off, only import/placement can change its status.
+    if (previous && previous !== 'processing' && previous !== 'finishing') continue
+    const current = payload.detail === stem ||
+      (payload.detail === 'drums+bass' && (stem === 'drums' || stem === 'bass'))
+    if (current && payload.stage === 'separate') status[stem] = 'processing'
+    else if ((current && payload.stage === 'cleanup') ||
+      (previous === 'processing' && !current && payload.stage !== 'load-model')) {
+      status[stem] = 'finishing'
+    }
+  }
   state.value = {
-    ...state.value,
-    percent: Math.max(state.value.percent, payload.percent),
+    ...active,
+    status,
+    providerNotice,
+    chunks: payload.chunks,
+    vocalCleanupPercent: payload.vocalCleanupPercent,
+    percent: Math.max(active.percent, payload.percent),
     stage: payload.stage,
     detail: payload.detail
+  }
+  if (active.stage !== payload.stage || active.detail !== payload.detail ||
+      active.chunks?.completed !== payload.chunks?.completed) {
+    logStemAction(state.value, `progress detail=${payload.detail || '-'}`)
+  }
+}
+
+export function setStemImportStatus(jobId: string, stem: StemName, status: StemImportStatus): void {
+  const active = state.value
+  if (active?.jobId === jobId && !active.cancelling && active.stems.includes(stem)) {
+    active.status[stem] = status
   }
 }
 
@@ -122,23 +177,19 @@ export function dismissStemClose(): void {
 }
 
 /** A reset or disconnect is not confirmation that the worker cleaned up. */
-export function clearStemSeparationState(): void {
+export function clearStemSeparationState(outcome = 'abandoned'): void {
+  if (state.value) logStemAction(state.value, `summary outcome=${outcome}`)
   state.value = null
 }
 
-export function finishStemSeparation(jobId: string): void {
+export function finishStemSeparation(jobId: string, outcome = 'ready'): void {
   if (state.value?.jobId !== jobId) return
   const close = state.value.closeRequest
-  clearStemSeparationState()
+  clearStemSeparationState(outcome)
   if (close?.confirmed) close.proceed()
 }
 
-/**
- * Mark the tracked job as finalising: separation finished on the backend and the
- * renderer is now reading the stem WAVs and placing them on tracks. Keeps the
- * progress dialog up (showing "Writing files…" at 100%) so it never vanishes
- * before the clips actually appear on the timeline. No-op for a stale/absent job.
- */
+/** Keep the dialog open until the renderer has finished importing and placing stems. */
 export function markStemSeparationFinalizing(jobId: string): void {
   if (!state.value || state.value.jobId !== jobId) return
   state.value = { ...state.value, percent: 100, stage: 'write', detail: undefined }

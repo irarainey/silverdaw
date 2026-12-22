@@ -3,6 +3,7 @@
 // Called by `bridgeService`; engine commands flow through stores to keep dependencies one-way.
 
 import { useTransportStore } from '@/stores/transportStore'
+import { useAppStore } from '@/stores/appStore'
 import { useProjectStore } from '@/stores/projectStore'
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import { abandonActiveStemSeparation } from '@/lib/stems/stemSeparationFlow'
@@ -63,6 +64,11 @@ function beginCycle(): void {
   project.recoveryInFlight = true
   transport.setEngineRecovery('recovering')
   armRecoveryDeadline(recoveryGeneration, RECONNECT_TIMEOUT_MS)
+  const app = useAppStore()
+  if (app.pendingProjectAction === 'new') {
+    app.finishProjectAction()
+    useNotificationsStore().pushError('The audio engine restarted. Please start the new project again.')
+  }
   // A crash mid-separation (e.g. a GPU driver reset) kills the backend before it
   // can report STEM_FAILED, so fail the active job here rather than let it vanish.
   abandonActiveStemSeparation(

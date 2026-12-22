@@ -7,6 +7,7 @@ import {
   beginStemSeparation,
   clearStemSeparationState,
   finishStemSeparation,
+  logStemAction,
   snapshotStemSeparationState,
   stemClipTiming,
   type StemSeparationTarget
@@ -31,6 +32,8 @@ const ALL_STEMS: readonly StemName[] = ['vocals', 'drums', 'bass', 'other']
 // ─── Stem-picker dialog ─────────────────────────────────────────────────────
 
 export interface StemSelectionState {
+  jobId: string
+  openedAt: number
   target: StemSeparationTarget
   /** Which stems are currently ticked; at least one is required to start. */
   selected: Record<StemName, boolean>
@@ -97,11 +100,12 @@ export function cancelActiveStemSeparation(closeAfterCancel = false): void {
     if (active.stage === 'write') return
   }
   active.cancelling = true
+  logStemAction(active, 'cancel-request')
   // Stop pending imports now, not when the worker acknowledges cancellation.
   forgetStemJob(active.jobId)
   if (activePreparation !== null) {
     activePreparation = null
-    finishStemSeparation(active.jobId)
+    finishStemSeparation(active.jobId, 'cancelled')
     log.info('stems', `cancelled during preparation jobId=${active.jobId}`)
     return
   }
@@ -119,12 +123,27 @@ function stripExtension(name: string): string {
  *  from a full set. The quality preset is seeded from the persisted preference. */
 function openPicker(target: StemSeparationTarget): void {
   selection.value = {
+    jobId: crypto.randomUUID(),
+    openedAt: performance.now(),
     target,
     selected: { vocals: false, drums: false, bass: false, other: false },
     quality: preferredQuality,
     dereverb: false,
     dereverbStrength: 'medium'
   }
+  logSelection('open')
+}
+
+function logSelection(action: string): void {
+  const picker = selection.value
+  if (!picker) return
+  const selected = ALL_STEMS.filter((stem) => picker.selected[stem])
+  log.info(
+    'stem-perf',
+    `selection job=${picker.jobId} action=${action} count=${selected.length} stems=${selected.join(',') || '-'} ` +
+      `quality=${picker.quality} dereverb=${picker.dereverb ? picker.dereverbStrength : 'off'} ` +
+      `elapsedMs=${(performance.now() - picker.openedAt).toFixed(1)}`
+  )
 }
 
 function beginRequest(target: StemSeparationTarget): void {
@@ -179,6 +198,7 @@ export async function requestStemSeparationForLibraryItem(itemId: string): Promi
   if (!sourceItem) return
   beginRequest({
     sourceItemId: itemId,
+    libraryDurationMs: sourceItem.durationMs,
     sourceName: stripExtension(libraryItemDisplayName(sourceItem))
   })
 }
@@ -190,6 +210,7 @@ export function toggleStemSelection(stem: StemName): void {
     ...selection.value,
     selected: { ...selection.value.selected, [stem]: !selection.value.selected[stem] }
   }
+  logSelection('toggle')
 }
 
 /** Set the quality preset in the picker and persist it as the new default so the
@@ -197,6 +218,7 @@ export function toggleStemSelection(stem: StemName): void {
 export function setStemQuality(quality: StemQuality): void {
   if (!selection.value) return
   selection.value = { ...selection.value, quality }
+  logSelection('quality')
   preferredQuality = quality
   void window.silverdaw.setStemPrefs({ quality })
 }
@@ -205,16 +227,19 @@ export function setStemQuality(quality: StemQuality): void {
 export function toggleStemDereverb(): void {
   if (!selection.value) return
   selection.value = { ...selection.value, dereverb: !selection.value.dereverb }
+  logSelection('dereverb')
 }
 
 /** Set the per-run vocal dereverb strength in the picker. */
 export function setStemDereverbStrength(strength: DereverbStrength): void {
   if (!selection.value) return
   selection.value = { ...selection.value, dereverbStrength: strength }
+  logSelection('dereverb-strength')
 }
 
 /** Dismiss the picker without starting anything. */
 export function cancelStemSelection(): void {
+  logSelection('cancel')
   selection.value = null
 }
 
@@ -229,24 +254,31 @@ export async function confirmStemSelection(): Promise<void> {
   // Dereverb only affects the vocals stem; pass the chosen strength (or null = off).
   const dereverb: DereverbStrength | null =
     current.dereverb && current.selected.vocals ? current.dereverbStrength : null
+  logSelection('confirm')
   selection.value = null
   const gate = Symbol('stem-model-check')
+  const { jobId } = current
+  const started = performance.now()
+  const action = `model-check job=${jobId} requested=${stems.length}`
+  log.info('stem-perf', `${action} outcome=start`)
   resolvingGate.value = gate
   try {
     // Use the same backup preference for the download decision and the eventual job.
     const prefs = await window.silverdaw.getStemPrefs()
     if (resolvingGate.value !== gate) return
-    const request = { target: current.target, stems, quality, dereverb, prefs }
+    const request = { jobId, target: current.target, stems, quality, dereverb, prefs }
     const missing = await resolveMissingModels(request)
     if (resolvingGate.value !== gate) return
+    log.info('stem-perf', `${action} missing=${missing.length} durationMs=${(performance.now() - started).toFixed(1)}`)
     if (missing.length) showDownloadFlow(request, missing)
     else return dispatchSeparation(request)
   } catch (err) {
     if (resolvingGate.value !== gate) return
     useNotificationsStore().pushError('Could not check the stem-separation models. Try again.')
-    log.error('stems', `Model state check failed: ${String(err)}`)
+    log.error('stem-perf', `${action} outcome=failed durationMs=${(performance.now() - started).toFixed(1)} error=${String(err)}`)
   } finally {
     if (resolvingGate.value === gate) resolvingGate.value = null
+    else log.info('stem-perf', `${action} outcome=abandoned durationMs=${(performance.now() - started).toFixed(1)}`)
   }
 }
 
@@ -255,6 +287,7 @@ export async function confirmStemSelection(): Promise<void> {
 export type StemModelFlowPhase = 'confirm' | 'downloading' | 'error'
 
 interface SeparationRequest {
+  readonly jobId: string
   readonly target: StemSeparationTarget
   readonly stems: readonly StemName[]
   readonly prefs: StemPrefsDto
@@ -263,6 +296,7 @@ interface SeparationRequest {
 }
 
 export interface StemModelFlowState {
+  openedAt: number
   phase: StemModelFlowPhase
   receivedBytes: number
   totalBytes: number
@@ -350,6 +384,7 @@ function showDownloadFlow(
   flowNext = next
   const totalBytes = missing.reduce((sum, { state }) => sum + Math.max(0, state.totalBytes), 0)
   flow.value = {
+    openedAt: performance.now(),
     phase: 'confirm',
     receivedBytes: missing.reduce(
       (sum, { state }) => sum + Math.max(0, Math.min(state.presentBytes, Math.max(0, state.totalBytes))),
@@ -376,6 +411,9 @@ export async function confirmModelDownload(): Promise<void> {
   if (!current || current.phase !== 'confirm') return
   const continuation = flowNext
   const sources = [...pendingSources]
+  const started = performance.now()
+  const action = `download job=${continuation?.jobId} models=${sources.length} totalBytes=${current.totalBytes}`
+  log.info('stem-perf', `${action} outcome=start presentBytes=${current.receivedBytes}`)
   flow.value = { ...current, phase: 'downloading', error: '' }
 
   const runToken = Symbol('model-download-run')
@@ -404,6 +442,7 @@ export async function confirmModelDownload(): Promise<void> {
   activeRunHandle = handle
 
   const result = await done
+  log.info('stem-perf', `${action} outcome=${result.outcome} durationMs=${(performance.now() - started).toFixed(1)}`)
 
   // Identity check: if a newer run was started (cancel→re-enter), bail out
   if (activeRunId !== runToken) return
@@ -427,6 +466,11 @@ export async function confirmModelDownload(): Promise<void> {
 
 /** Dismiss the model flow; aborts an in-progress download. */
 export function cancelModelFlow(): void {
+  if (flow.value && flowNext) {
+    const { phase, models, receivedBytes, openedAt } = flow.value
+    log.info('stem-perf', `download-close job=${flowNext.jobId} phase=${phase} models=${models.length} ` +
+      `receivedBytes=${receivedBytes} elapsedMs=${(performance.now() - openedAt).toFixed(1)}`)
+  }
   if (flow.value?.phase === 'downloading') {
     activeRunHandle?.cancel()
   }
@@ -438,7 +482,7 @@ export function cancelModelFlow(): void {
 }
 
 async function dispatchSeparation(request: SeparationRequest): Promise<void> {
-  const { target, stems, prefs, quality, dereverb } = request
+  const { jobId, target, stems, prefs, quality, dereverb } = request
   // Reject a duplicate before it reaches the single-slot backend. The check-and-set is
   // synchronous (no await between), so a second concurrent call is blocked; `state`
   // covers the window after the job is registered.
@@ -450,7 +494,6 @@ async function dispatchSeparation(request: SeparationRequest): Promise<void> {
   activePreparation = preparation
   const preparationStarted = performance.now()
   const notifications = useNotificationsStore()
-  const jobId = crypto.randomUUID()
   registerStemJob(jobId, target, stems)
   beginStemSeparation(jobId, target, stems)
   try {
@@ -504,14 +547,14 @@ async function dispatchSeparation(request: SeparationRequest): Promise<void> {
       // cancelling only sends a second doomed envelope. Same cleanup as the
       // preparation-failure path below.
       forgetStemJob(jobId)
-      clearStemSeparationState()
+      clearStemSeparationState('dispatch-rejected')
       notifications.pushError('Could not start stem separation — the audio engine is not connected.')
       log.error('stems', `dispatch failed: bridge rejected STEM_SEPARATE jobId=${jobId}`)
       return
     }
     log.info(
       'stem-perf',
-      `dispatch job=${jobId} preparationMs=${(performance.now() - preparationStarted).toFixed(1)}`
+      `dispatch job=${jobId} requested=${stems.length} preparationMs=${(performance.now() - preparationStarted).toFixed(1)}`
     )
     log.info(
       'stems',
@@ -528,7 +571,7 @@ async function dispatchSeparation(request: SeparationRequest): Promise<void> {
     // half-registered job or a stuck progress dialog — clean up and surface it.
     if (activePreparation !== preparation) return
     forgetStemJob(jobId)
-    clearStemSeparationState()
+    clearStemSeparationState('preparation-failed')
     notifications.pushError('Could not start stem separation.')
     log.error('stems', `dispatch failed: ${err instanceof Error ? err.message : String(err)}`)
   } finally {

@@ -34,6 +34,7 @@ void addAutomationTests(std::vector<TestCase>& tests);
 void addBeatRepeatTests(std::vector<TestCase>& tests);
 void addMixdownRenderTests(std::vector<TestCase>& tests);
 void addStemSeparationTests(std::vector<TestCase>& tests);
+void addStemChunkTests(std::vector<TestCase>& tests);
 void addBpmDetectorTests(std::vector<TestCase>& tests);
 void addVocalEnhancerTests(std::vector<TestCase>& tests);
 void addVocalDenoiserTests(std::vector<TestCase>& tests);

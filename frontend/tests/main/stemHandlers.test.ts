@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerStemHandlers } from '@main/ipc/stemHandlers'
+import { logMain } from '@main/log'
 import { getManagedModelsRoot } from '@main/preferences'
 import { PrefsService } from '@main/prefsService'
 import { MEL_BAND_ROFORMER_MANIFEST as vocal } from '@main/stems/melBandRoformerModel'
@@ -98,10 +99,20 @@ describe('stem model removal IPC', () => {
 
   it('does not remove files while a download is in flight', async () => {
     await seedVocal(dir)
-    vi.spyOn(ModelStore.prototype, 'ensureDownloaded').mockResolvedValue(undefined)
+    vi.spyOn(ModelStore.prototype, 'ensureDownloaded').mockImplementation(async (progress) => {
+      for (const receivedBytes of [1, 2]) {
+        progress?.({ fileIndex: 0, fileCount: 1, fileName: 'model', receivedBytes, totalBytes: 2 })
+      }
+    })
     const pending = invoke(channels.ensureVocalPack)
     expect(await invoke(channels.removeModel, 'vocalPack')).toMatchObject({ ok: false })
     await pending
+    expect(logMain).toHaveBeenCalledWith('INFO ', 'stem-perf', expect.stringMatching(
+      /action=download .*outcome=complete filesStarted=1 receivedBytes=2 durationMs=/
+    ))
+    expect(logMain).toHaveBeenCalledWith('INFO ', 'stem-perf', expect.stringMatching(
+      /action=remove .*outcome=failed durationMs=/
+    ))
     expect(await invoke(channels.getVocalPackState)).toMatchObject({ installed: true })
   })
 })
