@@ -203,8 +203,7 @@ int runBackend(int argc, char* argv[])
                          "CPU " + juce::SystemStats::getCpuModel() + " ["
                              + juce::SystemStats::getCpuVendor() + "] "
                              + juce::String(juce::SystemStats::getNumCpus()) + " logical / "
-                             + juce::String(juce::SystemStats::getNumPhysicalCpus()) + " physical @ "
-                             + juce::String(juce::SystemStats::getCpuSpeedInMegahertz()) + " MHz | RAM "
+                             + juce::String(juce::SystemStats::getNumPhysicalCpus()) + " physical | RAM "
                              + juce::String(juce::SystemStats::getMemorySizeInMegabytes()) + " MB");
     // CPU SIMD feature flags: the ONNX Runtime (stem separation) and the DSP paths pick
     // code paths off these, so a "why is separation slow / crashing here" report is far
@@ -339,6 +338,8 @@ int runBackend(int argc, char* argv[])
         silverdaw::log::error("bridge", "failed to start; exiting");
         return 1;
     }
+    // Release Electron's first connection attempt before audio device setup.
+    std::cout << "SILVERDAW_BRIDGE_LISTENING\n" << std::flush;
     silverdaw::log::info("perf", "bridge-listening @ " + elapsedSinceStart());
 
     // Device-independent graph setup now that the bridge is already serving. This registers audio

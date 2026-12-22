@@ -35,6 +35,7 @@
 - Stem separation can finish while Silverdaw is minimised.
 - Projects opened from File Explorer wait for stem separation to finish.
 - Silverdaw asks before cancelling stem separation when you close the app.
+- Normal startup no longer logs failed connections or dropped metronome commands.
 
 ## 1.14.0
 

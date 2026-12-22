@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // Startup landing page with loading, ready, and bridge-failure modes.
 
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useAppStore } from '@/stores/appStore'
 import { useTransportStore } from '@/stores/transportStore'
+import { useStartupDwell } from '@/lib/app/useStartupDwell'
 // 256 px renders crisply at 128 px on 2x DPI.
 import logoUrl from '@resources/icons/256x256.png'
 import { projectNameFromPath as projectName } from '@/lib/project/projectPath'
@@ -70,25 +71,14 @@ const liveStatusText = computed(() => {
   return ''
 })
 
-// A single minimum dwell prevents a fast launch from flashing the loading screen.
-const MIN_STARTUP_DWELL_MS = 500
-
-// The static pre-mount splash (index.html) opens on this exact string; the Vue loading
-// screen starts on it too, so the hand-off from the splash has no text jump.
-const SPLASH_STATUS = 'Loading Silverdaw…'
-
-const statusText = ref(SPLASH_STATUS)
-const minimumDwellComplete = ref(false)
-let minimumDwellTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-  minimumDwellTimer = null
-  minimumDwellComplete.value = true
-  statusText.value = liveStatusText.value || SPLASH_STATUS
-}, MIN_STARTUP_DWELL_MS)
+// Match the static splash until the shared minimum dwell expires.
+const statusText = ref('Loading Silverdaw…')
+const minimumDwellComplete = useStartupDwell()
 
 watch(
-  liveStatusText,
-  (text) => {
-    if (minimumDwellComplete.value && text !== '') statusText.value = text
+  [minimumDwellComplete, liveStatusText],
+  ([complete, text]) => {
+    if (complete && text !== '') statusText.value = text
   }
 )
 
@@ -137,13 +127,6 @@ watch(ready, async (now) => {
   const active = document.activeElement
   if (!active || active === document.body) {
     newButtonEl.value?.focus()
-  }
-})
-
-onBeforeUnmount(() => {
-  if (minimumDwellTimer !== null) {
-    clearTimeout(minimumDwellTimer)
-    minimumDwellTimer = null
   }
 })
 </script>
@@ -236,7 +219,7 @@ onBeforeUnmount(() => {
           class="m-0 flex h-5 shrink-0 items-center whitespace-nowrap text-[13px] font-medium leading-5"
           aria-live="polite"
         >
-          {{ statusText || 'Loading Silverdaw…' }}
+          {{ statusText }}
         </p>
       </div>
 

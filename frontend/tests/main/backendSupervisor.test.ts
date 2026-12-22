@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Mock the child-process spawn so no real backend is launched. Each call
@@ -13,6 +14,9 @@ import type { BackendStatus } from '@shared/ipc-channels'
 
 /** Minimal stand-in for a spawned ChildProcess. */
 class FakeProcess extends EventEmitter {
+  stdout = new PassThrough()
+  stderr = new PassThrough()
+
   kill = vi.fn(() => {
     // Mirror real behaviour: killing eventually emits 'exit'.
     this.emit('exit', null, 'SIGTERM')
@@ -61,6 +65,39 @@ describe('BackendSupervisor', () => {
     )
     expect(sup.currentGeneration).toBe(1)
     expect(sup.isRunning).toBe(true)
+  })
+
+  it('holds early port requests until the live child signals on stdout', async () => {
+    const { deps } = makeDeps()
+    const sup = new BackendSupervisor(deps)
+    const received = vi.fn()
+    const port = sup.getListeningPort().then(received)
+    sup.start()
+    const first = spawnMock.mock.results[0].value as FakeProcess
+    first.emit('exit', 1, null)
+    first.stdout.write('SILVERDAW_BRIDGE_LISTENING\n')
+    await vi.advanceTimersByTimeAsync(500)
+    const second = spawnMock.mock.results[1].value as FakeProcess
+    second.stderr.write('SILVERDAW_BRIDGE_LISTENING\n')
+    second.stdout.write('Silverdaw Backend\r\nSILVERDAW_BRIDGE_')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(received).not.toHaveBeenCalled()
+
+    second.stdout.write('LISTENING\r\n')
+    await port
+    expect(received).toHaveBeenCalledWith(9999)
+    await expect(sup.getListeningPort()).resolves.toBe(9999)
+  })
+
+  it('falls back to socket retries when a stable backend omits the signal', async () => {
+    const log = vi.fn()
+    const { deps } = makeDeps({ log })
+    const sup = new BackendSupervisor(deps)
+    sup.start()
+    const port = sup.getListeningPort()
+    vi.advanceTimersByTime(10_000)
+    await expect(port).resolves.toBe(9999)
+    expect(log).toHaveBeenCalledWith('WARN ', 'backend', expect.stringContaining('socket retries'))
   })
 
   it('respawns on unexpected exit after a backoff delay', () => {

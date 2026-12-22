@@ -1252,15 +1252,17 @@ the next exit as expected so it is not respawned. Covered by Vitest specs.
 
 ### Renderer connection and liveness
 
-The backend only pushes data while playing, so an idle session has no inbound
-traffic to prove the engine's message thread is still alive.
-[`bridgeService.ts`](../frontend/src/renderer/src/lib/bridgeService.ts) runs a
-bounded 100 ms retry cadence while waiting for its first socket connection.
+On cold launch, main holds the renderer's port request until the backend flushes
+`SILVERDAW_BRIDGE_LISTENING` to stdout after starting the listener. This does
+not wait for the audio device or replace `AUTH` and `READY`. A process that
+survives the stability window without signalling falls back to socket retries.
+[`bridgeService.ts`](../frontend/src/renderer/src/lib/bridgeService.ts) retries
+at 100 ms intervals if the first connection fails.
 After ten attempts, or after any successful connection, retries use a 1–5 s
 exponential backoff so sustained failures do not cause continuous connection
 attempts. The same recovery backoff applies to later connection losses.
 
-The bridge also runs a watchdog that, after a quiet spell
+Idle sessions have no regular inbound traffic. The watchdog, after a quiet spell
 (`WATCHDOG_IDLE_MS`, 3 s), sends a `PING` and
 expects a `PONG` answered on the JUCE message thread. `WATCHDOG_MAX_MISSED` (3)
 consecutive missed replies (each timed out after `WATCHDOG_PONG_TIMEOUT_MS`, 2 s)
@@ -1272,9 +1274,10 @@ drift (`WATCHDOG_DRIFT_MS`, 4 s) is read as an OS sleep/resume and resets the
 watchdog rather than counting the gap as missed pongs. In practice this surfaces
 a wedged engine within roughly 7–11 s.
 
-The startup screen has one 500 ms minimum loading dwell. During that dwell it
-coalesces backend status changes, then displays only the current status if
-startup is still in progress. Completed phases do not add separate delays.
+The startup screen counts the static splash's first contentful paint towards
+one 500 ms minimum loading dwell. If the splash never painted, the dwell starts
+when Vue sets up the screen. During that dwell it coalesces backend status
+changes, then displays only the current status if startup is still in progress.
 
 ### Recovery coordinator (renderer)
 

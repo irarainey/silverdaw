@@ -106,7 +106,7 @@ function sendBackendStatus(status: BackendStatus): void {
   }
 }
 
-function startBackend(): void {
+function createBackendSupervisor(): BackendSupervisor {
   // Record exactly what the backend is handed, so a missing backend.log (e.g. under
   // MSIX redirection) is diagnosable from startup.log alone.
   logDiag(
@@ -115,7 +115,7 @@ function startBackend(): void {
     `env exe=${resolveBackendExePath()} diagDir=${getDiagnosticsDir() || '(none)'} ` +
       `logDir=${startupLoggingEnabled ? getSessionDir() : '(off)'} cwd=${app.getPath('temp')}`
   )
-  backendSupervisor = new BackendSupervisor({
+  return new BackendSupervisor({
     resolveExePath: resolveBackendExePath,
     buildEnv: buildBackendEnv,
     getPort: () => bridgePort,
@@ -130,19 +130,19 @@ function startBackend(): void {
     },
     sendStatus: sendBackendStatus
   })
-  backendSupervisor.start()
 }
 
 // Spawn the backend once the window has painted and shown, yielding a frame first so the
 // blocking spawn() on a cold launch cannot delay first paint. Falls back to a short timer in
 // case the window never emits `show` (e.g. an offscreen/headless edge case), so the backend is
 // always launched exactly once.
-function spawnBackendAfterWindowShown(win: BrowserWindow): void {
+function spawnBackendAfterWindowShown(win: BrowserWindow, supervisor: BackendSupervisor): void {
   let launched = false
   const launch = (): void => {
     if (launched) return
     launched = true
-    startBackend()
+    backendSupervisor = supervisor
+    supervisor.start()
     logDiag('INFO ', 'perf', `main backend-spawned @ ${Math.round(process.uptime() * 1000)}ms`)
   }
   win.once('show', () => setImmediate(launch))
@@ -270,8 +270,9 @@ app.whenReady().then(async () => {
     })
   )
 
+  const supervisor = createBackendSupervisor()
   registerRuntimeHandlers({
-    getBridgePort: () => bridgePort,
+    getBridgePort: () => supervisor.getListeningPort(),
     getBridgeToken: () => bridgeToken,
     requestBackendRestart: (reason) => backendSupervisor?.requestRestart(reason)
   })
@@ -345,15 +346,13 @@ app.whenReady().then(async () => {
   // Create the window FIRST, then spawn the backend once the window has painted and shown.
   // On a cold first launch after install, Node's spawn() blocks the main thread for several
   // seconds while Windows pages in and virus-scans the freshly-installed backend executable;
-  // spawning before the window is shown would stall first paint behind that block. The renderer
-  // retries the bridge connection until the backend is up, so deferring the spawn delays only
-  // audio readiness, not the UI.
+  // spawning before the window is shown would stall first paint behind that block.
   hardenDefaultSession()
 
   mainWindow = createWindow(buildCreateWindowContext())
   mark('window-created')
 
-  spawnBackendAfterWindowShown(mainWindow)
+  spawnBackendAfterWindowShown(mainWindow, supervisor)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

@@ -8,7 +8,7 @@ import { sendDiagnosticLogs } from '../diagnostics'
 import { logRendererLine, type LogLevel } from '../log'
 
 export interface RuntimeHandlersContext {
-  getBridgePort(): number
+  getBridgePort(): Promise<number>
   getBridgeToken(): string
   requestBackendRestart(reason: string): void
 }
@@ -26,7 +26,7 @@ export function registerRuntimeHandlers(ctx: RuntimeHandlersContext): void {
     }
   )
 
-  // Main-selected dynamic backend port.
+  // The initial request waits for the backend listener, not the audio device.
   ipcMain.handle(IPC.bridge.getPort, () => ctx.getBridgePort())
 
   // AUTH token only crosses the trusted preload bridge.

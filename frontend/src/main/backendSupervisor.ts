@@ -19,6 +19,7 @@ const BACKOFF_BASE_MS = 500
 const BACKOFF_MAX_MS = 5000
 const MAX_CONSECUTIVE_FAILURES = 8
 const STABILITY_WINDOW_MS = 10_000
+const BRIDGE_LISTENING = 'SILVERDAW_BRIDGE_LISTENING'
 
 export class BackendSupervisor {
   private readonly deps: BackendSupervisorDeps
@@ -29,6 +30,10 @@ export class BackendSupervisor {
   private givenUp = false
   private restartTimer: NodeJS.Timeout | null = null
   private stabilityTimer: NodeJS.Timeout | null = null
+  private resolveFirstListen: (() => void) | null = null
+  private readonly firstListen = new Promise<void>((resolve) => {
+    this.resolveFirstListen = resolve
+  })
 
   constructor(deps: BackendSupervisorDeps) {
     this.deps = deps
@@ -44,6 +49,17 @@ export class BackendSupervisor {
 
   start(): void {
     this.spawn()
+  }
+
+  /** Only gate cold start. Later connections reuse the session port and normal backoff. */
+  async getListeningPort(): Promise<number> {
+    await this.firstListen
+    return this.deps.getPort()
+  }
+
+  private releaseFirstConnection(): void {
+    this.resolveFirstListen?.()
+    this.resolveFirstListen = null
   }
 
   /** Force a watchdog restart with a fresh failure budget. */
@@ -149,7 +165,11 @@ export class BackendSupervisor {
         for (let nl = buffer.indexOf('\n'); nl >= 0; nl = buffer.indexOf('\n')) {
           const line = buffer.slice(0, nl).replace(/\r$/, '')
           buffer = buffer.slice(nl + 1)
-          if (line.length > 0 && generation === this.generation) this.deps.log(level, tag, line)
+          if (line.length === 0 || generation !== this.generation) continue
+          if (stream === child.stdout && line === BRIDGE_LISTENING && child === this.process) {
+            this.releaseFirstConnection()
+          }
+          this.deps.log(level, tag, line)
         }
       })
       stream.on('end', () => {
@@ -195,6 +215,11 @@ export class BackendSupervisor {
     this.stabilityTimer = setTimeout(() => {
       this.stabilityTimer = null
       if (generation !== this.generation || this.process == null) return
+      // Older development binaries do not emit the listening signal.
+      if (this.resolveFirstListen) {
+        this.deps.log('WARN ', 'backend', 'no listening signal; falling back to socket retries')
+        this.releaseFirstConnection()
+      }
       const wasRecovering = this.consecutiveFailures > 0
       this.consecutiveFailures = 0
       if (wasRecovering) {
