@@ -11,13 +11,15 @@ bool ProjectState::addLibraryItem(const juce::String& itemId, const juce::String
                                    const juce::String& playbackPath, const juce::String& key,
                                    const juce::String& kind, const juce::String& displayName,
                                    const juce::String& sourceItemId, const juce::String& sourceClipId,
-                                   double sourceInMs, double sourceDurationMs,
+                                   std::optional<double> sourceInMs, double sourceDurationMs,
                                    int collapsedFlag, const juce::String& mediaId)
 {
     if (itemId.isEmpty() || filePath.isEmpty()) return false;
     // A recognised kind is explicit; anything else (including empty) means "not supplied".
     const bool kindSupplied = (kind == "clip" || kind == "stem" || kind == "sample" || kind == "source");
     const auto normalisedKind = kindSupplied ? kind : juce::String("source");
+    // A stem can start before its source; other kinds still use -1 for an absent trim.
+    if (kind != "stem" && sourceInMs && *sourceInMs < 0.0) sourceInMs.reset();
     auto library = root.getChildWithName(kLibrary);
     if (!library.isValid())
     {
@@ -73,9 +75,9 @@ bool ProjectState::addLibraryItem(const juce::String& itemId, const juce::String
             {
                 item.setProperty(kSourceClipId, sourceClipId, &undoManager);
             }
-            if (sourceInMs >= 0.0)
+            if (sourceInMs)
             {
-                item.setProperty(kSourceInMs, sourceInMs, &undoManager);
+                item.setProperty(kSourceInMs, *sourceInMs, &undoManager);
             }
             if (sourceDurationMs >= 0.0)
             {
@@ -136,9 +138,9 @@ bool ProjectState::addLibraryItem(const juce::String& itemId, const juce::String
     {
         item.setProperty(kSourceClipId, sourceClipId, nullptr);
     }
-    if (sourceInMs >= 0.0)
+    if (sourceInMs)
     {
-        item.setProperty(kSourceInMs, sourceInMs, nullptr);
+        item.setProperty(kSourceInMs, *sourceInMs, nullptr);
     }
     if (sourceDurationMs >= 0.0)
     {

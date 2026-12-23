@@ -11,8 +11,10 @@
 
 #include <juce_events/juce_events.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -231,6 +233,8 @@ void maybeSeedProjectBpmFor(const juce::String& itemId, ProjectState& projectSta
 
 namespace
 {
+enum class AnalysisOrigin { Detected, Manual, Inherited };
+
 // Applies analysis fields to a library item, broadcasts LIBRARY_ITEM_ANALYSIS,
 // performs late auto-warp for the item's pending clips, and seeds project BPM.
 // Runs on the message thread. Returns false if the item vanished before applying.
@@ -244,7 +248,7 @@ bool applyAndBroadcastItemAnalysis(const juce::String& itemId, double bpm,
                                    bool variableTempo, bool lowConfidence,
                                    const juce::String& cachedPath, AudioEngine& engine,
                                    ProjectState& projectState, BridgeServer& bridge,
-                                   juce::UndoManager* undo = nullptr,
+                                   AnalysisOrigin origin = AnalysisOrigin::Detected,
                                    bool allowProjectBpmSeeding = true,
                                    ClipTempoRederiveReport* rederiveReport = nullptr)
 {
@@ -254,12 +258,12 @@ bool applyAndBroadcastItemAnalysis(const juce::String& itemId, double bpm,
     // edits, so they must dirty — but they land seconds after the drop that started
     // them, so from the user's seat the unsaved-changes marker returns on its own, and
     // can do so after a save. Attribute them so the renderer can say what happened.
-    // The manual tempo path (`undo != nullptr`) is deliberately excluded: that one is a
+    // The manual tempo path is deliberately excluded: that one is a
     // user edit and needs no explanation.
     std::optional<ProjectState::BackgroundDirtyScope> backgroundDirty;
-    if (undo == nullptr) backgroundDirty.emplace(projectState);
+    if (origin != AnalysisOrigin::Manual) backgroundDirty.emplace(projectState);
 
-    if (undo != nullptr)
+    if (origin == AnalysisOrigin::Manual)
     {
         // User-driven manual tempo: an undoable, dirtying edit (variable /
         // low-confidence flags are always cleared for a hand-set grid).
@@ -311,13 +315,8 @@ bool applyAndBroadcastItemAnalysis(const juce::String& itemId, double bpm,
     {
         p->setProperty("playbackFilePath", cachedPath);
     }
-    // Mark a user-driven manual tempo so the renderer does NOT auto-align placed
-    // clips on this echo (manual grid edits re-align only on Clip Editor Save);
-    // automatic analysis leaves the flag off and still aligns on import.
-    if (undo != nullptr)
-    {
-        p->setProperty("manual", true);
-    }
+    if (origin == AnalysisOrigin::Manual) p->setProperty("manual", true);
+    if (origin == AnalysisOrigin::Inherited) p->setProperty("inherited", true);
     bridge.broadcast("LIBRARY_ITEM_ANALYSIS", juce::var(p));
 
     // A reanalysis moves the source tempo under every clip already using it. Clips that
@@ -464,7 +463,7 @@ ClipTempoRederiveReport applyManualTempo(const juce::String& itemId, double bpm,
 
     applyAndBroadcastItemAnalysis(itemId, bpm, beats, beatAnchorSec, /*variableTempo=*/false,
                                   /*lowConfidence=*/false, /*cachedPath=*/juce::String{}, engine,
-                                  projectState, bridge, &projectState.getUndoManager(),
+                                  projectState, bridge, AnalysisOrigin::Manual,
                                   allowProjectBpmSeeding, &report);
     return report;
 }
@@ -525,7 +524,7 @@ void ensureBpmDetection(const juce::String& filePath, AudioEngine& engine, Proje
 }
 
 int recordMusicalLength(const juce::String& itemId, double sourceBpm, double windowDurationMs,
-                        ProjectState& projectState)
+                        ProjectState& projectState, int stemSampleRate)
 {
     if (itemId.isEmpty() || sourceBpm <= 0.0 || windowDurationMs <= 0.0) return 0;
     // Never overwrite: the first writer is the one that measured the window against a
@@ -535,12 +534,10 @@ int recordMusicalLength(const juce::String& itemId, double sourceBpm, double win
 
     const double exact = (windowDurationMs * sourceBpm) / 60000.0;
     const int whole = static_cast<int>(std::llround(exact));
-    // Only a window that really is a whole number of beats gets a musical length. One
-    // that is not keeps none, rather than being rounded onto the grid — that would bend
-    // the tempo of an excerpt that is legitimately not a whole number of bars. The
-    // tolerance tightens with length so the implied stretch always stays under ~1%.
-    if (whole < 1
-        || std::abs(exact - static_cast<double>(whole)) > juce::jmin(0.05, 0.01 * static_cast<double>(whole)))
+    // Stems must follow the source warp. Only tolerate rounding to the nearest WAV frame.
+    const double tolerance = stemSampleRate > 0 ? 0.5 * sourceBpm / (60.0 * stemSampleRate)
+                                                : juce::jmin(0.05, 0.01 * static_cast<double>(whole));
+    if (whole < 1 || std::abs(exact - static_cast<double>(whole)) > tolerance)
         return 0;
 
     if (!projectState.setLibraryItemMusicalBeats(itemId, whole)) return 0;
@@ -581,7 +578,7 @@ void inheritAnalysisFromSource(const juce::String& itemId, const juce::String& s
     // idempotent. A full-source/library separation has no offset (shift = 0).
     const double windowStartSec =
         stem.isValid()
-            ? juce::jmax(0.0, static_cast<double>(stem.getProperty(juce::Identifier{"sourceInMs"}, 0.0))) / 1000.0
+            ? static_cast<double>(stem.getProperty(juce::Identifier{"sourceInMs"}, 0.0)) / 1000.0
             : 0.0;
 
     // Resolved, not raw (ADR 0024): a source may hold its tempo only through its own
@@ -591,33 +588,37 @@ void inheritAnalysisFromSource(const juce::String& itemId, const juce::String& s
     const auto grid = owner.reason == ProjectState::TempoReason::inheritedBpm
                           ? library.getChildWithProperty(juce::Identifier{"id"}, owner.ownerItemId)
                           : source;
+    const auto beatsVar = grid.getProperty(juce::Identifier{"beats"});
+    // Older projects stored only the detected beats. Take the phase before trimming.
+    const double legacyAnchor = beatsVar.isArray() && beatsVar.size() > 0 ? static_cast<double>(beatsVar[0]) : 0.0;
     const double beatAnchorSec =
-        static_cast<double>(grid.getProperty(juce::Identifier{"beatAnchorSec"}, 0.0)) - windowStartSec;
+        static_cast<double>(grid.getProperty(juce::Identifier{"beatAnchorSec"}, legacyAnchor)) - windowStartSec;
     const bool variableTempo = static_cast<bool>(grid.getProperty(juce::Identifier{"variableTempo"}, false));
     const juce::String key = source.getProperty(juce::Identifier{"key"}, juce::String{}).toString();
 
-    std::vector<double> beats;
-    if (const auto beatsVar = grid.getProperty(juce::Identifier{"beats"}); beatsVar.isArray())
+    const double durationMs = projectState.getLibraryItemDurationMs(itemId);
+    const double durationSec = durationMs / 1000.0;
+    const auto inWindow = [durationSec](double beat)
     {
-        if (auto* arr = beatsVar.getArray())
+        return beat >= 0.0 && (durationSec <= 0.0 || beat <= durationSec);
+    };
+    std::vector<double> beats;
+    if (const auto* arr = beatsVar.getArray())
+    {
+        for (const auto& b : *arr)
         {
-            beats.reserve(static_cast<size_t>(arr->size()));
-            for (const auto& b : *arr)
-            {
-                const double shifted = static_cast<double>(b) - windowStartSec;
-                if (shifted >= 0.0) beats.push_back(shifted);
-            }
+            const double shifted = static_cast<double>(b) - windowStartSec;
+            if (inWindow(shifted))
+                beats.push_back(shifted);
         }
     }
 
-    // A window that begins after the source's last detected beat drops every
-    // shifted beat, leaving `beats` empty even though the inherited (bpm, anchor)
-    // fully describe the grid. Without any beats the renderer's marker gate hides
-    // the grid entirely, so synthesise a rigid grid across the stem's own window
-    // from the same (bpm, anchor) the markers are drawn from. In-window beats are
-    // preserved as-is so a variable-tempo source keeps its detected phrasing.
+    // Extrapolate past the last detection, but never include a fallback beat outside the window.
     if (beats.empty() && bpm > 0.0)
-        beats = buildRigidBeatGrid(bpm, beatAnchorSec, projectState.getLibraryItemDurationMs(itemId));
+    {
+        beats = buildRigidBeatGrid(bpm, beatAnchorSec, durationMs);
+        beats.erase(std::remove_if(beats.begin(), beats.end(), std::not_fn(inWindow)), beats.end());
+    }
 
     if (key.isNotEmpty()) projectState.setLibraryItemKey(itemId, key);
     // Record the window's musical length while the source's grid is in hand. Every
@@ -636,15 +637,17 @@ void inheritAnalysisFromSource(const juce::String& itemId, const juce::String& s
     // derived item spans the whole source and the two are the same number.
     const double recordedWindowMs =
         static_cast<double>(stem.getProperty(juce::Identifier{"sourceDurationMs"}, 0.0));
-    const double windowMs = recordedWindowMs > 0.0 ? recordedWindowMs
-                                                   : projectState.getLibraryItemDurationMs(itemId);
-    recordMusicalLength(itemId, bpm, windowMs, projectState);
+    const double windowMs = recordedWindowMs > 0.0 ? recordedWindowMs : durationMs;
+    const bool isStem = stem.getProperty("kind").toString() == "stem";
+    const int stemRate = isStem ? static_cast<int>(stem.getProperty("sampleRate", 0)) : 0;
+    if (!isStem || stemRate > 0)
+        recordMusicalLength(itemId, bpm, windowMs, projectState, stemRate);
     // A stem has no independent confidence measurement; leave its lowConfidence
     // unset so it defers its sample/music classification to the source (the stem
     // carries derivedFrom.sourceItemId). This keeps a stem visible as music
     // whenever the user marks the source as music.
     applyAndBroadcastItemAnalysis(itemId, bpm, beats, beatAnchorSec, variableTempo, /*lowConfidence=*/false,
-                                  juce::String{}, engine, projectState, bridge);
+                                  juce::String{}, engine, projectState, bridge, AnalysisOrigin::Inherited);
     silverdaw::log::info("bpmjob", "inherited analysis for stem " + itemId + " from source "
                                        + sourceItemId + " bpm=" + juce::String(bpm, 4)
                                        + " windowStart=" + juce::String(windowStartSec, 4) + "s"

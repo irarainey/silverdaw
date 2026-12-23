@@ -12,6 +12,8 @@ class BridgeServer;
 class DecodedCache;
 class StemSeparator;
 
+void handleStemPreload(const juce::var& payload, StemSeparator& separator, juce::ThreadPool& pool);
+
 // Resolves the clip's decoded source, builds a StemSeparationRequest, and
 // launches the background separation job. `activeJobId` is read/written only on
 // the message thread (both this and cancel run there), so it needs no lock.

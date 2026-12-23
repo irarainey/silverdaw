@@ -4,10 +4,12 @@
 // separates drums + bass on the real runtime, matching the Python reference.
 //
 // Usage: SilverdawRhythmProbe <core.onnx> <inputWav> <outDrumsWav> <outBassWav>
-//   SILVERDAW_STEM_USE_GPU=1 selects the DirectML provider.
+//   SILVERDAW_STEM_USE_GPU=1 requests GPU acceleration as in the application.
 
 #include "../../src/core/Log.h"
 #include "../../src/stems/BsRoformerRhythm.h"
+#include "../../src/stems/StemOnnxSessions.h"
+#include "../../src/stems/StemSeparator.h"
 
 #include <cstdio>
 #include <iostream>
@@ -71,13 +73,16 @@ int main(int argc, char** argv)
     std::printf("input: %.1f s, %.0f Hz\n", frames / reader->sampleRate, reader->sampleRate);
 
     silverdaw::BsRoformerRhythm rhythm;
-    const bool useGpu =
+    silverdaw::StemSeparationRequest request;
+    request.useGpu =
         juce::SystemStats::getEnvironmentVariable("SILVERDAW_STEM_USE_GPU", "0") == "1";
     silverdaw::BsRoformerRhythmStems stems;
     try
     {
+        silverdaw::StemOnnxSessions sessions;
+        sessions.configure(request);
         stems = rhythm.separate(
-            modelFile, mix, useGpu, 0.5,
+            modelFile, mix, sessions, 0.5,
             [](double f) { std::printf("\r  progress %.0f%%", f * 100.0); std::fflush(stdout); },
             [] { return false; });
     }

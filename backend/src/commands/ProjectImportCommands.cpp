@@ -102,7 +102,7 @@ bool addImportedLibraryItem(ProjectState& projectState, const StagedLibraryItem&
     if (!projectState.addLibraryItem(item.destinationId, item.destinationFile.getFullPathName(), fileName,
                                      durationMs, sampleRate, channelCount,
                                      item.destinationFile.getFullPathName(), key, item.source.kind, name,
-                                     sourceItemId, {}, -1.0, -1.0, -1, mediaId))
+                                     sourceItemId, {}, std::nullopt, -1.0, -1, mediaId))
         return false;
 
     const auto attribution = source.getProperty("attribution", {});

@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useStemModelManager } from '@/lib/stems/useStemModelManager'
+import { send } from '@/lib/bridgeService'
+
+vi.mock('@/lib/bridgeService', () => ({ send: vi.fn(() => true) }))
 
 const downloaded = { installed: true, located: false, presentBytes: 10, totalBytes: 10, fileCount: 1 }
 const missing = { ...downloaded, installed: false, presentBytes: 0 }
@@ -27,7 +30,10 @@ function stubSilverdaw(overrides: Record<string, unknown> = {}): void {
 
 describe('useStemModelManager', () => {
   beforeEach(() => stubSilverdaw())
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.clearAllMocks()
+    vi.unstubAllGlobals()
+  })
 
   it('refresh loads GPU status and model info', async () => {
     const mgr = useStemModelManager()
@@ -37,11 +43,21 @@ describe('useStemModelManager', () => {
     expect(mgr.models.value.htdemucs?.installed).toBe(false)
   })
 
+  it('distinguishes a failed GPU check from no compatible GPU and still loads the models', async () => {
+    stubSilverdaw({ getStemGpuStatus: vi.fn().mockRejectedValue(new Error('Unavailable')) })
+    const mgr = useStemModelManager()
+    await mgr.refresh()
+    expect(mgr.gpu.value).toBeNull()
+    expect(mgr.gpuError.value).toBe(true)
+    expect(mgr.models.value.htdemucs?.installed).toBe(false)
+  })
+
   it('locate validates a chosen directory and refreshes', async () => {
     const mgr = useStemModelManager()
     await mgr.locate('htdemucs')
     expect(window.silverdaw.chooseDirectory).toHaveBeenCalledOnce()
     expect(window.silverdaw.locateStemModel).toHaveBeenCalledWith('D:/models')
+    expect(send).toHaveBeenCalledWith('STEM_MODEL_INVALIDATE', { kind: 'htdemucs' })
     expect(window.silverdaw.getStemModelInfo).toHaveBeenCalled()
   })
 
@@ -59,6 +75,7 @@ describe('useStemModelManager', () => {
     expect(mgr.qualityInstalled.value).toBe(true)
     await mgr.remove('vocalPack')
     expect(window.silverdaw.removeStemModel).toHaveBeenCalledWith('vocalPack')
+    expect(send).toHaveBeenCalledWith('STEM_MODEL_INVALIDATE', { kind: 'vocalPack' })
     expect(mgr.models.value.vocalPack?.installed).toBe(false)
     expect(mgr.models.value.rhythmPack?.installed).toBe(true)
     expect(mgr.qualityPartlyInstalled.value).toBe(true)
@@ -69,6 +86,7 @@ describe('useStemModelManager', () => {
     const mgr = useStemModelManager()
     await mgr.remove('rhythmPack')
     expect(mgr.error.value).toBe('File in use')
+    expect(send).not.toHaveBeenCalled()
     expect(mgr.models.value.rhythmPack?.installed).toBe(true)
     expect(mgr.busy.value).toBe(false)
   })

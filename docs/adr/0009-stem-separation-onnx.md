@@ -4,24 +4,30 @@
 
 ## Decision
 
-Stem separation runs on the backend through **ONNX Runtime (DirectML)**. The
-primary engine is the MIT-licensed RoFormer quality models (Mel-Band RoFormer
-vocals + 4-stem BS-RoFormer drums/bass), used automatically once downloaded;
-**htdemucs-ft** (MIT) is the backup, fetched on demand and used per stem when a
-quality pack is absent. Runs on CPU by default with optional DirectML GPU and
-automatic CPU fallback. Model weights are **downloaded on demand**, not bundled.
-Model-aware post-separation cleanup (RNNoise + STFT de-bleed) runs in `dsp/`.
+The backend runs stem separation locally through **ONNX Runtime**. The
+original decision was to use the CPU by default, with optional DirectML
+acceleration and automatic CPU fallback. Mel-Band RoFormer separates vocals,
+BS-RoFormer separates drums and bass, and htdemucs-ft provides the backup.
+The app downloads model weights on demand rather than bundling them.
+Model-specific cleanup runs in `dsp/`.
 
 ## Why
 
-- ONNX Runtime + DirectML runs the models on CPU or any DX12 GPU without a CUDA
-  dependency, fitting a Windows desktop consumer install.
-- All chosen models are MIT-licensed, keeping the AGPL project (ADR 0010) clean.
-- On-demand download keeps the installer small and stem features clearly gated
-  until a model is present.
+- ONNX Runtime supports CPU and DirectML without requiring CUDA.
+- The chosen models use the MIT licence, compatible with AGPL (ADR 0010).
+- On-demand downloads keep the installer small.
 
 ## Rejected alternatives
 
-- **Bundling weights.** Bloats the installer and complicates licensing/updates.
-- **CUDA/Torch runtime.** Heavy, GPU-vendor-locked, and hostile to a simple
-  consumer install.
+- **Bundling weights** would increase the installer size and tie model
+  updates to app releases.
+- **Requiring CUDA and Torch** would add runtime dependencies and limit GPU
+  acceleration to one vendor.
+
+## Implementation note (2.0.0)
+
+The [stem picker](../developer-guide.md#stem-separation) prompts for missing
+models instead of silently switching to the backup. With GPU acceleration
+enabled, [automatic selection](../developer-guide.md#stem-gpu-providers)
+tries an installed Windows ML provider before DirectML. Changing providers
+doesn't change the model.

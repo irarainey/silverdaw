@@ -5,8 +5,11 @@
 #include "AudioEngine.h"
 #include "BridgeAuth.h"
 #include "BridgeServer.h"
+#include "DecodedCache.h"
 #include "EdgeFadeSnapshot.h"
 #include "Leveler.h"
+#include "LibraryCommands.h"
+#include "Log.h"
 #include "LoudnessAnalyzer.h"
 #include "MidiDeviceCommands.h"
 #include "MixdownEngine.h"
@@ -184,6 +187,31 @@ void testBridgeRequiresTokenToListen()
 {
     silverdaw::BridgeServer server({}, nullptr);
     require(!server.start(0), "an unconfigured bridge must refuse to listen");
+}
+
+void testLibraryAddOptionalKey()
+{
+    const auto dir = makeTempDir("stem-library-key");
+    const auto path = dir.getChildFile("vocals.wav").getFullPathName();
+    auto payload = makeBridgePayload({{"itemId", "vocals"}, {"kind", "stem"}, {"fileName", "vocals.wav"},
+                                      {"filePath", path}, {"playbackFilePath", path}, {"durationMs", 1000.0}});
+    AudioEngine engine;
+    ProjectState state;
+    BridgeServer bridge({}, nullptr);
+    DecodedCache cache;
+    juce::ThreadPool pool(1);
+    log::initialise(dir.getFullPathName());
+    juce::ScopeGuard closeLog{[] { log::shutdown(); }};
+    const auto file = dir.getChildFile("backend.log");
+
+    handleLibraryAdd(payload, engine, state, bridge, pool, cache);
+    require(state.getLibraryItemFilePath("vocals") == path, "a stem without a musical key should be added");
+    require(!file.loadFileAsString().contains("field 'key'"), "an absent musical key should not warn");
+
+    payload.getDynamicObject()->setProperty("key", 42);
+    handleLibraryAdd(payload, engine, state, bridge, pool, cache);
+    require(file.loadFileAsString().contains("optional field 'key' present but non-string"),
+            "a malformed musical key should still warn");
 }
 
 void testBridgePayloadHelpersRejectMalformed()
@@ -391,6 +419,7 @@ void addBridgeTests(std::vector<TestCase>& tests)
     tests.push_back({"Bridge reconnect and shutdown", testBridgeReconnectAndShutdown});
     tests.push_back({"Bridge auth token validation", testBridgeAuthTokenValidation});
     tests.push_back({"Bridge requires token to listen", testBridgeRequiresTokenToListen});
+    tests.push_back({"Bridge accepts a stem without a musical key", testLibraryAddOptionalKey});
     tests.push_back({"Bridge payload helpers reject malformed values", testBridgePayloadHelpersRejectMalformed});
     tests.push_back({"Bridge optional readers reject wrong types", testBridgeOptionalReadersRejectWrongType});
     tests.push_back({"Bridge MIDI devices envelope shape", testMidiDevicesEnvelopeShape});

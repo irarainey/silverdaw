@@ -18,40 +18,41 @@ const scratchCrossfaderCutKey = defineModel<ScratchCrossfaderCutKeyDto>('scratch
       Adds held-platter softening and low-level groove texture in the Scratch Editor,
       whether you use the on-screen deck or a controller.
     </p>
-    <div class="space-y-2">
-      <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+    <div
+      class="radio-group"
+      role="radiogroup"
+      aria-label="Scratch realism"
+    >
+      <label>
         <input
           v-model="scratchRealismLevel"
           type="radio"
           name="scratch-realism-level"
           value="off"
-          class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
         >
         <span class="min-w-0 flex-1 truncate leading-tight">
           <span class="font-medium text-zinc-200">Off</span>
           <span class="text-zinc-500"> — Direct digital response</span>
         </span>
       </label>
-      <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+      <label>
         <input
           v-model="scratchRealismLevel"
           type="radio"
           name="scratch-realism-level"
           value="medium"
-          class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
         >
         <span class="min-w-0 flex-1 truncate leading-tight">
           <span class="font-medium text-zinc-200">Medium</span>
           <span class="text-zinc-500"> — Subtle held-platter character</span>
         </span>
       </label>
-      <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+      <label>
         <input
           v-model="scratchRealismLevel"
           type="radio"
           name="scratch-realism-level"
           value="high"
-          class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
         >
         <span class="min-w-0 flex-1 truncate leading-tight">
           <span class="font-medium text-zinc-200">High</span>
@@ -70,27 +71,29 @@ const scratchCrossfaderCutKey = defineModel<ScratchCrossfaderCutKeyDto>('scratch
       opens the fader (deck audible); releasing it closes the fader. Pick
       the key that suits your scratching hand.
     </p>
-    <div class="space-y-2">
-      <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+    <div
+      class="radio-group"
+      role="radiogroup"
+      aria-label="Scratch crossfader cut"
+    >
+      <label>
         <input
           v-model="scratchCrossfaderCutKey"
           type="radio"
           name="scratch-crossfader-cut-key"
           value="KeyZ"
-          class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
         >
         <span class="min-w-0 flex-1 truncate leading-tight">
           <span class="font-medium text-zinc-200">Z</span>
           <span class="text-zinc-500"> — For right-handed scratching</span>
         </span>
       </label>
-      <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+      <label>
         <input
           v-model="scratchCrossfaderCutKey"
           type="radio"
           name="scratch-crossfader-cut-key"
           value="KeyM"
-          class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
         >
         <span class="min-w-0 flex-1 truncate leading-tight">
           <span class="font-medium text-zinc-200">M</span>

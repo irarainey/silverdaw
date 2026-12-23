@@ -532,7 +532,16 @@ void rebuildEngineFromProject(silverdaw::AudioEngine& engine, silverdaw::Project
 
 juce::File tempArtifactsRoot()
 {
-    return juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Silverdaw");
+    // New Project clears this tree recursively. Accept only a profile identifier,
+    // never a caller-supplied path, and keep the normal workspace for older hosts.
+    const auto temp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+    const auto id = juce::SystemStats::getEnvironmentVariable("SILVERDAW_WORKSPACE_ID", {});
+    if (id.isEmpty()) return temp.getChildFile("Silverdaw");
+    if (id.length() == 16 && id.containsOnly("0123456789abcdef"))
+        return temp.getChildFile("Silverdaw-" + id);
+    log::warn("project", "Invalid temporary workspace identifier; using an isolated folder");
+    static const auto isolated = temp.getChildFile("Silverdaw-" + juce::Uuid().toString());
+    return isolated;
 }
 
 juce::File projectArtifactsBaseDir(const juce::String& projectPath, const juce::String& subdir)

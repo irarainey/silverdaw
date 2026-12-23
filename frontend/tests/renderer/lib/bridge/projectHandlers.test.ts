@@ -1,6 +1,9 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { projectBridgeHandlers } from '@/lib/bridge/handlers/projectHandlers'
+import { beginStemSeparation, snapshotStemSeparationState } from '@/lib/stemSeparationState'
+import { createTracksFromStems, registerStemJob } from '@/lib/stems/createStemTracks'
+import { send } from '@/lib/bridgeService'
 import { useAppStore } from '@/stores/appStore'
 import { useAudioDeviceStore } from '@/stores/audioDeviceStore'
 import { useBackspinSettingsStore } from '@/stores/backspinSettingsStore'
@@ -38,6 +41,25 @@ describe('project bridge handlers', () => {
     vi.stubGlobal('window', { silverdaw: { confirmActiveProject: vi.fn() } })
   })
   afterEach(() => vi.unstubAllGlobals())
+
+  it('invalidates a stem import on replacement, not on an ordinary snapshot', async () => {
+    const target = { sourceItemId: 'source', sourceName: 'Song', clipId: 'clip' }
+    const readAudioFile = vi.fn()
+    Object.assign(window.silverdaw, { readAudioFile })
+    vi.mocked(send).mockReturnValueOnce(true)
+    registerStemJob('old', target, ['drums'])
+    beginStemSeparation('old', target, ['drums'])
+    projectBridgeHandlers.PROJECT_STATE(emptySnapshot)
+    expect(snapshotStemSeparationState()?.jobId).toBe('old')
+    projectBridgeHandlers.PROJECT_STATE({ ...emptySnapshot, reset: true })
+    expect(snapshotStemSeparationState()).toBeNull()
+    expect(send).toHaveBeenCalledWith('STEM_SEPARATE_CANCEL', { jobId: 'old' })
+    await createTracksFromStems({
+      jobId: 'old', clipId: 'clip', sourceName: 'Song',
+      stems: [{ stem: 'drums', filePath: 'C:\\stems\\drums.wav' }]
+    })
+    expect(readAudioFile).not.toHaveBeenCalled()
+  })
 
   it('confirms project replacement and successful saves but not rejected or incremental state', () => {
     const path = 'C:\\Projects\\Mix.silverdaw'
@@ -201,32 +223,35 @@ describe('project bridge handlers', () => {
     // ready, so clearing the lock on it would unlock the start screen in the very
     // tick the action fires — letting a second click replace the first.
     const app = useAppStore()
-    app.beginProjectAction()
+    app.beginProjectAction('new')
 
     projectBridgeHandlers.PROJECT_STATE(emptySnapshot)
 
-    expect(app.projectActionPending).toBe(true)
+    expect(app.pendingProjectAction).toBe('new')
+    expect(app.startScreenDismissed).toBe(false)
   })
 
   it('releases a pending start-screen action once the requested project replaces state', () => {
     const app = useAppStore()
-    app.beginProjectAction()
+    app.beginProjectAction('new')
 
     projectBridgeHandlers.PROJECT_STATE({ ...emptySnapshot, reset: true })
 
-    expect(app.projectActionPending).toBe(false)
+    expect(app.pendingProjectAction).toBeNull()
+    expect(app.startScreenDismissed).toBe(true)
   })
 
   it('releases a pending start-screen action when the load fails', () => {
     const app = useAppStore()
-    app.beginProjectAction()
+    app.beginProjectAction('open')
 
     projectBridgeHandlers.PROJECT_LOAD_FAILED({
       filePath: 'C:\\projects\\Broken.silverdaw',
       error: 'Unreadable project file'
     })
 
-    expect(app.projectActionPending).toBe(false)
+    expect(app.pendingProjectAction).toBeNull()
+    expect(app.startScreenDismissed).toBe(false)
   })
 
   // Background tempo analysis lands seconds after the drop that started it, so it can

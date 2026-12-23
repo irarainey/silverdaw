@@ -9,6 +9,13 @@ export interface GeneratedAudioGeometry {
   channelCount: number
 }
 
+type AudioWaveform = Omit<Awaited<ReturnType<typeof decodeAudioToPeaks>>, 'channels'>
+export type AudioImportFile = OpenedAudioFile | {
+  filePath: string
+  fileName: string
+  waveform: AudioWaveform
+}
+
 /** Consumes the standalone PCM after any playback transcode has finished. */
 async function detectImportKey(...args: Parameters<typeof detectMusicalKey>): Promise<string | undefined> {
   const worker = new Worker(new URL('./keyDetection.worker.ts', import.meta.url), { type: 'module' })
@@ -38,31 +45,32 @@ async function resolvePlaybackPath(
 }
 
 export async function prepareAudioImport(
-  opened: { filePath: string; data: ArrayBuffer },
+  opened: AudioImportFile,
   generatedAudio?: GeneratedAudioGeometry
 ): Promise<{
-  decoded: Omit<Awaited<ReturnType<typeof decodeAudioToPeaks>>, 'channels'>
+  decoded: AudioWaveform
   metadata: AudioMetadata | null
   detectedKey: string | undefined
   trueSampleRate: number
   playbackFilePath: string
 }> {
-  const [decoded, metadata] = await Promise.all([
-    decodeAudioToPeaks(opened.data),
-    generatedAudio
-      ? Promise.resolve(null)
-      : window.silverdaw.readAudioMetadata(opened.filePath).catch(() => null)
-  ])
-  if (generatedAudio) {
+  if (generatedAudio || 'waveform' in opened) {
+    const decoded = 'waveform' in opened
+      ? opened.waveform
+      : await decodeAudioToPeaks(opened.data, { includeChannels: false })
     return {
       decoded,
-      metadata,
+      metadata: null,
       detectedKey: undefined,
-      trueSampleRate: generatedAudio.sampleRate,
+      trueSampleRate: generatedAudio?.sampleRate ?? decoded.sampleRate,
       playbackFilePath: opened.filePath
     }
   }
 
+  const [decoded, metadata] = await Promise.all([
+    decodeAudioToPeaks(opened.data),
+    window.silverdaw.readAudioMetadata(opened.filePath).catch(() => null)
+  ])
   const [probe, playbackFilePath] = await Promise.all([
     probeAudioFile(opened.filePath, { timeoutMs: 5000 }),
     resolvePlaybackPath(opened.filePath, decoded)

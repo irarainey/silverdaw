@@ -1,6 +1,6 @@
 # Project Context — Silverdaw
 
-_Last reviewed: 2026-12-19 · Owner: @irarainey_
+_Last reviewed: 2026-12-23 · Owner: @irarainey_
 
 The small, always-on source of truth. Read this first. It is mostly an index —
 inline only what is `CRITICAL`; open the linked documents only when a task
@@ -84,9 +84,11 @@ known BPM, or **Simple** with no grid at all (ADR 0030,
 Rubber Band's transient and pitch options are now derived from the shift itself
 rather than from the warp mode alone, which changes how an already-released
 project that uses pitch shift sounds (ADR 0031).
-The **latest release is [1.14.0](docs/development-plan.md#release-acceptance-1140)**.
-It adds a selected clip count and fixes project saving, waveform rendering,
-effects, automation and export issues.
+The **next release is [2.0.0](docs/development-plan.md#release-acceptance-200)**.
+It adds individual model removal and improves downloads, GPU processing and
+progress reporting for [stem separation](docs/developer-guide.md#stem-separation).
+**1.14.0** added a selected clip count and fixed project saving, waveform
+rendering, effects, automation and export issues.
 **1.13.0** added finer timeline zoom and an optional elapsed-time ruler.
 **1.12.1** fixed clip and scratch point editing, scratch playback and Audio Sample Report scrolling.
 **1.12.0** added the offline [Audio Sample Report](docs/developer-guide.md#audio-sample-report)

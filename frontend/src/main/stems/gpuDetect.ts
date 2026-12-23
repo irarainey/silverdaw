@@ -62,7 +62,7 @@ function isSoftwareDevice(device: GpuDevice): boolean {
  * stem-preference availability status. Defensive against unknown / partial
  * shapes so a future Electron change cannot throw on the main thread.
  *
- * The backend's GPU path is DirectML, which runs on ANY Direct3D-12 adapter —
+ * The backend's DirectML fallback runs on any Direct3D-12 adapter —
  * including integrated GPUs that Chromium's lightweight `'basic'` probe reports
  * as inactive or without a vendorId. So the policy is deliberately permissive:
  * enable the (opt-in, off-by-default, CPU-fallback) option UNLESS we positively

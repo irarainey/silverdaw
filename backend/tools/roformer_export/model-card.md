@@ -20,17 +20,16 @@ tags:
 
 A host-STFT ONNX export of a 4-stem **BS-RoFormer** music source-separation model
 (drums / bass / other / vocals), used by [Silverdaw](https://github.com/irarainey/silverdaw)
-as its optional higher-quality **drums + bass** model. Silverdaw runs the model
-once for **drums** and **bass** rather than running it separately for each.
+as its primary **drums + bass** model. Silverdaw runs the model once per
+window and reconstructs only the requested drums and bass outputs.
 It does not use this graph's vocals or `other` output. When all four stems
 are requested, `other` is the mixture minus vocals, drums and bass; a partial
 selection that includes `other` uses the htdemucs `other` model.
 
-The `torch.stft` / `torch.istft` are stripped out of the graph: the ONNX core
-consumes a precomputed STFT and returns the masked per-stem spectrogram, and the
-host application runs the STFT and per-stem iSTFT. This keeps the graph portable
-(standard ONNX ops, opset 17, no contrib operators) so it runs on the CPU and on
-DirectX 12 GPUs via ONNX Runtime's DirectML execution provider.
+The host application computes the STFT, passes it to the model and runs
+the inverse STFT on each returned spectrogram it needs. The downloadable
+graph uses standard ONNX operators (opset 17). Silverdaw can run it on
+the CPU or use a compatible GPU through Windows ML or DirectML.
 
 ## Files
 

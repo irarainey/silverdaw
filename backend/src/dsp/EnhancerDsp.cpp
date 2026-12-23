@@ -52,29 +52,67 @@ Biquad designButterLowPass(double sampleRate, double freqHz) noexcept
     return f;
 }
 
-void sanitiseInPlace(juce::AudioBuffer<float>& buffer) noexcept
+bool finiteBuffer(const juce::AudioBuffer<float>& buffer, const Checkpoint& checkpoint)
+{
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        const float* data = buffer.getReadPointer(ch);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            if (i % kCheckpointFrames == 0 && checkpoint)
+                checkpoint();
+            if (!std::isfinite(data[i]))
+                return false;
+        }
+    }
+    return true;
+}
+
+float bufferPeak(const juce::AudioBuffer<float>& buffer, const Checkpoint& checkpoint)
+{
+    float peak = 0.0F;
+    for (int start = 0; start < buffer.getNumSamples();)
+    {
+        if (checkpoint)
+            checkpoint();
+        const int count = std::min(kCheckpointFrames, buffer.getNumSamples() - start);
+        peak = std::max(peak, buffer.getMagnitude(start, count));
+        start += count;
+    }
+    return peak;
+}
+
+void sanitiseInPlace(juce::AudioBuffer<float>& buffer, const Checkpoint& checkpoint)
 {
     for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
     {
         float* data = buffer.getWritePointer(ch);
         for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            if (i % kCheckpointFrames == 0 && checkpoint)
+                checkpoint();
             if (! std::isfinite(data[i]))
                 data[i] = 0.0F;
+        }
     }
 }
 
-void applyHighPass(juce::AudioBuffer<float>& buffer, double sampleRate, double freqHz) noexcept
+void applyHighPass(juce::AudioBuffer<float>& buffer, double sampleRate, double freqHz, const Checkpoint& checkpoint)
 {
     for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
     {
         Biquad f = designButterHighPass(sampleRate, freqHz);
         float* data = buffer.getWritePointer(ch);
         for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            if (i % kCheckpointFrames == 0 && checkpoint)
+                checkpoint();
             data[i] = static_cast<float>(f.process(static_cast<double>(data[i])));
+        }
     }
 }
 
-void softLimitInPlace(juce::AudioBuffer<float>& buffer) noexcept
+void softLimitInPlace(juce::AudioBuffer<float>& buffer, const Checkpoint& checkpoint)
 {
     constexpr float knee = 0.9F;
     constexpr float ceiling = 0.9999F;
@@ -84,6 +122,8 @@ void softLimitInPlace(juce::AudioBuffer<float>& buffer) noexcept
         float* data = buffer.getWritePointer(ch);
         for (int i = 0; i < buffer.getNumSamples(); ++i)
         {
+            if (i % kCheckpointFrames == 0 && checkpoint)
+                checkpoint();
             const float a = std::abs(data[i]);
             if (a <= knee) continue;
             const float comp = range * std::tanh((a - knee) / range);

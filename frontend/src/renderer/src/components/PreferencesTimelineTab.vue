@@ -88,18 +88,16 @@ const rulerLabelOptions = [
       <p class="mb-3 text-zinc-500">
         Choose what the timeline ruler shows. Bar lines stay on the grid either way.
       </p>
-      <div class="space-y-2">
+      <div class="radio-group">
         <label
           v-for="option in rulerLabelOptions"
           :key="option.label"
-          class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
         >
           <input
             v-model="rulerShowsTime"
             type="radio"
             name="ruler-labels"
             :value="option.showTime"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">{{ option.label }}</span>
@@ -115,31 +113,29 @@ const rulerLabelOptions = [
       <p class="mb-3 text-zinc-500">
         Choose where the transport's previous and next buttons jump to.
       </p>
-      <div class="space-y-2">
-        <label
-          class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-        >
+      <div
+        class="radio-group"
+        role="radiogroup"
+        aria-label="Previous / next buttons"
+      >
+        <label>
           <input
             v-model="skipButtonTarget"
             type="radio"
             name="skip-button-target"
             value="markers"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Markers</span>
             <span class="text-zinc-500"> — Step through timeline markers</span>
           </span>
         </label>
-        <label
-          class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-        >
+        <label>
           <input
             v-model="skipButtonTarget"
             type="radio"
             name="skip-button-target"
             value="timelineEnds"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Timeline ends</span>

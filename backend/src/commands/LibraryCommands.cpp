@@ -68,15 +68,13 @@ void handleLibraryAdd(const juce::var& payload, AudioEngine& engine, ProjectStat
     const int sampleRate = static_cast<int>(payload.getProperty("sampleRate", 0));
     const int channelCount = static_cast<int>(payload.getProperty("channelCount", 0));
     const juce::String playbackPath = tryGetRequiredString(payload, "playbackFilePath").value_or(juce::String{});
-    const juce::String key = tryGetRequiredString(payload, "key").value_or(juce::String{});
+    const juce::String key = readOptionalString(payload, "key").value_or(juce::String{});
     const juce::String kind = tryGetRequiredString(payload, "kind").value_or(juce::String{});
     // name/sourceItemId/sourceClipId are optional: only clips and stems carry provenance.
     const juce::String displayName = readOptionalString(payload, "name").value_or(juce::String{});
     const juce::String sourceItemId = readOptionalString(payload, "sourceItemId").value_or(juce::String{});
     const juce::String sourceClipId = readOptionalString(payload, "sourceClipId").value_or(juce::String{});
-    const double sourceInMs = payload.hasProperty("sourceInMs")
-                                  ? static_cast<double>(payload.getProperty("sourceInMs", 0.0))
-                                  : -1.0;
+    const auto sourceInMs = silverdaw::bridge::readOptionalNumber(payload, "sourceInMs");
     const double sourceDurationMs = payload.hasProperty("sourceDurationMs")
                                         ? static_cast<double>(payload.getProperty("sourceDurationMs", 0.0))
                                         : -1.0;
@@ -92,7 +90,7 @@ void handleLibraryAdd(const juce::var& payload, AudioEngine& engine, ProjectStat
         return;
     if (isNewItem)
         captureLibraryAddAttribution(projectState, bridge, payload, itemId, kind, sourceItemId,
-                                     sourceInMs, kind == "clip" ? sourceDurationMs : durationMs);
+                                     sourceInMs.value_or(-1.0), kind == "clip" ? sourceDurationMs : durationMs);
     if (kind == "clip")
     {
         // Saved-clip warp fields are partial; missing fields keep identity defaults.

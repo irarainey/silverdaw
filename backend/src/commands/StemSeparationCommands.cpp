@@ -13,6 +13,7 @@
 #include "StemBroadcast.h"
 #include "StemSeparationEngine.h"
 #include "StemSeparator.h"
+#include "WindowsMLProviders.h"
 
 namespace silverdaw
 {
@@ -21,12 +22,20 @@ using silverdaw::bridge::tryGetRequiredString;
 
 namespace
 {
+bool readGpuProvider(const juce::var& payload, StemSeparationRequest& request)
+{
+    if (!payload.hasProperty("gpuProvider")) return true;
+    const auto name = tryGetRequiredString(payload, "gpuProvider");
+    if (!name || (*name != "auto" && *name != "directml" && !stems::windowsMLGpuSpec(*name))) return false;
+    request.gpuProvider = *name;
+    return true;
+}
 
 void failInvalid(BridgeServer& bridge, const juce::String& jobId, const juce::String& clipId,
                  const juce::String& message)
 {
     // ERROR so it reaches stderr → the always-on diagnostics log even with verbose
-    // logging off; every one of these produces a user-facing STEM_FAILED toast.
+    // logging off; every one of these produces a user-facing STEM_FAILED error.
     silverdaw::log::error("stems", "STEM_SEPARATE rejected job=" + jobId + " error=" + message);
     stem_bridge::broadcastFailed(bridge, jobId, clipId, StemFailureCode::Invalid, message);
 }
@@ -90,6 +99,39 @@ juce::File stemsOutputBaseDir(const juce::String& projectPath)
     return projectArtifactsBaseDir(projectPath, "stems");
 }
 
+void handleStemPreload(const juce::var& payload, StemSeparator& separator, juce::ThreadPool& pool)
+{
+    const auto jobId = tryGetRequiredString(payload, "jobId");
+    const auto gpu = bridge::readOptionalBool(payload, "useGpu");
+    if (!jobId) return;
+    StemSeparationRequest request;
+    if (!gpu || !readGpuProvider(payload, request))
+    {
+        log::warn("stems", "Invalid preload GPU preference job=" + *jobId);
+        return;
+    }
+    request.jobId = *jobId;
+    request.useGpu = *gpu;
+    const auto readPath = [&](const char* field, juce::File& file, bool directory)
+    {
+        if (!payload.hasProperty(field)) return true;
+        const auto path = tryGetRequiredString(payload, field);
+        if (!path || !juce::File::isAbsolutePath(*path)) return false;
+        file = juce::File(*path);
+        return directory || file.hasFileExtension("onnx");
+    };
+    const bool hasPacks = payload.hasProperty("roformerModelPath") || payload.hasProperty("rhythmModelPath");
+    if (hasPacks == payload.hasProperty("modelDir") ||
+        !readPath("roformerModelPath", request.roformerModelFile, false) ||
+        !readPath("rhythmModelPath", request.rhythmModelFile, false) ||
+        !readPath("modelDir", request.modelDir, true))
+    {
+        log::warn("stems", "Invalid preload model paths job=" + *jobId);
+        return;
+    }
+    separator.preloadAsync(std::move(request), pool);
+}
+
 void handleStemSeparate(const juce::var& payload,
                         ProjectState& projectState,
                         BridgeServer& bridge,
@@ -104,6 +146,10 @@ void handleStemSeparate(const juce::var& payload,
     using silverdaw::bridge::readOptionalString;
 
     const auto jobId = tryGetRequiredString(payload, "jobId").value_or(juce::String{});
+    const juce::ScopeGuard releaseRejected{[&]
+    {
+        if (!busyFlag.load()) separator.cancelPreload(jobId, pool);
+    }};
     const auto sourceItemId = tryGetRequiredString(payload, "sourceItemId").value_or(juce::String{});
     const auto clipId = readOptionalString(payload, "clipId").value_or(juce::String{});
     const auto modelDirStr = tryGetRequiredString(payload, "modelDir").value_or(juce::String{});
@@ -126,7 +172,7 @@ void handleStemSeparate(const juce::var& payload,
     if (busyFlag.load())
     {
         // Commonly a double-trigger (the dialog fires while a run is already dispatching);
-        // log it durably so "it failed with a toast" is diagnosable.
+        // log it durably so the rejection is diagnosable.
         silverdaw::log::error("stems", "STEM_SEPARATE rejected job=" + jobId +
                                            " error=already in progress");
         stem_bridge::broadcastFailed(bridge, jobId, clipId, StemFailureCode::Invalid,
@@ -176,9 +222,13 @@ void handleStemSeparate(const juce::var& payload,
     const auto created = outputDir.createDirectory();
     if (created.failed())
     {
+        const juce::String advice = projectPath.isEmpty()
+            ? "Save the project in a folder you can write to, then try again."
+            : "Check the project folder permissions and free space, or use Save As to choose another folder.";
+        log::error("stems", "Cannot create " + outputDir.getFullPathName() + ": " + created.getErrorMessage());
         stem_bridge::broadcastFailed(bridge, jobId, clipId, StemFailureCode::Io,
-                                     "Could not create stems output directory: " +
-                                         created.getErrorMessage());
+                                     "Could not create the stems folder. " + created.getErrorMessage()
+                                         + "\n\n" + outputDir.getFullPathName() + "\n\n" + advice);
         return;
     }
 
@@ -194,8 +244,9 @@ void handleStemSeparate(const juce::var& payload,
     // saved project's Stems folder).
     request.fileNameToken = juce::Uuid().toDashedString();
     request.stems = std::move(selectedStems);
-    request.overlap = overlapForStemQuality(readOptionalString(payload, "quality").value_or(juce::String{}));
-    request.shifts = shiftsForStemQuality(readOptionalString(payload, "quality").value_or(juce::String{}));
+    const auto quality = readOptionalString(payload, "quality").value_or(juce::String{});
+    request.overlap = overlapForStemQuality(quality);
+    request.shifts = shiftsForStemQuality(quality);
     // Optional Mel-Band RoFormer ("Vocal Quality Pack") core .onnx. When the
     // renderer supplies it (the pack is installed and enabled), vocals use it.
     const auto roformerPath = readOptionalString(payload, "roformerModelPath").value_or(juce::String{});
@@ -211,16 +262,23 @@ void handleStemSeparate(const juce::var& payload,
     if (clipId.isNotEmpty())
     {
         const auto clipDurationMs = projectState.getClipDurationMs(clipId);
-        if (clipDurationMs > 0.0)
+        if (clipDurationMs <= 0.0 || projectState.getClipLibraryItemId(clipId) != sourceItemId)
         {
-            request.startMs = juce::jmax(0.0, projectState.getClipInMs(clipId));
-            request.lengthMs = clipDurationMs;
+            failInvalid(bridge, jobId, clipId, "The source clip is no longer available.");
+            return;
         }
+        request.startMs = projectState.getClipInMs(clipId);
+        request.lengthMs = clipDurationMs;
     }
     request.attribution = projectState.deriveAttribution(
         sourceItemId, request.startMs, request.lengthMs > 0.0 ? request.lengthMs : -1.0, 1.0);
     const juce::var useGpuVar = payload.getProperty("useGpu", juce::var());
     request.useGpu = useGpuVar.isBool() && static_cast<bool>(useGpuVar);
+    if (!readGpuProvider(payload, request))
+    {
+        failInvalid(bridge, jobId, clipId, "Unknown GPU provider. Check Preferences > Stems.");
+        return;
+    }
 
     const juce::var enhanceVar = payload.getProperty("enhanceVocals", juce::var());
     request.vocalEnhance.enabled = enhanceVar.isBool() && static_cast<bool>(enhanceVar);
@@ -274,7 +332,7 @@ void handleStemSeparate(const juce::var& payload,
             (request.dereverb.enabled ? juce::String(dereverbStrengthToString(request.dereverb.strength))
                                       : juce::String("0")) +
             " source=" + sourceFile.getFullPathName());
-    runStemSeparationAsync(std::move(request), separator, pool, bridge, cancelFlag, busyFlag);
+    runStemSeparationAsync(std::move(request), separator, pool, bridge, decodedCache, cancelFlag, busyFlag);
 }
 
 void handleStemSeparateCancel(const juce::var& payload,
@@ -294,15 +352,11 @@ void handleStemSeparateCancel(const juce::var& payload,
 
 double overlapForStemQuality(const juce::String& quality)
 {
-    // Window overlap per preset. The chunk overlap-add is counter-normalised
-    // (unity gain at any overlap), so overlap only affects seam smoothness, not
-    // level — and for the RoFormer packs the SDR difference between 0.50 and 0.25
-    // is negligible (<0.1 dB) while 0.50 costs ~1.5x the model runs. "best" was
-    // dropped from 0.50 to 0.25 (matching balanced) after per-window benchmarks
-    // showed the extra runs dominated wall-clock with no audible gain; the real
-    // "best" quality/speed headroom now comes from the model export, not overlap.
-    if (quality == "fast") return 0.10;
-    return 0.25; // best / balanced / unknown
+    if (quality == "fast")
+        return 0.02;
+    // Higher overlap added model runs without an audible gain in RoFormer benchmarks.
+    if (quality == "best") return 0.25;
+    return StemSeparationRequest::kBalancedOverlap;
 }
 
 int shiftsForStemQuality(const juce::String& quality)

@@ -25,6 +25,7 @@ import { useClipEditorSave } from '@/lib/clipEditor/useClipEditorSave'
 import { useClipEditorCanvasInteraction } from '@/lib/clipEditor/useClipEditorCanvasInteraction'
 import { useClipEditorBeatGrid } from '@/lib/clipEditor/useClipEditorBeatGrid'
 import { useClipEditorKeyboard } from '@/lib/clipEditor/useClipEditorKeyboard'
+import { useClipEditorMetronome } from '@/lib/clipEditor/useClipEditorMetronome'
 import { useClipEditorTransport } from '@/lib/clipEditor/useClipEditorTransport'
 import { useClipEditorVolumeRegion } from '@/lib/clipEditor/useClipEditorVolumeRegion'
 
@@ -830,29 +831,9 @@ export function useClipEditorController(
       redraw: () => drawWaveform(),
       reloadPreview: () => loadPreviewForView()
     })
-  // ─── Clip Editor metronome ────────────────────────────────────────────────
-  // Clicks on the clip's own beat grid (source BPM + phase anchor) during preview playback,
-  // independent of the main-timeline metronome. Its enabled flag persists silently with the
-  // project; the grid values are re-sent whenever the clip's tempo/anchor changes or the preview
-  // (re)loads so the backend always clicks on the visible beats.
-  const clipMetronomeEnabled = computed(() => project.clipEditorMetronomeEnabled)
-  const currentGridBpm = (): number => visibleBeatGrid.value?.bpm ?? 0
-  const currentGridAnchorSec = (): number => (visibleBeatGrid.value?.anchorMs ?? 0) / 1000
-
-  function onToggleClipMetronome(): void {
-    project.setClipEditorMetronomeEnabled(
-      !project.clipEditorMetronomeEnabled,
-      currentGridBpm(),
-      currentGridAnchorSec()
-    )
-  }
-
-  // Keep the backend's click grid in sync with the clip's live tempo/anchor (and push once on
-  // open so the backend has the grid + persisted enabled state before the first preview play).
-  watch(
-    [currentGridBpm, currentGridAnchorSec],
-    () => project.pushClipEditorMetronomeGrid(currentGridBpm(), currentGridAnchorSec()),
-    { immediate: true }
+  const { clipMetronomeEnabled, onToggleClipMetronome } = useClipEditorMetronome(
+    () => props.open,
+    visibleBeatGrid
   )
 
   const { onSaveChanges, onSaveAsNew } = useClipEditorSave({

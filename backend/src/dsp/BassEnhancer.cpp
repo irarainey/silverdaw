@@ -11,8 +11,9 @@ namespace silverdaw
 namespace
 {
 
-using enhancer_dsp::Biquad;
 using enhancer_dsp::applyHighPass;
+using enhancer_dsp::Biquad;
+using enhancer_dsp::Checkpoint;
 using enhancer_dsp::designButterHighPass;
 using enhancer_dsp::designButterLowPass;
 using enhancer_dsp::expansionGainDb;
@@ -92,7 +93,8 @@ constexpr double kEnvelopeWindowMs = 50.0;
 // copy drives one shared gain so the stereo image is preserved and HF bleed is
 // kept out of the detection path. Summing channels is avoided because phasey
 // separated material can cancel.
-std::vector<double> buildDetector(const juce::AudioBuffer<float>& buffer, double sampleRate) noexcept
+std::vector<double> buildDetector(const juce::AudioBuffer<float>& buffer, double sampleRate,
+                                  const Checkpoint& checkpoint)
 {
     const int numCh = buffer.getNumChannels();
     const int numSamples = buffer.getNumSamples();
@@ -103,6 +105,8 @@ std::vector<double> buildDetector(const juce::AudioBuffer<float>& buffer, double
         const float* data = buffer.getReadPointer(ch);
         for (int i = 0; i < numSamples; ++i)
         {
+            if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+                checkpoint();
             const double v = std::abs(lp.process(static_cast<double>(data[i])));
             det[static_cast<size_t>(i)] = std::max(det[static_cast<size_t>(i)], v);
         }
@@ -112,7 +116,7 @@ std::vector<double> buildDetector(const juce::AudioBuffer<float>& buffer, double
 
 // One windowed RMS level per hop over the detector series, used to derive robust
 // percentile statistics for the threshold.
-std::vector<double> windowRms(const std::vector<double>& det, double sampleRate) noexcept
+std::vector<double> windowRms(const std::vector<double>& det, double sampleRate, const Checkpoint& checkpoint)
 {
     const double fs = (sampleRate > 0.0 && std::isfinite(sampleRate)) ? sampleRate : 44100.0;
     const int win = std::max(1, static_cast<int>(kEnvelopeWindowMs * 0.001 * fs));
@@ -122,6 +126,8 @@ std::vector<double> windowRms(const std::vector<double>& det, double sampleRate)
     levels.reserve(static_cast<size_t>(n / win) + 1);
     for (int start = 0; start < n; start += win)
     {
+        if (checkpoint)
+            checkpoint();
         const int end = std::min(start + win, n);
         double sum = 0.0;
         for (int i = start; i < end; ++i)
@@ -135,9 +141,8 @@ std::vector<double> windowRms(const std::vector<double>& det, double sampleRate)
 // ballistics (attack / hold / slow release) tracks the low-passed detector,
 // smoothing the note's own waveform period so the gain does not distort, then
 // closes gently into the gaps. A single shared gain is applied to every channel.
-void applyExpander(juce::AudioBuffer<float>& buffer, const std::vector<double>& det,
-                   double sampleRate, double thresholdDb, const StrengthParams& params,
-                   double rangeDb) noexcept
+void applyExpander(juce::AudioBuffer<float>& buffer, const std::vector<double>& det, double sampleRate,
+                   double thresholdDb, const StrengthParams& params, double rangeDb, const Checkpoint& checkpoint)
 {
     const double fs = (sampleRate > 0.0 && std::isfinite(sampleRate)) ? sampleRate : 44100.0;
     const double slope = params.ratio - 1.0;
@@ -155,6 +160,8 @@ void applyExpander(juce::AudioBuffer<float>& buffer, const std::vector<double>& 
 
     for (int i = 0; i < numSamples; ++i)
     {
+        if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+            checkpoint();
         const double sq = det[static_cast<size_t>(i)] * det[static_cast<size_t>(i)];
         if (sq >= msEnv)
         {
@@ -183,14 +190,14 @@ void applyExpander(juce::AudioBuffer<float>& buffer, const std::vector<double>& 
 // gates inter-note bleed with the downward expander, self-bypassing on
 // sustained/continuous bass. Implemented as a helper so its early returns skip
 // only the cleanup, never the enhancement stage that follows.
-void applyCleanupExpander(juce::AudioBuffer<float>& buffer, double sampleRate,
-                          const StrengthParams& params) noexcept
+void applyCleanupExpander(juce::AudioBuffer<float>& buffer, double sampleRate, const StrengthParams& params,
+                          const Checkpoint& checkpoint)
 {
     // Detector runs off a low-passed copy; the threshold is anchored to a robust
     // high percentile of its windowed RMS so a single loud note cannot skew it,
     // and the gap floor feeds the contrast guard below.
-    const auto det = buildDetector(buffer, sampleRate);
-    const auto levels = windowRms(det, sampleRate);
+    const auto det = buildDetector(buffer, sampleRate, checkpoint);
+    const auto levels = windowRms(det, sampleRate, checkpoint);
     const double activeLevel = percentile(levels, 0.95);
     if (activeLevel <= kSilenceFloor) return; // silent after the high-pass
 
@@ -206,7 +213,7 @@ void applyCleanupExpander(juce::AudioBuffer<float>& buffer, double sampleRate,
     const double rangeDb = contrastDb < kContrastHalfRangeDb ? params.rangeDb * 0.5 : params.rangeDb;
 
     const double thresholdDb = activeDb - params.thresholdBelowDb;
-    applyExpander(buffer, det, sampleRate, thresholdDb, params, rangeDb);
+    applyExpander(buffer, det, sampleRate, thresholdDb, params, rangeDb, checkpoint);
 }
 
 // Harmonic exciter: adds upper harmonics so the bass keeps its definition and
@@ -216,7 +223,8 @@ void applyCleanupExpander(juce::AudioBuffer<float>& buffer, double sampleRate,
 // survive — the fundamental and sub are never boosted. The generated harmonics are
 // blended in parallel at a conservative, strength-scaled amount. Applied
 // per-channel so the stereo image is preserved.
-void applyHarmonicExciter(juce::AudioBuffer<float>& buffer, double sampleRate, double blend) noexcept
+void applyHarmonicExciter(juce::AudioBuffer<float>& buffer, double sampleRate, double blend,
+                          const Checkpoint& checkpoint)
 {
     if (! (blend > 0.0)) return;
     const int numCh = buffer.getNumChannels();
@@ -229,6 +237,8 @@ void applyHarmonicExciter(juce::AudioBuffer<float>& buffer, double sampleRate, d
         float* data = buffer.getWritePointer(ch);
         for (int i = 0; i < numSamples; ++i)
         {
+            if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+                checkpoint();
             const double x = static_cast<double>(data[i]);
             const double low = sourceLp.process(x);
             const double shaped = std::tanh(kExciterDrive * low) / kExciterDrive;
@@ -261,8 +271,8 @@ const char* bassEnhanceStrengthToString(BassEnhanceStrength strength) noexcept
     }
 }
 
-void BassEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate,
-                           const BassEnhanceOptions& options)
+void BassEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate, const BassEnhanceOptions& options,
+                           const Checkpoint& checkpoint)
 {
     if (! options.enabled) return;
     if (buffer.getNumChannels() <= 0 || buffer.getNumSamples() <= 0) return;
@@ -281,16 +291,16 @@ void BassEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate,
         harmonicBlend *= 0.5;
     }
 
-    sanitiseInPlace(buffer);
-    applyHighPass(buffer, sampleRate, params.highPassHz);
+    sanitiseInPlace(buffer, checkpoint);
+    applyHighPass(buffer, sampleRate, params.highPassHz, checkpoint);
 
     // Cleanup first (may self-bypass on sustained/continuous or silent material)...
-    applyCleanupExpander(buffer, sampleRate, params);
+    applyCleanupExpander(buffer, sampleRate, params, checkpoint);
 
     // ...then always add upper harmonics for definition, with a soft limiter so the
     // added energy can never hard-clip. Both are no-ops on silence.
-    applyHarmonicExciter(buffer, sampleRate, harmonicBlend);
-    softLimitInPlace(buffer);
+    applyHarmonicExciter(buffer, sampleRate, harmonicBlend, checkpoint);
+    softLimitInPlace(buffer, checkpoint);
 }
 
 } // namespace silverdaw

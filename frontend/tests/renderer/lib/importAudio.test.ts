@@ -84,6 +84,20 @@ describe('importAudioIntoLibrary generated audio', () => {
     vi.stubGlobal('crypto', { randomUUID: vi.fn(() => 'new-media') })
   })
 
+  it('imports cached stem peaks without decoding or copying the entire WAV', async () => {
+    const geometry = { sampleRate: 44100, durationMs: 2000, channelCount: 2 }
+    const peaks = new Float32Array([-0.5, 0.5])
+    const channelPeaks = [peaks, peaks]
+    const waveform = { ...geometry, peaks, channelPeaks, peaksPerSecond: 44100 / 88 }
+    await importAudioIntoLibrary(
+      { filePath: 'C:\\stems\\vocals.wav', fileName: 'vocals.wav', waveform },
+      { kind: 'stem', generatedAudio: geometry, inheritedMediaId: 'media-1', inheritedMetadata: null }
+    )
+    expect(mocks.decodeAudioToPeaks).not.toHaveBeenCalled()
+    expect(mocks.addItem).toHaveBeenCalledWith(expect.objectContaining({ ...geometry, peaks }))
+    expect(mocks.setItemChannelPeaks).toHaveBeenCalledWith('stem-item', channelPeaks, waveform.peaksPerSecond)
+  })
+
   it('uses authoritative geometry and skips redundant generated-WAV analysis', async () => {
     const inheritedMetadata = { artist: 'Artist', key: 'A min' }
     const attribution = { recordingId: 'media-1', fileName: 'song.mp3', ratio: 1, startMs: 0, endMs: 50000 }
@@ -120,6 +134,25 @@ describe('importAudioIntoLibrary generated audio', () => {
       })
     )
     expect(mocks.setItemMetadata).toHaveBeenCalledWith('stem-item', inheritedMetadata)
+  })
+
+  it('drains a cancelled stem import without adding it to the library after decode', async () => {
+    const controller = new AbortController()
+    const pending = importAudioIntoLibrary(
+      { filePath: 'C:\\stems\\bass.wav', fileName: 'bass.wav', data: new ArrayBuffer(0) },
+      {
+        kind: 'stem',
+        signal: controller.signal,
+        generatedAudio: { sampleRate: 44100, durationMs: 2000, channelCount: 2 }
+      }
+    )
+    controller.abort()
+
+    await expect(pending).resolves.toBeNull()
+    expect(mocks.saveProjectMedia).not.toHaveBeenCalled()
+    expect(mocks.addItem).not.toHaveBeenCalled()
+    expect(mocks.finishImport).toHaveBeenCalledWith('import-1', 'cancelled')
+    expect(mocks.noteImportFinished).toHaveBeenCalledOnce()
   })
 
   it('marks a generated WAV as output even when no source media ID survives', async () => {

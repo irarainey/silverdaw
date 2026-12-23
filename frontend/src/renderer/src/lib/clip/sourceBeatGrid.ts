@@ -9,9 +9,8 @@
 // knock the markers off every other clip cut from the same file. A clip with no
 // offset (every project saved before 1.7.1) resolves to the unshifted source grid.
 // A low-confidence detection still gives the user a rigid grid to correct against.
-// `beats` is only consulted for presence (an item with no detected beats has no
-// grid) and as the legacy anchor fallback for projects saved before
-// `beatAnchorSec` existed.
+// A derived window can have a known phase without containing an unshifted beat.
+// Older projects use the first detected beat as their anchor.
 //
 // Every consumer must resolve the grid through here: the timeline beat markers,
 // the beat-aware clip drag/nudge snap, the library drop snap, bar-grid alignment,
@@ -66,7 +65,7 @@ export function resolveSourceBeatGrid(
   const parent = sourceId ? byId[sourceId] : undefined
   const source = parent && !parent.beats ? libraryItemAnalysisSource(parent, byId) : parent
   const beats = item.beats ?? source?.beats
-  if (!beats || beats.length === 0) return null
+  if (!beats?.length && !(item.derivedFrom && item.beatAnchorSec !== undefined)) return null
 
   // Prefer the regression-derived anchor; older projects fall back to the first beat.
   const anchorSec =

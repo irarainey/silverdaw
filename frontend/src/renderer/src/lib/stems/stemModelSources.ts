@@ -5,6 +5,7 @@ import type {
   StemModelKind,
   StemModelState
 } from '@shared/types'
+import type { DownloadSource } from './stemModelDownloadRunner'
 
 export type { StemModelKind } from '@shared/types'
 
@@ -16,6 +17,7 @@ export const MODEL_LABELS: Record<StemModelKind, string> = {
 
 export function formatModelSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`
   const mb = bytes / (1024 * 1024)
   if (mb < 1024) return `${mb.toFixed(0)} MB`
   return `${(mb / 1024).toFixed(2)} GB`
@@ -25,27 +27,88 @@ export interface StemModelSource {
   readonly kind: StemModelKind
   getState(): Promise<StemModelState>
   locate(dir: string): Promise<LocateStemModelResult>
+  download(state: Pick<StemModelState, 'totalBytes' | 'presentBytes'>): DownloadSource
+}
+
+interface ModelIpc extends Omit<StemModelSource, 'download'> {
   ensure(): Promise<EnsureStemModelResult>
   onProgress(handler: (progress: StemModelDownloadProgress) => void): () => void
   cancel(): void
 }
 
-// Preferences and separation can attach to the same main-process download.
-function shareModelDownload(source: StemModelSource): StemModelSource {
-  let pending: Promise<EnsureStemModelResult> | null = null
-  return {
-    ...source,
-    ensure: () => {
-      if (pending) return pending
-      const task = source.ensure().finally(() => {
-        if (pending === task) pending = null
+interface Transfer {
+  listeners: Set<(progress: StemModelDownloadProgress) => void>
+  latest?: StemModelDownloadProgress
+  unsubscribe?: () => void
+  result?: Promise<EnsureStemModelResult>
+}
+
+function shareModelDownload(source: ModelIpc): StemModelSource {
+  let pending: Transfer | null = null
+
+  function dispose(transfer: Transfer): void {
+    if (pending !== transfer) return
+    pending = null
+    transfer.unsubscribe?.()
+  }
+
+  async function run(transfer: Transfer): Promise<EnsureStemModelResult> {
+    try {
+      transfer.unsubscribe = source.onProgress((progress) => {
+        if (pending !== transfer) return
+        if (transfer.latest && progress.receivedBytes <= transfer.latest.receivedBytes) return
+        transfer.latest = progress
+        for (const listener of transfer.listeners) listener(progress)
       })
-      pending = task
-      return task
-    },
-    cancel: () => {
-      pending = null
-      source.cancel()
+      return await source.ensure()
+    } finally {
+      dispose(transfer)
+    }
+  }
+
+  return {
+    kind: source.kind,
+    getState: source.getState,
+    locate: source.locate,
+    download({ totalBytes, presentBytes }) {
+      let notify: ((progress: StemModelDownloadProgress) => void) | undefined
+      const listener = (progress: StemModelDownloadProgress): void => notify?.(progress)
+      let owned: Transfer | undefined
+      let detach: (() => void) | undefined
+      function reserve(): Transfer {
+        if (owned) return owned
+        pending ??= { listeners: new Set() }
+        owned = pending
+        owned.listeners.add(listener)
+        return owned
+      }
+      return {
+        totalBytes,
+        presentBytes,
+        reserve,
+        onProgress(handler) {
+          notify = handler
+          return () => { notify = undefined }
+        },
+        ensure() {
+          const transfer = reserve()
+          const detached = new Promise<EnsureStemModelResult>((resolve) => {
+            detach = () => resolve({ ok: false, error: 'Cancelled' })
+          })
+          if (transfer.latest) listener(transfer.latest)
+          transfer.result ??= run(transfer)
+          return Promise.race([transfer.result, detached])
+        },
+        cancel() {
+          if (!owned || !owned.listeners.delete(listener)) return
+          if (owned.listeners.size || pending !== owned) {
+            detach?.()
+            return
+          }
+          dispose(owned)
+          if (owned.result) source.cancel()
+        }
+      }
     }
   }
 }

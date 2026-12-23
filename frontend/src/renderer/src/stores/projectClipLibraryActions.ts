@@ -11,6 +11,7 @@ import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
 import { shouldAutoWarpOnDrop, warpChangesTiming } from '@/lib/warp'
 import { fileStem } from './projectHelpers'
+import { waveformReusePayload } from './project-waveform-state'
 import type { ClipWarpMode } from '@shared/bridge-protocol'
 import type { LibraryItem } from '@/stores/libraryStore'
 import type { ProjectClipThis } from './projectClipContract'
@@ -131,11 +132,12 @@ export const clipLibraryActions = {
         /** 'simple'-classified items never auto-warp on drop. */
         audioType?: 'simple' | 'music'
       },
-      startMs: number
+      startMs: number,
+      placement: 'drop' | 'exact' = 'drop'
     ): string | null {
       const track = this.tracks.find((t) => t.id === trackId)
       if (!track) return null
-      const snapped = Math.max(0, Math.floor(startMs))
+      const positionMs = Math.max(0, placement === 'exact' ? startMs : Math.floor(startMs))
       const clipInMs =
         libraryItem.kind === 'clip' ? Math.max(0, libraryItem.derivedFrom?.inMs ?? 0) : 0
       const clipDurationMs =
@@ -168,7 +170,7 @@ export const clipLibraryActions = {
           sourceDurationMs: clipDurationMs
         })
       let effectiveClipDurationMs = clipDurationMs
-      if (willAutoWarp) {
+      if (placement === 'drop' && willAutoWarp) {
         const pinned = libraryItem.tempoRatio
         const ratio = typeof pinned === 'number' && pinned > 0
           ? pinned
@@ -179,7 +181,7 @@ export const clipLibraryActions = {
           effectiveClipDurationMs = clipDurationMs / ratio
         }
       }
-      if (this.wouldClipOverlap(trackId, snapped, effectiveClipDurationMs)) return null
+      if (this.wouldClipOverlap(trackId, positionMs, effectiveClipDurationMs)) return null
 
       const inheritedName = libraryItem.name?.trim() || ''
       const clipId = this.addClipToTrack(
@@ -196,9 +198,11 @@ export const clipLibraryActions = {
           playbackFilePath: libraryItem.playbackFilePath,
           inMs: clipInMs
         },
-        snapped
+        positionMs
       )
       if (!clipId) return null
+      const clip = this.clips[clipId]
+      if (clip && placement === 'exact' && !sourceBpm) clip.skipAnalysisAlignment = true
 
       // One undo step for the whole drop: clip add, inherited name, drop-time warp, inherited
       // envelope, and the track-gain re-push all fold into a single transaction.
@@ -207,18 +211,18 @@ export const clipLibraryActions = {
           trackId,
           clipId,
           libraryItemId: libraryItem.id,
-          positionMs: snapped,
+          positionMs,
           ...(clipInMs > 0 || libraryItem.kind === 'clip' ? { inMs: clipInMs } : {}),
-          ...(libraryItem.kind === 'clip' ? { durationMs: clipDurationMs } : {})
+          ...(libraryItem.kind === 'clip' || placement === 'exact' ? { durationMs: clipDurationMs } : {}),
+          ...(clip && libraryItem.kind === 'stem' ? waveformReusePayload(clip, library) : {})
         })
         if (inheritedName) {
-          const newClip = this.clips[clipId]
-          if (newClip) newClip.name = inheritedName
+          if (clip) clip.name = inheritedName
           sendBridge('CLIP_RENAME', { clipId, name: inheritedName })
         }
 
         // Drop-time warp copies saved defaults or marks eligible audio for auto-warp.
-        this.applyDropTimeWarp(clipId, libraryItem)
+        if (placement === 'drop') this.applyDropTimeWarp(clipId, libraryItem)
 
         // Inherit the saved clip's shared volume envelope from an existing instance
         // so every linked placement carries the same shape.
@@ -234,7 +238,7 @@ export const clipLibraryActions = {
           if (sibling?.envelopePoints) this.setClipEnvelope(clipId, sibling.envelopePoints)
         }
       })
-      log.info('project', `addClipFromLibrary track=${trackId} clip=${clipId} pos=${snapped}ms`)
+      log.info('project', `addClipFromLibrary track=${trackId} clip=${clipId} pos=${positionMs}ms`)
       return clipId
     },
 

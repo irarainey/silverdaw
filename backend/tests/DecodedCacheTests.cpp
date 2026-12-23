@@ -55,7 +55,8 @@ class ShortTailReader : public juce::AudioFormatReader
 };
 
 // Write `reader` into a throwaway WAV via the production copy loop.
-DecodeResult decodeToTempWav(juce::AudioFormatReader& reader, juce::File& outFile)
+DecodeResult decodeToTempWav(juce::AudioFormatReader& reader, juce::File& outFile,
+                             const std::function<void()>& checkpoint = {})
 {
     outFile = juce::File::createTempFile(".wav");
     auto stream = std::make_unique<juce::FileOutputStream>(outFile);
@@ -70,9 +71,35 @@ DecodeResult decodeToTempWav(juce::AudioFormatReader& reader, juce::File& outFil
     std::unique_ptr<juce::AudioFormatWriter> writer(wavFormat.createWriterFor(baseStream, options));
     require(writer != nullptr, "could not create wav writer");
 
-    const auto result = writeDecodedBlocks(reader, *writer);
+    const auto result = writeDecodedBlocks(reader, *writer, checkpoint);
     writer.reset();
     return result;
+}
+
+void testDecodeCancellation()
+{
+    ShortTailReader reader(200000, 200000);
+    juce::File wav;
+    const juce::ScopeGuard cleanup{[&] { wav.deleteFile(); }};
+    struct Cancelled
+    {
+    };
+    int blocks = 0;
+    try
+    {
+        decodeToTempWav(reader, wav,
+                        [&]
+                        {
+                            if (++blocks == 2)
+                                throw Cancelled{};
+                        });
+        require(false, "cancellation should interrupt the fallback reader");
+    }
+    catch (const Cancelled&)
+    {
+        require(decodedWavIsUsable(wav) && wav.getSize() < reader.lengthInSamples * 4,
+                "only the first block should have reached the staging file");
+    }
 }
 
 void testShortTailKeepsTheDecodedAudio()
@@ -186,6 +213,7 @@ void testAnUnsupportedWavSampleWidthIsRejected()
 
 void addDecodedCacheTests(std::vector<TestCase>& tests)
 {
+    tests.push_back({"decode stops between fallback blocks on cancellation", testDecodeCancellation});
     tests.push_back({"decode keeps audio when the reader over-reports its length",
                      testShortTailKeepsTheDecodedAudio});
     tests.push_back({"decode writes every sample when the reader is accurate", testAFullReadWritesEverySample});

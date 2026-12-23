@@ -8,11 +8,12 @@ import ScratchEditorDialog from '@/components/ScratchEditorDialog.vue'
 import StatusBar from '@/components/StatusBar.vue'
 import NotificationToasts from '@/components/NotificationToasts.vue'
 import {
+  isStemFlowBusy,
   loadStemQualityPreference,
   useStemModelFlow,
   useStemSelection
 } from '@/lib/stems/stemSeparationFlow'
-import { useStemSeparationState } from '@/lib/stemSeparationState'
+import { stemSeparationFailure, useStemSeparationState } from '@/lib/stemSeparationState'
 import { useChannelSplitSelection } from '@/lib/stems/channelSplitFlow'
 import { useMixdownState } from '@/lib/mixdownState'
 import {
@@ -205,9 +206,7 @@ function isInteractionBlocked(): boolean {
     midiMonitorOpen.value ||
     library.imports.length > 0 ||
     mixdownState.value !== null ||
-    stemSelection.value !== null ||
-    stemModelFlow.value !== null ||
-    stemSeparationState.value !== null ||
+    isStemFlowBusy() ||
     channelSplitSelection.value !== null ||
     audioUnavailableOpen.value ||
     sampleRatePromptState.value.open ||
@@ -379,7 +378,9 @@ function onRecoveryDiscarded(projectId: string): void {
  * work the user has already done (such as picking a file in the open dialog).
  */
 function whenBridgeReady(run: () => void): void {
-  if (transport.bridgeReady) {
+  // Explorer hand-offs bypass the modal backdrop. Guard unsaved changes after imports settle.
+  const readyForProjectAction = (): boolean => transport.bridgeReady && !isStemFlowBusy()
+  if (readyForProjectAction()) {
     run()
     return
   }
@@ -391,9 +392,9 @@ function whenBridgeReady(run: () => void): void {
   }
   deferredProjectAction = run
   if (stopDeferredOpen === null) {
-    log.info('app', 'deferring project action until bridge ready')
+    log.info('app', 'deferring project action until the engine is ready and stem separation is idle')
     stopDeferredOpen = watch(
-      () => transport.bridgeReady,
+      readyForProjectAction,
       (ready) => {
         if (!ready) return
         stopDeferredOpen?.()
@@ -439,7 +440,7 @@ function openChosenProjectPath(filePath: string): void {
   if (!filePath) return
   // The user has committed to a file, so lock the start screen behind that choice
   // for as long as it takes the engine to become ready and load it.
-  appStore.beginProjectAction()
+  appStore.beginProjectAction('open')
   whenBridgeReady(() => void loadProjectPath(filePath))
 }
 
@@ -471,11 +472,7 @@ async function openRecentPath(filePath: string): Promise<void> {
 }
 
 function onStartScreenNew(): void {
-  // No eager dismissal: the dispatcher dismisses once the new project is actually
-  // requested, so an early click leaves the start screen up rather than dropping the
-  // user on a bare timeline with no project behind it. Locking the buttons meanwhile
-  // means this first choice is the one that follows through.
-  appStore.beginProjectAction()
+  appStore.beginProjectAction('new')
   handleMenuAction('file.newProject')
 }
 
@@ -520,6 +517,7 @@ onBeforeUnmount(() => {
   unsubscribeMenu = null
   unsubscribeOpenFromPath?.()
   unsubscribeOpenFromPath = null
+  stopDeferredOpen?.()
   unsubscribeBackendStatus?.()
   unsubscribeBackendStatus = null
   unregisterShortcuts?.()
@@ -669,7 +667,7 @@ const { handleMenuAction } = useAppMenuActions({
 
     <StemModelDownloadDialog v-if="stemModelFlow !== null" />
 
-    <StemSeparationProgressDialog v-if="stemSeparationState !== null" />
+    <StemSeparationProgressDialog v-if="stemSeparationState !== null || stemSeparationFailure !== null" />
 
     <ChannelSplitDialog v-if="channelSplitSelection !== null" />
 

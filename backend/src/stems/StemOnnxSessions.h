@@ -1,0 +1,85 @@
+#pragma once
+
+#include <map>
+#include <memory>
+#include <tuple>
+#include <vector>
+
+#include "StemGpuFallback.h"
+#include "RoformerPerformance.h"
+#include "StemOnnxProvider.h"
+#include "StemProgressPlan.h"
+#include "StemRunCancellation.h"
+
+namespace silverdaw
+{
+
+struct StemModelPass
+{
+    const juce::String& jobId;
+    juce::String model;
+    juce::File file;
+    int totalChunks;
+    const StemCancelFn& shouldCancel;
+    const StemModelStateFn& onModelState;
+    bool roformer;
+};
+
+void runWithStemRetry(bool usingGpu, const StemCancelFn& shouldCancel,
+                      const std::function<void()>& attempt,
+                      const std::function<bool(bool, const juce::String&)>& reconfigure);
+
+// Only one inference runs at a time, including when rhythm overlaps vocal cleanup.
+class StemOnnxSessions
+{
+public:
+    StemOnnxSessions();
+    bool configure(const StemSeparationRequest& request);
+    juce::String gpuProvider() const { return provider.usesGpu ? provider.name() : juce::String{}; }
+    void clear() noexcept;
+    StemChunkTimings& progressTimings() noexcept { return timings; }
+    void finishPass(const StemModelPass& pass, const RoformerPerformance& performance);
+    bool preload(const StemModelPass& pass, size_t tensorCount);
+    void releasePreloaded(const juce::File& vocal = {}, const juce::File& rhythm = {}) noexcept;
+    void invalidate(const juce::String& kind) noexcept;
+
+    // Returns inference time in milliseconds, excluding model loading.
+    double run(const StemModelPass& pass, int chunk, const Ort::Value* inputs,
+               Ort::Value* outputs, size_t tensorCount);
+
+private:
+    using FileStamp = std::tuple<juce::uint64, juce::int64, juce::int64>;
+    struct Model
+    {
+        juce::File file;
+        FileStamp graph, weights;
+        bool matches(const StemModelPass& pass) const;
+        bool speculative = false;
+        std::unique_ptr<Ort::Session> session;
+        std::vector<Ort::AllocatedStringPtr> names;
+        std::vector<const char*> inputs, outputs;
+    };
+
+    Model& load(const StemModelPass& pass, int chunk, size_t tensorCount, bool retry);
+    bool trimRhythmPreload(const juce::String& jobId);
+    bool configure(bool requestGpu);
+    bool tryWindowsML(const StemModelPass& pass, const std::function<void()>& attempt);
+
+    Ort::Env env;
+    Ort::SessionOptions options;
+    StemGpuFallbackState fallback;
+    StemChunkTimings timings;
+    bool passRetried = false;
+    bool configured = false;
+    StemOnnxProvider provider;
+#ifdef SILVERDAW_WINDOWS_ML
+    juce::String registeredProvider;
+    juce::String requestedProvider;
+    unsigned providerGeneration = 0;
+    bool skipWindowsML = false;
+#endif
+    bool lowMemoryRetry = false;
+    std::map<juce::String, Model> models;
+};
+
+} // namespace silverdaw

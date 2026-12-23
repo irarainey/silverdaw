@@ -49,8 +49,11 @@ juce::String resolveEnginePlaybackPath(const juce::String& sourceFilePath,
         return cachePath;
     }
 
+    // A managed decode with a different key belongs to another source revision.
+    // Renderer transcodes (e.g. M4A) live outside the decoded cache.
     const auto stored = projectState.getLibraryItemPlaybackPathForSource(sourceFilePath);
-    if (stored.isNotEmpty() && stored.endsWithIgnoreCase(".wav") && juce::File(stored).existsAsFile())
+    if (!source.hasFileExtension("mp3") && stored.endsWithIgnoreCase(".wav")
+        && !juce::File(stored).isAChildOf(cacheFile.getParentDirectory()) && juce::File(stored).existsAsFile())
     {
         return stored;
     }

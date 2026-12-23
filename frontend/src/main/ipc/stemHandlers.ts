@@ -9,6 +9,7 @@ import type {
   EnsureStemModelResult,
   LocateStemModelResult,
   RemoveStemModelResult,
+  StemModelInfo,
   StemModelKind,
   StemGpuStatus,
   StemModelState
@@ -20,7 +21,6 @@ import { ModelStore, ModelDownloadError } from '../stems/modelStore'
 import { detectGpuFromInfo } from '../stems/gpuDetect'
 import { sanitiseStemModelDir, getManagedModelsRoot } from '../preferences'
 import type { PrefsService } from '../prefsService'
-import { registerStemsWriteRoot, registerSamplesWriteRoot, registerChannelsWriteRoot, registerRecordingsWriteRoot } from '../audioPaths'
 
 export interface StemHandlersContext {
   getMainWindow(): BrowserWindow | null
@@ -60,6 +60,44 @@ interface ModelChannels {
   cancel: string
 }
 
+interface ModelTransfer {
+  receivedBytes: number
+  files: Set<number>
+  signal: AbortSignal
+}
+
+type ModelActionResult = StemModelState | string | { ok: boolean }
+
+function modelOutcome(result: ModelActionResult): string {
+  if (typeof result === 'string') return result ? 'found' : 'missing'
+  if ('ok' in result) return result.ok ? 'complete' : 'failed'
+  return `${result.installed ? 'installed' : 'missing'} presentBytes=${result.presentBytes}`
+}
+
+function timedModelAction<Args extends unknown[], T extends ModelActionResult>(
+  manifest: ModelManifest,
+  action: string,
+  run: (trace: { transfer?: ModelTransfer }, ...args: Args) => Promise<T>
+): (...args: Args) => Promise<T> {
+  return async (...args) => {
+    const started = performance.now()
+    const trace: { transfer?: ModelTransfer } = {}
+    const fields = `model action=${action} model=${manifest.id} files=${manifest.files.length} totalBytes=${manifest.totalBytes}`
+    logMain('INFO ', 'stem-perf', `${fields} outcome=start`)
+    let outcome = 'failed'
+    try {
+      const result = await run(trace, ...args)
+      outcome = modelOutcome(result)
+      return result
+    } finally {
+      const { transfer } = trace
+      if (transfer?.signal.aborted) outcome = 'cancelled'
+      const counts = transfer ? ` filesStarted=${transfer.files.size} receivedBytes=${transfer.receivedBytes}` : ''
+      logMain('INFO ', 'stem-perf', `${fields} outcome=${outcome}${counts} durationMs=${(performance.now() - started).toFixed(1)}`)
+    }
+  }
+}
+
 function registerModel(
   ctx: StemHandlersContext,
   root: string,
@@ -70,53 +108,83 @@ function registerModel(
   const { prefs } = ctx
   const managed = new ModelStore({ manifest, modelDir: join(root, manifest.id) })
   const override = (): string | undefined => sanitiseStemModelDir(prefs.get().paths[pathKey])
-  const effectiveDir = (): string => override() ?? managed.directory
-  let download: AbortController | null = null
-  let removing = false
+  let download: { controller: AbortController; settled: Promise<void> } | null = null
+  let changing = false
 
-  async function getState(): Promise<StemModelState> {
+  // Downloads always target the managed folder. An incomplete override cannot
+  // contribute files to that download, nor should it hide a usable local copy.
+  async function resolveModel(dir = override()) {
+    if (dir) {
+      const located = new ModelStore({ manifest, modelDir: dir })
+      const state = await located.reconcileInstallState()
+      if (state.installed) return { store: located, state }
+    }
+    return { store: managed, state: await managed.reconcileInstallState() }
+  }
+
+  const getInfo = timedModelAction(manifest, 'check', async (): Promise<StemModelInfo> => {
     const dir = override()
-    const store = dir ? new ModelStore({ manifest, modelDir: dir }) : managed
-    const state = await store.reconcileInstallState()
+    const { store, state } = await resolveModel(dir)
     return {
+      directory: store.directory,
       installed: state.installed,
-      located: dir !== undefined,
+      located: store !== managed,
       presentBytes: state.presentBytes,
+      removableBytes: await managed.removableBytesBeside(dir),
       totalBytes: state.totalBytes,
       fileCount: state.files.length
     }
-  }
-  ipcMain.handle(channels.state, getState)
-
-  async function corePath(filename: string): Promise<string> {
-    const dir = effectiveDir()
-    const store = new ModelStore({ manifest, modelDir: dir })
-    return (await store.isInstalled()) ? join(dir, filename) : ''
-  }
-
-  ipcMain.handle(channels.locate, async (_evt, dir: unknown): Promise<LocateStemModelResult> => {
-    const candidate = sanitiseStemModelDir(dir)
-    if (!candidate) return { ok: false, error: 'No folder was selected.' }
-    if (removing) return { ok: false, error: 'The model is being removed.' }
-    try {
-      await managed.adoptDirectory(candidate)
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) }
-    }
-    prefs.get().paths[pathKey] = candidate
-    prefs.flushSaveSync()
-    return { ok: true, directory: candidate }
+  })
+  ipcMain.handle(channels.state, async (): Promise<StemModelState> => {
+    const { directory: _directory, ...state } = await getInfo()
+    return state
   })
 
-  ipcMain.handle(channels.ensure, async (): Promise<EnsureStemModelResult> => {
-    if (download) return { ok: false, error: 'A model download is already in progress.' }
-    if (removing) return { ok: false, error: 'The model is being removed.' }
-    download = new AbortController()
+  const corePath = timedModelAction(manifest, 'resolve', async (_trace, filename: string): Promise<string> => {
+    const { store, state } = await resolveModel()
+    return state.installed ? join(store.directory, filename) : ''
+  })
+
+  const locate = timedModelAction(manifest, 'locate', async (_trace, dir: unknown): Promise<LocateStemModelResult> => {
+    const candidate = sanitiseStemModelDir(dir)
+    if (!candidate) return { ok: false, error: 'No folder was selected.' }
+    if (changing || download) return { ok: false, error: 'The model is busy. Try again later.' }
+    changing = true
     try {
+      await managed.adoptDirectory(candidate)
+      prefs.get().paths[pathKey] = candidate
+      prefs.flushSaveSync()
+      return { ok: true, directory: candidate }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    } finally {
+      changing = false
+    }
+  })
+  ipcMain.handle(channels.locate, (_evt, dir: unknown) => locate(dir))
+
+  const ensure = timedModelAction(manifest, 'download', async (trace): Promise<EnsureStemModelResult> => {
+    if (download && !download.controller.signal.aborted) {
+      return { ok: false, error: 'A model download is already in progress.' }
+    }
+    if (changing) return { ok: false, error: 'The model is busy. Try again later.' }
+    const previous = download
+    const controller = new AbortController()
+    let finish!: () => void
+    download = { controller, settled: new Promise<void>((resolve) => { finish = resolve }) }
+    const transfer = { receivedBytes: 0, files: new Set<number>(), signal: controller.signal }
+    trace.transfer = transfer
+    try {
+      // Reserve the retry now, but don't touch the previous transfer's partial files.
+      if (previous) await previous.settled
+      if (controller.signal.aborted) return { ok: false, error: 'Cancelled' }
       await managed.ensureDownloaded((progress) => {
+        if (controller.signal.aborted) return
+        transfer.receivedBytes = progress.receivedBytes
+        transfer.files.add(progress.fileIndex)
         const win = ctx.getMainWindow()
         if (win && !win.isDestroyed()) win.webContents.send(channels.progress, progress)
-      }, download.signal)
+      }, controller.signal)
       if (prefs.get().paths[pathKey] !== undefined) {
         prefs.get().paths[pathKey] = undefined
         prefs.flushSaveSync()
@@ -128,27 +196,33 @@ function registerModel(
       }
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     } finally {
-      download = null
+      if (download.controller === controller) download = null
+      finish()
     }
   })
-  ipcMain.on(channels.cancel, () => download?.abort())
+  ipcMain.handle(channels.ensure, ensure)
+  ipcMain.on(channels.cancel, () => download?.controller.abort())
 
-  async function remove(): Promise<RemoveStemModelResult> {
-    if (override()) return { ok: false, error: 'Silverdaw cannot remove a model you located.' }
-    if (download || removing) return { ok: false, error: 'The model is busy. Try again later.' }
-    removing = true
+  const remove = timedModelAction(manifest, 'remove', async (): Promise<RemoveStemModelResult> => {
+    if (download || changing) return { ok: false, error: 'The model is busy. Try again later.' }
+    changing = true
     try {
+      const located = override()
+      if (located && !(await managed.removableBytesBeside(located))) {
+        return { ok: false, error: 'Silverdaw cannot remove a model you located.' }
+      }
       await ModelStore.removeDownload(root, manifest)
       return { ok: true }
     } catch (err) {
       logMain('WARN ', 'stems', `Could not remove ${manifest.id}`, err)
       return { ok: false, error: 'Could not remove the model. Check the folder permissions and try again.' }
     } finally {
-      removing = false
+      changing = false
     }
-  }
+  })
 
-  return { getState, effectiveDir, corePath, remove }
+  const effectiveDir = async (): Promise<string> => (await resolveModel()).store.directory
+  return { getInfo, effectiveDir, corePath, remove }
 }
 
 export function registerStemHandlers(ctx: StemHandlersContext): void {
@@ -157,22 +231,6 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
   // aren't lost when the default moves to the discoverable Silverdaw folder.
   migrateLegacyManagedModels()
   const modelsRoot = getManagedModelsRoot()
-  // Unsaved projects write separated stems into a temporary workspace; trust it
-  // for renderer reads and sidecar writes until the project is saved (at which
-  // point the backend migrates them beside the project file). Saved-project stems
-  // dirs are registered separately in projectHandlers.
-  registerStemsWriteRoot(join(app.getPath('temp'), 'Silverdaw', 'stems'))
-  // Unsaved projects likewise export samples into the temp workspace; trust it for
-  // renderer reads and music-sample sidecar writes until the project is saved (the
-  // backend then migrates them beside the project file). Saved-project samples dirs
-  // are registered separately in projectHandlers.
-  registerSamplesWriteRoot(join(app.getPath('temp'), 'Silverdaw', 'samples'))
-  // Split-out stereo channels are likewise written to the temp workspace while
-  // unsaved; trust it for renderer reads (backend migrates them on save).
-  registerChannelsWriteRoot(join(app.getPath('temp'), 'Silverdaw', 'channels'))
-  // Takes recorded before the project is saved land in the temp workspace too;
-  // trust it for renderer reads (backend migrates them on save).
-  registerRecordingsWriteRoot(join(app.getPath('temp'), 'Silverdaw', 'recordings'))
   const channels = IPC.stems
   const models = {
     htdemucs: registerModel(ctx, modelsRoot, HTDEMUCS_FT_MANIFEST, 'stemModelDir', {
@@ -205,14 +263,12 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
     return models[kind].remove()
   })
   ipcMain.handle(channels.getModelDir, models.htdemucs.effectiveDir)
-  ipcMain.handle(channels.getModelInfo, async () => ({
-    directory: models.htdemucs.effectiveDir(),
-    ...(await models.htdemucs.getState())
-  }))
+  ipcMain.handle(channels.getModelInfo, models.htdemucs.getInfo)
   ipcMain.handle(channels.getVocalPackPath, () => models.vocalPack.corePath(ROFORMER_CORE_FILENAME))
   ipcMain.handle(channels.getRhythmPackPath, () => models.rhythmPack.corePath(RHYTHM_CORE_FILENAME))
 
   ipcMain.handle(channels.getGpuStatus, async (): Promise<StemGpuStatus> => {
+    const started = performance.now()
     try {
       // Deliberately 'basic', not 'complete'. The 'complete' query forces the GPU
       // process to build a GL context and gather renderer strings, which crashes
@@ -226,11 +282,12 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
       logMain(
         'INFO ',
         'stems',
-        `GPU probe: available=${status.available} name=${status.name ?? '-'} devices=${JSON.stringify(devices ?? [])}`
+        `GPU probe: available=${status.available} name=${status.name ?? '-'} count=${Array.isArray(devices) ? devices.length : 0} ` +
+          `durationMs=${(performance.now() - started).toFixed(1)} devices=${JSON.stringify(devices ?? [])}`
       )
       return status
     } catch (err) {
-      logMain('WARN ', 'stems', 'GPU probe failed', err)
+      logMain('WARN ', 'stems', `GPU probe failed durationMs=${(performance.now() - started).toFixed(1)}`, err)
       return { available: false, name: null }
     }
   })

@@ -64,17 +64,15 @@ async function downloadQualityModels(): Promise<void> {
     const downloads: DownloadSource[] = sources.flatMap((source, index) => {
       const state = states[index]
       if (!state || state.installed) return []
+      const download = source.download(state)
       return [
         {
-          totalBytes: state.totalBytes,
-          presentBytes: state.presentBytes,
+          ...download,
           ensure: () => {
-            const task = source.ensure()
+            const task = download.ensure()
             pending.push(task)
             return task
-          },
-          onProgress: (handler) => source.onProgress(handler),
-          cancel: () => source.cancel()
+          }
         }
       ]
     })

@@ -193,68 +193,70 @@ const {
             <legend class="mb-1 text-[10px] uppercase tracking-wider text-zinc-500">
               Playback tempo
             </legend>
-            <label
-              class="flex items-center gap-2"
-              :class="!sourceBpm ? 'opacity-50' : ''"
-            >
-              <input
-                type="radio"
-                :checked="draftTempoMode === 'follow'"
-                :disabled="!sourceBpm"
-                @change="setTempoMode('follow')"
-              >
-              <span class="text-zinc-200">Follow project BPM</span>
-              <span class="ml-auto text-[10px] text-zinc-500">
-                ({{ projectBpm.toFixed(2) }})
-              </span>
-            </label>
-            <label
-              class="flex items-center gap-2"
-              :class="!sourceBpm ? 'opacity-50' : ''"
-            >
-              <input
-                type="radio"
-                :checked="draftTempoMode === 'pin'"
-                :disabled="!sourceBpm"
-                @change="setTempoMode('pin')"
-              >
-              <span class="text-zinc-200">Pin to</span>
-              <input
-                v-model.number="draftPinnedBpm"
-                type="number"
-                min="20"
-                max="300"
-                step="0.01"
-                :disabled="draftTempoMode !== 'pin'"
-                class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none disabled:opacity-50"
-              >
-              <span class="text-[10px] text-zinc-500">BPM</span>
-            </label>
-            <label
-              class="flex items-center gap-2"
-              :class="sourceBpm ? 'opacity-50' : ''"
-            >
-              <input
-                type="radio"
-                :checked="draftTempoMode === 'stretch'"
-                :disabled="!!sourceBpm"
-                @change="setTempoMode('stretch')"
-              >
-              <span class="text-zinc-200">Stretch</span>
-              <input
-                :value="stretchPercentText"
-                type="number"
-                min="25"
-                max="400"
-                step="0.01"
-                :disabled="draftTempoMode !== 'stretch'"
-                class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none disabled:opacity-50"
-                @focus="onStretchPercentFocus"
-                @input="onStretchPercentInput"
-                @blur="onStretchPercentBlur"
-              >
-              <span class="text-[10px] text-zinc-500">%</span>
-            </label>
+            <div class="radio-group radio-group-dense">
+              <label>
+                <input
+                  type="radio"
+                  name="warp-tempo-mode"
+                  :checked="draftTempoMode === 'follow'"
+                  :disabled="!sourceBpm"
+                  @change="setTempoMode('follow')"
+                >
+                <span class="text-zinc-200">Follow project BPM</span>
+                <span class="ml-auto text-[10px] text-zinc-500">
+                  ({{ projectBpm.toFixed(2) }})
+                </span>
+              </label>
+              <div class="radio-row">
+                <label>
+                  <input
+                    type="radio"
+                    name="warp-tempo-mode"
+                    :checked="draftTempoMode === 'pin'"
+                    :disabled="!sourceBpm"
+                    @change="setTempoMode('pin')"
+                  >
+                  <span class="text-zinc-200">Pin to</span>
+                </label>
+                <input
+                  v-model.number="draftPinnedBpm"
+                  aria-label="Pinned BPM"
+                  type="number"
+                  min="20"
+                  max="300"
+                  step="0.01"
+                  :disabled="draftTempoMode !== 'pin'"
+                  class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none disabled:opacity-50"
+                >
+                <span class="text-[10px] text-zinc-500">BPM</span>
+              </div>
+              <div class="radio-row">
+                <label>
+                  <input
+                    type="radio"
+                    name="warp-tempo-mode"
+                    :checked="draftTempoMode === 'stretch'"
+                    :disabled="!!sourceBpm"
+                    @change="setTempoMode('stretch')"
+                  >
+                  <span class="text-zinc-200">Stretch</span>
+                </label>
+                <input
+                  :value="stretchPercentText"
+                  aria-label="Stretch percentage"
+                  type="number"
+                  min="25"
+                  max="400"
+                  step="0.01"
+                  :disabled="draftTempoMode !== 'stretch'"
+                  class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none disabled:opacity-50"
+                  @focus="onStretchPercentFocus"
+                  @input="onStretchPercentInput"
+                  @blur="onStretchPercentBlur"
+                >
+                <span class="text-[10px] text-zinc-500">%</span>
+              </div>
+            </div>
             <p
               v-if="!sourceBpm"
               class="mt-1 text-[10px] text-zinc-500"

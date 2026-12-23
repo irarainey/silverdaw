@@ -5,10 +5,10 @@
 // edges), proving the framing, packing, complex-mask multiply, iFFT and
 // envelope-normalised overlap-add all agree with the model's export contract.
 
+#include "MelRoformerSpectral.h"
 #include "TestRegistry.h"
 
-#include "MelRoformerSpectral.h"
-
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -79,7 +79,12 @@ void testIdentityMaskRoundTrips()
         require(sigRms > 0.0, "channel has signal");
         require(errRms / sigRms < 1.0e-3,
                 "identity-mask STFT/iSTFT reconstructs the chunk interior");
+        requireNear(re[0], in[0], 1e-5, "first centre-padded sample");
+        requireNear(re[n - 1], in[n - 1], 1e-5, "last centre-padded sample");
     }
+    std::fill(masks.begin(), masks.end(), 0.0f);
+    sp.synthesize(stft.data(), masks.data(), out.data());
+    require(rms(out.data(), 0, 2 * n) == 0.0, "the next chunk must not inherit either previous channel");
 }
 
 void testZeroMaskSilences()

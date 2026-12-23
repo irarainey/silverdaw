@@ -7,75 +7,91 @@
 
 import {
   applyStemProgress,
-  clearStemSeparationState,
+  finishStemSeparation,
+  logStemAction,
   markStemSeparationFinalizing,
+  showStemSeparationFailure,
   snapshotStemSeparationState
 } from '@/lib/stemSeparationState'
-import { createTracksFromStems, createTrackFromStem, forgetStemJob } from '@/lib/stems/createStemTracks'
+import { createTracksFromStems, createTrackFromStem, finishPublishedStems, forgetStemJob } from '@/lib/stems/createStemTracks'
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import { log } from '@/lib/log'
 import type { BridgeInboundHandlers } from '@/lib/bridge/handlerTypes'
+import { stemProviderStatus } from '@/lib/stems/stemProviderStatus'
 
-/** Yield to the browser so a pending reactive update paints before the caller
- *  starts a burst of synchronous work. Resolves after the next frame (falling
- *  back to a macrotask when no rAF is available, e.g. a backgrounded window). */
+const FINALISING_PAINT_TIMEOUT_MS = 100
+
+// A minimised window can stop delivering frames even after one has been requested.
 function nextPaint(): Promise<void> {
+  if (typeof requestAnimationFrame !== 'function' || globalThis.document?.hidden) return Promise.resolve()
   return new Promise((resolve) => {
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => resolve())
-    } else {
-      setTimeout(resolve, 0)
-    }
+    const timeout = setTimeout(() => {
+      cancelAnimationFrame(frame)
+      resolve()
+    }, FINALISING_PAINT_TIMEOUT_MS)
+    const frame = requestAnimationFrame(() => {
+      clearTimeout(timeout)
+      resolve()
+    })
   })
 }
 
 export const stemBridgeHandlers: BridgeInboundHandlers<
-  'STEM_PROGRESS' | 'STEM_PARTIAL' | 'STEM_READY' | 'STEM_FAILED'
+  'STEM_PROVIDER_STATUS' | 'STEM_PROGRESS' | 'STEM_PARTIAL' | 'STEM_READY' | 'STEM_FAILED'
 > = {
+  STEM_PROVIDER_STATUS: (payload) => {
+    stemProviderStatus.value = payload
+  },
+
   STEM_PROGRESS: (payload) => {
     applyStemProgress(payload)
   },
 
   STEM_PARTIAL: (payload) => {
     const tracked = snapshotStemSeparationState()
-    if (tracked && tracked.jobId !== payload.jobId) return
-    log.info('stems', `partial jobId=${payload.jobId} stem=${payload.stem}`)
+    if (tracked?.jobId !== payload.jobId) return
+    logStemAction(tracked, `partial stem=${payload.stem}`)
     // Fire-and-forget: place this one stem's track now for live feedback.
     void createTrackFromStem(payload)
   },
 
   STEM_READY: async (payload) => {
     const tracked = snapshotStemSeparationState()
-    if (tracked && tracked.jobId !== payload.jobId) return
-    log.info(
-      'stems',
-      `ready jobId=${payload.jobId} clipId=${payload.clipId} stems=${payload.stems
-        .map((s) => s.stem)
-        .join(',')}`
-    )
-    // Keep the progress dialog up in a "Writing files…" state while the stems are
-    // read, imported, and placed on tracks, so it never disappears seconds before
-    // the clips actually land on the timeline. Yield one frame first so that state
-    // paints before the (main-thread-blocking) import/placement work begins.
+    if (tracked?.jobId !== payload.jobId) return
+    logStemAction(tracked, `ready files=${payload.stems.length} stems=${payload.stems.map((s) => s.stem).join(',')}`)
+    // Let the finalising state paint before the remaining imports.
     markStemSeparationFinalizing(payload.jobId)
     await nextPaint()
+    if (snapshotStemSeparationState()?.jobId !== payload.jobId) return
     try {
       await createTracksFromStems(payload)
     } finally {
-      clearStemSeparationState()
+      finishStemSeparation(payload.jobId)
     }
   },
 
-  STEM_FAILED: (payload) => {
-    forgetStemJob(payload.jobId)
+  STEM_FAILED: async (payload) => {
+    if (snapshotStemSeparationState()?.jobId !== payload.jobId) {
+      forgetStemJob(payload.jobId)
+      return
+    }
+    try {
+      await finishPublishedStems(payload.jobId)
+    } catch (error) {
+      forgetStemJob(payload.jobId)
+      log.error('stems', `Could not finish published imports jobId=${payload.jobId}: ${String(error)}`)
+      if (snapshotStemSeparationState()?.jobId === payload.jobId) {
+        useNotificationsStore().pushError('Could not finish importing the separated stems. Check the stems folder.')
+      }
+    }
     const tracked = snapshotStemSeparationState()
-    if (tracked && tracked.jobId !== payload.jobId) return
-    clearStemSeparationState()
+    if (tracked?.jobId !== payload.jobId) return
+    finishStemSeparation(payload.jobId, payload.code)
     if (payload.code === 'cancelled') {
       useNotificationsStore().pushInfo('Stem separation cancelled')
       log.info('stems', `cancelled jobId=${payload.jobId}`)
     } else {
-      useNotificationsStore().pushError(`Stem separation failed: ${payload.error}`)
+      if (!tracked.closeRequest?.confirmed) showStemSeparationFailure(payload.error)
       log.error('stems', `failed jobId=${payload.jobId} code=${payload.code} error=${payload.error}`)
     }
   }

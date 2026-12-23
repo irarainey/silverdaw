@@ -52,6 +52,7 @@ constexpr DomainRegistrar kRegistrars[] = {
     {"BeatRepeat", addBeatRepeatTests},
     {"MixdownRender", addMixdownRenderTests},
     {"StemSeparation", addStemSeparationTests},
+    {"StemChunk", addStemChunkTests},
     {"BpmDetector", addBpmDetectorTests},
     {"VocalEnhancer", addVocalEnhancerTests},
     {"VocalDenoiser", addVocalDenoiserTests},

@@ -31,6 +31,7 @@
 #include "ScratchPatternCommands.h"
 #include "ScratchSaveCommands.h"
 #include "ScratchPatternReplayCommands.h"
+#include "StemProviderCommands.h"
 #include "StemSeparationCommands.h"
 #include "StemSeparator.h"
 #include "TrackCommands.h"
@@ -59,7 +60,7 @@ std::atomic<bool> g_stemCancel{false};
 juce::String g_stemActiveJobId;
 
 // Lazily constructed so the ONNX environment is only spun up if a build with
-// stem separation actually receives a STEM_SEPARATE.
+// stem separation actually receives a model or separation request.
 silverdaw::StemSeparator& stemSeparator()
 {
     static std::unique_ptr<silverdaw::StemSeparator> instance = silverdaw::createDefaultStemSeparator();
@@ -975,7 +976,28 @@ bool dispatchStem(const DispatchContext& ctx)
     const auto& decodedCache = ctx.decodedCache;
     auto& session = ctx.session;
 
-    if (type == "STEM_SEPARATE")
+    if (type == "STEM_PROVIDER_QUERY" || type == "STEM_PROVIDER_INSTALL" || type == "STEM_PROVIDER_CANCEL")
+    {
+        handleStemProviderCommand(type, payload, bridge, peakPool);
+    }
+    else if (type == "STEM_PRELOAD")
+    {
+        if (!g_stemBusy.load()) handleStemPreload(payload, stemSeparator(), peakPool);
+    }
+    else if (type == "STEM_PRELOAD_CANCEL")
+    {
+        const auto jobId = tryGetRequiredString(payload, "jobId");
+        if (jobId && !g_stemBusy.load()) stemSeparator().cancelPreload(*jobId, peakPool);
+    }
+    else if (type == "STEM_MODEL_INVALIDATE")
+    {
+        const auto kind = tryGetRequiredString(payload, "kind");
+        if (kind && (*kind == "vocalPack" || *kind == "rhythmPack" || *kind == "htdemucs"))
+            stemSeparator().invalidateModelAsync(*kind, peakPool);
+        else
+            silverdaw::log::warn("stems", "STEM_MODEL_INVALIDATE rejected unknown model");
+    }
+    else if (type == "STEM_SEPARATE")
     {
         silverdaw::handleStemSeparate(payload, projectState, bridge, peakPool, decodedCache,
                                       stemSeparator(), g_stemBusy, g_stemCancel, g_stemActiveJobId,

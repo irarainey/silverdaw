@@ -48,7 +48,8 @@ inline float softClip(float x) noexcept
 // stem) without copying. Two passes: find the loudest ~50 ms block, then RMS only
 // the blocks whose energy clears the gate — silence and reverb tails are ignored.
 template <typename Sampler>
-float activeLoudnessImpl(int channels, int frames, double sampleRate, Sampler sample) noexcept
+float activeLoudnessImpl(int channels, int frames, double sampleRate, const enhancer_dsp::Checkpoint& checkpoint,
+                         Sampler sample)
 {
     if (channels <= 0 || frames <= 0 || sampleRate <= 0.0) return 0.0f;
     const int block = juce::jmax(1, static_cast<int>(kBlockSeconds * sampleRate));
@@ -58,6 +59,8 @@ float activeLoudnessImpl(int channels, int frames, double sampleRate, Sampler sa
     std::vector<double> blockMs(static_cast<size_t>(numBlocks), 0.0);
     for (int b = 0; b < numBlocks; ++b)
     {
+        if (checkpoint)
+            checkpoint();
         const int s0 = b * block;
         const int s1 = juce::jmin(frames, s0 + block);
         double sum = 0.0;
@@ -79,11 +82,15 @@ float activeLoudnessImpl(int channels, int frames, double sampleRate, Sampler sa
     double sum = 0.0;
     int n = 0;
     for (int b = 0; b < numBlocks; ++b)
+    {
+        if (b % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+            checkpoint();
         if (blockMs[static_cast<size_t>(b)] >= gate)
         {
             sum += blockMs[static_cast<size_t>(b)];
             ++n;
         }
+    }
     return (n > 0) ? static_cast<float>(std::sqrt(sum / n)) : 0.0f;
 }
 
@@ -170,7 +177,8 @@ struct Biquad
 } // namespace
 
 VocalRestorer::Result VocalRestorer::process(juce::AudioBuffer<float>& buffer, double sampleRate,
-                                             DereverbStrength strength, float referenceLevel)
+                                             DereverbStrength strength, float referenceLevel,
+                                             const enhancer_dsp::Checkpoint& checkpoint)
 {
     Result result;
     result.referenceLevel = referenceLevel;
@@ -185,12 +193,8 @@ VocalRestorer::Result VocalRestorer::process(juce::AudioBuffer<float>& buffer, d
     const juce::ScopedNoDenormals noDenormals;
 
     // Guaranteed no-op on any non-finite input, so the stem is never harmed.
-    for (int ch = 0; ch < channels; ++ch)
-    {
-        const float* d = buffer.getReadPointer(ch);
-        for (int i = 0; i < frames; ++i)
-            if (! std::isfinite(d[i])) return result;
-    }
+    if (!enhancer_dsp::finiteBuffer(buffer, checkpoint))
+        return result;
 
     const auto p = paramsFor(strength);
 
@@ -209,6 +213,8 @@ VocalRestorer::Result VocalRestorer::process(juce::AudioBuffer<float>& buffer, d
         auto& o = out[static_cast<size_t>(ch)];
         for (int i = 0; i < frames; ++i)
         {
+            if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+                checkpoint();
             float x = in[i];
             x = presence.process(ch, x);
             x = air.process(ch, x);
@@ -226,9 +232,8 @@ VocalRestorer::Result VocalRestorer::process(juce::AudioBuffer<float>& buffer, d
     float makeup = 1.0f;
     if (referenceLevel > 0.0f)
     {
-        const float processed = activeLoudnessImpl(
-            channels, frames, sampleRate,
-            [&out](int ch, int i) { return out[static_cast<size_t>(ch)][static_cast<size_t>(i)]; });
+        const float processed = activeLoudnessImpl(channels, frames, sampleRate, checkpoint, [&out](int ch, int i)
+                                                   { return out[static_cast<size_t>(ch)][static_cast<size_t>(i)]; });
         result.processedLevel = processed;
         if (processed > 0.0f)
         {
@@ -247,24 +252,27 @@ VocalRestorer::Result VocalRestorer::process(juce::AudioBuffer<float>& buffer, d
     // stereo image is preserved.
     for (int ch = 0; ch < channels; ++ch)
     {
-        float* dst = buffer.getWritePointer(ch);
-        const auto& o = out[static_cast<size_t>(ch)];
-        for (int i = 0; i < frames; ++i) dst[i] = softClip(o[static_cast<size_t>(i)] * makeup);
+        auto& o = out[static_cast<size_t>(ch)];
+        for (int i = 0; i < frames; ++i)
+        {
+            if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+                checkpoint();
+            o[static_cast<size_t>(i)] = softClip(o[static_cast<size_t>(i)] * makeup);
+        }
     }
+    for (int ch = 0; ch < channels; ++ch)
+        buffer.copyFrom(ch, 0, out[static_cast<size_t>(ch)].data(), frames);
     return result;
 }
 
-float VocalRestorer::activeLoudness(const juce::AudioBuffer<float>& buffer, double sampleRate) noexcept
+float VocalRestorer::activeLoudness(const juce::AudioBuffer<float>& buffer, double sampleRate,
+                                    const enhancer_dsp::Checkpoint& checkpoint)
 {
     const int channels = buffer.getNumChannels();
     const int frames = buffer.getNumSamples();
-    for (int ch = 0; ch < channels; ++ch)
-    {
-        const float* d = buffer.getReadPointer(ch);
-        for (int i = 0; i < frames; ++i)
-            if (! std::isfinite(d[i])) return 0.0f;
-    }
-    return activeLoudnessImpl(channels, frames, sampleRate,
+    if (!enhancer_dsp::finiteBuffer(buffer, checkpoint))
+        return 0.0f;
+    return activeLoudnessImpl(channels, frames, sampleRate, checkpoint,
                               [&buffer](int ch, int i) { return buffer.getSample(ch, i); });
 }
 

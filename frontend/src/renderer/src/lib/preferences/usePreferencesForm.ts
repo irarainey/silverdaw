@@ -1,6 +1,6 @@
 // Transactional form model for PreferencesDialog; nothing persists until `save()`.
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
-import type { VocalEnhanceStrength, DrumEnhanceStrength, BassEnhanceStrength, OtherEnhanceStrength } from '@shared/bridge-protocol'
+import type { StemGpuPreference, VocalEnhanceStrength, DrumEnhanceStrength, BassEnhanceStrength, OtherEnhanceStrength } from '@shared/bridge-protocol'
 import { useAppStore } from '@/stores/appStore'
 import { useUiStore, type SkipButtonTarget, type WaveformDisplayMode } from '@/stores/uiStore'
 import { useAudioDeviceStore } from '@/stores/audioDeviceStore'
@@ -77,6 +77,8 @@ export interface PreferencesForm {
   autosaveEnabled: Ref<boolean>
   autosaveIntervalSeconds: Ref<number>
   useGpuForStems: Ref<boolean>
+  gpuProvider: Ref<StemGpuPreference>
+  preloadModels: Ref<boolean>
   useBackupModel: Ref<boolean>
   enhanceVocals: Ref<boolean>
   vocalEnhanceStrength: Ref<VocalEnhanceStrength>
@@ -284,6 +286,8 @@ export function usePreferencesForm(): PreferencesForm {
   const autosaveEnabled = ref(true)
   const autosaveIntervalSeconds = ref(30)
   const useGpuForStems = ref(false)
+  const gpuProvider = ref<StemGpuPreference>('auto')
+  const preloadModels = ref(true)
   const useBackupModel = ref(false)
   const enhanceVocals = ref(false)
   const vocalEnhanceStrength = ref<VocalEnhanceStrength>('medium')
@@ -314,6 +318,8 @@ export function usePreferencesForm(): PreferencesForm {
   const initialAutosaveEnabled = ref(true)
   const initialAutosaveSeconds = ref(30)
   const initialUseGpuForStems = ref(false)
+  const initialGpuProvider = ref<StemGpuPreference>('auto')
+  const initialPreloadModels = ref(true)
   const initialUseBackupModel = ref(false)
   const initialEnhanceVocals = ref(false)
   const initialVocalEnhanceStrength = ref<VocalEnhanceStrength>('medium')
@@ -345,6 +351,8 @@ export function usePreferencesForm(): PreferencesForm {
       autosaveEnabled.value !== initialAutosaveEnabled.value ||
       autosaveIntervalSeconds.value !== initialAutosaveSeconds.value ||
       useGpuForStems.value !== initialUseGpuForStems.value ||
+      gpuProvider.value !== initialGpuProvider.value ||
+      preloadModels.value !== initialPreloadModels.value ||
       useBackupModel.value !== initialUseBackupModel.value ||
       enhanceVocals.value !== initialEnhanceVocals.value ||
       vocalEnhanceStrength.value !== initialVocalEnhanceStrength.value ||
@@ -372,6 +380,8 @@ export function usePreferencesForm(): PreferencesForm {
       .getStemPrefs()
       .then((stemPrefs) => {
         useGpuForStems.value = stemPrefs.useGpu
+        gpuProvider.value = stemPrefs.gpuProvider
+        preloadModels.value = stemPrefs.preloadModels
         useBackupModel.value = stemPrefs.useBackupModel
         enhanceVocals.value = stemPrefs.enhanceVocals
         vocalEnhanceStrength.value = stemPrefs.vocalEnhanceStrength
@@ -393,6 +403,8 @@ export function usePreferencesForm(): PreferencesForm {
           `stem cleanup load failed: ${err instanceof Error ? err.message : String(err)}`
         )
         useGpuForStems.value = false
+        gpuProvider.value = 'auto'
+        preloadModels.value = true
         useBackupModel.value = false
         enhanceVocals.value = false
         vocalEnhanceStrength.value = 'medium'
@@ -499,6 +511,8 @@ export function usePreferencesForm(): PreferencesForm {
     initialAutosaveEnabled.value = autosaveEnabled.value
     initialAutosaveSeconds.value = autosaveIntervalSeconds.value
     initialUseGpuForStems.value = useGpuForStems.value
+    initialGpuProvider.value = gpuProvider.value
+    initialPreloadModels.value = preloadModels.value
     initialUseBackupModel.value = useBackupModel.value
     initialEnhanceVocals.value = enhanceVocals.value
     initialVocalEnhanceStrength.value = vocalEnhanceStrength.value
@@ -691,6 +705,10 @@ export function usePreferencesForm(): PreferencesForm {
     if (useGpuForStems.value !== initialUseGpuForStems.value) {
       stemPatch.useGpu = useGpuForStems.value
     }
+    if (gpuProvider.value !== initialGpuProvider.value) stemPatch.gpuProvider = gpuProvider.value
+    if (preloadModels.value !== initialPreloadModels.value) {
+      stemPatch.preloadModels = preloadModels.value
+    }
     if (useBackupModel.value !== initialUseBackupModel.value) {
       stemPatch.useBackupModel = useBackupModel.value
     }
@@ -768,6 +786,8 @@ export function usePreferencesForm(): PreferencesForm {
     autosaveEnabled,
     autosaveIntervalSeconds,
     useGpuForStems,
+    gpuProvider,
+    preloadModels,
     useBackupModel,
     enhanceVocals,
     vocalEnhanceStrength,

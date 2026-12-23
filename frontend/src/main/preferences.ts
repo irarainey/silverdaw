@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import { isAbsolute, join } from 'node:path'
 import { DEFAULT_MIDI_DEVICE_PREFERENCES } from '../shared/types'
+import { StemGpuPreferenceSchema, type StemGpuPreference } from '../shared/bridge/stemProviders'
 import { clampTrackHeaderWidth, MIN_TRACK_HEADER_WIDTH } from '../shared/trackHeaderWidth'
 import type {
   DebugPreferences,
@@ -87,6 +88,8 @@ export interface PathPrefs {
 // the other/residual stem.
 export interface StemPrefs {
   useGpu: boolean
+  gpuProvider: StemGpuPreference
+  preloadModels: boolean
   quality: StemQuality
   // The MIT RoFormer quality packs (Vocal + Rhythm) are the primary separation
   // engine and are used automatically whenever they are installed. htdemucs is
@@ -352,6 +355,8 @@ export function buildDefaultPrefs(): Preferences {
     scratch: { crossfaderCutKey: 'KeyZ' },
     stems: {
       useGpu: false,
+      gpuProvider: 'auto',
+      preloadModels: true,
       quality: 'balanced',
       useBackupModel: false,
       enhanceVocals: false,
@@ -442,6 +447,8 @@ export function sanitiseStemPrefs(partial: unknown, base: StemPrefs): StemPrefs 
   const p = (partial && typeof partial === 'object' ? partial : {}) as Partial<Record<keyof StemPrefs, unknown>>
   return {
     useGpu: boolOr(p.useGpu, base.useGpu),
+    gpuProvider: StemGpuPreferenceSchema.safeParse(p.gpuProvider).data ?? base.gpuProvider,
+    preloadModels: boolOr(p.preloadModels, base.preloadModels),
     quality: STEM_QUALITIES.includes(p.quality as StemQuality)
       ? (p.quality as StemQuality)
       : base.quality,

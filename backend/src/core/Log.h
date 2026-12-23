@@ -32,6 +32,7 @@ void markStartupComplete();
 void shutdown();
 
 // Thread-safe, but not audio-thread-safe.
+bool isEnabled(Level level);
 void write(Level level, const char* tag, const juce::String& message);
 
 inline void debug(const char* tag, const juce::String& m) { write(Level::Debug, tag, m); }

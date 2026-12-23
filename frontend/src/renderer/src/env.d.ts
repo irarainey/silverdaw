@@ -107,7 +107,7 @@ declare global {
       prepareProjectRecovery(autosavePath: string, originalPath: string | null): Promise<boolean>
       consumePendingOpenPath(): Promise<string | null>
       onOpenProjectFromPath(handler: (filePath: string) => void): () => void
-      readPeaksCacheFile(cachePath: string): Promise<ArrayBuffer | null>
+      readPeaksCacheFile(cachePath: string, source?: string): Promise<ArrayBuffer | null>
       getStartupDebugPreferences(): Promise<DebugPreferences>
       getDebugPreferences(): Promise<DebugPreferences>
       setDebugPreferences(partial: Partial<DebugPreferences>): void

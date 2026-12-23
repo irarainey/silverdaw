@@ -15,10 +15,12 @@
 // (`createTracksFromStems`) backfills any stem not already imported and reports
 // the summary. A per-job set dedupes the two paths.
 
-import { importAudioIntoLibrary, libraryItemToClipPlacement } from '@/lib/importAudio'
-import { runInUndoGroup } from '@/lib/undo/undoGroup'
-import { useProjectStore } from '@/stores/projectStore'
-import { resolveLibraryItemMediaId, useLibraryStore } from '@/stores/libraryStore'
+import { importAudioIntoLibrary } from '@/lib/importAudio'
+import type { AudioImportFile } from '@/lib/audioImportPreparation'
+import { parsePeaksCacheBuffer } from '@/lib/bridge/peaksCache'
+import { basename } from '@/lib/project/projectPath'
+import { placeStemClip, type StemPlacement } from './stemClipPlacement'
+import { resolveLibraryItemMediaId, useLibraryStore, type LibraryItem } from '@/stores/libraryStore'
 import { STEM_NAME_SEPARATOR } from '@/stores/libraryItemHelpers'
 import { inheritSourceAnalysis } from '@/lib/library/inheritSourceAnalysis'
 import { getProjectMedia } from '@/lib/library/projectMedia'
@@ -30,21 +32,19 @@ import type {
   StemPartialPayload,
   StemReadyPayload
 } from '@shared/bridge-protocol'
-import type { StemSeparationTarget } from '@/lib/stemSeparationState'
-
-const STEM_TRACK_LABEL: Record<StemName, string> = {
-  vocals: 'Vocals',
-  drums: 'Drums',
-  bass: 'Bass',
-  other: 'Other'
-}
+import { setStemImportStatus, type StemSeparationTarget } from '@/lib/stemSeparationState'
+import { STEM_LABELS } from './stemStageLabel'
 
 interface StemJob {
+  jobId: string
   target: StemSeparationTarget
+  controller: AbortController
   sourceMediaId?: string
-  // Completed imports and their in-flight promises are separate so STEM_READY
-  // can await partial imports before reporting completion.
-  placed: Set<StemName>
+  requested: readonly StemName[]
+  published: Map<StemName, StemFile>
+  imported: Set<StemName>
+  placements: Map<StemName, StemPlacement>
+  pendingPlacements: Map<StemName, { audio: LibraryItem; name: string }>
   imports: Map<StemName, Promise<boolean>>
   sourceMetadata?: Promise<AudioMetadata | null>
 }
@@ -53,12 +53,19 @@ const jobs = new Map<string, StemJob>()
 
 /** Record where a job's stems should go before any result arrives. Called by the
  *  separation flow right after STEM_SEPARATE is dispatched. */
-export function registerStemJob(jobId: string, target: StemSeparationTarget): void {
+export function registerStemJob(jobId: string, target: StemSeparationTarget, requested: readonly StemName[]): void {
   const library = useLibraryStore()
+  forgetStemJob(jobId)
   jobs.set(jobId, {
+    jobId,
     target,
+    controller: new AbortController(),
     sourceMediaId: resolveLibraryItemMediaId(library.getItem(target.sourceItemId), library.byId),
-    placed: new Set<StemName>(),
+    requested,
+    published: new Map(),
+    imported: new Set<StemName>(),
+    placements: new Map<StemName, StemPlacement>(),
+    pendingPlacements: new Map(),
     imports: new Map<StemName, Promise<boolean>>()
   })
 }
@@ -66,23 +73,93 @@ export function registerStemJob(jobId: string, target: StemSeparationTarget): vo
 /** Forget a job's placement state without placing anything. Used when a job is
  *  abandoned (e.g. the backend restarted) so no stale registry entry lingers. */
 export function forgetStemJob(jobId: string): void {
+  jobs.get(jobId)?.controller.abort()
   jobs.delete(jobId)
 }
 
-/** Import a single stem into the library (and, for timeline jobs, place it on a
- *  new track). Returns true when the stem was imported. */
+async function openStemFile(stem: StemFile): Promise<AudioImportFile | null> {
+  const { waveform, filePath, sampleRate, durationMs, channelCount } = stem
+  if (waveform && sampleRate && durationMs && channelCount && waveform.peaksPerSecond > 0) {
+    const buffer = await window.silverdaw.readPeaksCacheFile(waveform.cachePath, filePath)
+      .catch((error: unknown) => {
+        log.warn('stems', `Waveform unavailable, reading WAV: ${String(error)}`)
+        return null
+      })
+    const parsed = parsePeaksCacheBuffer(buffer, waveform.peakCount, `stem=${stem.stem}`)
+    if (parsed && parsed.channels.length === channelCount) {
+      return {
+        filePath,
+        fileName: basename(filePath),
+        waveform: {
+          sampleRate, durationMs, channelCount,
+          peaks: parsed.summary, channelPeaks: parsed.channels, peaksPerSecond: waveform.peaksPerSecond
+        }
+      }
+    }
+  }
+  return window.silverdaw.readAudioFile(filePath)
+}
+
+async function placeImportedStem(job: StemJob, stem: StemName, audio: LibraryItem, name: string): Promise<void> {
+  const { jobId, target, controller: { signal } } = job
+  const fields = `job=${jobId} stem=${stem} requested=${job.requested.length}`
+  const started = performance.now()
+  try {
+    const result = await placeStemClip(target, audio, STEM_LABELS[stem], name, signal)
+    job.placements.set(stem, result)
+    if (signal.aborted) return
+    if (result.status === 'unconfirmed') {
+      result.onConfirmed = (ok) => {
+        log.info('stem-perf', `late-placement ${fields} placed=${ok} durationMs=${(performance.now() - started).toFixed(1)}`)
+        setStemImportStatus(jobId, stem, ok ? 'placed' : 'library')
+      }
+    }
+    if (result.status === 'failed') log.error('stems', `Could not place ${stem} on the timeline`)
+    setStemImportStatus(jobId, stem, result.status === 'failed' ? 'library' : result.status)
+  } catch (error) {
+    log.error('stems', `Could not place ${stem}: ${String(error)}`)
+    if (!signal.aborted) setStemImportStatus(jobId, stem, 'library')
+  } finally {
+    log.info('stem-perf', `placement ${fields} durationMs=${(performance.now() - started).toFixed(1)}`)
+  }
+}
+
+// Only track creation is ordered. File reads, library imports and engine acknowledgements can overlap.
+async function flushPlacements(job: StemJob, final = false): Promise<void> {
+  const started: Promise<void>[] = []
+  for (const stem of job.requested) {
+    if (job.controller.signal.aborted || (!final && !job.imported.has(stem))) break
+    const pending = job.pendingPlacements.get(stem)
+    if (!pending) continue
+    job.pendingPlacements.delete(stem)
+    started.push(placeImportedStem(job, stem, pending.audio, pending.name))
+  }
+  await Promise.all(started)
+}
+
+/** Import a stem and queue its timeline placement, if requested. */
 async function performStemImport(
   job: StemJob,
   stemFile: StemFile
 ): Promise<boolean> {
   const { stem, filePath } = stemFile
+  const { signal } = job.controller
   const library = useLibraryStore()
+  const fields = `job=${job.jobId} stem=${stem} requested=${job.requested.length}`
+  let step = 'read'
+  let started = performance.now()
+  const finishStep = (next?: string): void => {
+    const now = performance.now()
+    log.info('stem-perf', `${step} ${fields} durationMs=${(now - started).toFixed(1)}`)
+    if (next) step = next
+    started = now
+  }
   // The caller reserved one batch slot per stem. `importAudioIntoLibrary` notes
   // its own completion, so balance the slot ourselves only when we bail out
   // before delegating to it (otherwise the import-progress counter never resets).
   let delegatedImport = false
   try {
-    const project = useProjectStore()
+    if (signal.aborted) return false
     const { target } = job
     const sourceItem = library.getItem(target.sourceItemId)
 
@@ -92,30 +169,26 @@ async function performStemImport(
         : Promise.resolve(null)
     }
     const [opened, sourceMetadata] = await Promise.all([
-      window.silverdaw.readAudioFile(filePath),
+      openStemFile(stemFile),
       job.sourceMetadata
     ])
+    if (signal.aborted) return false
     if (!opened) {
       log.error('stems', `could not read stem file ${filePath}`)
       return false
     }
-    const label = STEM_TRACK_LABEL[stem]
+    const name = `${STEM_LABELS[stem]} ${STEM_NAME_SEPARATOR} ${target.sourceName}`
+    finishStep('library-import')
     delegatedImport = true
     const itemId = await importAudioIntoLibrary(opened, {
+      signal,
       attribution: stemFile.attribution,
       kind: 'stem',
-      // Name mirrors the stem's track name ("<part> — <source>") so the library
-      // item reads as a distinct, source-tagged file. The leading part (before
-      // the first " — ") is what the info dialog extracts as the stem type.
-      name: `${label} ${STEM_NAME_SEPARATOR} ${target.sourceName}`,
+      name,
       derivedFrom: {
         sourceItemId: target.sourceItemId,
         sourceClipId: target.clipId,
-        // The separation extracted [inMs, …) of the source, so the stem WAV begins
-        // at source-time `inMs`. Recording it here (a) lets the backend shift the
-        // inherited beat grid onto the stem's timeline and (b) keeps provenance
-        // accurate. Stem clip placement still uses inMs 0 (only library-clips read
-        // this for placement), so the stem plays from its own start.
+        // WAV sample zero corresponds to this offset in the source beat grid.
         inMs: target.sourceInMs ?? 0,
         durationMs: 0
       },
@@ -132,47 +205,48 @@ async function performStemImport(
       inheritedMetadata: sourceMetadata,
       inheritedMediaId: job.sourceMediaId
     })
-    if (!itemId) {
+    if (signal.aborted || !itemId) {
       return false
     }
-    // Stems are sample-aligned with the source, so reuse its analysis instead of
-    // re-detecting: instant, accurate, and resolves any pending auto-warp. A
-    // clip-scoped separation only covers [inMs, …) of the source, so the grid is
-    // shifted back by that window start (see inheritSourceAnalysis).
-    // (Sample/music classification is NOT copied — it defers to the source.)
-    inheritSourceAnalysis(library, itemId, sourceItem, (target.sourceInMs ?? 0) / 1000)
     const audio = library.getItem(itemId)
     if (!audio) {
       return false
     }
+    job.imported.add(stem)
+    inheritSourceAnalysis(library, itemId, sourceItem, (target.sourceInMs ?? 0) / 1000)
 
-    // Library-source separation imports the stems only; placing them on the
-    // timeline is a manual step the user takes later.
-    if (target.clipId !== undefined) {
-      // New track, its name, and the stem clip placement are ONE undo step.
-      runInUndoGroup(`Add ${label} stem`, () => {
-        const trackId = project.addTrack()
-        project.setTrackName(trackId, `${label} ${STEM_NAME_SEPARATOR} ${target.sourceName}`)
-        project.addClipFromLibrary(trackId, libraryItemToClipPlacement(audio), target.startMs ?? 0)
-      })
-    }
+    if (target.clipId !== undefined) job.pendingPlacements.set(stem, { audio, name })
     return true
   } catch (err) {
     log.error('stems', `failed to import stem ${stem}: ${err instanceof Error ? err.message : String(err)}`)
     return false
   } finally {
+    finishStep()
     if (!delegatedImport) library.noteImportFinished()
   }
 }
 
-function startStemImport(job: StemJob, stemFile: StemFile): Promise<boolean> {
-  if (job.placed.has(stemFile.stem)) return Promise.resolve(false)
+function startStemImport(job: StemJob, stemFile: StemFile, source: 'partial' | 'ready'): Promise<boolean> {
   const existing = job.imports.get(stemFile.stem)
   if (existing) return existing
+  if (job.imported.has(stemFile.stem)) return Promise.resolve(false)
 
-  const tracked = performStemImport(job, stemFile).then((imported) => {
+  const started = performance.now()
+  const fields = `job=${job.jobId} stem=${stemFile.stem} source=${source} requested=${job.requested.length}`
+  log.info('stem-perf', `import-start ${fields} inFlight=${job.imports.size + 1}`)
+  setStemImportStatus(job.jobId, stemFile.stem, 'adding')
+  const tracked = performStemImport(job, stemFile).then(async (imported) => {
+    if (imported && job.target.clipId !== undefined) await flushPlacements(job)
     job.imports.delete(stemFile.stem)
-    if (imported) job.placed.add(stemFile.stem)
+    const placement = job.placements.get(stemFile.stem)?.status
+    log.info(
+      'stem-perf',
+      `import ${fields} imported=${imported} placement=${placement ?? 'none'} aborted=${job.controller.signal.aborted} ` +
+        `count=${job.imported.size} durationMs=${(performance.now() - started).toFixed(1)}`
+    )
+    if (!job.controller.signal.aborted && (!imported || job.target.clipId === undefined)) {
+      setStemImportStatus(job.jobId, stemFile.stem, imported ? 'library' : 'retry')
+    }
     return imported
   })
   job.imports.set(stemFile.stem, tracked)
@@ -183,65 +257,81 @@ function startStemImport(job: StemJob, stemFile: StemFile): Promise<boolean> {
  *  user sees results appear while the remaining stems are still separating. */
 export async function createTrackFromStem(payload: StemPartialPayload): Promise<void> {
   const job = jobs.get(payload.jobId)
-  if (!job || job.placed.has(payload.stem) || job.imports.has(payload.stem)) return
-  const started = performance.now()
+  if (!job || job.imported.has(payload.stem) || job.imports.has(payload.stem)) return
+  job.published.set(payload.stem, payload)
   useLibraryStore().beginImportBatch(1)
-  const imported = await startStemImport(job, payload)
-  log.info(
-    'stem-perf',
-    `import job=${payload.jobId} stem=${payload.stem} imported=${imported} ` +
-      `durationMs=${(performance.now() - started).toFixed(1)}`
-  )
+  await startStemImport(job, payload, 'partial')
 }
 
-/** Final pass on STEM_READY: import any stem not already added incrementally, then
- *  report the per-job summary and forget the job's state. */
+/** Cancel and failure leave published WAVs on disk, but send no final file list. */
+export async function finishPublishedStems(jobId: string): Promise<void> {
+  const job = jobs.get(jobId)
+  if (!job) return
+  if (!job.published.size) {
+    jobs.delete(jobId)
+    return
+  }
+  await finishImports(job, job.requested.filter((stem) => job.published.has(stem)))
+}
+
 export async function createTracksFromStems(payload: StemReadyPayload): Promise<void> {
   const job = jobs.get(payload.jobId)
   if (!job) return
+  for (const file of payload.stems) job.published.set(file.stem, file)
+  await finishImports(job, job.requested)
+}
+
+async function finishImports(job: StemJob, expected: readonly StemName[]): Promise<void> {
   const started = performance.now()
   const library = useLibraryStore()
   const notifications = useNotificationsStore()
 
-  const unresolved = payload.stems.filter(({ stem }) => !job.placed.has(stem))
-  const inFlightAtReady = unresolved.filter(({ stem }) => job.imports.has(stem))
-  const missing = unresolved.filter(({ stem }) => !job.imports.has(stem))
-  await Promise.all(
-    inFlightAtReady.map((stemFile) => startStemImport(job, stemFile))
-  )
+  const inFlightAtReady = job.imports.size
+  await Promise.all(job.imports.values())
+  if (job.controller.signal.aborted) return
 
-  // A failed partial import is eligible for the final ready payload's one retry.
-  const retries = inFlightAtReady.filter(({ stem }) => !job.placed.has(stem))
-  if (retries.length > 0) {
-    library.beginImportBatch(retries.length)
-    for (const stemFile of retries) {
-      await startStemImport(job, stemFile)
-    }
+  // Retry a failed partial once, even if separation stopped before STEM_READY.
+  const pending = [...job.published.values()].filter(({ stem }) => !job.imported.has(stem))
+  if (pending.length > 0) library.beginImportBatch(pending.length)
+  // Drain every reserved slot, including unread files if the job is abandoned.
+  for (const stemFile of pending) {
+    await startStemImport(job, stemFile, 'ready')
   }
-  if (missing.length > 0) {
-    library.beginImportBatch(missing.length)
-    for (const stemFile of missing) {
-      await startStemImport(job, stemFile)
-    }
-  }
+  // A missing or twice-failed earlier stem must not block the remaining tracks.
+  await flushPlacements(job, true)
+  if (job.controller.signal.aborted) return
 
-  const created = job.placed.size
   const onTimeline = job.target.clipId !== undefined
+  const placements = [...job.placements.values()]
+  const created = onTimeline ? placements.filter((p) => p.status === 'placed').length : job.imported.size
+  const failed = expected.filter((stem) => !job.imported.has(stem))
+  const unplaced = onTimeline
+    ? [...job.imported].filter((stem) => (job.placements.get(stem)?.status ?? 'failed') === 'failed')
+    : []
   const sourceName = job.target.sourceName
-  jobs.delete(payload.jobId)
+  jobs.delete(job.jobId)
   log.info(
     'stem-perf',
-    `ready-imports job=${payload.jobId} missing=${missing.length} awaited=${inFlightAtReady.length} ` +
-      `created=${created} ` +
+    `ready-imports job=${job.jobId} missing=${pending.length} awaited=${inFlightAtReady} ` +
+      `requested=${job.requested.length} imported=${job.imported.size} created=${created} ` +
+      `failed=${failed.length} unplaced=${unplaced.length} unconfirmed=${placements.filter((p) => p.status === 'unconfirmed').length} ` +
       `durationMs=${(performance.now() - started).toFixed(1)}`
   )
-  if (created > 0) {
-    notifications.pushInfo(
-      onTimeline
-        ? `Added ${created} stem ${created === 1 ? 'track' : 'tracks'} from ${sourceName}`
-        : `Extracted ${created} ${created === 1 ? 'stem' : 'stems'} from ${sourceName} to the library`
-    )
-  } else {
+  const summary = onTimeline
+    ? `Added ${created} stem ${created === 1 ? 'track' : 'tracks'} from ${sourceName}`
+    : `Extracted ${created} ${created === 1 ? 'stem' : 'stems'} from ${sourceName} to the library`
+  if (failed.length || unplaced.length) {
+    const labels = (stems: StemName[]): string => stems.map((stem) => STEM_LABELS[stem]).join(', ')
+    const failure = unplaced.length
+      ? `Could not add stem tracks from ${sourceName}`
+      : `Could not create stems from ${sourceName}`
+    const details = [created ? summary : failure]
+    if (failed.length) details.push(`Could not import: ${labels(failed)}`)
+    if (unplaced.length) details.push(`In the library but not placed on tracks: ${labels(unplaced)}`)
+    notifications.pushError(details.join('. '))
+  } else if (created > 0) {
+    notifications.pushInfo(summary)
+  } else if (!placements.some((p) => p.status === 'unconfirmed')) {
     notifications.pushError(`Could not create stems from ${sourceName}`)
   }
 }

@@ -86,6 +86,7 @@ const INBOUND_TYPES = {
   TRACK_EXPORT_READY: true,
   MIXDOWN_DONE: true,
   MIXDOWN_FAILED: true,
+  STEM_PROVIDER_STATUS: true,
   STEM_PROGRESS: true,
   STEM_PARTIAL: true,
   STEM_READY: true,
@@ -907,6 +908,12 @@ describe('isProjectDirtyPayload', () => {
 })
 
 describe('isLibraryItemAnalysisPayload', () => {
+  it('accepts only boolean flags for inherited grids', () => {
+    const analysis = { itemId: 'stem', bpm: 120, beatAnchorSec: 0, beats: [0], variableTempo: false }
+    expect(isLibraryItemAnalysisPayload({ ...analysis, inherited: true })).toBe(true)
+    expect(isLibraryItemAnalysisPayload({ ...analysis, inherited: 'true' })).toBe(false)
+  })
+
   it('accepts a complete analysis payload', () => {
     expect(
       isLibraryItemAnalysisPayload({
@@ -1028,6 +1035,27 @@ describe('isStemProgressPayload', () => {
     expect(
       isStemProgressPayload({ jobId: 'j1', stage: 'load-model', percent: 10, detail: 'vocals' })
     ).toBe(true)
+  })
+
+  it('counts shared rhythm chunks once and rejects inconsistent per-stem totals', () => {
+    const tick = { jobId: 'j1', stage: 'separate', percent: 40 }
+    const byStem = { vocals: 3, drums: 4, bass: 4, other: 0 }
+    const chunks = { completed: 3, total: 7, byStem, sharedRhythm: true }
+    expect(isStemProgressPayload({ ...tick, chunks })).toBe(true)
+    expect(isStemProgressPayload({ ...tick, chunks: { ...chunks, sharedRhythm: false } })).toBe(false)
+    expect(isStemProgressPayload({ ...tick, chunks: { ...chunks, byStem: { ...byStem, bass: 1 } } })).toBe(false)
+    expect(isStemProgressPayload({ ...tick, chunks: { ...chunks, sharedRhythm: false, total: 11 } })).toBe(true)
+  })
+
+  it('accepts optional whole chunk counts only within the job total', () => {
+    const tick = { jobId: 'j1', stage: 'separate', percent: 40 }
+    expect(isStemProgressPayload(tick)).toBe(true)
+    expect(isStemProgressPayload({ ...tick, chunks: { completed: 2, total: 5 } })).toBe(true)
+    expect(isStemProgressPayload({ ...tick, vocalCleanupPercent: 42 })).toBe(true)
+    expect(isStemProgressPayload({ ...tick, vocalCleanupPercent: 101 })).toBe(false)
+    for (const [completed, total] of [[0, 0], [-1, 4], [1.5, 2], [3, 2]]) {
+      expect(isStemProgressPayload({ ...tick, chunks: { completed, total } })).toBe(false)
+    }
   })
 
   it('rejects an unknown stage', () => {

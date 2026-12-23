@@ -638,9 +638,9 @@ export const useProjectStore = defineStore('project', {
 
     // ─── Project file lifecycle ────────────────────────────────────────────
 
-    requestNewProject(): void {
+    requestNewProject(): boolean {
       log.info('project', 'requestNewProject')
-      sendBridge('PROJECT_NEW')
+      return sendBridge('PROJECT_NEW')
     },
 
     /** Mirror backend undo head for menu enablement and labels. */

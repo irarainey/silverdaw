@@ -24,21 +24,18 @@ export function inheritSourceAnalysis(
   // from such an item with no grid at all (ADR 0024: one resolver per process).
   const sourceBpm = source ? libraryItemSourceBpm(source, library.byId) : undefined
   if (!source || sourceBpm === undefined || !(sourceBpm > 0)) return
-  const shift = windowStartSec > 0 ? windowStartSec : 0
   const grid = libraryItemAnalysisSource(source, library.byId)
-  const anchor = (grid.beatAnchorSec ?? grid.beats?.[0] ?? 0) - shift
-  let beats = grid.beats ? grid.beats.map((b) => b - shift).filter((b) => b >= 0) : []
-  // A window that begins after the source's last detected beat drops every beat
-  // above, leaving an empty list even though the inherited tempo + phase fully
-  // describe the grid. `setItemAnalysis` treats an empty list as "no grid" and
-  // nulls the anchor, so the derived item would show no beat markers despite a
-  // valid BPM. Synthesise the rigid grid from (bpm, anchor) across the derived
-  // item's own window — both the timeline and the Clip Editor render the grid
-  // by extrapolating from those two values, so the synthesised beats restore the
-  // markers without changing where they land.
+  const anchor = (grid.beatAnchorSec ?? grid.beats?.[0] ?? 0) - windowStartSec
+  const durationSec = Math.max(0, (library.getItem(targetId)?.durationMs ?? 0) / 1000)
+  const inWindow = (beat: number): boolean => beat >= 0 && (durationSec <= 0 || beat <= durationSec)
+  let beats: number[] = []
+  for (const beat of grid.beats ?? []) {
+    const shifted = beat - windowStartSec
+    if (inWindow(shifted)) beats.push(shifted)
+  }
+  // Extrapolate past the last detection, but a very short window may contain no beat at all.
   if (beats.length === 0) {
-    const durationSec = Math.max(0, (library.getItem(targetId)?.durationMs ?? 0) / 1000)
-    beats = buildRigidBeatGrid(sourceBpm, anchor, durationSec)
+    beats = buildRigidBeatGrid(sourceBpm, anchor, durationSec).filter(inWindow)
   }
   library.setItemAnalysis(
     targetId,
@@ -47,7 +44,8 @@ export function inheritSourceAnalysis(
     beats,
     grid.variableTempo === true,
     undefined,
-    false
+    false,
+    /*align=*/ false
   )
   if (source.key) library.setItemKey(targetId, source.key)
 }

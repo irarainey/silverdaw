@@ -12,11 +12,20 @@ import {
   confirmModelDownload,
   cancelModelFlow,
   useStemModelFlow,
+  isStemFlowBusy,
+  resetStemFlowForProject,
   abandonActiveStemSeparation,
   cancelActiveStemSeparation,
   loadStemQualityPreference
 } from '@/lib/stems/stemSeparationFlow'
-import { clearStemSeparationState, snapshotStemSeparationState } from '@/lib/stemSeparationState'
+import {
+  clearStemSeparationState,
+  dismissStemSeparationFailure,
+  guardStemClose,
+  snapshotStemSeparationState,
+  stemSeparationFailure
+} from '@/lib/stemSeparationState'
+import { stemBridgeHandlers } from '@/lib/bridge/handlers/stemHandlers'
 
 // `send` returns false when the bridge is down; the flow now treats that as a
 // dispatch failure, so the default mock has to report success.
@@ -26,8 +35,10 @@ vi.mock('@/lib/log', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(
 
 const registerStemJob = vi.fn()
 const forgetStemJob = vi.fn()
+const finishPublishedStems = vi.fn()
 vi.mock('@/lib/stems/createStemTracks', () => ({
   registerStemJob: (...args: unknown[]) => registerStemJob(...args),
+  finishPublishedStems: (jobId: string) => finishPublishedStems(jobId),
   forgetStemJob: (...args: unknown[]) => forgetStemJob(...args)
 }))
 
@@ -39,7 +50,10 @@ vi.mock('@/stores/notificationsStore', () => ({
 vi.mock('@/stores/projectStore', () => ({
   useProjectStore: () => ({
     clips: {
-      c1: { libraryItemId: 'i1', fileName: 'song.wav', startMs: 4000 },
+      c1: {
+        libraryItemId: 'i1', fileName: 'song.wav', startMs: 4000, inMs: -125, durationMs: 5000,
+        reversed: true, warpEnabled: true, tempoRatio: 1.25, beatOffsetMs: 10, effectiveDurationMs: 4000
+      },
       // A clip that is itself an already-separated stem (its library item derives
       // from an original source that may no longer be present).
       cstem: { libraryItemId: 'stem1', fileName: 'vocals.wav', startMs: 8000, inMs: 0 }
@@ -49,7 +63,7 @@ vi.mock('@/stores/projectStore', () => ({
 vi.mock('@/stores/libraryStore', () => ({
   useLibraryStore: () => ({
     byId: {
-      i1: { id: 'i1', fileName: 'song.wav' },
+      i1: { id: 'i1', fileName: 'song.wav', durationMs: 180_000 },
       stem1: {
         id: 'stem1',
         kind: 'stem',
@@ -102,8 +116,10 @@ type EnsureResult = { ok: true } | { ok: false; error: string }
 
 const PREFS = {
   useGpu: true,
+  gpuProvider: 'OpenVINOExecutionProvider' as const,
   quality: 'balanced' as 'fast' | 'balanced' | 'best',
   useBackupModel: false,
+  preloadModels: true,
   enhanceVocals: false,
   vocalEnhanceStrength: 'medium' as const,
   enhanceDrums: false,
@@ -157,6 +173,7 @@ const FULL_DISPATCH = {
   stems: ALL_STEMS,
   quality: 'balanced',
   useGpu: true,
+  gpuProvider: 'OpenVINOExecutionProvider',
   enhanceVocals: false,
   vocalEnhanceStrength: 'medium',
   enhanceDrums: false,
@@ -256,6 +273,69 @@ afterEach(() => {
 })
 
 describe('stem selection dialog', () => {
+  it('preloads installed packs without downloading or separating, then releases them on cancel', async () => {
+    api.getRhythmPackPath.mockResolvedValue('')
+    await requestStemSeparationForClip('c1')
+    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', {
+      jobId: 'job-123', useGpu: true, gpuProvider: PREFS.gpuProvider, roformerModelPath: FULL_DISPATCH.roformerModelPath,
+      rhythmModelPath: undefined
+    }))
+    expect(api.ensureVocalPack).not.toHaveBeenCalled()
+    expect(api.ensureRhythmPack).not.toHaveBeenCalled()
+    expect(api.ensureStemModel).not.toHaveBeenCalled()
+    expect(registerStemJob).not.toHaveBeenCalled()
+    cancelStemSelection()
+    expect(sendMock).toHaveBeenLastCalledWith('STEM_PRELOAD_CANCEL', { jobId: 'job-123' })
+  })
+
+  it('hands the preload to the confirmed job without cancelling it', async () => {
+    await requestStemSeparationForLibraryItem('i1')
+    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', {
+      jobId: 'job-123', useGpu: true, gpuProvider: PREFS.gpuProvider, roformerModelPath: FULL_DISPATCH.roformerModelPath,
+      rhythmModelPath: FULL_DISPATCH.rhythmModelPath
+    }))
+    toggleStemSelection('vocals')
+    await confirmStemSelection()
+    expect(sendMock).toHaveBeenLastCalledWith('STEM_SEPARATE', expect.objectContaining({
+      jobId: 'job-123', stems: ['vocals'], gpuProvider: PREFS.gpuProvider
+    }))
+    expect(sendMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('releases the preload before prompting for a missing model', async () => {
+    api.getVocalPackPath.mockResolvedValue('')
+    api.getVocalPackState.mockResolvedValue({ ...INSTALLED_STATE, installed: false })
+    await requestStemSeparationForClip('c1')
+    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledOnce())
+    toggleStemSelection('vocals')
+    await confirmStemSelection()
+    expect(useStemModelFlow().value?.models).toEqual(['vocalPack'])
+    expect(sendMock).toHaveBeenLastCalledWith('STEM_PRELOAD_CANCEL', { jobId: 'job-123' })
+  })
+
+  it('preloads only the installed backup when forced and respects CPU mode', async () => {
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, useBackupModel: true, useGpu: false })
+    await requestStemSeparationForClip('c1')
+    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', {
+      jobId: 'job-123', useGpu: false, modelDir: FULL_DISPATCH.modelDir
+    }))
+    expect(api.getVocalPackPath).not.toHaveBeenCalled()
+    expect(api.getRhythmPackPath).not.toHaveBeenCalled()
+  })
+
+  it('keeps opens deferred during the model check and invalidates it on replacement', async () => {
+    await requestStemSeparationForClip('c1')
+    toggleStemSelection('vocals')
+    const checking = confirmStemSelection()
+    expect(useStemSelection().value).toBeNull()
+    expect(isStemFlowBusy()).toBe(true)
+    resetStemFlowForProject()
+    await checking
+    expect(isStemFlowBusy()).toBe(false)
+    expect(sendMock).not.toHaveBeenCalled()
+    expect(registerStemJob).not.toHaveBeenCalled()
+  })
+
   it('opens with all stems unticked and a stripped source name', async () => {
     await requestStemSeparationForClip('c1')
     const selection = useStemSelection().value
@@ -263,6 +343,7 @@ describe('stem selection dialog', () => {
       sourceItemId: 'i1',
       sourceName: 'song',
       clipId: 'c1',
+      playback: { durationMs: 5000, effectiveDurationMs: 4000 },
       startMs: 4000
     })
     expect(selection?.selected).toEqual({ vocals: false, drums: false, bass: false, other: false })
@@ -280,6 +361,7 @@ describe('stem selection dialog', () => {
     await requestStemSeparationForLibraryItem('i1')
     const selection = useStemSelection().value
     expect(selection?.target.sourceItemId).toBe('i1')
+    expect(selection?.target.libraryDurationMs).toBe(180_000)
     expect(selection?.target.clipId).toBeUndefined()
     expect(selection?.target.startMs).toBeUndefined()
   })
@@ -359,7 +441,8 @@ describe('stem selection dialog', () => {
     )
   })
 
-  it('shows preparing immediately and reads independent preparation inputs in parallel', async () => {
+  it('defers model lookups until Start when disabled, then prepares in parallel', async () => {
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, preloadModels: false })
     let resolveModelDir: ((path: string) => void) | undefined
     api.getStemModelDir.mockReturnValueOnce(
       new Promise<string>((resolve) => {
@@ -368,13 +451,15 @@ describe('stem selection dialog', () => {
     )
 
     await requestStemSeparationForClip('c1')
-    const preferenceReadsBeforeDispatch = api.getStemPrefs.mock.calls.length
+    expect(api.getStemGpuStatus).not.toHaveBeenCalled()
+    expect(api.getVocalPackPath).not.toHaveBeenCalled()
+    expect(api.getRhythmPackPath).not.toHaveBeenCalled()
     for (const stem of ALL_STEMS) toggleStemSelection(stem as never)
     const confirmation = confirmStemSelection()
-    await vi.waitFor(() => expect(registerStemJob).toHaveBeenCalledWith('job-123', expect.anything()))
+    await vi.waitFor(() => expect(registerStemJob).toHaveBeenCalledWith('job-123', expect.anything(), ALL_STEMS))
 
     expect(snapshotStemSeparationState()).toMatchObject({ jobId: 'job-123', stage: 'prepare' })
-    expect(api.getStemPrefs).toHaveBeenCalledTimes(preferenceReadsBeforeDispatch + 1)
+    expect(api.getStemPrefs).toHaveBeenCalledOnce()
     expect(api.getStemGpuStatus).toHaveBeenCalledTimes(1)
     expect(api.getVocalPackPath).toHaveBeenCalledTimes(1)
     expect(api.getRhythmPackPath).toHaveBeenCalledTimes(1)
@@ -383,6 +468,48 @@ describe('stem selection dialog', () => {
     resolveModelDir?.('C:\\models\\htdemucs-ft')
     await confirmation
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', FULL_DISPATCH)
+  })
+
+  it('keeps published imports alive on cancel but abandons them on project replacement', async () => {
+    await startClipSeparation()
+    cancelActiveStemSeparation()
+
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE_CANCEL', { jobId: 'job-123' })
+    expect(forgetStemJob).not.toHaveBeenCalled()
+    expect(snapshotStemSeparationState()?.jobId).toBe('job-123')
+    resetStemFlowForProject()
+    expect(forgetStemJob).toHaveBeenCalledWith('job-123')
+    expect(snapshotStemSeparationState()).toBeNull()
+  })
+
+  it('waits for the matching terminal event before resuming a confirmed exit', async () => {
+    await startClipSeparation()
+    const close = vi.fn()
+    guardStemClose(close)
+    expect(sendMock).not.toHaveBeenCalledWith('STEM_SEPARATE_CANCEL', expect.anything())
+    cancelActiveStemSeparation(true)
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE_CANCEL', { jobId: 'job-123' })
+    await stemBridgeHandlers.STEM_FAILED({ jobId: 'older', code: 'cancelled', error: 'Cancelled' })
+    expect(close).not.toHaveBeenCalled()
+    let finish!: () => void
+    finishPublishedStems.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve }))
+    const cancelled = stemBridgeHandlers.STEM_FAILED({ jobId: 'job-123', code: 'cancelled', error: 'Cancelled' })
+    expect(close).not.toHaveBeenCalled()
+    finish()
+    await cancelled
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(snapshotStemSeparationState()).toBeNull()
+  })
+
+  it('does not exit on a lost connection in place of a cancellation acknowledgement', async () => {
+    await startClipSeparation()
+    const close = vi.fn()
+    guardStemClose(close)
+    sendMock.mockReturnValueOnce(false)
+    cancelActiveStemSeparation(true)
+    expect(close).not.toHaveBeenCalled()
+    expect(stemSeparationFailure.value).toContain('not connected')
+    expect(snapshotStemSeparationState()).toBeNull()
   })
 
   it('does not dispatch when the user cancels during preparation', async () => {
@@ -498,7 +625,13 @@ describe('stemSeparationFlow', () => {
     await startClipSeparation()
 
     expect(useStemModelFlow().value).toBeNull()
-    expect(registerStemJob).toHaveBeenCalledWith('job-123', expect.objectContaining({ clipId: 'c1' }))
+    expect(registerStemJob).toHaveBeenCalledWith('job-123', expect.objectContaining({
+      clipId: 'c1',
+      sourceInMs: -125,
+      playback: expect.objectContaining({
+        durationMs: 5000, reversed: true, warpEnabled: true, tempoRatio: 1.25, beatOffsetMs: 10, effectiveDurationMs: 4000
+      })
+    }), ALL_STEMS)
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', FULL_DISPATCH)
     expect(snapshotStemSeparationState()?.jobId).toBe('job-123')
     // The default path uses the RoFormer packs, not the htdemucs backup.
@@ -517,7 +650,10 @@ describe('stemSeparationFlow', () => {
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', FULL_DISPATCH)
     expect(forgetStemJob).toHaveBeenCalledWith('job-123')
     expect(snapshotStemSeparationState()).toBeNull()
-    expect(pushError).toHaveBeenCalledOnce()
+    expect(stemSeparationFailure.value).toContain('not connected')
+    expect(isStemFlowBusy()).toBe(true)
+    dismissStemSeparationFailure()
+    expect(isStemFlowBusy()).toBe(false)
   })
 
   it('does not dispatch a second separation while one is already in progress', async () => {
@@ -609,7 +745,7 @@ describe('stemSeparationFlow', () => {
     api.getStemPrefs.mockRejectedValueOnce(new Error('Unavailable'))
     api.getStemModelState.mockResolvedValue({ ...INSTALLED_STATE, installed: false, presentBytes: 0 })
     await startClipSeparation()
-    expect(pushError).toHaveBeenCalledOnce()
+    expect(stemSeparationFailure.value).toContain('Could not check')
     expect(useStemModelFlow().value).toBeNull()
     expect(sendMock).not.toHaveBeenCalled()
   })
@@ -698,17 +834,71 @@ describe('abandonActiveStemSeparation', () => {
 
     expect(snapshotStemSeparationState()).toBeNull()
     expect(forgetStemJob).toHaveBeenCalledWith('job-123')
-    expect(pushError).toHaveBeenCalledWith('engine restarted')
+    expect(stemSeparationFailure.value).toBe('engine restarted')
   })
 
   it('is a no-op when no separation is active', () => {
     abandonActiveStemSeparation('engine restarted')
     expect(forgetStemJob).not.toHaveBeenCalled()
+    expect(stemSeparationFailure.value).toBeNull()
     expect(pushError).not.toHaveBeenCalled()
   })
 })
 
 describe('model download concurrency', () => {
+  it('keeps separation downloading when Preferences detaches and replays the latest progress', async () => {
+    const { useStemQualityModels } = await import('@/lib/stems/useStemQualityModels')
+    const preferences = useStemQualityModels()
+    packsMissing(800, 400)
+    let finishVocal!: (v: EnsureResult) => void
+    let finishRhythm!: (v: EnsureResult) => void
+    api.ensureVocalPack.mockReturnValue(new Promise<EnsureResult>((resolve) => { finishVocal = resolve }))
+    api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>((resolve) => { finishRhythm = resolve }))
+    const preferenceRun = preferences.downloadQualityModels()
+    await vi.waitFor(() => expect(api.ensureVocalPack).toHaveBeenCalledOnce())
+    const tick = { receivedBytes: 300, totalBytes: 800, fileName: 'vocal', fileIndex: 0, fileCount: 2 }
+    progressHandlers.vocal?.(tick)
+    await startClipSeparation()
+    const separationRun = confirmModelDownload()
+    expect(useStemModelFlow().value?.receivedBytes).toBe(300)
+    expect(api.onVocalPackDownloadProgress).toHaveBeenCalledOnce()
+    preferences.cancelQualityDownload()
+    await preferenceRun
+    expect(api.cancelVocalPackDownload).not.toHaveBeenCalled()
+    progressHandlers.vocal?.({ ...tick, receivedBytes: 600 })
+    expect(preferences.qualityPercent.value).toBe(25)
+    expect(useStemModelFlow().value?.receivedBytes).toBe(600)
+    finishVocal({ ok: true })
+    finishRhythm({ ok: true })
+    await separationRun
+    expect(api.ensureVocalPack).toHaveBeenCalledOnce()
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', FULL_DISPATCH)
+  })
+
+  it('only cancels a shared transfer when its last owner leaves', async () => {
+    const { useStemQualityModels } = await import('@/lib/stems/useStemQualityModels')
+    const preferences = useStemQualityModels()
+    packsMissing(800, 400)
+    let finishVocal!: (v: EnsureResult) => void
+    api.ensureVocalPack.mockReturnValue(new Promise<EnsureResult>((resolve) => { finishVocal = resolve }))
+    await startClipSeparation()
+    const separationRun = confirmModelDownload()
+    const preferenceRun = preferences.downloadQualityModels()
+    await vi.waitFor(() => expect(preferences.qualityBusy.value).toBe(true))
+    await vi.waitFor(() => {
+      progressHandlers.vocal?.({ receivedBytes: 600, totalBytes: 800, fileName: 'vocal', fileIndex: 0, fileCount: 2 })
+      expect(preferences.qualityPercent.value).toBe(50)
+    })
+    cancelModelFlow()
+    await separationRun
+    expect(api.cancelVocalPackDownload).not.toHaveBeenCalled()
+    preferences.cancelQualityDownload()
+    expect(api.cancelVocalPackDownload).toHaveBeenCalledOnce()
+    finishVocal({ ok: false, error: 'Cancelled' })
+    await preferenceRun
+    expect(sendMock).not.toHaveBeenCalled()
+  })
+
   it('starts both quality packs simultaneously before either resolves', async () => {
     packsMissing(800, 400)
     let resolveVocal!: (v: EnsureResult) => void

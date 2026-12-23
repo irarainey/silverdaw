@@ -1,5 +1,6 @@
 // Cross-process IPC/contextBridge shapes shared by main, preload and renderer.
 
+import type { StemGpuPreference } from './bridge/stemProviders'
 import type { StemQuality, VocalEnhanceStrength, DrumEnhanceStrength, BassEnhanceStrength, OtherEnhanceStrength } from './bridge/outbound'
 
 export type DiagnosticLogsResult =
@@ -219,7 +220,7 @@ export const DEFAULT_MIDI_DEVICE_PREFERENCES: Readonly<MidiDevicePreferences> = 
 
 // ─── Stem-separation model store (download-on-first-use) ──────────────────────
 
-export type StemModelKind = 'vocalPack' | 'rhythmPack' | 'htdemucs'
+export type { StemModelKind } from './bridge/outbound'
 export type RemoveStemModelResult = { ok: true } | { ok: false; error: string }
 
 /** Fast presence summary for the stem-separation model, returned to the renderer. */
@@ -227,6 +228,8 @@ export interface StemModelState {
   installed: boolean
   located: boolean
   presentBytes: number
+  /** App-managed bytes that can be removed without deleting a located copy. */
+  removableBytes: number
   totalBytes: number
   fileCount: number
 }
@@ -256,6 +259,8 @@ export interface StemGpuStatus {
 /** Persisted stem-separation preferences surfaced to the renderer. */
 export interface StemPrefsDto {
   useGpu: boolean
+  gpuProvider: StemGpuPreference
+  preloadModels: boolean
   quality: StemQuality
   useBackupModel: boolean
   enhanceVocals: boolean

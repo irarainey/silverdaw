@@ -1,33 +1,86 @@
 import { describe, expect, it } from 'vitest'
-import { stemStageLabel } from '@/lib/stems/stemStageLabel'
+import { stemChunkLabel, stemDurationLabel, stemProgressRow, stemStageLabel } from '@/lib/stems/stemStageLabel'
+import type { StemSeparationActiveState } from '@/lib/stemSeparationState'
+
+describe('stemDurationLabel', () => {
+  it('rounds to the nearest second before splitting into minutes and seconds', () => {
+    expect(stemDurationLabel(10_176.928)).toBe('10 sec')
+    expect(stemDurationLabel(59_499.9)).toBe('59 sec')
+    expect(stemDurationLabel(59_500)).toBe('1 min')
+    expect(stemDurationLabel(185_500)).toBe('3 min 6 sec')
+  })
+
+  it('distinguishes very short audio from missing durations', () => {
+    expect(stemDurationLabel(499)).toBe('<1 sec')
+    expect(stemDurationLabel(500)).toBe('1 sec')
+    expect(stemDurationLabel(0)).toBe('')
+    expect(stemDurationLabel(undefined)).toBe('')
+  })
+})
+
+describe('stemChunkLabel', () => {
+  it('identifies shared work and the residual without inventing additional chunks', () => {
+    const chunks = {
+      completed: 1, total: 3, sharedRhythm: true,
+      byStem: { vocals: 1, drums: 2, bass: 2, other: 0 }
+    }
+    expect(stemChunkLabel('vocals', chunks)).toBe('1/1 chunk')
+    expect(stemChunkLabel('drums', chunks)).toBe('0/2 shared chunks')
+    expect(stemChunkLabel('bass', { ...chunks, completed: 2 })).toBe('1/2 shared chunks')
+    expect(stemChunkLabel('other', chunks)).toBe('No extra chunks')
+    const backup = { ...chunks, completed: 4, total: 5, sharedRhythm: false }
+    expect(stemChunkLabel('drums', backup)).toBe('2/2 chunks')
+    expect(stemChunkLabel('bass', backup)).toBe('1/2 chunks')
+  })
+
+  it('does not guess counts before the plan arrives or with older progress messages', () => {
+    expect(stemChunkLabel('vocals', undefined)).toBe('')
+    expect(stemChunkLabel('vocals', { completed: 1, total: 4 })).toBe('')
+  })
+})
 
 describe('stemStageLabel', () => {
-  // A drums-only job still loads the vocal model first (the rhythm pack works on
-  // vocal-removed input), so naming the model made the dialog look wrong.
-  it('never names a model while loading, whichever stem the job reports', () => {
-    expect(stemStageLabel('load-model', 'vocals')).toBe('Loading models...')
-    expect(stemStageLabel('load-model', 'drums')).toBe('Loading models...')
-    expect(stemStageLabel('load-model', 'drums+bass')).toBe('Loading models...')
-    expect(stemStageLabel('load-model', undefined)).toBe('Loading models...')
+  it('distinguishes an unfinished picker preload from loading a model on demand', () => {
+    expect(stemStageLabel('load-model', undefined, 'preload')).toBe('Finishing model preload…')
+    expect(stemStageLabel('load-model', { completed: 0, total: 1 }, 'vocals')).toBe('Loading models…')
   })
 
-  it('still names the stem for the stages that genuinely work on one', () => {
-    expect(stemStageLabel('separate', 'vocals')).toBe('Separating Vocals...')
-    expect(stemStageLabel('separate', 'drums+bass')).toBe('Separating Drums and Bass...')
-    expect(stemStageLabel('cleanup', 'bass')).toBe('Cleaning up Bass...')
+  it('shows only confirmed completions and never invents a next chunk during cleanup', () => {
+    expect(stemStageLabel('separate', { completed: 0, total: 3 })).toBe('Chunks processed: 0/3')
+    expect(stemStageLabel('separate', { completed: 2, total: 3 })).toBe('Chunks processed: 2/3')
+    expect(stemStageLabel('separate', { completed: 3, total: 3 })).toBe('Finishing stems…')
   })
 
-  it('falls back to the generic stage text without a recognised stem', () => {
-    expect(stemStageLabel('separate', undefined)).toBe('Separating stems...')
-    expect(stemStageLabel('cleanup', 'mystery')).toBe('Cleaning up stems...')
-    expect(stemStageLabel('write', 'vocals')).toBe('Writing files...')
+  it('shows the slower vocal worker after all 73 model chunks but before publication', () => {
+    const active: StemSeparationActiveState = {
+      jobId: 'job', startedAt: 0, target: { sourceItemId: 'source', sourceName: 'Track' },
+      stems: ['vocals', 'drums', 'bass', 'other'], stage: 'cleanup', detail: 'vocals',
+      percent: 75, vocalCleanupPercent: 74,
+      status: { vocals: 'finishing', drums: 'finishing', bass: 'finishing' },
+      chunks: {
+        completed: 73, total: 73, sharedRhythm: true,
+        byStem: { vocals: 31, drums: 42, bass: 42, other: 0 }
+      }
+    }
+    expect(stemStageLabel(active.stage, active.chunks, active.detail)).toBe('Finishing vocals…')
+    expect(stemProgressRow('vocals', active)).toMatchObject({ busy: true, cleanup: 74, added: false })
+    for (const stem of ['drums', 'bass'] as const) {
+      expect(stemProgressRow(stem, active)).toMatchObject({
+        chunks: '42/42 shared chunks', message: 'Separated', busy: false, added: false
+      })
+    }
+    expect(stemProgressRow('other', active).message).toBe('Waiting')
+    active.detail = 'other'
+    active.status.other = 'finishing'
+    expect(stemStageLabel(active.stage, active.chunks, active.detail)).toBe('Finishing the Other stem…')
+    expect(stemProgressRow('other', active)).toMatchObject({ busy: true, added: false })
   })
 
-  it('reports the GPU fallback in place of the prepare text', () => {
-    expect(stemStageLabel('prepare', 'gpu-fallback')).toBe(
-      'GPU unavailable. Continuing on CPU...'
-    )
-    expect(stemStageLabel('prepare', undefined)).toBe('Preparing audio...')
+  it('describes the overall job while individual stems can overlap', () => {
+    expect(stemStageLabel('prepare')).toBe('Preparing audio…')
+    expect(stemStageLabel('separate')).toBe('Processing audio…')
+    expect(stemStageLabel('cleanup')).toBe('Finishing stems…')
+    expect(stemStageLabel('write')).toBe('Adding stems…')
   })
 
   it('renders nothing when no job is running', () => {

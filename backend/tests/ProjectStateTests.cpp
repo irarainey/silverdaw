@@ -2311,6 +2311,52 @@ void testProjectStateMetronomeRoundTrip()
     require(! state.isDirty(), "turning the metronome back off must remain silent (not dirty)");
 }
 
+void testStemFollowsOffGridTrim()
+{
+    silverdaw::ProjectState state;
+    silverdaw::AudioEngine engine;
+    auto bridge = makeSilentBridge();
+    state.setBpm(128.0);
+    state.setBpmSeeded(true);
+    require(state.addLibraryItem("src", "C:\\audio\\song.wav", "song.wav", 30000, 44100, 2)
+                && state.setLibraryItemBpm("src", 120.0), "source has a trusted tempo");
+    require(state.addLibraryItem("stem", "C:\\audio\\stem.wav", "stem.wav", 12020, 44100, 2,
+                                 "", "", "stem", "Drums", "src", "clip", 0.0, 0.0), "trimmed stem adds");
+    require(state.setLibraryItemBeats("src", {0.0, 0.51, 12.0, 12.5, 29.5}), "source has detected beats");
+    silverdaw::inheritAnalysisFromSource("stem", "src", engine, state, bridge);
+    const auto stem = state.getTree().getChildWithName("LIBRARY").getChildWithProperty("id", "stem");
+    const auto beats = stem.getProperty("beats");
+    require(beats.isArray() && beats.size() == 3, "only beats within the stem survive");
+    requireNear(static_cast<double>(beats[1]), 0.51, 1e-6, "keep detected phrasing");
+    require(state.getLibraryItemMusicalBeats("stem") == 0, "24.04 beats must not round to 24");
+    for (const auto* id : {"src", "stem"})
+    {
+        require(state.addTrack(id) && state.addClip(id, id, id, 0.0, 12020.0), "clip adds");
+        require(state.setClipWarp(id, true, std::nullopt, std::nullopt, false, std::nullopt,
+                                  std::nullopt, std::nullopt), "clip follows project BPM");
+    }
+    requireNear(state.getClipEffectiveTiming("stem").durationMs, state.getClipEffectiveTiming("src").durationMs,
+                1e-6, "stem and source end together");
+}
+
+void testStemInheritsLegacyPhase()
+{
+    ProjectState state;
+    AudioEngine engine;
+    auto bridge = makeSilentBridge();
+    require(state.addLibraryItem("src", "C:\\audio\\song.wav", "song.wav", 30000, 44100, 2) &&
+                state.setLibraryItemBpm("src", 120.0) && state.setLibraryItemBeats("src", {0.25, 0.76}),
+            "legacy source without an explicit anchor");
+    require(state.addLibraryItem("stem", "C:\\audio\\stem.wav", "stem.wav", 100, 44100, 2, "", "", "stem", "Bass",
+                                 "src", "clip", 1000.0, 100.0),
+            "short stem adds");
+    inheritAnalysisFromSource("stem", "src", engine, state, bridge);
+    requireNear(state.getLibraryItemBeatAnchorSec("stem"), -0.75, 1e-9, "use the first beat before trimming");
+    require(state.setLibraryItemBeatAnchor("src", 0.0), "explicit zero anchor");
+    inheritAnalysisFromSource("stem", "src", engine, state, bridge);
+    requireNear(state.getLibraryItemBeatAnchorSec("stem"), -1.0, 1e-9, "explicit zero outranks a detected beat");
+}
+
 void testStemInheritsSynthesisedGridPastLastBeat()
 {
     // Regression: a clip-scoped stem whose window begins after the source's last
@@ -2336,6 +2382,7 @@ void testStemInheritsSynthesisedGridPastLastBeat()
 
     silverdaw::inheritAnalysisFromSource("stem", "src", engine, state, bridge);
 
+    require(state.getLibraryItemMusicalBeats("stem") == 16, "whole-beat stems retain their musical length");
     const auto library = state.getTree().getChildWithName(juce::Identifier{"LIBRARY"});
     juce::ValueTree stem;
     for (int i = 0; i < library.getNumChildren(); ++i)
@@ -2357,6 +2404,14 @@ void testStemInheritsSynthesisedGridPastLastBeat()
     requireNear(second - first, 0.5, 1e-6, "synthesised beats are one beat apart at 120 BPM");
     const double last = static_cast<double>((*arr)[arr->size() - 1]);
     require(last <= 8.0 + 1e-6, "synthesised grid stays within the stem window");
+
+    require(state.addLibraryItem("padded", "C:\\audio\\padded.wav", "padded.wav", 8000.0, 48000, 2,
+                                 "", "", "stem", "Bass", "src", "clip", -125.0, 8000.0),
+            "stem can start before the source");
+    silverdaw::inheritAnalysisFromSource("padded", "src", engine, state, bridge);
+    const auto padded = library.getChildWithProperty(juce::Identifier{"id"}, "padded");
+    requireNear(static_cast<double>(padded.getProperty("beatAnchorSec")), 0.625, 1e-6,
+                "leading silence delays the inherited grid");
 }
 
 void testVariableTempoAnalysisAppliesPendingAutoWarp()
@@ -2692,8 +2747,10 @@ void addProjectStateTests(std::vector<TestCase>& tests)
     tests.push_back({"Duplicate-clip group undoes in one step", testDuplicateClipGroupUndoesInOneStep});
     tests.push_back({"Clip effect after a group is a separate undo step", testClipEffectAfterGroupIsSeparateUndoStep});
     tests.push_back({"ProjectState metronome toggle persists silently", testProjectStateMetronomeRoundTrip});
+    tests.push_back({"Stem follows a warped off-grid trim", testStemFollowsOffGridTrim});
     tests.push_back({"Stem inherits a synthesised grid past the last source beat",
                      testStemInheritsSynthesisedGridPastLastBeat});
+    tests.push_back({"stem inherits first beat from a legacy grid", testStemInheritsLegacyPhase});
     tests.push_back({"Variable-tempo analysis applies pending auto-warp",
                      testVariableTempoAnalysisAppliesPendingAutoWarp});
     tests.push_back({"CLIP_SET_WARP rejects a malformed tempoRatio",

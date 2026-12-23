@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
-import type { StemGpuStatus, StemModelInfo, StemModelKind } from '@shared/types'
+import type { LocateStemModelResult, RemoveStemModelResult, StemGpuStatus, StemModelInfo, StemModelKind } from '@shared/types'
 import { log } from '@/lib/log'
+import { send as sendBridge } from '@/lib/bridgeService'
 import { useStemSeparationState } from '@/lib/stemSeparationState'
 import { MODEL_LABELS, MODEL_SOURCES } from './stemModelSources'
 import { useStemQualityModels } from './useStemQualityModels'
@@ -9,7 +10,8 @@ import { useStemQualityModels } from './useStemQualityModels'
 const changing = ref<StemModelKind | null>(null)
 
 export function useStemModelManager() {
-  const gpu = ref<StemGpuStatus>({ available: false, name: null })
+  const gpu = ref<StemGpuStatus | null>(null)
+  const gpuError = ref(false)
   const modelInfo = ref<StemModelInfo | null>(null)
   const error = ref<string | null>(null)
   const separation = useStemSeparationState()
@@ -25,14 +27,19 @@ export function useStemModelManager() {
     modelInfo.value = await window.silverdaw.getStemModelInfo()
   }
 
+  async function refreshGpu(): Promise<void> {
+    gpuError.value = false
+    try {
+      gpu.value = await window.silverdaw.getStemGpuStatus()
+    } catch (err) {
+      log.warn('stems', `Could not check GPU: ${String(err)}`)
+      gpuError.value = true
+    }
+  }
+
   async function refresh(): Promise<void> {
     try {
-      const [gpuStatus] = await Promise.all([
-        window.silverdaw.getStemGpuStatus(),
-        refreshBackup(),
-        quality.refreshQuality()
-      ])
-      gpu.value = gpuStatus
+      await Promise.all([refreshGpu(), refreshBackup(), quality.refreshQuality()])
     } catch (err) {
       log.warn('stems', `Could not check separation models: ${String(err)}`)
       error.value = 'Could not check installed separation models.'
@@ -45,17 +52,20 @@ export function useStemModelManager() {
     error.value = null
     quality.qualityError.value = null
     try {
+      let result: LocateStemModelResult | RemoveStemModelResult
       if (action === 'locate') {
         const dir = await window.silverdaw.chooseDirectory({
           title: `Locate ${MODEL_LABELS[kind].toLowerCase()} folder`,
           defaultPath: kind === 'htdemucs' ? modelInfo.value?.directory : undefined
         })
         if (!dir) return
-        const result = await MODEL_SOURCES[kind].locate(dir)
-        if (!result.ok) error.value = result.error
+        result = await MODEL_SOURCES[kind].locate(dir)
       } else {
-        const result = await window.silverdaw.removeStemModel(kind)
-        if (!result.ok) error.value = result.error
+        result = await window.silverdaw.removeStemModel(kind)
+      }
+      if (!result.ok) error.value = result.error
+      else if (!sendBridge('STEM_MODEL_INVALIDATE', { kind })) {
+        log.warn('stems', `Could not release the cached ${kind} session: engine disconnected`)
       }
       if (kind === 'htdemucs') await refreshBackup()
       else await quality.refreshQuality()
@@ -70,6 +80,7 @@ export function useStemModelManager() {
   return {
     ...quality,
     gpu,
+    gpuError,
     models,
     busy,
     changing,

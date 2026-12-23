@@ -1,6 +1,6 @@
 # Architecture — Silverdaw
 
-_Last reviewed: 2026-11-19 · Owner: @irarainey_
+_Last reviewed: 2026-12-22 · Owner: @irarainey_
 
 Linked from `CONTEXT.md`; read when a task touches structure, boundaries, or
 data flow. Keep this a lean overview — push detail into `docs/developer-guide.md`
@@ -34,14 +34,16 @@ hosted plugin — it still draws no Silverdaw interface of its own.
 
 - **Electron main** — spawns/supervises the backend, normally picks a free loopback
   port in `[8765, 8784]`, mints the AUTH token, owns OS dialogs, menu-action
-  routing, `preferences.json`, autosave storage, recents, and disk-read IPC.
+  routing, `preferences.json`, autosave storage, recents, stem model downloads
+  and removal, and disk-read IPC.
   It also owns the **path allow-list**: a folder becomes readable only when the
   user picks it in a native dialog (or it is restored from prefs main itself
   wrote), which is what confines the library file browser to folders the user
   chose. See `docs/developer-guide.md#file-browser-files-tab`.
 - **Preload** — least-privilege `contextBridge` surface (`window.silverdaw`).
 - **Renderer (Vue 3 + Pinia + PixiJS)** — all UI, drag-and-drop, timeline
-  rendering, key detection (Web Audio chroma). Mirrors backend state and owns
+  rendering and key detection (Web Audio decode, chroma analysis in a Web
+  Worker). Mirrors backend state and owns
   only **ephemeral interaction state** (hover, in-flight drag, transient
   selection highlight). Persisted view state (zoom, scroll, snap grid, selected
   track, open FX panel, timeline range and its Loop Selection flag) is
@@ -91,6 +93,11 @@ hosted plugin — it still draws no Silverdaw interface of its own.
   peak caches, stems, recordings, exports, and project files live on disk.
   The renderer reads peaks via main IPC; export completion reports a file or
   folder path, not rendered audio. See ADR 0003.
+- **Stem separation** runs in backend workers. The renderer checks which
+  models the selection needs and sends local paths, not model or audio bytes.
+  Preload and separation share ONNX sessions. The engine validates each WAV
+  before announcing it for import. See the
+  [stem separation guide](docs/developer-guide.md#stem-separation).
 - **Waveform reads share only in-flight work.** Matching renderer requests for
   one peaks path share a pending IPC read, not a persistent file cache.
   Timeline scene ownership separates retained clip pools from transient
@@ -117,6 +124,11 @@ hosted plugin — it still draws no Silverdaw interface of its own.
   `docs/developer-guide.md#midi-controller-architecture`.
 
 ## Engine resilience
+
+On cold start, main waits for the backend's listening signal before returning
+the port to the renderer. The authenticated `READY` reply lets the start
+screen accept a choice while the audio device opens. Project commands wait
+for the first `PROJECT_STATE`.
 
 The engine is a separate process, so "the engine went away" is a normal,
 recoverable event. Four cooperating mechanisms — a main-process **supervisor**

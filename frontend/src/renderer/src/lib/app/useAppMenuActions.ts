@@ -11,6 +11,7 @@ import { effectiveClipDurationMs } from '@/stores/projectStore'
 import { send as sendBridge } from '@/lib/bridgeService'
 import { flushLogBatch, log } from '@/lib/log'
 import { openAndImportAudioFilesIntoLibrary } from '@/lib/importAudio'
+import { guardStemClose } from '@/lib/stemSeparationState'
 import { isZoomPresetAction, parseZoomPresetAction } from '@/lib/timeline/zoomPresets'
 
 type TransportStore = ReturnType<typeof useTransportStore>
@@ -97,23 +98,14 @@ export function useAppMenuActions(deps: AppMenuActionsDeps): AppMenuActions {
         })
       return
     }
-    // Quit/close must work even during a stuck startup.
-    if (action === 'file.exit') {
-      // When the backend isn't connected a save can never complete, so skip the
-      // unsaved-changes prompt (whose Save would fail) and exit directly.
-      if (!transport.bridgeReady) {
-        window.silverdaw.menuAction('file.exitConfirmed')
-        return
-      }
-      deps.guardAgainstUnsavedChanges(() => window.silverdaw.menuAction('file.exitConfirmed'))
-      return
-    }
-    if (action === 'app.requestClose') {
-      if (!transport.bridgeReady) {
-        window.silverdaw.menuAction('app.confirmClose')
-        return
-      }
-      deps.guardAgainstUnsavedChanges(() => window.silverdaw.menuAction('app.confirmClose'))
+    if (action === 'file.exit' || action === 'app.requestClose') {
+      const confirmed = action === 'file.exit' ? 'file.exitConfirmed' : 'app.confirmClose'
+      const close = (): void => window.silverdaw.menuAction(confirmed)
+      guardStemClose(() => {
+        // A final stem import can dirty an initially clean project.
+        if (transport.bridgeReady) deps.guardAgainstUnsavedChanges(close)
+        else close()
+      })
       return
     }
     // Sits above the bridge-ready drop below on purpose. The startup screen enables
@@ -138,8 +130,10 @@ export function useAppMenuActions(deps: AppMenuActionsDeps): AppMenuActions {
     if (action === 'file.newProject') {
       deps.whenEngineReady(() => {
         deps.guardAgainstUnsavedChanges(() => {
-          project.requestNewProject()
-          appStore.dismissStartScreen()
+          if (!project.requestNewProject()) {
+            appStore.finishProjectAction()
+            notifications.pushError('Could not start a new project. Try again when the audio engine reconnects.')
+          }
         })
       })
       return

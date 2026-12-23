@@ -2,7 +2,7 @@
 // the Recent Projects MRU, project pre-open path allow-listing, and consuming a
 // pending launch path. Registered from main/index.ts.
 
-import { ipcMain, app, dialog, type BrowserWindow } from 'electron'
+import { ipcMain, dialog, type BrowserWindow } from 'electron'
 import { readFile, mkdir, cp, writeFile, lstat, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import { IPC } from '../../shared/ipc-channels'
@@ -18,6 +18,7 @@ import { logMain } from '../log'
 const MAX_PENDING_PROJECT_PATHS = 8
 
 export interface ProjectHandlersContext {
+  unsavedRoot: string
   getMainWindow(): BrowserWindow | null
   prefs: PrefsService
   consumePendingOpenPath(): string | null
@@ -38,11 +39,25 @@ async function copyDirContents(src: string, dest: string): Promise<void> {
   }
 }
 
+function registerArtifactRoots(root: string, sweep: boolean): void {
+  const folders = [
+    ['stems', registerStemsWriteRoot],
+    ['samples', registerSamplesWriteRoot],
+    ['channels', registerChannelsWriteRoot],
+    ['recordings', registerRecordingsWriteRoot]
+  ] as const
+  for (const [name, register] of folders) {
+    const dir = join(root, name)
+    register(dir)
+    if (sweep) void sweepEmptyArtifactSubdirs(dir)
+  }
+}
+
 export function registerProjectHandlers(ctx: ProjectHandlersContext): void {
-  const { prefs } = ctx
+  const { prefs, unsavedRoot } = ctx
   const preparedProjects = new Set<string>()
   let activeProject: { path: string; reportFolder?: string } | undefined
-  const unsavedRoot = join(app.getPath('temp'), 'Silverdaw')
+  registerArtifactRoots(unsavedRoot, false)
   registerProjectMediaRoots(unsavedRoot)
 
   function stageProject(path: string): void {
@@ -168,21 +183,7 @@ export function registerProjectHandlers(ctx: ProjectHandlersContext): void {
       if (result.canceled || !result.filePath) return null
       const target = projectFolderPath(result.filePath)
       if (!(await ensureWritableTargetDir(win, dirname(target)))) return null
-      // The backend writes this project's stems beside the file; trust that folder
-      // for renderer reads + sidecar writes ahead of the first separation.
-      registerStemsWriteRoot(join(dirname(target), 'stems'))
-      // Likewise the project's samples folder, where music samples persist their
-      // inherited metadata/cover sidecar.
-      registerSamplesWriteRoot(join(dirname(target), 'samples'))
-      // And the project's channels folder, where split stereo channels are written.
-      registerChannelsWriteRoot(join(dirname(target), 'channels'))
-      // And the project's recordings folder, so a take can be decoded for its waveform.
-      registerRecordingsWriteRoot(join(dirname(target), 'recordings'))
-      // Clear any empty per-source artifact folder left behind by an earlier removal.
-      void sweepEmptyArtifactSubdirs(join(dirname(target), 'stems'))
-      void sweepEmptyArtifactSubdirs(join(dirname(target), 'samples'))
-      void sweepEmptyArtifactSubdirs(join(dirname(target), 'channels'))
-      void sweepEmptyArtifactSubdirs(join(dirname(target), 'recordings'))
+      registerArtifactRoots(dirname(target), true)
       // Carry the central media store (cover art + tags) into the project folder so it
       // survives the save: items imported while the project was unsaved wrote it to the
       // temp workspace, and a "Save As" copies it from the previous project folder.
@@ -209,21 +210,7 @@ export function registerProjectHandlers(ctx: ProjectHandlersContext): void {
         logMain('WARN ', 'project:prepare', `malformed project JSON at ${contentPath}:`, parseErr)
         return false
       }
-      // Stems + samples for this project live beside it; trust those folders for reads + sidecar.
-      const stemsRoot = join(rootsDir, 'stems')
-      const samplesRoot = join(rootsDir, 'samples')
-      const channelsRoot = join(rootsDir, 'channels')
-      const recordingsRoot = join(rootsDir, 'recordings')
-      registerStemsWriteRoot(stemsRoot)
-      registerSamplesWriteRoot(samplesRoot)
-      registerChannelsWriteRoot(channelsRoot)
-      registerRecordingsWriteRoot(recordingsRoot)
-      // Clear any empty per-source artifact folder left behind by a removal whose folder couldn't
-      // be deleted last session. Best-effort; never touches folders that still hold files.
-      void sweepEmptyArtifactSubdirs(stemsRoot)
-      void sweepEmptyArtifactSubdirs(samplesRoot)
-      void sweepEmptyArtifactSubdirs(channelsRoot)
-      void sweepEmptyArtifactSubdirs(recordingsRoot)
+      registerArtifactRoots(rootsDir, true)
       // Project JSON may contain `filePath` anywhere in the tree. Project-internal artifact paths
       // are stored relative to the project folder (portability); resolve them against `rootsDir`
       // before allow-listing so the renderer can read them. (Autosave content stores these
@@ -270,7 +257,7 @@ export function registerProjectHandlers(ctx: ProjectHandlersContext): void {
           ? canonicaliseProjectPath(originalPath)
           : null
       // Saved project → artifacts beside the original file; never-saved → the temp workspace
-      // (where unsaved imports/samples/stems were written, mirroring stemHandlers startup).
+      // where unsaved imports, samples and stems were written.
       const rootsDir = canonicalOriginal !== null
         ? dirname(canonicalOriginal)
         : unsavedRoot

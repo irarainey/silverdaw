@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 // validation helpers can be unit-tested in the node environment.
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp', getName: () => 'silverdaw' } }))
 
-import { latencyCalibrationKey, sanitiseKeepAwakeByDevice, sanitiseLatencyCalibrations, sanitiseStemModelDir, sanitiseStemPrefs, sanitiseUiPrefs, MAX_LATENCY_CALIBRATION_MS, type StemPrefs, type UiPrefs } from '@main/preferences'
+import { buildDefaultPrefs, latencyCalibrationKey, sanitiseKeepAwakeByDevice, sanitiseLatencyCalibrations, sanitiseStemModelDir, sanitiseStemPrefs, sanitiseUiPrefs, MAX_LATENCY_CALIBRATION_MS, type UiPrefs } from '@main/preferences'
 
 const base: UiPrefs = {
   trackHeaderWidth: 240,
@@ -113,19 +113,22 @@ describe('sanitiseUiPrefs', () => {
 })
 
 describe('sanitiseStemPrefs', () => {
-  const stemBase: StemPrefs = {
-    useGpu: false,
-    quality: 'balanced',
-    useBackupModel: false,
-    enhanceVocals: false,
-    vocalEnhanceStrength: 'medium',
-    enhanceDrums: false,
-    drumEnhanceStrength: 'medium',
-    enhanceBass: false,
-    bassEnhanceStrength: 'medium',
-    enhanceOther: false,
-    otherEnhanceStrength: 'medium'
-  }
+  const stemBase = buildDefaultPrefs().stems
+
+  it('defaults older GPU preferences to automatic and preserves a valid provider on partial updates', () => {
+    expect(sanitiseStemPrefs({ useGpu: true }, stemBase).gpuProvider).toBe('auto')
+    const selected = sanitiseStemPrefs({ gpuProvider: 'OpenVINOExecutionProvider' }, stemBase)
+    expect(sanitiseStemPrefs({ quality: 'fast' }, selected).gpuProvider).toBe('OpenVINOExecutionProvider')
+    expect(sanitiseStemPrefs({ gpuProvider: 'unknown' }, selected).gpuProvider).toBe('OpenVINOExecutionProvider')
+    expect(sanitiseStemPrefs({ gpuProvider: 'directml' }, selected).gpuProvider).toBe('directml')
+  })
+
+  it('enables preloading for older preferences and preserves an explicit opt-out', () => {
+    expect(sanitiseStemPrefs({ useGpu: true }, stemBase).preloadModels).toBe(true)
+    const disabled = sanitiseStemPrefs({ preloadModels: false }, stemBase)
+    expect(sanitiseStemPrefs({ quality: 'fast' }, disabled).preloadModels).toBe(false)
+    expect(sanitiseStemPrefs({ preloadModels: 'yes' }, disabled).preloadModels).toBe(false)
+  })
 
   it('keeps the base for a non-object partial', () => {
     expect(sanitiseStemPrefs(undefined, stemBase)).toEqual(stemBase)

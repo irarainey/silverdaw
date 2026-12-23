@@ -16,7 +16,7 @@ const status = computed(() => {
   const model = props.model
   if (!model) return 'Checking…'
   if (model.installed) return model.located ? 'Located' : 'Installed'
-  return model.presentBytes > 0 ? 'Incomplete' : 'Not installed'
+  return model.presentBytes > 0 || model.removableBytes > 0 ? 'Incomplete' : 'Not installed'
 })
 
 async function showConfirmation(): Promise<void> {
@@ -44,14 +44,14 @@ function confirmRemoval(): void {
         :class="model?.installed ? 'bg-emerald-500/15 text-emerald-300' : 'bg-zinc-700/40 text-zinc-400'"
       >{{ status }}</span>
       <button
-        v-if="model && !model.located && model.presentBytes > 0"
+        v-if="model && model.removableBytes > 0"
         type="button"
         :disabled="busy"
         aria-haspopup="dialog"
         class="dialog-btn-cancel px-2 py-1 text-[11px] outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
         @click="showConfirmation"
       >
-        Remove…
+        {{ model.located ? 'Remove Download…' : 'Remove…' }}
       </button>
       <button
         type="button"
@@ -87,8 +87,13 @@ function confirmRemoval(): void {
             id="remove-model-description"
             class="dialog-body space-y-2 text-zinc-300"
           >
-            <p>Remove the {{ label.toLowerCase() }} now and free up {{ formatModelSize(model.presentBytes) }}?</p>
-            <p>Existing stems won't change. You can download the model again when you need it.</p>
+            <p>Remove the {{ label.toLowerCase() }}{{ model.located ? ' download' : '' }} now and free up {{ formatModelSize(model.removableBytes) }}?</p>
+            <p v-if="model.located">
+              Your located copy and existing stems won't change.
+            </p>
+            <p v-else>
+              Existing stems won't change. You can download the model again when you need it.
+            </p>
           </div>
           <div class="dialog-footer">
             <button

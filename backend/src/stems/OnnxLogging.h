@@ -12,9 +12,8 @@ namespace silverdaw
 // backend process stderr. By default ORT writes its logs (e.g. a Run() kernel failure) straight to
 // stderr, which Electron's backend supervisor force-forwards as an alarming "WARN [backend-err]"
 // line — even when the fault is one we recover from. The most common example is a DirectML GPU
-// out-of-memory (E_OUTOFMEMORY / 8007000E) on a large transformer MatMul: both the RoFormer packs
-// and OnnxStemSeparator catch that Ort::Exception and transparently retry the job on the CPU
-// provider, so the separation still succeeds. Keeping ORT's own log off stderr removes the false
+// out-of-memory (E_OUTOFMEMORY / 8007000E) on a large transformer MatMul: the failed chunk can
+// be retried on CPU. Keeping ORT's own log off stderr removes the false
 // alarm; genuinely unrecoverable failures still surface to the user via the thrown
 // StemSeparationError (logged with context by the stem engine).
 //

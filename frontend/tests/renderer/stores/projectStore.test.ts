@@ -5,6 +5,8 @@ import { DEFAULT_PROJECT_NAME, DEFAULT_TRACK_LENGTH_MS, useProjectStore } from '
 import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
 import { resolveSourceBeatGrid } from '@/lib/clip/sourceBeatGrid'
+import { libraryBridgeHandlers } from '@/lib/bridge/handlers/libraryHandlers'
+import { inheritSourceAnalysis } from '@/lib/library/inheritSourceAnalysis'
 
 const sendMock = vi.hoisted(() => vi.fn())
 
@@ -1831,6 +1833,87 @@ describe('projectStore', () => {
     await expect(result).resolves.toEqual({ ok: true })
     expect(project.projectId).toBe('recovered-id')
     expect(project.pendingRecoveredProjectId).toBeNull()
+  })
+
+  it('reuses the imported stem waveform only when both stereo lanes are available', () => {
+    const project = useProjectStore()
+    const library = useLibraryStore()
+    const item = {
+      id: 'vocals', kind: 'stem' as const, filePath: 'C:\\audio\\vocals.wav', fileName: 'vocals.wav',
+      derivedFrom: { sourceItemId: 'song', sourceClipId: 'clip', inMs: 0, durationMs: 0 },
+      durationMs: 1000, sampleRate: 44100, channelCount: 2, peaksPerSecond: 500, peaks: new Float32Array(1000)
+    }
+    library.addItem(item)
+    const missing = project.addClipFromLibrary(project.addTrack(), item, 0, 'exact')
+    library.setItemChannelPeaks(item.id, [item.peaks.slice(), item.peaks.slice()], item.peaksPerSecond)
+    const ready = project.addClipFromLibrary(project.addTrack(), item, 0, 'exact')
+    const adds = sendMock.mock.calls.filter(([type]) => type === 'CLIP_ADD')
+    expect(adds[0]?.[1]).toMatchObject({ clipId: missing })
+    expect(adds[0]?.[1]).not.toHaveProperty('requestWaveform')
+    expect(adds[1]?.[1]).toMatchObject({ clipId: ready, requestWaveform: false })
+  })
+
+  it('preserves fractional stem starts in the project and engine while ordinary drops still snap', () => {
+    const project = useProjectStore()
+    const library = useLibraryStore()
+    useTransportStore().bpm = 120
+    useTransportStore().bpmSeeded = true
+    useUiStore().matchProjectTempoOnDrop = true
+    useUiStore().alignClipsToGridOnAnalysis = true
+    const item = {
+      id: 'stem-1',
+      kind: 'stem' as const,
+      filePath: 'C:\\audio\\vocals.wav',
+      fileName: 'vocals.wav',
+      durationMs: 1500,
+      sampleRate: 44100,
+      channelCount: 2,
+      peaks: new Float32Array([0, 1])
+    }
+    const sourceId = library.addItem({ ...item, id: 'src', kind: 'source', filePath: 'C:\\audio\\song.wav' })
+    library.setItemAnalysis(sourceId, 120, 0, [0, 0.5, 1], false)
+    library.addItem({ ...item, derivedFrom: { sourceItemId: sourceId, inMs: -125, durationMs: 0 } })
+    inheritSourceAnalysis(library, item.id, library.getItem(sourceId), -0.125)
+    expect(library.byId[item.id]?.beatAnchorSec).toBe(0.125)
+    const exact = project.addClipFromLibrary(project.addTrack(), { ...item, bpm: 90 }, 427.045, 'exact')
+    const dropped = project.addClipFromLibrary(project.addTrack(), item, 427.045)
+
+    expect(project.clips[exact ?? '']?.startMs).toBe(427.045)
+    expect(project.clips[dropped ?? '']?.startMs).toBe(427)
+    expect(sendMock).toHaveBeenCalledWith('CLIP_ADD', expect.objectContaining({ clipId: exact, positionMs: 427.045 }))
+    expect(sendMock).toHaveBeenCalledWith('CLIP_ADD', expect.objectContaining({ clipId: dropped, positionMs: 427 }))
+    expect(project.clips[exact ?? '']?.warpEnabled).not.toBe(true)
+    library.flushGridAlignAfterBpm()
+    expect(project.clips[exact ?? '']?.startMs).toBe(427.045)
+    const analysis = { itemId: item.id, bpm: 120, beatAnchorSec: 0, beats: [0, 0.5, 1], variableTempo: false }
+    libraryBridgeHandlers.LIBRARY_ITEM_ANALYSIS({ ...analysis, inherited: true })
+    library.flushGridAlignAfterBpm()
+    expect(project.clips[exact ?? '']?.startMs).toBe(427.045)
+    libraryBridgeHandlers.LIBRARY_ITEM_ANALYSIS(analysis)
+    expect(project.clips[exact ?? '']?.startMs).toBe(500)
+  })
+
+  it('keeps exact stems in place through fallback detection without suppressing normal drops', () => {
+    const project = useProjectStore()
+    const library = useLibraryStore()
+    useTransportStore().bpm = 120
+    useTransportStore().bpmSeeded = true
+    useUiStore().matchProjectTempoOnDrop = false
+    useUiStore().alignClipsToGridOnAnalysis = true
+    const item = {
+      id: 'stem', kind: 'stem' as const, fileName: 'drums.wav', filePath: 'C:\\drums.wav',
+      derivedFrom: { sourceItemId: 'src', sourceClipId: 'clip', inMs: 0, durationMs: 0 },
+      durationMs: 2000, sampleRate: 44100, channelCount: 2, peaks: new Float32Array([0, 1])
+    }
+    library.addItem(item)
+    const exact = project.addClipFromLibrary(project.addTrack(), item, 427.045, 'exact')
+    const dropped = project.addClipFromLibrary(project.addTrack(), item, 427.045)
+    const analysis = { itemId: item.id, beatAnchorSec: 0, variableTempo: false }
+    libraryBridgeHandlers.LIBRARY_ITEM_ANALYSIS({ ...analysis, bpm: 0, beats: [], inherited: true })
+    libraryBridgeHandlers.LIBRARY_ITEM_ANALYSIS({ ...analysis, bpm: 120, beats: [0, 0.5, 1] })
+    library.flushGridAlignAfterBpm()
+    expect(project.clips[exact ?? '']?.startMs).toBe(427.045)
+    expect(project.clips[dropped ?? '']?.startMs).toBe(500)
   })
 
   it('places saved library clips using their source trim window', () => {

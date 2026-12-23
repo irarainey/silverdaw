@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerStemHandlers } from '@main/ipc/stemHandlers'
+import { logMain } from '@main/log'
 import { getManagedModelsRoot } from '@main/preferences'
 import { PrefsService } from '@main/prefsService'
 import { MEL_BAND_ROFORMER_MANIFEST as vocal } from '@main/stems/melBandRoformerModel'
@@ -15,7 +16,7 @@ vi.mock('electron', () => ({
   app: { getPath: () => home, getName: () => 'silverdaw' },
   ipcMain: {
     handle: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn),
-    on: vi.fn()
+    on: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn)
   }
 }))
 vi.mock('@main/log', () => ({ logMain: vi.fn() }))
@@ -82,6 +83,81 @@ describe('stem model removal IPC', () => {
     expect(await invoke(channels.getVocalPackPath)).not.toBe('')
   })
 
+  it('removes a separate managed download and keeps the located model active', async () => {
+    const external = join(home, 'external')
+    await seedVocal(dir)
+    await seedVocal(external)
+    await invoke(channels.locateVocalPack, external)
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({
+      installed: true, located: true, removableBytes: vocal.totalBytes
+    })
+    expect(await invoke(channels.removeModel, 'vocalPack')).toEqual({ ok: true })
+    expect(await readdir(dir)).toEqual([])
+    expect(await invoke(channels.getVocalPackPath)).toBe(join(external, vocal.files[0].fileName))
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({
+      installed: true, located: true, presentBytes: vocal.totalBytes, removableBytes: 0
+    })
+  })
+
+  it('falls back to a managed copy without forgetting a temporarily missing located model', async () => {
+    const external = join(home, 'external')
+    await seedVocal(external)
+    await invoke(channels.locateVocalPack, external)
+    await seedVocal(dir)
+    await rm(join(external, vocal.files[1].fileName))
+
+    expect(await invoke(channels.getVocalPackPath)).toBe(join(dir, vocal.files[0].fileName))
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({
+      installed: true, located: false, presentBytes: vocal.totalBytes
+    })
+    await seedVocal(external)
+    expect(await invoke(channels.getVocalPackPath)).toBe(join(external, vocal.files[0].fileName))
+  })
+
+  it('counts only reusable managed files towards an incomplete download', async () => {
+    const external = join(home, 'external')
+    await seedVocal(external)
+    await invoke(channels.locateVocalPack, external)
+    await rm(join(external, vocal.files[1].fileName))
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({
+      installed: false, presentBytes: 0, totalBytes: vocal.totalBytes
+    })
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, vocal.files[1].fileName), 'x')
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({
+      installed: false, presentBytes: 1, removableBytes: 1
+    })
+    expect(await invoke(channels.getVocalPackPath)).toBe('')
+  })
+
+  it.each([false, true])('removes wrong-sized and partial files with a located copy: %s', async (located) => {
+    const external = join(home, 'external')
+    if (located) {
+      await seedVocal(external)
+      await invoke(channels.locateVocalPack, external)
+    }
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, vocal.files[0].fileName), 'wrong')
+    await writeFile(join(dir, `${vocal.files[1].fileName}.part`), 'part')
+    await writeFile(join(dir, 'keep.part'), 'unrelated')
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({
+      installed: located, presentBytes: located ? vocal.totalBytes : 0, removableBytes: 9
+    })
+    expect(await invoke(channels.removeModel, 'vocalPack')).toEqual({ ok: true })
+    expect(await readdir(dir)).toEqual(['keep.part'])
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({ installed: located, removableBytes: 0 })
+  })
+
+  it('protects a located alias of the managed folder', async () => {
+    await seedVocal(dir)
+    const alias = join(home, 'alias')
+    await symlink(dir, alias, 'junction')
+    expect(await invoke(channels.locateVocalPack, alias)).toMatchObject({ ok: true })
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({ located: true, removableBytes: 0 })
+    expect(await invoke(channels.removeModel, 'vocalPack')).toMatchObject({ ok: false })
+    expect(await invoke(channels.getVocalPackPath)).not.toBe('')
+  })
+
   it.each(['model folder', 'models root'])(
     'refuses to follow a junction at the %s',
     async (location) => {
@@ -96,12 +172,38 @@ describe('stem model removal IPC', () => {
     }
   )
 
+  it('waits for aborted file cleanup before starting a retry', async () => {
+    let finish!: () => void
+    const ensure = vi.spyOn(ModelStore.prototype, 'ensureDownloaded')
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+      .mockResolvedValue(undefined)
+    const first = invoke(channels.ensureVocalPack)
+    invoke(channels.cancelVocalPackDownload)
+    const retry = invoke(channels.ensureVocalPack)
+    expect(await invoke(channels.ensureVocalPack)).toMatchObject({ ok: false })
+    expect(ensure).toHaveBeenCalledOnce()
+    finish()
+    await first
+    expect(await retry).toEqual({ ok: true })
+    expect(ensure).toHaveBeenCalledTimes(2)
+  })
+
   it('does not remove files while a download is in flight', async () => {
     await seedVocal(dir)
-    vi.spyOn(ModelStore.prototype, 'ensureDownloaded').mockResolvedValue(undefined)
+    vi.spyOn(ModelStore.prototype, 'ensureDownloaded').mockImplementation(async (progress) => {
+      for (const receivedBytes of [1, 2]) {
+        progress?.({ fileIndex: 0, fileCount: 1, fileName: 'model', receivedBytes, totalBytes: 2 })
+      }
+    })
     const pending = invoke(channels.ensureVocalPack)
     expect(await invoke(channels.removeModel, 'vocalPack')).toMatchObject({ ok: false })
     await pending
+    expect(logMain).toHaveBeenCalledWith('INFO ', 'stem-perf', expect.stringMatching(
+      /action=download .*outcome=complete filesStarted=1 receivedBytes=2 durationMs=/
+    ))
+    expect(logMain).toHaveBeenCalledWith('INFO ', 'stem-perf', expect.stringMatching(
+      /action=remove .*outcome=failed durationMs=/
+    ))
     expect(await invoke(channels.getVocalPackState)).toMatchObject({ installed: true })
   })
 })

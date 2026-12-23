@@ -24,6 +24,7 @@ Before hand-rolling chrome, use the existing component classes from
   `.dialog-body`, `.dialog-footer`
 - `.dialog-btn-primary`, `.dialog-btn-cancel`, `.dialog-btn-destructive`
 - `.app-select` (+ `.app-select-dense`) — every native dropdown
+- `.radio-group` — one compact box per set of mutually exclusive choices
 
 Shared components, likewise:
 
@@ -168,41 +169,39 @@ class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-10
 - **Numeric / time / value fields:** add `font-mono text-right` and
   `tabular-nums` for alignment; use the `no-spinner` class to hide native number
   spinners.
-- **Checkboxes / radios / native range:** tint with `accent-sky-500` (or
-  `accent-sky-400` for the master volume slider). Checkboxes and radios need no
-  focus utility — the browser ring is cleared for them in the base layer (§6).
-- **Choosing between a small fixed set of options** (a preference, a mode): use
-  the **radio-card list** pattern — a `<label>` per option in a `space-y-2`
-  column. **Canonical card:**
+- **Checkboxes / native range:** tint with `accent-sky-500` (or
+  `accent-sky-400` for the master volume slider).
+- **Radio buttons:** put **all options for one setting in a single
+  `.radio-group` box** everywhere in the app. Only the group has a border,
+  background and rounded corners.
+  Do not put individual options in cards, add gaps between rows, or outline
+  the selected row. Use native radios so arrow keys and labels work.
 
   ```html
-  <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
-    <input v-model="…" type="radio" name="…" value="…" class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500">
-    <span class="min-w-0 flex-1 truncate leading-tight">
-      <span class="font-medium text-zinc-200">Label</span>
-      <span class="text-zinc-500"> — short description</span>
-    </span>
-  </label>
+  <div class="radio-group" role="radiogroup" aria-label="GPU provider">
+    <label v-for="choice in choices" :key="choice.name">
+      <input v-model="provider" type="radio" name="stem-gpu-provider" :value="choice.name">
+      <span class="font-medium text-zinc-200">{{ labels[choice.name] }}</span>
+      <span class="ml-auto truncate text-[11px] text-zinc-400">{{ choice.hint }}</span>
+    </label>
+  </div>
   ```
 
-  Rules for these cards:
-  - **Label and description share one line** — `Label — description`, label
-    `font-medium text-zinc-200`, description `text-zinc-500`, never stacked on
-    separate `block` lines. The text span is `min-w-0 flex-1 truncate` so it
-    stays a single row.
-  - **Keep the description short** (a few words) so the whole card stays **one
-    line tall** — if it can't be said in a short phrase, it doesn't belong in the
-    description; trim it or move detail to the section's intro paragraph.
-  - Card chrome is fixed: `rounded-md` corners and `px-3 py-2.5` padding (a
-    comfortable, not cramped, row). The radio input is
-    `h-4 w-4 shrink-0 cursor-pointer accent-sky-500`.
-  - This is the single standard for option pickers in settings/preferences —
-    **do not** use a native `<select>` dropdown there (it also drags in the
-    browser focus ring; see §6). Reserve native `<select>` for long or dynamic
-    lists (e.g. device pickers, many sample rates) and still style it with
-    `.app-select` (§5).
-  - A bare radio row with only a label (no description) keeps the same chrome and
-    just drops the description span.
+  - Give the set an accessible name via a surrounding `fieldset` and
+    `legend`, or a named `radiogroup`. All radios in a set share a `name`
+    unique to that set. Put headings, help and actions outside the box.
+  - Each direct child `<label>` is a clickable row. `style.css` owns radio
+    size, accent, row padding, hover, disabled and keyboard focus states.
+    Keep optional descriptions on the same line as the label. Use a short
+    muted hint or right-aligned status; put longer explanations outside.
+  - Add `.radio-group-inline` for short horizontal choices such as strength.
+    Add `.radio-group-dense` for tight panels such as the Clip Editor.
+    Both keep the single outer box.
+  - For a row with an independent control, use a `.radio-row` wrapper.
+    The first child is the radio label; put the separately labelled field
+    or checkbox beside it, never inside it. See `PreferencesAudioTab.vue`.
+  - Prefer radios for small fixed sets. Reserve `.app-select` for long
+    or dynamic lists and tight chrome such as the status bar.
 - **Disabled:** `disabled:opacity-50` (or `disabled:opacity-40` in dense panels)
   plus `disabled:cursor-not-allowed`; never just hide the control.
 - Text, number and other typing fields sit on `zinc-950` even inside a
@@ -218,12 +217,9 @@ ever see that on a control, the control is wrong and must be fixed.
 - Every focusable element pairs `outline-none` (or `focus:outline-none`).
   Indicate focus by **recolouring the border to the accent**:
   `focus:border-sky-500`. Wrapper groups may use `focus-within:border-sky-500`.
-- **Checkboxes and radios are reset centrally** — `style.css` clears the outline
-  for `input[type=checkbox]` and `input[type=radio]` in the base layer, so their
-  call sites carry only `accent-sky-500` and sizing. They are the one control
-  with nowhere to put a per-call-site reset (no border to recolour, and `accent`
-  is their whole styling), so repeating `outline-none` on every one of them
-  would only mean the next new checkbox silently brings the ring back.
+- **Checkboxes and radios are reset centrally** in `style.css`, including in
+  teleported dialogs. Radio keyboard focus tints the row and highlights the
+  shared group border. Do not add focus utilities to individual radios.
 - **Native `<select>` is the most common offender** — it does NOT inherit a
   global reset, so it must carry `outline-none focus:border-sky-500`. Using
   `.app-select` (§5) covers this; a bare `<select>` without `outline-none` shows

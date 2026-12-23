@@ -70,6 +70,42 @@ SOFTWARE.
   BSD-3-Clause text is in
   `backend/build/_deps/ixwebsocket-src/LICENSE.txt`.
 
+### Protozero — © 2022 Mapbox
+
+- **Licence**: BSD 2-Clause.
+- **Source**: <https://github.com/mapbox/protozero>
+- **Notice**: Header-only Protobuf reader and writer for the GPU RoFormer
+  graphs. The licence from `backend/build/_deps/protozero-src/LICENSE.md` is:
+
+```text
+Copyright (C) 2022, Mapbox.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in
+   the documentation and/or other materials provided with the
+   distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ### Rubber Band Library — © Particular Programs Ltd. and contributors
 
 - **Licence**: GNU General Public License v2 or later (GPL-2.0+).
@@ -176,6 +212,17 @@ SOFTWARE.
   These runtimes are not downloaded on first use. Model weights are downloaded
   separately as described below.
 
+### Windows ML (optional Windows component) — © Microsoft
+
+- **Licence**: Microsoft Windows ML Runtime software licence terms, in
+  `winml_sdk-src/license.txt` under the build's `_deps` directory. See also
+  `ThirdPartyNotices.txt` there and the [provider-specific terms](https://learn.microsoft.com/en-us/windows/ai/new-windows-ml/supported-execution-providers).
+- **Use**: The MSVC GPU build uses the catalogue C declarations from
+  `Microsoft.Windows.AI.MachineLearning` 2.5.103 at compile time. Silverdaw
+  does not redistribute this package, the Windows App Runtime framework or
+  vendor providers. It can use an installed Windows framework and ask Windows
+  to install a compatible provider at the user's request.
+
 ## Frontend (Electron + Vue)
 
 ### Electron, Chromium, Node.js
@@ -220,18 +267,17 @@ SOFTWARE.
 Managed downloads go under `%USERPROFILE%\Silverdaw\Models\<manifest-id>`,
 not in the release package. The downloader checks newly fetched files against
 pinned SHA-256 hashes. Adopting existing model files checks expected names and
-byte sizes; it does not rehash them.
+byte sizes; it does not rehash them. Separately, before optimising either
+RoFormer graph in memory, the GPU loader checks its size and SHA-256.
 
 ### htdemucs fine-tuned — 4-stem separation model (backup)
 
 - **Licence**: MIT — © Meta Platforms, Inc. (Demucs). ONNX export ©
   StemSplitio, also MIT.
-- **Use**: the backup 4-stem (vocals/drums/bass/other) separation model — used
-  for vocals, drums or bass when their quality pack is absent or the user
-  enables "Always use the backup model". A partial selection containing
-  `other` uses its backup model; a four-stem run computes `other` as the
-  residual, even in backup mode. The normal first-use flow offers the
-  RoFormer quality packs; the backup is fetched when needed.
+- **Use**: the backup model supplies **Other** when the selection omits
+  vocals, drums or bass. **Always use the backup model** selects htdemucs-ft
+  for the whole job. With all four stems selected, Silverdaw calculates
+  **Other** by subtraction even in backup mode.
 - **Source**: <https://huggingface.co/StemSplitio/htdemucs-ft-onnx>
   (re-hosted byte-identically by Silverdaw at
   <https://huggingface.co/silverdaw/htdemucs-ft-onnx> so every model ships from
@@ -243,8 +289,9 @@ byte sizes; it does not rehash them.
   (`SYH99999/MelBandRoformerBigSYHFTV1Fast`); ONNX export © musetric, also MIT.
   Architecture from *Mel-Band RoFormer* (Wang, Lu, Won; arXiv:2310.01809) /
   `lucidrains/BS-RoFormer` (MIT).
-- **Use**: higher-quality vocal model, used automatically for vocals once
-  installed (in place of the htdemucs backup) unless the user forces the backup.
+- **Use**: the default vocal model. When installed, it also helps remove
+  vocals from the rhythm model's input, even if only drums or bass are
+  requested.
 - **Source**: <https://huggingface.co/musetric/vocal-separation-roformer-onnx>
   (re-hosted byte-identically by Silverdaw at
   <https://huggingface.co/silverdaw/mel-band-roformer-vocals-onnx> for a stable
@@ -261,9 +308,9 @@ byte sizes; it does not rehash them.
   Architecture from `lucidrains/BS-RoFormer` (MIT). Silverdaw exports the
   checkpoint to a host-STFT ONNX (STFT/iSTFT stripped out of the graph) using an
   MIT export pipeline derived from `elicwhite/bs-roformer-web`.
-- **Use**: higher-quality drums + bass model, used automatically for drums and
-  bass once installed (in place of the htdemucs backup) unless the user forces
-  the backup. One model run extracts both drums and bass.
+- **Use**: primary drums and bass model unless the user forces the backup.
+  One inference pass covers both parts. Silverdaw reconstructs only the
+  requested drums and bass outputs.
 - **Source**: <https://github.com/ZFTurbo/Music-Source-Separation-Training>
   (checkpoint + config, v1.0.12). Silverdaw's host-STFT ONNX export is
   distributed at

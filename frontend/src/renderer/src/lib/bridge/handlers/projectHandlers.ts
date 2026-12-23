@@ -15,6 +15,8 @@ import { useScratchSessionStore } from '@/stores/scratchSessionStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import * as engineRecovery from '@/lib/engineRecovery'
+import { resetStemFlowForProject } from '@/lib/stems/stemSeparationFlow'
+import { reconcileStemPlacements } from '@/lib/stems/stemClipPlacement'
 import { clearAutosaveBucket } from '@/lib/autosave'
 import { log } from '@/lib/log'
 import type { BridgeInboundHandlers } from '@/lib/bridge/handlerTypes'
@@ -35,6 +37,7 @@ export const projectBridgeHandlers: BridgeInboundHandlers<
 > = {
   PROJECT_STATE: (payload) => {
     if (payload.reset === true) {
+      resetStemFlowForProject()
       // Queue the main-process root switch before snapshot hydration issues any media IPC.
       window.silverdaw.confirmActiveProject(payload.filePath, payload.name, true)
       useScratchEditorStore().close()
@@ -42,11 +45,14 @@ export const projectBridgeHandlers: BridgeInboundHandlers<
     }
     // Authoritative snapshot after AUTH reconciles optimistic state.
     useProjectStore().applyProjectStateSnapshot(payload)
-    useAppStore().finishRecentProjectOpen()
-    // Only a replacement snapshot means the requested new/opened project has landed.
-    // The initial boot snapshot arrives in the same tick that releases a deferred
-    // start-screen action, so clearing on it would unlock the buttons mid-flight.
-    if (payload.reset === true) useAppStore().finishProjectAction()
+    reconcileStemPlacements(payload)
+    const app = useAppStore()
+    app.finishRecentProjectOpen()
+    // The boot snapshot releases deferred requests but does not complete them.
+    if (payload.reset === true) {
+      if (payload.filePath === null) app.dismissStartScreen()
+      app.finishProjectAction()
+    }
     const transport = useTransportStore()
     const isInitialBridgeSnapshot = !transport.bridgeReady
     // Only a snapshot that replaces the project (load / new) or that follows an
@@ -60,7 +66,7 @@ export const projectBridgeHandlers: BridgeInboundHandlers<
       transport.resetPlaybackForProjectChange()
     }
     transport.setBridgeReady(true)
-    if (payload.reset === true && payload.filePath) void useAppStore().refreshRecentProjects()
+    if (payload.reset === true && payload.filePath) void app.refreshRecentProjects()
     if (isInitialBridgeSnapshot) {
       useAudioDeviceStore().requestInitialList()
       void useMidiDeviceStore().applyEnabledInputsOnReady()

@@ -143,6 +143,12 @@ void shutdown()
     g_initialised = false;
 }
 
+bool isEnabled(Level level)
+{
+    std::scoped_lock lock(g_mutex);
+    return level == Level::Error || (g_initialised && level >= g_minLevel);
+}
+
 void write(Level level, const char* tag, const juce::String& message)
 {
     std::scoped_lock lock(g_mutex);

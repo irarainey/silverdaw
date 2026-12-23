@@ -5,7 +5,7 @@ if(POLICY CMP0091)
 endif()
 
 project(SilverdawBackend
-    VERSION 1.14.0
+    VERSION 2.0.0
     DESCRIPTION "Silverdaw headless audio backend"
     LANGUAGES C CXX)
 
@@ -312,17 +312,9 @@ endif()
 option(SILVERDAW_ENABLE_STEM_SEPARATION
     "Fetch ONNX Runtime and build the stem-separation engine" ON)
 
-# GPU acceleration for stem separation via the DirectML execution provider.
-# ON by default on Windows x64: the DirectML "superset" ONNX Runtime runs on the
-# CPU *and* any DirectX 12 GPU from a single bundled onnxruntime.dll, so one
-# build serves every machine — GPU when present (gated by detection), CPU
-# otherwise. It is sourced from NuGet (the DirectML EP is not in the GitHub CPU
-# release) and ships DirectML.dll alongside the executable. Set this OFF to build
-# against the CPU-only GitHub ONNX Runtime instead (no GPU support, no
-# DirectML.dll). The same .onnx weights run on either, so there is no
-# GPU-specific model. GPU acceleration must be validated on real GPU hardware.
+# Retain the existing build switch for the GPU build and its app-local fallback.
 option(SILVERDAW_ONNXRUNTIME_DIRECTML
-    "Build stem separation against a DirectML-capable ONNX Runtime (GPU)" ON)
+    "Enable Windows ML acceleration with DirectML fallback" ON)
 
 if(SILVERDAW_ENABLE_STEM_SEPARATION AND NOT (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8))
     message(WARNING
@@ -333,14 +325,7 @@ endif()
 
 if(SILVERDAW_ENABLE_STEM_SEPARATION)
     if(SILVERDAW_ONNXRUNTIME_DIRECTML)
-        # GPU build: the DirectML execution provider ships only in the NuGet
-        # ONNX Runtime, which tops out a couple of minor versions behind the
-        # GitHub CPU release. This single "superset" onnxruntime.dll runs on the
-        # CPU *and* any DirectX 12 GPU (the DML EP is compiled into it), so the
-        # same .onnx weights work either way — no GPU-specific model. NuGet
-        # packages are plain zips, so FetchContent extracts them like any archive.
-        # The DML EP has a runtime dependency on DirectML.dll (from the separate
-        # Microsoft.AI.DirectML package), which is copied next to the executable.
+        # Compile against the oldest supported ORT ABI, also used by the fallback.
         set(ORT_DML_VERSION "1.24.4"
             CACHE STRING "Microsoft.ML.OnnxRuntime.DirectML NuGet version")
         set(ORT_DML_SHA256
@@ -358,11 +343,27 @@ if(SILVERDAW_ENABLE_STEM_SEPARATION)
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
         FetchContent_MakeAvailable(onnxruntime_dml)
 
+        # Only the catalogue C headers are used. Windows services the optional
+        # framework; the app-local ORT remains the Windows 10/offline fallback.
+        FetchContent_Declare(winml_sdk
+            URL https://api.nuget.org/v3-flatcontainer/microsoft.windows.ai.machinelearning/2.5.103/microsoft.windows.ai.machinelearning.2.5.103.nupkg
+            URL_HASH SHA256=dabf9237c01a9a4801009ed1a099bc9704ae46ce531a3fc74cada77aebec5097
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+        FetchContent_MakeAvailable(winml_sdk)
+
         FetchContent_Declare(directml
             URL https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/${DIRECTML_VERSION}/microsoft.ai.directml.${DIRECTML_VERSION}.nupkg
             URL_HASH SHA256=${DIRECTML_SHA256}
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
         FetchContent_MakeAvailable(directml)
+
+        # Header-only Protobuf reader/writer for the in-memory RoFormer graphs.
+        FetchContent_Declare(protozero
+            URL https://codeload.github.com/mapbox/protozero/tar.gz/refs/tags/v1.8.2
+            URL_HASH SHA256=68d1df951b4d8397355c8fc9ffed40d9c06282a877fe847403feac6edcee3ef1
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+            SOURCE_SUBDIR include)
+        FetchContent_MakeAvailable(protozero)
 
         set(ORT_INCLUDE_DIR "${onnxruntime_dml_SOURCE_DIR}/build/native/include")
         set(ORT_LIB "${onnxruntime_dml_SOURCE_DIR}/runtimes/win-x64/native/onnxruntime.lib")
@@ -372,7 +373,7 @@ if(SILVERDAW_ENABLE_STEM_SEPARATION)
         set(SILVERDAW_DIRECTML_DLL "${directml_SOURCE_DIR}/bin/x64-win/DirectML.dll"
             CACHE FILEPATH "Path to the bundled DirectML.dll" FORCE)
     else()
-        # CPU build (default): the official ONNX Runtime win-x64 release archive.
+        # CPU-only build: the official ONNX Runtime win-x64 release archive.
         set(ONNXRUNTIME_VERSION "1.26.0"
             CACHE STRING "ONNX Runtime version to fetch")
         # SHA-256 of onnxruntime-win-x64-${ONNXRUNTIME_VERSION}.zip. Bump alongside
@@ -447,6 +448,7 @@ add_library(silverdaw_backend_core STATIC
     src/commands/RecordingCalibrationCommands.cpp
     src/commands/RecordingCommands.cpp
     src/commands/ScratchPatternReplayCommands.cpp
+    src/commands/StemProviderCommands.cpp
     src/commands/StemSeparationCommands.cpp
     src/commands/TrackCommands.cpp
     src/commands/TransitionCommands.cpp
@@ -580,10 +582,12 @@ add_library(silverdaw_backend_core STATIC
     src/plugins/PluginScanWorker.cpp
     # stems (bridge/job plumbing — ONNX-free, always built)
     src/stems/RoformerPerformance.cpp
+    src/stems/StemAudioFiles.cpp
     src/stems/StemAudioPreparation.cpp
     src/stems/StemBroadcast.cpp
     src/stems/StemGpuFallback.cpp
     src/stems/StemProgressCoalescer.cpp
+    src/stems/StemProgressPlan.cpp
     src/stems/StemSeparationEngine.cpp
     src/stems/StemVocalCleanup.cpp
     src/stems/MelRoformerSpectral.cpp
@@ -648,12 +652,23 @@ if(SILVERDAW_ENABLE_STEM_SEPARATION)
     if(SILVERDAW_ONNXRUNTIME_DIRECTML)
         target_compile_definitions(silverdaw_backend_core PUBLIC SILVERDAW_ONNXRUNTIME_DIRECTML=1)
         target_link_libraries(silverdaw_backend_core PUBLIC dxgi)
+        target_sources(silverdaw_backend_core PRIVATE src/stems/GpuRoformerGraph.cpp)
+        if(MSVC)
+            target_sources(silverdaw_backend_core PRIVATE
+                src/stems/WindowsMLRuntime.cpp src/stems/WindowsMLProviders.cpp)
+            target_include_directories(silverdaw_backend_core PRIVATE "${winml_sdk_SOURCE_DIR}/include")
+            target_compile_definitions(silverdaw_backend_core PUBLIC SILVERDAW_WINDOWS_ML=1)
+            target_link_libraries(silverdaw_backend_core PUBLIC runtimeobject onecoreuap d3d12)
+        endif()
+        set_source_files_properties(src/stems/GpuRoformerGraph.cpp PROPERTIES
+            INCLUDE_DIRECTORIES "${protozero_SOURCE_DIR}/include")
     endif()
     # The real ONNX inference is only compiled when stem separation is enabled;
     # the factory falls back to a stub otherwise.
     target_sources(silverdaw_backend_core PRIVATE
         src/stems/InferenceThreads.cpp
         src/stems/StemOnnxProvider.cpp
+        src/stems/StemOnnxSessions.cpp
         src/stems/OnnxStemSeparator.cpp
         src/stems/MelRoformerVocals.cpp
         src/stems/BsRoformerRhythm.cpp
@@ -744,16 +759,10 @@ add_custom_target(SilverdawMidiMappings
     COMMENT "Copying MIDI controller profiles next to backend executable")
 add_dependencies(SilverdawBackend SilverdawMidiMappings)
 
-# Delay-load onnxruntime.dll so the large ML runtime (and its transitive VC++ runtime
-# dependency chain) is NOT mapped into the process at startup — the Windows loader binds
-# it lazily on first use (stem separation only), not before main(). This shortens cold
-# launch (less to page in / AV-scan at process start) with no runtime downside: the DLL
-# still ships app-local next to the exe (copied below), so the delayed load resolves the
-# first time a stem-separation session is created. Requires delayimp.lib. Stems are never
-# constructed at static-init time, so nothing forces the DLL to load early.
+# Resolve ORT on first use. The backend, tests and probes must select the same runtime.
 if(SILVERDAW_ENABLE_STEM_SEPARATION AND MSVC)
-    target_link_options(SilverdawBackend PRIVATE "/DELAYLOAD:onnxruntime.dll")
-    target_link_libraries(SilverdawBackend PRIVATE delayimp)
+    target_link_options(silverdaw_backend_core INTERFACE "/DELAYLOAD:onnxruntime.dll")
+    target_link_libraries(silverdaw_backend_core INTERFACE delayimp)
 endif()
 
 # ─── ONNX Runtime DLL (bundled, MIT) ─────────────────────────────────────
@@ -889,6 +898,7 @@ if(SILVERDAW_BUILD_TESTS)
         tests/BeatRepeatTests.cpp
 tests/MixdownRenderTests.cpp
         tests/StemSeparationTests.cpp
+        tests/StemChunkTests.cpp
         tests/BpmDetectorTests.cpp
         tests/VocalEnhancerTests.cpp
         tests/VocalDenoiserTests.cpp

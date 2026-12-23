@@ -12,6 +12,7 @@ namespace
 {
 
 using enhancer_dsp::applyHighPass;
+using enhancer_dsp::Checkpoint;
 using enhancer_dsp::expansionGainDb;
 using enhancer_dsp::kContrastBypassDb;
 using enhancer_dsp::kContrastHalfRangeDb;
@@ -83,7 +84,7 @@ inline double sampleDetector(const juce::AudioBuffer<float>& buffer, int i) noex
 
 // One short-window peak level per hop, used to derive robust percentile
 // statistics for the threshold. Returns the window-peak series (linear).
-std::vector<double> windowPeaks(const juce::AudioBuffer<float>& buffer, double sampleRate) noexcept
+std::vector<double> windowPeaks(const juce::AudioBuffer<float>& buffer, double sampleRate, const Checkpoint& checkpoint)
 {
     const double fs = (sampleRate > 0.0 && std::isfinite(sampleRate)) ? sampleRate : 44100.0;
     const int win = std::max(1, static_cast<int>(kEnvelopeWindowMs * 0.001 * fs));
@@ -93,6 +94,8 @@ std::vector<double> windowPeaks(const juce::AudioBuffer<float>& buffer, double s
     peaks.reserve(static_cast<size_t>(numSamples / win) + 1);
     for (int start = 0; start < numSamples; start += win)
     {
+        if (checkpoint)
+            checkpoint();
         const int end = std::min(start + win, numSamples);
         double peak = 0.0;
         for (int i = start; i < end; ++i)
@@ -106,8 +109,8 @@ std::vector<double> windowPeaks(const juce::AudioBuffer<float>& buffer, double s
 // envelope. Instant attack keeps the envelope pinned to the loudest recent peak
 // so transient onsets are never dulled; the hold then release closes the gain
 // smoothly into the gaps. A single shared gain is applied to every channel.
-void applyExpander(juce::AudioBuffer<float>& buffer, double sampleRate,
-                   double thresholdDb, const StrengthParams& params, double rangeDb) noexcept
+void applyExpander(juce::AudioBuffer<float>& buffer, double sampleRate, double thresholdDb,
+                   const StrengthParams& params, double rangeDb, const Checkpoint& checkpoint)
 {
     const double fs = (sampleRate > 0.0 && std::isfinite(sampleRate)) ? sampleRate : 44100.0;
     const double slope = params.ratio - 1.0;
@@ -124,6 +127,8 @@ void applyExpander(juce::AudioBuffer<float>& buffer, double sampleRate,
 
     for (int i = 0; i < numSamples; ++i)
     {
+        if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+            checkpoint();
         const double detector = sampleDetector(buffer, i);
         if (detector >= env)
         {
@@ -152,13 +157,13 @@ void applyExpander(juce::AudioBuffer<float>& buffer, double sampleRate,
 // anchored to a robust active level, with contrast-based self-bypass for dense or
 // continuous material. Implemented as a helper so its early returns skip only the
 // cleanup, never the enhancement stage that follows.
-void applyCleanupExpander(juce::AudioBuffer<float>& buffer, double sampleRate,
-                          const StrengthParams& params) noexcept
+void applyCleanupExpander(juce::AudioBuffer<float>& buffer, double sampleRate, const StrengthParams& params,
+                          const Checkpoint& checkpoint)
 {
     // Anchor the threshold to a robust high percentile of the level so a single
     // loud transient cannot skew it, and read the gap floor for the contrast
     // guard below.
-    const auto peaks = windowPeaks(buffer, sampleRate);
+    const auto peaks = windowPeaks(buffer, sampleRate, checkpoint);
     const double activeLevel = percentile(peaks, 0.95);
     if (activeLevel <= kSilenceFloor) return; // silent after the high-pass
 
@@ -173,7 +178,7 @@ void applyCleanupExpander(juce::AudioBuffer<float>& buffer, double sampleRate,
     const double rangeDb = contrastDb < kContrastHalfRangeDb ? params.rangeDb * 0.5 : params.rangeDb;
 
     const double thresholdDb = activeDb - params.thresholdBelowDb;
-    applyExpander(buffer, sampleRate, thresholdDb, params, rangeDb);
+    applyExpander(buffer, sampleRate, thresholdDb, params, rangeDb, checkpoint);
 }
 
 // Transient designer: emphasises the leading edge of each hit. A fast and a slow
@@ -182,7 +187,8 @@ void applyCleanupExpander(juce::AudioBuffer<float>& buffer, double sampleRate,
 // is. On sustained or steady material the two envelopes converge, so the gain
 // returns to unity and the timbre is left untouched. One shared gain per sample is
 // applied to every channel to preserve the stereo image.
-void applyTransientDesigner(juce::AudioBuffer<float>& buffer, double sampleRate, double boostDb) noexcept
+void applyTransientDesigner(juce::AudioBuffer<float>& buffer, double sampleRate, double boostDb,
+                            const Checkpoint& checkpoint)
 {
     if (! (boostDb > 0.0)) return;
     const double fs = (sampleRate > 0.0 && std::isfinite(sampleRate)) ? sampleRate : 44100.0;
@@ -200,6 +206,8 @@ void applyTransientDesigner(juce::AudioBuffer<float>& buffer, double sampleRate,
 
     for (int i = 0; i < numSamples; ++i)
     {
+        if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+            checkpoint();
         const double d = sampleDetector(buffer, i);
         fastEnv = d > fastEnv ? fastAtk * fastEnv + (1.0 - fastAtk) * d
                               : fastRel * fastEnv + (1.0 - fastRel) * d;
@@ -239,8 +247,8 @@ const char* drumEnhanceStrengthToString(DrumEnhanceStrength strength) noexcept
     }
 }
 
-void DrumEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate,
-                           const DrumEnhanceOptions& options)
+void DrumEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate, const DrumEnhanceOptions& options,
+                           const Checkpoint& checkpoint)
 {
     if (! options.enabled) return;
     if (buffer.getNumChannels() <= 0 || buffer.getNumSamples() <= 0) return;
@@ -259,16 +267,16 @@ void DrumEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate,
         transientBoostDb *= 0.4;
     }
 
-    sanitiseInPlace(buffer);
-    applyHighPass(buffer, sampleRate, params.highPassHz);
+    sanitiseInPlace(buffer, checkpoint);
+    applyHighPass(buffer, sampleRate, params.highPassHz, checkpoint);
 
     // Cleanup first (may self-bypass on dense/continuous or silent material)...
-    applyCleanupExpander(buffer, sampleRate, params);
+    applyCleanupExpander(buffer, sampleRate, params, checkpoint);
 
     // ...then always shape the transients for punch, with a soft limiter so the
     // boosted onsets can never hard-clip. Both are no-ops on silence.
-    applyTransientDesigner(buffer, sampleRate, transientBoostDb);
-    softLimitInPlace(buffer);
+    applyTransientDesigner(buffer, sampleRate, transientBoostDb, checkpoint);
+    softLimitInPlace(buffer, checkpoint);
 }
 
 } // namespace silverdaw

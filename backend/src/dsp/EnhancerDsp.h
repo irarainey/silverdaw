@@ -8,12 +8,15 @@
 
 #pragma once
 
+#include <functional>
 #include <juce_audio_basics/juce_audio_basics.h>
-
 #include <vector>
 
 namespace silverdaw::enhancer_dsp
 {
+// The worker can throw at a checkpoint without resetting filters between blocks.
+using Checkpoint = std::function<void()>;
+constexpr int kCheckpointFrames = 16384;
 
 // Below this peak/level a stem is treated as silent: thresholds become
 // meaningless and we must never divide by (or take the log of) zero.
@@ -55,18 +58,22 @@ Biquad designButterHighPass(double sampleRate, double freqHz) noexcept;
 // below Nyquist.
 Biquad designButterLowPass(double sampleRate, double freqHz) noexcept;
 
+bool finiteBuffer(const juce::AudioBuffer<float>& buffer, const Checkpoint& checkpoint);
+float bufferPeak(const juce::AudioBuffer<float>& buffer, const Checkpoint& checkpoint);
+
 // Replaces any non-finite sample with zero so a stray NaN/Inf from the model can
 // never poison the filter state, the level statistics, or the output WAV.
-void sanitiseInPlace(juce::AudioBuffer<float>& buffer) noexcept;
+void sanitiseInPlace(juce::AudioBuffer<float>& buffer, const Checkpoint& checkpoint = {});
 
 // Per-channel high-pass over the whole buffer using a fresh Butterworth section.
-void applyHighPass(juce::AudioBuffer<float>& buffer, double sampleRate, double freqHz) noexcept;
+void applyHighPass(juce::AudioBuffer<float>& buffer, double sampleRate, double freqHz,
+                   const Checkpoint& checkpoint = {});
 
 // Soft-knee peak safety. Samples below the knee pass through unchanged (so steady
 // levels and the body of the signal are untouched); only peaks pushed past the
 // knee are smoothly compressed toward the ceiling, avoiding hard-clip distortion
 // without altering the rest of the signal.
-void softLimitInPlace(juce::AudioBuffer<float>& buffer) noexcept;
+void softLimitInPlace(juce::AudioBuffer<float>& buffer, const Checkpoint& checkpoint = {});
 
 // Soft-knee downward-expansion static curve. `overDb` is the detector level in dB
 // relative to the threshold; returns the gain (dB, <= 0). The knee makes the

@@ -6,9 +6,14 @@
 // on). Keeping the interface free of any ONNX include lets the engine and its
 // tests build and run with an injected fake separator on every platform.
 
+#include <algorithm>
+#include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <juce_core/juce_core.h>
@@ -49,6 +54,9 @@ struct StemResultFile
     double sampleRate = 0.0;
     double durationMs = 0.0;
     int channelCount = 0;
+    juce::File peaksFile;
+    int peakCount = 0;
+    double peaksPerSecond = 0.0;
 };
 
 struct StemSeparationResult
@@ -98,11 +106,13 @@ struct StemSeparationRequest
     // Canonical names of the stems the user chose to extract. Empty means all
     // four; implementations skip inference for any stem not listed.
     std::vector<juce::String> stems;
-    // Overlap-add window overlap fraction in [0, 1). Higher overlaps the
-    // inference windows more, smoothing segment seams at the cost of more
-    // model runs (slower). Resolved from the requested quality preset by the
-    // command layer; the default mirrors the "balanced" preset.
-    double overlap = 0.25;
+    bool selects(const char* stem) const
+    {
+        return stems.empty() || std::find(stems.begin(), stems.end(), juce::String(stem)) != stems.end();
+    }
+    // Higher overlap smooths window joins at the cost of more model runs.
+    static constexpr double kBalancedOverlap = 0.15;
+    double overlap = kBalancedOverlap;
     // Test-time augmentation passes (the demucs `shifts` trick) applied to the
     // VOCALS stem only — vocals are the artefact-sensitive stem and shifting the
     // other specialists would multiply cost for little gain. Each extra shift is
@@ -116,6 +126,7 @@ struct StemSeparationRequest
     // command layer resolves this from the renderer's gated `stems.useGpu`
     // preference, so a machine without a GPU never sets it.
     bool useGpu = false;
+    juce::String gpuProvider{"auto"};
     // Optional post-separation cleanup applied to the VOCALS stem only (other
     // stems are written untouched). Off by default; resolved by the command
     // layer from the `stems.enhanceVocals`/`stems.vocalEnhanceStrength`
@@ -152,15 +163,33 @@ struct StemSeparationRequest
     OtherEnhanceOptions otherEnhance{};
 };
 
-// Progress sink: stage is one of "prepare" / "separate" / "write"; percent 0..100.
-// `detail` carries optional context for the current step (e.g. the stem name
-// being separated) so the UI can show real per-stem progress; "" when n/a.
-using StemProgressFn = std::function<void(const char* stage, double percent, const char* detail)>;
+inline constexpr std::array<const char*, 4> kStemNames{"vocals", "drums", "bass", "other"};
+
+struct StemChunkTotals
+{
+    int total = 0;
+    std::array<int, kStemNames.size()> byStem{};
+    bool sharedRhythm = false;
+};
+
+struct StemProgress
+{
+    const char* stage;
+    double percent;
+    const char* detail;
+    int completedChunks = 0;
+    StemChunkTotals chunks{};
+    int vocalCleanupPercent = -1;
+    juce::String gpuProvider;
+};
+using StemProgressFn = std::function<void(const StemProgress&)>;
 // Per-stem completion sink: invoked on the worker thread the instant a stem's
 // WAV is written, so the UI can place its track while later stems still run.
 using StemReadyFn = std::function<void(const StemResultFile& stem)>;
 // Polled at safe points so a long separation can bail promptly on cancel.
 using StemCancelFn = std::function<bool()>;
+enum class StemPreloadModel { Next, Vocals, Rhythm, BackupVocals };
+using StemPreloadStopFn = std::function<bool(StemPreloadModel)>;
 
 // Thrown by `separate` on any failure; the engine maps it to STEM_FAILED.
 struct StemSeparationError : std::runtime_error
@@ -173,10 +202,35 @@ struct StemSeparationError : std::runtime_error
     StemFailureCode code;
 };
 
+inline void throwIfStemCancelled(const StemCancelFn& shouldCancel)
+{
+    if (shouldCancel && shouldCancel())
+        throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
+}
+
 class StemSeparator
 {
   public:
     virtual ~StemSeparator() = default;
+
+    // Message thread: speculative loads are scheduled only while separation is idle.
+    void preloadAsync(StemSeparationRequest request, juce::ThreadPool& pool);
+    void cancelPreload(const juce::String& jobId, juce::ThreadPool& pool);
+    void invalidateModelAsync(const juce::String& kind, juce::ThreadPool& pool);
+    void claimPreload(const StemSeparationRequest& request, const std::atomic<bool>& cancelFlag);
+
+    // Worker only: hand over the session cache, including on an early decode failure.
+    auto acquirePreload(const StemProgressFn& report = {})
+    {
+        std::unique_lock lock(preloadMutex, std::try_to_lock);
+        if (!lock.owns_lock())
+        {
+            if (report) report({"load-model", 0.0, "preload"});
+            lock.lock();
+        }
+        // A queued model removal must not destroy sessions during inference.
+        return juce::ScopeGuard{[this, held = std::move(lock)] { releasePreloadedModels(); }};
+    }
 
     // Runs synchronously on the caller's worker thread. Returns the written
     // stems on success or throws StemSeparationError. Implementations must poll
@@ -186,6 +240,18 @@ class StemSeparator
                                           const StemProgressFn& onProgress,
                                           const StemReadyFn& onStemReady,
                                           const StemCancelFn& shouldCancel) = 0;
+
+  protected:
+    virtual int preloadModels(const StemSeparationRequest& /*request*/, const StemPreloadStopFn& /*stop*/) { return 0; }
+    virtual void releasePreloadedModels() noexcept {}
+    virtual void invalidateModel(const juce::String& /*kind*/) noexcept {}
+
+  private:
+    juce::String pickerJobId;
+    struct PreloadSelection;
+    std::shared_ptr<PreloadSelection> pickerSelection;
+    std::atomic<unsigned> preloadGeneration{0};
+    std::mutex preloadMutex;
 };
 
 // Returns the ONNX-backed separator when built with stem separation enabled,

@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 import { useAppMenuActions, type AppMenuActionsDeps } from '@/lib/app/useAppMenuActions'
+import {
+  beginStemSeparation,
+  dismissStemClose,
+  finishStemSeparation,
+  markStemSeparationFinalizing,
+  snapshotStemSeparationState
+} from '@/lib/stemSeparationState'
 import type { DiagnosticLogsResult } from '@shared/types'
 
 const sendBridge = vi.fn()
@@ -91,7 +98,7 @@ function makeDeps(overrides: { bridgeReady?: boolean; modalOpen?: boolean } = {}
     notifications: { pushError: vi.fn(), pushInfo: vi.fn() },
     appStore: {
       recentProjects: [] as { path: string; name: string }[],
-      dismissStartScreen: vi.fn(),
+      finishProjectAction: vi.fn(),
       refreshRecentProjects: vi.fn()
     }
   }
@@ -122,6 +129,7 @@ function makeDeps(overrides: { bridgeReady?: boolean; modalOpen?: boolean } = {}
     openExportTracks: vi.fn(),
     diagnosticsBusy: refs.diagnosticsBusy,
     guardAgainstUnsavedChanges: guard,
+    whenEngineReady: (run: () => void) => run(),
     isModalOpen: () => overrides.modalOpen === true,
     openRecentPath
   } as unknown as AppMenuActionsDeps
@@ -152,6 +160,14 @@ beforeEach(() => {
 })
 
 describe('useAppMenuActions — handleMenuAction', () => {
+  it('unlocks the project picker if the engine cannot accept New Project', () => {
+    const { deps } = makeDeps()
+    vi.mocked(deps.project.requestNewProject).mockReturnValue(false)
+    useAppMenuActions(deps).handleMenuAction('file.newProject')
+    expect(deps.appStore.finishProjectAction).toHaveBeenCalledOnce()
+    expect(deps.notifications.pushError).toHaveBeenCalledOnce()
+  })
+
   it('opens the About dialog even before the bridge is ready', () => {
     const h = makeDeps({ bridgeReady: false })
     const { handleMenuAction } = useAppMenuActions(h.deps)
@@ -251,6 +267,31 @@ describe('useAppMenuActions — handleMenuAction', () => {
     handleMenuAction('app.requestClose')
     expect(h.guard).not.toHaveBeenCalled()
     expect(menuAction).toHaveBeenCalledWith('app.confirmClose')
+  })
+
+  it.each(['file.exit', 'app.requestClose'])('keeps separating when %s is declined', (action) => {
+    const h = makeDeps()
+    beginStemSeparation('job', { sourceItemId: 'src', sourceName: 'Song' }, ['vocals'])
+    useAppMenuActions(h.deps).handleMenuAction(action)
+    expect(snapshotStemSeparationState()?.closeRequest?.confirmed).toBe(false)
+    dismissStemClose()
+    finishStemSeparation('job')
+    expect(h.guard).not.toHaveBeenCalled()
+    expect(menuAction).not.toHaveBeenCalled()
+  })
+
+  it('runs the unsaved-changes guard only once after final imports finish', () => {
+    const h = makeDeps()
+    const { handleMenuAction } = useAppMenuActions(h.deps)
+    beginStemSeparation('job', { sourceItemId: 'src', sourceName: 'Song' }, ['drums'])
+    markStemSeparationFinalizing('job')
+    handleMenuAction('app.requestClose')
+    handleMenuAction('file.exit')
+    expect(h.guard).not.toHaveBeenCalled()
+    expect(menuAction).not.toHaveBeenCalled()
+    finishStemSeparation('job')
+    expect(h.guard).toHaveBeenCalledTimes(1)
+    expect(menuAction).toHaveBeenCalledExactlyOnceWith('app.confirmClose')
   })
 
   it('drops non-essential actions while the bridge is not ready', () => {

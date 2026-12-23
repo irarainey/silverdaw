@@ -11,11 +11,9 @@ namespace silverdaw
 
 using StemVocalCleanupProgressFn = std::function<void(double)>;
 
-void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
-                             const juce::AudioBuffer<float>& normalisedMixture,
-                             float mixtureMean, float mixtureStandardDeviation,
-                             const StemSeparationRequest& request, bool vocalFromRoformer,
-                             const StemVocalCleanupProgressFn& onProgress,
-                             const StemCancelFn& shouldCancel);
+void processStemVocalCleanup(juce::AudioBuffer<float>& vocal, const juce::AudioBuffer<float>& normalisedMixture,
+                             float mixtureMean, float mixtureStandardDeviation, const StemSeparationRequest& request,
+                             bool vocalFromRoformer, const StemVocalCleanupProgressFn& onProgress,
+                             const StemCancelFn& shouldCancel, int denoiseWorkers = 1);
 
 } // namespace silverdaw

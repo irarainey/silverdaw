@@ -8,71 +8,21 @@
 
 #include <onnxruntime_cxx_api.h>
 
-#include "Log.h"
 #include "MelRoformerSpectral.h"
-#include "OnnxLogging.h"
 #include "RoformerPerformance.h"
-#include "StemRunCancellation.h"
-#include "StemSeparator.h"
-#include "StemOnnxProvider.h"
+#include "StemAudioPreparation.h"
+#include "StemOnnxSessions.h"
 
 namespace silverdaw
 {
-namespace
-{
-constexpr int kModelSampleRate = 44100;
-} // namespace
-
-struct MelRoformerVocals::Impl
-{
-    Ort::Env env{makeOrtEnv("silverdaw-roformer")};
-    Ort::SessionOptions sessionOptions;
-    std::unique_ptr<Ort::Session> session;
-    juce::String sessionPath;
-    bool epConfigured = false;
-    bool epUsesGpu = false;
-    MelRoformerSpectral spectral;
-
-    void configureProvider(bool useGpu)
-    {
-        if (epConfigured && epUsesGpu == useGpu) return;
-        session.reset();
-        sessionPath = {};
-        epUsesGpu = configureStemOnnxProvider(sessionOptions, useGpu);
-        epConfigured = true;
-    }
-
-    Ort::Session& sessionFor(const juce::File& modelFile)
-    {
-        const auto& path = modelFile.getFullPathName();
-        const bool cacheHit = session != nullptr && sessionPath == path;
-        const auto started = std::chrono::steady_clock::now();
-        if (session == nullptr || sessionPath != path)
-        {
-            session = std::make_unique<Ort::Session>(env, path.toWideCharPointer(), sessionOptions);
-            sessionPath = path;
-        }
-        const auto duration = std::chrono::duration<double, std::milli>(
-                                  std::chrono::steady_clock::now() - started)
-                                  .count();
-        silverdaw::log::info(
-            "stem-perf",
-            "session model=" + modelFile.getFileNameWithoutExtension() +
-                " configuredProvider=" + (epUsesGpu ? juce::String("directml") : juce::String("cpu")) +
-                " cache=" + (cacheHit ? juce::String("hit") : juce::String("miss")) +
-                " durationMs=" + juce::String(duration, 1));
-        return *session;
-    }
-};
-
-MelRoformerVocals::MelRoformerVocals() : impl(std::make_unique<Impl>()) {}
+MelRoformerVocals::MelRoformerVocals() : spectral(std::make_unique<MelRoformerSpectral>()) {}
 MelRoformerVocals::~MelRoformerVocals() = default;
 
 juce::AudioBuffer<float> MelRoformerVocals::separate(
-    const juce::File& modelFile, const juce::AudioBuffer<float>& mixture, bool useGpu,
+    const juce::File& modelFile, const juce::AudioBuffer<float>& mixture, StemOnnxSessions& sessions,
     double overlap, const std::function<void(double)>& onProgress,
     const std::function<bool()>& shouldCancel,
-    const std::function<void(bool)>& onModelLoadState,
+    const StemModelStateFn& onModelState,
     const juce::String& performanceJobId)
 {
     using Spec = MelRoformerSpectral;
@@ -80,13 +30,6 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
     juce::AudioBuffer<float> vocals(Spec::kChannels, numSamples);
     vocals.clear();
     if (numSamples <= 0) return vocals;
-
-    impl->configureProvider(useGpu);
-    const bool cacheMiss =
-        impl->session == nullptr || impl->sessionPath != modelFile.getFullPathName();
-    if (cacheMiss && onModelLoadState) onModelLoadState(true);
-    Ort::Session& session = impl->sessionFor(modelFile);
-    if (cacheMiss && onModelLoadState) onModelLoadState(false);
 
     using Clock = std::chrono::steady_clock;
     const auto elapsedMs = [](Clock::time_point started)
@@ -96,9 +39,6 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
     RoformerPerformance performance;
     const auto setupStarted = Clock::now();
 
-    Ort::AllocatorWithDefaultOptions allocator;
-    const auto inputName = session.GetInputNameAllocated(0, allocator);
-    const auto outputName = session.GetOutputNameAllocated(0, allocator);
     const auto memInfo = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
 
     // Peak-normalise the whole mixture to 0.9 (the model's expected input scale);
@@ -108,26 +48,11 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
         peak = std::max(peak, mixture.getMagnitude(ch, 0, numSamples));
     const float scale = peak > 1.0e-9f ? 0.9f / peak : 1.0f;
 
-    // Planar, normalised mixture (mono mirrored to stereo if needed).
-    std::vector<float> mixN(static_cast<size_t>(Spec::kChannels) * numSamples, 0.0f);
-    for (int ch = 0; ch < Spec::kChannels; ++ch)
-    {
-        const int srcCh = std::min(ch, mixture.getNumChannels() - 1);
-        const float* src = mixture.getReadPointer(srcCh);
-        float* dst = mixN.data() + static_cast<size_t>(ch) * numSamples;
-        for (int i = 0; i < numSamples; ++i) dst[i] = src[i] * scale;
-    }
-
     std::vector<float> stft(static_cast<size_t>(Spec::kTensorFloats));
     std::vector<float> masks(static_cast<size_t>(Spec::kTensorFloats));
     std::vector<float> chunk(static_cast<size_t>(Spec::kChunkFloats));
     std::vector<float> sep(static_cast<size_t>(Spec::kChunkFloats));
-    // Overlap-add accumulators. `float` is ample here: each output sample is a weighted
-    // sum of only a handful of overlapping chunks (not a long cumulative sum), so float's
-    // precision is far below the audible/output resolution — and it halves the largest
-    // per-run allocation on long songs. `counter` is channel-independent (the recombination
-    // window is the same for every channel), so a single mono weight track suffices.
-    std::vector<float> target(static_cast<size_t>(Spec::kChannels) * numSamples, 0.0f);
+    // Accumulate into the output with one shared weight per stereo frame.
     std::vector<float> counter(static_cast<size_t>(numSamples), 0.0f);
 
     // Hamming chunk-recombination window (reference host uses Hamming here, Hann
@@ -143,64 +68,34 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
                                                        shape.data(), shape.size());
     auto outputTensor = Ort::Value::CreateTensor<float>(memInfo, masks.data(), masks.size(),
                                                         shape.data(), shape.size());
-    const char* inNames[] = {inputName.get()};
-    const char* outNames[] = {outputName.get()};
-    // Chunk stride from the quality preset's overlap: higher overlap blends more
-    // neighbouring windows (smoother seams) at the cost of more model runs. The
-    // chunk recombination is normalised by an accumulated window counter, so any
-    // overlap reconstructs at unity gain.
-    const double ov = juce::jlimit(0.0, 0.9, overlap);
-    const int step = std::max(
-        1, std::min(Spec::kChunkSamples,
-                    static_cast<int>(Spec::kChunkSamples * (1.0 - ov))));
-    const int totalSteps = std::max(1, (numSamples + step - 1) / step);
-    int stepIndex = 0;
+    const auto starts = roformerChunkStarts(numSamples, Spec::kChunkSamples, overlap);
+    const StemModelPass pass{performanceJobId, "vocals", modelFile, static_cast<int>(starts.size()),
+                             shouldCancel, onModelState, true};
+    const int clen = std::min(numSamples, Spec::kChunkSamples);
     performance.setupMs = elapsedMs(setupStarted);
 
-    for (int offset = 0; offset < numSamples; offset += step)
+    for (int cstart : starts)
     {
         if (shouldCancel && shouldCancel())
             throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
 
-        // getChunkWindow: a full chunk anchored inside the track, or the final
-        // chunk pinned to the end, or the whole (short) track.
-        int cstart = offset;
-        int clen = std::min(Spec::kChunkSamples, numSamples - offset);
-        if (offset + Spec::kChunkSamples > numSamples && numSamples >= Spec::kChunkSamples)
-        {
-            cstart = numSamples - Spec::kChunkSamples;
-            clen = Spec::kChunkSamples;
-        }
-
         const auto hostPrepareStarted = Clock::now();
-        std::fill(chunk.begin(), chunk.end(), 0.0f);
-        for (int ch = 0; ch < Spec::kChannels; ++ch)
-        {
-            const float* src = mixN.data() + static_cast<size_t>(ch) * numSamples + cstart;
-            std::copy_n(src, clen,
-                        chunk.begin()
-                            + static_cast<std::ptrdiff_t>(static_cast<size_t>(ch)
-                                                          * Spec::kChunkSamples));
-        }
+        prepareRoformerChunk(mixture, cstart, scale, chunk);
 
-        impl->spectral.analyze(chunk.data(), stft.data());
+        spectral->analyze(chunk.data(), stft.data());
         performance.hostPrepareMs += elapsedMs(hostPrepareStarted);
 
-        const auto inferenceStarted = Clock::now();
-        stems::runCancellable(shouldCancel, [&](Ort::RunOptions& runOptions) {
-            session.Run(runOptions, inNames, &inputTensor, 1, outNames, &outputTensor, 1);
-        });
-        performance.inferenceMs += elapsedMs(inferenceStarted);
+        performance.inferenceMs += sessions.run(pass, performance.chunks + 1, &inputTensor, &outputTensor, 1);
 
         const auto synthesisStarted = Clock::now();
-        impl->spectral.synthesize(stft.data(), masks.data(), sep.data());
+        spectral->synthesize(stft.data(), masks.data(), sep.data());
         performance.synthesisMs += elapsedMs(synthesisStarted);
 
         const auto overlapAddStarted = Clock::now();
         for (int ch = 0; ch < Spec::kChannels; ++ch)
         {
             const float* s = sep.data() + static_cast<size_t>(ch) * Spec::kChunkSamples;
-            float* t = target.data() + static_cast<size_t>(ch) * numSamples + cstart;
+            float* t = vocals.getWritePointer(ch, cstart);
             for (int i = 0; i < clen; ++i)
                 t[i] += s[i] * hwin[static_cast<size_t>(i)];
         }
@@ -211,9 +106,8 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
         }
         performance.overlapAddMs += elapsedMs(overlapAddStarted);
 
-        ++stepIndex;
         ++performance.chunks;
-        if (onProgress) onProgress(static_cast<double>(stepIndex) / totalSteps);
+        if (onProgress) onProgress(static_cast<double>(performance.chunks) / static_cast<double>(starts.size()));
     }
 
     // Finalise the chunk overlap-add and restore the mixture level so the vocal
@@ -223,12 +117,11 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
     for (int ch = 0; ch < Spec::kChannels; ++ch)
     {
         float* out = vocals.getWritePointer(ch);
-        const float* t = target.data() + static_cast<size_t>(ch) * numSamples;
         for (int i = 0; i < numSamples; ++i)
-            out[i] = (t[i] / std::max(counter[static_cast<size_t>(i)], 1.0e-10f)) * inv;
+            out[i] = (out[i] / std::max(counter[static_cast<size_t>(i)], 1.0e-10f)) * inv;
     }
     performance.finaliseMs = elapsedMs(finaliseStarted);
-    logRoformerPerformance(performanceJobId, "vocals", performance);
+    sessions.finishPass(pass, performance);
     if (onProgress) onProgress(1.0);
     return vocals;
 }

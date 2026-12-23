@@ -624,7 +624,7 @@ class ProjectState : public juce::ValueTree::Listener
                         const juce::String& playbackPath = {}, const juce::String& key = {},
                         const juce::String& kind = {}, const juce::String& displayName = {},
                         const juce::String& sourceItemId = {}, const juce::String& sourceClipId = {},
-                        double sourceInMs = -1.0, double sourceDurationMs = -1.0,
+                        std::optional<double> sourceInMs = std::nullopt, double sourceDurationMs = -1.0,
                         int collapsedFlag = -1, const juce::String& mediaId = {});
 
     /** Remove a library item by id. Returns true if it existed. Marks dirty. */

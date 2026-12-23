@@ -60,6 +60,13 @@ export interface ModelStoreDeps {
 
 const SENTINEL_FILE = '.installed'
 
+function downloadPaths(dir: string, manifest: ModelManifest): string[] {
+  return manifest.files.flatMap(({ fileName }) => {
+    const path = join(dir, fileName)
+    return [path, `${path}.part`]
+  })
+}
+
 export class ModelDownloadError extends Error {
   constructor(
     message: string,
@@ -90,10 +97,7 @@ export class ModelStore {
         throw new Error('The model folder is redirected. Remove the files manually.')
       }
     }
-    for (const { fileName } of manifest.files) {
-      await rm(join(dir, fileName), { force: true })
-      await rm(join(dir, `${fileName}.part`), { force: true })
-    }
+    for (const path of downloadPaths(dir, manifest)) await rm(path, { force: true })
     await rm(join(dir, SENTINEL_FILE), { force: true })
   }
 
@@ -105,6 +109,20 @@ export class ModelStore {
   /** Directory holding the model — handed to the backend for ONNX session load. */
   get directory(): string {
     return this.modelDir
+  }
+
+  /** Include incomplete files, but never credit them towards a future download. */
+  async removableBytesBeside(locatedDir?: string): Promise<number> {
+    let bytes = 0
+    for (const path of downloadPaths(this.modelDir, this.manifest)) {
+      const entry = await lstat(path).catch(ignoreMissing)
+      if (entry?.isFile()) bytes += entry.size
+    }
+    if (!bytes || !locatedDir) return bytes
+    // A located folder can be another spelling or a junction to the managed folder.
+    const managed = await stat(this.modelDir, { bigint: true })
+    const located = await stat(locatedDir, { bigint: true }).catch(ignoreMissing)
+    return located && managed.dev === located.dev && managed.ino === located.ino ? 0 : bytes
   }
 
   /**
@@ -307,6 +325,11 @@ export class ModelStore {
   private async writeSentinel(): Promise<void> {
     await writeFile(join(this.modelDir, SENTINEL_FILE), this.manifest.revision, 'utf8')
   }
+}
+
+function ignoreMissing(error: unknown): null {
+  if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
+  throw error
 }
 
 function defaultFetch(url: string, init?: { readonly signal?: AbortSignal }): Promise<FetchResponse> {

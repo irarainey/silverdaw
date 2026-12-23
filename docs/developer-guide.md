@@ -91,12 +91,9 @@ Silverdaw is a digital audio workstation built with a headless JUCE 8 audio engi
             +--------------------------------------------------------------------+
 ```
 
-By default main picks a free port in `[8765, 8784]` at startup so leftover Silverdaw processes can't lock
-new instances out, then hands the value to both the backend (via `--port`) and the renderer
-(via a `bridge:getPort` IPC). A supervisor in the main process then keeps the engine alive for
-the rest of the session: if the backend exits unexpectedly it is respawned on the **same** port
-and AUTH token, so the renderer's WebSocket reconnects transparently (see
-[Engine resilience and recovery](#engine-resilience-and-recovery)).
+By default main picks a free port in `[8765, 8784]` and passes it to the
+backend via `--port`. See [Renderer connection and liveness](#renderer-connection-and-liveness)
+for startup and reconnect behaviour.
 
 Threading invariants:
 
@@ -194,7 +191,9 @@ out of monolithic implementation files.
 
 ## Current status and roadmap
 
-The latest release is **[1.14.0](development-plan.md#release-acceptance-1140)**.
+The next release is **[2.0.0](development-plan.md#release-acceptance-200)**.
+The [2.0.0 changelog](../CHANGELOG.md#200) covers stem model management,
+GPU processing, progress reporting and startup fixes.
 See the [1.14.0 changelog](../CHANGELOG.md#1140) for changes to clip selection,
 project recovery, rendering, effects, automation and export.
 **1.13.0** added [timeline zoom and ruler controls](#timeline-zoom-and-ruler)
@@ -255,9 +254,11 @@ Silverdaw currently supports the core arrangement workflow:
 - Extend a clip edge over an adjacent clip to create a transition. Right-click
   the resulting fade to choose the **Smooth** or **Fade out/in** recipe, or
   remove it; every change is undoable.
-- Split a stereo clip's **Left** and/or **Right** channel onto its own new track
-  (**Transform ▸ Split Stereo Channels…**); each channel becomes a stereo clip carrying
-  only that side, inheriting the source's grid and warping like a stem.
+- [Separate stems](#stem-separation) from a timeline clip onto aligned
+  tracks or from a whole file into the Library.
+- Use **Transform ▸ Split Stereo Channels…** to put either or both sides
+  of a stereo clip on separate tracks. Each new clip carries one side in
+  both channels and uses the source grid and drop-time warp settings.
 - Move clips across tracks with grid snapping, source-beat snapping and `Alt` bypass.
 - Loop-slice a timeline clip into adjacent clips or saved samples:
   **Transform ▸ Chop to Grid** (whole bar down to 1/32) for a quick grid chop, or open the Clip
@@ -546,22 +547,20 @@ Silverdaw currently supports the core arrangement workflow:
   `CHANNEL_SPLIT_READY` (or `CHANNEL_SPLIT_FAILED`); the renderer imports each file
   as a **stem**-kind library item (so cleanup and serialization are shared with
   stems) and drops it on its own new track aligned to the source clip, inheriting
-  the source's grid and auto-warp exactly like a stem. No warp is baked. Runs on
+  the source's grid and applying drop-time auto-warp. No warp is baked. Runs on
   the export thread pool, so a long clip never blocks the bridge.
 - Inline rename for library items (single-click into the name) and timeline clips
   (double-click the clip title). Renames persist with the project; if the renamed
   clip is saved to the library, the library entry inherits the same name.
 - Save and reopen `.silverdaw` projects with tracks, clips (referencing library
   items by id), library catalogue, markers, view state and dirty-state prompts.
-- Background autosave + crash recovery: a dirty project is silently snapshotted
-  every 30 s (user-configurable in Preferences → Autosave) into
-  `%APPDATA%/Silverdaw/autosave/<projectId>/`; on the next launch the Recovery
-  dialog offers to restore any project whose autosave is newer than its backing
-  file (or whose backing file is missing / was untitled). Restored projects
-  always reopen marked dirty so the user is steered to File > Save.
-- Recent Projects MRU (up to 10) persisted in `preferences.json`, surfaced as a
-  `File > Recent Projects ▸` submenu and as the Start Screen list shown on first
-  launch or after File > New on a fresh install. Each MRU entry stores the
+- Background autosave + crash recovery: a dirty project is snapshotted into
+  `autosave/<projectId>/` under Electron's `userData` directory. The default
+  interval is 30 s (**Preferences ▸ Project ▸ Autosave**). Recovery offers
+  completed snapshots more than 500 ms newer than their backing file, or
+  with no backing file. Restored projects reopen marked dirty.
+- **File ▸ Recent Projects** lists up to 10 entries from `preferences.json`.
+  The start screen shows the three most recent. Each MRU entry stores the
   project's display name alongside its path; the name is refreshed on every save
   (so a renamed project shows its new name) and legacy path-only entries fall
   back to the file name. Both surfaces label an entry by that name and keep the
@@ -675,17 +674,17 @@ optional absolute `filePath` that takes precedence over `libraryItemId`, so the
 imported and therefore has no library item. The backend rejects a path that is
 not an existing file, and still resolves the decoded-WAV cache for it.
 
-- `CLIP_ADD.requestWaveform` is optional and defaults to `true`. The renderer
-  sends `false` only when a split, duplicate, or pasted clip already has complete
-  waveform data inherited from a live source clip.
+- `CLIP_ADD.requestWaveform` defaults to `true`. The renderer sends `false`
+  when it can [reuse complete waveform data](#waveform-reuse).
 - `type` is an UPPER_SNAKE_CASE discriminator.
 - `payload` is a JSON object or omitted.
 - Every connection's first envelope must be
   `{ "type": "AUTH", "payload": { "token": "<hex>" } }` — the renderer fetches the token from
   Electron main (it's a per-session random string passed via `SILVERDAW_BRIDGE_TOKEN` env var on
   backend spawn). Wrong / missing token closes the socket.
-- After AUTH succeeds the backend sends `PROJECT_STATE` exactly once (full snapshot: tracks,
-  clips, library, markers, file path and project name). The renderer treats it as the canonical
+- After `AUTH` succeeds the backend replies with `READY`. The first
+  `PROJECT_STATE` supplies the full snapshot (tracks, clips, library, markers,
+  file path and project name). The renderer treats it as the canonical
   truth; on a load (`reset=true`) it wipes optimistic local state first, on the connect path it
   merges additively. After a mid-session backend respawn the reconnect lands on a fresh, **empty**
   engine — a reconnected socket is not yet a recovered session. If a saved
@@ -1252,15 +1251,17 @@ the next exit as expected so it is not respawned. Covered by Vitest specs.
 
 ### Renderer connection and liveness
 
-The backend only pushes data while playing, so an idle session has no inbound
-traffic to prove the engine's message thread is still alive.
-[`bridgeService.ts`](../frontend/src/renderer/src/lib/bridgeService.ts) runs a
-bounded 100 ms retry cadence while waiting for its first socket connection.
+On cold launch, main holds `bridge:getPort` until the backend writes
+`SILVERDAW_BRIDGE_LISTENING` to stdout. This doesn't wait for the audio
+device or replace `AUTH` and `READY`. If there's no signal by the end of
+the stability window, main returns the port anyway. Respawns skip this wait.
+[`bridgeService.ts`](../frontend/src/renderer/src/lib/bridgeService.ts) retries
+at 100 ms intervals if the first connection fails.
 After ten attempts, or after any successful connection, retries use a 1–5 s
 exponential backoff so sustained failures do not cause continuous connection
 attempts. The same recovery backoff applies to later connection losses.
 
-The bridge also runs a watchdog that, after a quiet spell
+Idle sessions have no regular inbound traffic. The watchdog, after a quiet spell
 (`WATCHDOG_IDLE_MS`, 3 s), sends a `PING` and
 expects a `PONG` answered on the JUCE message thread. `WATCHDOG_MAX_MISSED` (3)
 consecutive missed replies (each timed out after `WATCHDOG_PONG_TIMEOUT_MS`, 2 s)
@@ -1272,9 +1273,22 @@ drift (`WATCHDOG_DRIFT_MS`, 4 s) is read as an OS sleep/resume and resets the
 watchdog rather than counting the gap as missed pongs. In practice this surfaces
 a wedged engine within roughly 7–11 s.
 
-The startup screen has one 500 ms minimum loading dwell. During that dwell it
-coalesces backend status changes, then displays only the current status if
-startup is still in progress. Completed phases do not add separate delays.
+### Startup screen
+
+The splash and `StartupScreen` share a 500 ms minimum display time, starting
+at the first contentful paint or, if the splash never painted, when Vue sets
+up the screen. After that, the screen shows only the latest engine status.
+`READY` completes the handshake but does not mean the audio device is open.
+Users can choose New, Open or Recent before the first `PROJECT_STATE`.
+The screen locks the pending choice and **New Project** shows a spinner.
+The renderer waits for `bridgeReady` and any active stem workflow before
+sending the project command. A terminal startup failure or a 60-second
+handshake timeout replaces the choices with **Quit**.
+
+On mount, the renderer checks for a pending launch path and recoverable
+autosaves in parallel with engine startup. It applies the results after
+the handshake. If recovery is available, `RecoveryDialog` opens above
+`StartupScreen`.
 
 ### Recovery coordinator (renderer)
 
@@ -1409,7 +1423,7 @@ PROJECT[name, bpm, projectLengthMs, viewPxPerSecond, viewScrollX, playheadMs,
         viewSelectedTrack?, viewFxPanelOpen?, viewFxTab?, viewSnapGrid?,
         viewTimelineSelectionStartMs?, viewTimelineSelectionEndMs?, viewTimelineSelectionLoop?,
         audioOutputTypeName?, audioOutputDeviceName?, targetSampleRate?,
-        masterVolume?, exportSettingsJson?, barCounterStart?, mixdownStartBar?,
+        masterVolume?, postFxTrackGain?, exportSettingsJson?, barCounterStart?, mixdownStartBar?,
         metronomeEnabled?, clipEditorMetronomeEnabled?,
         safetyLimiterEnabled?, mixGlueAmount?,
         reverbSize?, reverbDecay?, reverbTone?, reverbMix?,
@@ -1492,6 +1506,9 @@ the Project Properties dialog (see [Project properties](#project-properties)).
 `PROJECT.masterVolume` is the linear master-bus gain in `[0, 1]` (UI presents
 it in dB via the shared `lib/audio/db.ts` taper); absent means unity and the
 property is suppressed from save when at unity to keep older projects bit-clean.
+`PROJECT.postFxTrackGain` is true for new projects. It places the track
+fader after track effects and plugin inserts, before sends and pan. A missing
+or false flag retains the pre-effects fader position in playback and export.
 `PROJECT.exportSettingsJson` is a single opaque JSON blob (capped at 64 KB)
 holding the last-used export dialog choices for this project; it is
 written via `PROJECT_SET_EXPORT_SETTINGS`, parsed with field-level whitelist /
@@ -1697,7 +1714,7 @@ links can establish a passage or input window, but missing links need not.
 stored per library item. At first import each source file is minted a **media GUID**, and
 its tags are written to `<projectDir>/metadata/<guid>.json` and its cover image to
 `<projectDir>/covers/<guid>.<ext>` (before the first save the store lives in the temp
-workspace `<temp>/Silverdaw/{metadata,covers}` registered at startup, copied into the
+workspace's `metadata/` and `covers/` folders registered at startup, copied into the
 project folder on save). Every derived item — stems
 and samples — **carries the source's GUID** (the backend resolves it by walking the
 `sourceItemId` provenance chain) so it reads the same cover art and tags from that one
@@ -1783,25 +1800,29 @@ the shared cover, and picking a new image also clears any `coverArtHidden` so th
 is visible. The override file rides along with the rest of the media store when the project
 is first saved or Saved As (the covers dir is copied wholesale).
 
-**Temporary workspace + migrate-on-save** — until a project is first saved it has no
-folder, so generated stems and samples are written to a shared temp workspace
-(`<temp>/Silverdaw/{stems,samples}`; the backend derives this from `juce::File::tempDirectory`
-and the renderer trusts `<temp>/Silverdaw/stems` for reads via
-`registerStemsWriteRoot`). Unsaved work is therefore **temporary — lost if the project is
-never saved**. On the first save (`handleProjectSave` when `session.currentPath` was empty),
-`migrateTempArtifactsIntoProject` runs *before* serialization: it stops the engine,
-`removeClip`s every clip (releasing the open WAV file handles Windows would otherwise lock),
-merge-moves the temp `stems`/`samples` into the project folder, rebases the in-memory path
-properties (`ProjectState::rebaseArtifactPaths`), rebuilds the engine at the new paths,
-restores the playhead, and deletes the whole temp root. The renderer separately copies the
-temp media store (`metadata/`, `covers/`) into the project folder on save. The subsequent
-`PROJECT_STATE` broadcast re-syncs the renderer's library/clip paths and re-reads media from
-the new location. Starting a New project (`handleProjectNew`) also purges the temp workspace,
-since a new project abandons any unsaved artifacts. The artifact base directories are chosen
-by a single backend helper, `projectArtifactsBaseDir(projectPath, subdir)` —
-`<projectDir>/<subdir>` when saved, else `<temp>/Silverdaw/<subdir>` — so stems
-(`StemSeparationCommands`) and samples (`SampleExport`) share the same temp-vs-project
-decision and no path is passed over the bridge.
+**Temporary workspace and first save.** `projectArtifactsBaseDir` puts generated
+audio under `<temp>/Silverdaw/` until the project has a folder. If a previous
+launch left that folder or its output directories unwritable, Electron selects
+`<temp>/Silverdaw-<profile ID>/` instead. It registers the same media roots
+and passes only the ID to the engine via `SILVERDAW_WORKSPACE_ID`. The ID is
+stable across restarts so unsaved work can be recovered. On first save,
+`saveProjectWithTempArtifacts` in
+[`ProjectSession.cpp`](../backend/src/project/ProjectSession.cpp) copies
+`stems/`, `samples/`, `channels/`, `scratches/` and `recordings/` without
+overwriting existing files. It saves the project with the new paths before
+changing the live session. If copying or saving fails, rollback removes only
+files and directories created by that attempt. The temporary audio stays put.
+
+After a successful migration, the engine stops, releases the old clip handles,
+rebases paths, rebuilds playback and restores the playhead. It then clears the
+temporary workspace. The renderer separately copies `metadata/` and `covers/`
+on save and refreshes its paths from `PROJECT_STATE`. Starting a new project
+also clears the temporary workspace, so it is not permanent storage.
+
+`PROJECT_SAVE` and `PROJECT_SAVE_AS` receive `PROJECT_SAVED` replies;
+`PROJECT_AUTOSAVE` receives `PROJECT_AUTOSAVED`. The renderer matches each
+reply by `requestId`. Autosaves also carry `projectSessionId` so a queued
+write cannot save a replacement project into the previous project's bucket.
 
 **Missing files** — on every `tracksAsJson` / `libraryAsJson` call, the backend resolves
 each clip's library item and stat()s the underlying source path. Anything that's gone
@@ -1875,24 +1896,6 @@ would make the next `PLAYHEAD_UPDATE` wait out the settle window. Any other path
 stops the engine without a replacement snapshot — a first Save As that relocates temp
 artifacts, say — is caught by the emitter's stop edge and 1 Hz stopped heartbeat, which
 is what keeps the UI self-correcting rather than edge-dependent.
-
-Until the first `PROJECT_STATE` arrives, an inline splash inside `index.html` (then the Vue
-`StartupScreen` once it mounts) blocks all input so the user can't act on state that
-hasn't been reconciled yet. `StartupScreen` is the single boot-and-landing surface — it
-mounts at app boot (before the bridge is up) and stays visible until the project becomes
-non-empty (file path, tracks, or library items) or the user explicitly dismisses it via
-**New Project**. The loading screen has one 500 ms minimum dwell, coalesces intermediate
-backend statuses, and displays only the current phase if startup is still in progress.
-New / Open / Recent buttons enable when startup coordination finishes. On a terminal
-startup failure the whole screen swaps to a focused error view with a single Quit
-action; project actions are hidden because they cannot recover the app. A 60-second
-timeout fires the failure path if the bridge handshake never completes.
-
-The renderer starts consuming the pending launch path and scanning recoverable
-autosaves as soon as it mounts. These main-process IPC calls run in parallel with
-backend startup, but their results are applied only after the bridge handshake. The
-`RecoveryDialog` then stacks above the `StartupScreen` when recoverable autosaves are
-available.
 
 ### Loop Selection playback
 
@@ -1997,26 +2000,26 @@ the DSP format, not a promise about intermediate files: `DecodedCache` writes
 16-bit PCM WAVs, whereas the renderer's M4A transcode writes float WAVs.
 Neither overwrites the original.
 
-Every processing stage runs on `juce::AudioBuffer<float>`: per-clip warp, the
-per-clip volume-shape multiplier, the per-clip turntable brake / backspin tail
-varispeed (`OffsetSource`), per-track summing and optional Beat Repeat, the
-per-track Tone EQ + bipolar Filter, the per-track Leveler, Saturation, Bit Crusher
-and Punch, followed by hosted VST3 inserts,
-([`ToneEq`](../backend/src/dsp/ToneEq.h) / [`Leveler`](../backend/src/dsp/Leveler.h) /
-[`Punch`](../backend/src/dsp/Punch.h) /
-[`Saturation`](../backend/src/dsp/Saturation.h) /
-[`BitCrusher`](../backend/src/dsp/BitCrusher.h) /
-[`TrackChain`](../backend/src/dsp/TrackChain.h)),
-the per-track Reverb / Delay sends into the project-wide shared-FX buses,
-track gain and mute / solo, equal-power panning, the master mix, Glue Compressor,
-master gain, Safety Limiter, metering, and the `MasterClockSource` that gates
-playback and feeds the device. The
-`AudioSourcePlayer` hands 32-bit float to the OS audio driver, which converts
-to whatever the hardware expects. Float gives very large headroom, so
-intermediate sums can briefly exceed 0 dBFS without clipping as long as the
-final master is back in range. (`TrackChain` is the canonical per-track DSP
-seam shared by live playback and mixdown, running Tone → Leveler → Saturation →
-Bit Crusher → Punch → VST3 inserts → effective track gain, including mute/solo.)
+`OffsetSource` handles each clip's warp, volume shape and brake or backspin
+tail. Playback and mixdown sum the clips on each track, apply Beat Repeat
+when active, then run [`TrackChain`](../backend/src/dsp/TrackChain.h):
+[`ToneEq`](../backend/src/dsp/ToneEq.h) including the bipolar filter,
+[`Leveler`](../backend/src/dsp/Leveler.h),
+[`Saturation`](../backend/src/dsp/Saturation.h),
+[`BitCrusher`](../backend/src/dsp/BitCrusher.h),
+[`Punch`](../backend/src/dsp/Punch.h) and hosted VST3 inserts.
+
+After latency alignment, the graph applies track level, taps the Reverb and
+Delay sends, then pans the dry signal and mixes in the shared returns. The
+track fader contributes to the post-effects level in new projects; older
+projects without `postFxTrackGain` apply it at the clip input instead.
+
+During playback, `MasterClockSource` gates the arrangement and applies Glue
+Compressor before the live mixer adds sources such as preview and scratch.
+`MeteringSource` applies master gain, mixes the metronome, runs Safety Limiter
+and measures output peaks. `AudioSourcePlayer` hands 32-bit float to the OS
+audio driver. Intermediate float sums can exceed 0 dBFS without clipping as
+long as the final output is back in range.
 
 To stop sleep-prone audio output devices (notably generic USB-Audio-Class dongle DACs)
 from soft-muting and swallowing the first instants of playback, the engine keeps such
@@ -2090,9 +2093,10 @@ the tone). `AudioEngine::setKeepAwakeEnabled` forwards the flag straight to
 `OutputKeepAlive` (default off); the keep-alive only ever runs for the currently-open
 output when it is enabled. The gate simply stops writing — returning the output to
 **truly silent** digital zero — once the device is released or keep-awake is off.
-`MasterClockSource` gates the transport and clears the buffer when not playing, runs
-the wake pre-roll at play-start, and otherwise delivers the source verbatim; the
-keep-alive injection lives downstream in the metering stage. A play-start click can come from `juce::AudioTransportSource`:
+`MasterClockSource` runs the wake pre-roll at play-start. The keep-alive
+signal is added downstream in the metering stage.
+
+A play-start click can come from `juce::AudioTransportSource`:
 it ramps each track from the previously-rendered block's gain (`lastGain`) to the
 current gain across the first block it renders. Because the per-track transports
 are not pulled while the master is gated, a gain changed during that window — most
@@ -2194,6 +2198,18 @@ draws through this one helper — timeline, Clip Editor, Scratch Editor and the
 recording dialog — so they cannot disagree about how loud a clip looks.
 
 The cache survives backend restarts.
+
+### Waveform reuse
+
+When splitting, duplicating or pasting a clip, or placing a stem, the
+renderer calls [`waveformReusePayload`](../frontend/src/renderer/src/stores/project-waveform-state.ts).
+If the clip has summary peaks and valid sample and peak rates, it can send
+`CLIP_ADD` with `requestWaveform: false`. Stereo clips also need both
+channel arrays at the same peak rate and length as the summary.
+
+Otherwise the backend supplies the waveform as usual. If a `WAVEFORM_READY`
+message matches the peaks, lanes and rates already in memory, the renderer
+skips the cache read.
 
 ## Audio analysis
 
@@ -2352,7 +2368,9 @@ When detection finishes the worker `MessageManager::callAsync`s back to the JUCE
 message thread to write `bpm`, `beats`, `beatAnchorSec`, `variableTempo`, `lowConfidence`,
 and the decoded playback cache path onto the matching `LIBRARY > ITEM` node and broadcast
 `LIBRARY_ITEM_ANALYSIS { itemId, bpm, beatAnchorSec, beats, variableTempo, lowConfidence,
-playbackFilePath }`. The project BPM is seeded once, from the first musical clip
+playbackFilePath }`. A copied grid carries `inherited: true`; like a manual
+tempo echo, it does not trigger immediate or deferred grid alignment.
+The project BPM is seeded once, from the first musical clip
 placed **on a track**: the item must be on the timeline or own the tempo of
 a placed clip. The seed uses that clip's resolved BPM, including its musical
 length. `ProjectState::isBpmSeeded()` must still be false, **and** the app-level `ui.seedProjectTempoFromFirstClip`
@@ -2810,10 +2828,11 @@ made Chop to Grid silently do nothing on a stem that visibly had one.
 
 Four rules the helper settles:
 
-- **Inheritance is unconditional.** BPM resolves through `libraryItemSourceBpm`,
-  and `beats` / `beatAnchorSec` fall back to the source item, so a stem or saved
-  clip lands on the same grid its parent does. Anything drawn with a grid must be
-  usable by every operation that reads one.
+- **Derived items keep their source grid.** `libraryItemSourceBpm` resolves
+  the tempo. The item's own `beatAnchorSec` or first beat takes precedence
+  over the parent's anchor. A short stem can have an anchor but no beat in
+  its window. Its grid still resolves, so applying the clip's `beatOffsetMs`
+  can bring a marker into view without storing out-of-range beats.
 - **A one-shot has no grid, ever.** A simple sample has no musical pulse — it
   cannot even hold a BPM (see the sample flavours above) — so beat markers over it
   are noise on the timeline and equally meaningless zoomed into the Clip Editor or
@@ -2971,330 +2990,431 @@ The OS busy cursor stays in its `progress` state through these stages.
 
 ## Stem separation
 
-Stem separation splits a track into **vocals, drums, bass and other**. The
-primary engine is a pair of optional MIT-licensed **RoFormer quality models** — a
-Mel-Band RoFormer for vocals and a 4-stem BS-RoFormer for drums/bass (see below)
-— which are downloaded once and then used automatically. The MIT-licensed
-`htdemucs-ft` ONNX export (a "bag" of four specialist models, one per source, run
-through ONNX Runtime in the backend, `OnnxStemSeparator.cpp`) is the **backup**:
-it is used per stem only when that stem's quality model isn't installed (or the
-user forces the backup via `stems.useBackupModel`, or a partial selection
-includes `other` without the full four-stem set). After the user chooses stems,
-`requiredModelKinds` selects the vocal pack for vocals, the rhythm pack for
-drums or bass, and the backup for a partial selection including `other`.
-Forcing the backup requests only that model. The download prompt lists only
-missing models and the remaining download size. ONNX Runtime is
-fetched and bundled via CMake (`onnxruntime.dll` ships beside the backend); the
-model weights (htdemucs ~1.2 GB; the quality packs ~1 GB together) are **not**
-shipped — the Electron main process (`src/main/stems/`, pinned manifests + a
-dependency-injected `ModelStore`) downloads them on demand, verifies each file's
-SHA-256 + size, and commits atomically. All model weights are hosted on
-Silverdaw's own Hugging Face account ([huggingface.co/silverdaw](https://huggingface.co/silverdaw))
-and the per-model manifests resolve their download URLs from that namespace.
+For setup, see [Stem separation models](../README.md#stem-separation-models).
+For the build switches and bundled files, see the
+[development plan](development-plan.md#6-stem-separation).
 
-A fully pack-covered run needs no htdemucs weights on disk at all: the backend
-only validates the htdemucs files for stems it will actually produce with the
-backup, and `other` is the residual `mixture − (vocals + drums + bass)` whenever
-all four stems are produced.
+**Separate Stems** opens with nothing selected. **Start** requires at least
+one part. The renderer uses `requiredModelKinds` in
+[`stemSeparationFlow.ts`](../frontend/src/renderer/src/lib/stems/stemSeparationFlow.ts)
+to combine the following requirements and prompt only for missing models:
 
-Each htdemucs specialist model processes fixed 7.8 s stereo segments with a
-quality-selectable overlap (**Fast / Balanced / Best** → 0.10 / 0.25 / 0.50,
-sent as `quality` on `STEM_SEPARATE`) and triangular-window weighted overlap-add;
-the same preset overlap now also drives the RoFormer packs' chunk stride, so the
-Fast/Balanced/Best knob is a real speed/quality control on either engine.
-"Best" also applies **vocal test-time augmentation** (the demucs `shifts` trick,
-4 deterministic time-shifts averaged — vocals only, so ~2× cost) to cut the
-"watery"/phase artefacts. When all four stems are requested the `other` model run
-is skipped and `other = mixture − (vocals + drums + bass)` is synthesised instead
-— a mixture-consistency residual that is faster and loses no energy. Separation
-runs on a background thread and never touches the audio callback; progress is
-reported via `STEM_PROGRESS` at most every 100 ms while stage changes and the
-terminal update pass through immediately. Each stem lands as soon as its WAV is
-written (`STEM_PARTIAL`), and `STEM_READY` waits for in-flight imports before
-backfilling the rest and reporting completion. The renderer opens the preparing
-state before resolving request settings, reads the stem preferences once for
-dispatch, and resolves independent model paths and GPU status concurrently.
-Generated-stem envelopes include their sample rate, duration, and channel count.
-The import path still decodes each WAV for waveform peaks, but uses that
-authoritative geometry and the source's cached project media to skip file
-metadata extraction, sample-rate probing, musical-key detection, playback-path
-resolution, and repeated project-media reads.
+| Selection | Required model with default settings |
+| --- | --- |
+| Vocals | Mel-Band RoFormer (vocal pack) |
+| Drums, bass or both | BS-RoFormer (rhythm pack). An installed vocal pack helps reduce vocal bleed but isn't required. |
+| Other with fewer than four stems selected | htdemucs-ft (backup) for Other, plus the models for the other selected parts |
+| All four | Both RoFormer packs. Other is the mixture minus vocals, drums and bass. |
 
-**The Separate Stems dialog** lets the user tick which of **vocals / drums / bass /
-other** to extract. It opens with **nothing ticked** (Start stays disabled until at
-least one stem is chosen), so a run processes only the parts the user picks rather
-than making them un-tick from a full set — and each un-picked stem proportionally
-shortens the run.
+**Always use the backup model** (`stems.useBackupModel`) requests only
+htdemucs-ft. Its four specialists download together, but only the ones
+needed for the run perform inference. A four-part separation still computes
+Other by subtraction. The engine can use a backup specialist if it receives
+no pack path for that part. The picker doesn't silently choose the backup
+when a user removes a pack.
 
-**Optional vocal cleanup** (opt-in, vocals only) runs after separation and is
-**model-aware**. For an **htdemucs** vocal it runs the full chain: a cross-stem
-**de-bleed** (`VocalDebleeder`, a conservative STFT Wiener soft mask using
-`instrumental = mixture − vocal` as the interferer reference) removes pitched
-instrument bleed the broadband denoiser can't, then RNNoise + a sub-bass
-high-pass/expander. For the high-SDR **RoFormer** vocal the de-bleed is **skipped
-entirely** (it over-cuts a clean vocal on dense mixes) and the RNNoise wet +
-expander are gentled (the `cleanModel` path). Objective tuning uses the
-`SilverdawStemEval` dev tool (SI-SDR/SDR vs a reference stem).
+### Model downloads and removal
 
-**Optional vocal de-reverb** (`Dereverberator`, vocals only) is a separate,
-**per-run** cleanup — ticked (with a `Light`/`Medium`/`Strong` selector) in the
-Separate Stems dialog, never a persisted preference, because whether a vocal wants
-de-reverb is a per-source artistic call (a dry studio acapella must not be touched,
-a live/room recording benefits), not a set-once global default. It is sent on the
-`STEM_SEPARATE` payload as `dereverb` + `dereverbStrength` and resolved independently
-of `enhanceVocals`. It runs **before** the RNNoise denoise (a tighter envelope helps
-the denoiser) and, when de-bleed is active, after it (so the reverb estimate isn't
-contaminated by other instruments' tails). It is a conservative statistical STFT
-late-reverb subtraction (a Lebart/Habets-style estimator): with no separate reference
-signal, it estimates the late-reverberant power per bin as a **recursively-accumulated,
-room-decayed copy of the signal's own (delayed, smoothed) power spectrum** — a diffuse
-estimate present *continuously*, so it removes reverb embedded IN sustained singing,
-not only in gaps (the earlier decay-only model was too subtle). That estimate is
-spectrally over-subtracted with a floor and a cap (so a steady note is never crushed
-to the floor), giving a gain in `[sqrt(floor), 1]` (strictly attenuating — never
-amplifies or nulls), band-limited ~120 Hz–12 kHz, shared across channels (stereo image
-preserved), smoothed across **time and frequency** (to avoid musical noise), with
-**broadband onset protection** so vocal attacks stay crisp, then a wet/dry blend. The
-inherent trade is that a single-channel dereverb can't tell a dry sustained note from a
-reverberant one, so it dries held notes somewhat — `Light`/`Medium`/`Strong` scale the
-floor, over-subtraction, reverb weight, and wet mix together so the user picks the
-amount. Full WPE-style linear prediction was deliberately rejected as too unstable to
-ship without auditioning; the worst case here is an over-dry vocal, never a blow-up.
-When de-reverb is active, a final **`VocalRestorer`** stage runs **last** — after the
-denoise and expander — to counter the dulling AND the level drop that spectral
-subtraction leaves behind: two gentle high-shelves (presence ~3.5–4 kHz + a little air
-above the sibilant band) plus a single static **active-loudness match**. The vocal's
-loudness is sampled BEFORE de-reverb (`VocalRestorer::activeLoudness` — the RMS of only
-the loud ~50 ms blocks, so silence and reverb tails are excluded) and the finished stem
-is brought back to it, undoing the level loss without re-inflating the removed tail (the
-gate ignores the quiet gaps) and without pumping (one scalar for the whole stem, clamped
-to ~[-3, +8] dB). It runs after the expander on purpose (so the make-up can't lift the
-noise/reverb floor back over the expander threshold), and a per-sample soft-knee limiter
-keeps the shelves + make-up from ever clipping. Matching the loud-frame loudness (not a
-full-buffer RMS) is what keeps this a level restoration rather than a reverb re-inflation.
+In **Preferences ▸ Stems**, **Download Models (~1 GB)** fetches both
+RoFormer packs. If one is installed, **Download Remaining Model**
+fetches the other. The backup (about 1.3 GB) is available on demand from
+**Separate Stems**, not through that button.
 
-**Vocal Quality Pack** (primary vocal engine, downloaded on demand): a
-higher-quality **Mel-Band RoFormer** vocal model (MIT; `MelRoformerVocals` + the
-host-side STFT engine `MelRoformerSpectral`, run through the same ONNX Runtime).
-When the pack is installed it is used **automatically** (unless
-`stems.useBackupModel` forces htdemucs): the renderer passes its `.onnx` path as
-`roformerModelPath` and the backend produces **vocals** with it (drums/bass come
-from the rhythm pack, `other` stays the residual). The host pipeline (STFT
-n_fft 2048 / hop 441, complex-mask multiply, iSTFT, preset-driven chunk overlap)
-is unit-tested by an identity-mask round-trip and was validated end-to-end
-against a numpy reference of the model's reference WebGPU host. htdemucs is the
-backup when the pack is absent.
+Electron main's [ModelStore](../frontend/src/main/stems/modelStore.ts)
+checks the size and SHA-256 of each new download before moving it into
+place. **Locate…** checks file names and sizes, not hashes. A complete
+located copy takes priority. If it's missing or incomplete, Silverdaw looks
+in the [managed model folder](#preferences) instead.
 
-**Rhythm Quality Pack** (primary drums/bass engine, downloaded on demand): a
-higher-quality 4-stem **BS-RoFormer** model (MIT — an export of ZFTurbo's
-MUSDB18-HQ checkpoint; `BsRoformerRhythm` + the host-side STFT engine
-`BsRoformerSpectral`, run through the same ONNX Runtime). When installed it is
-used **automatically** (unless the backup is forced): the renderer passes its
-`.onnx` path as `rhythmModelPath` and the backend produces **drums and bass**
-with it (one model run extracts both; vocals come from the vocal pack, `other`
-stays the residual), composing with the vocal pack into a fully RoFormer hybrid.
-**Cascaded vocal pre-removal:** when both packs are active the rhythm pack is fed
-`mixture − vocal` (using the dedicated vocal pack's high-SDR estimate) rather than
-the raw mixture, so residual vocal energy can't bleed into drums / bass — the
-vocal estimate is the one already extracted for the vocals stem, or one internal
-vocal pass when vocals wasn't selected. The model applies its mask in-graph and returns the masked per-stem spectrogram
-(the host runs STFT n_fft 2048 / hop 441 and per-stem iSTFT, preset-driven chunk
-overlap); it is exported at an 8 s window (the largest that fits a modest GPU's
-VRAM). Recoverable DirectML failures are handled by the hybrid separator's
-shared CPU fallback. The host pipeline is unit-tested by an identity round-trip, and
-the C++ runner was validated end-to-end against a numpy reference (drums/bass RMS
-matched to four decimals). htdemucs is the backup when the pack is absent.
+Preferences and the separation dialog share active transfers and progress.
+Queued models count as busy. Cancelling one request stops a transfer only
+when no other request needs it. A retry waits for the old transfer to close
+its files. Switching tabs or closing Preferences does not cancel the download.
 
-In **Preferences ▸ Stems** the two packs share a **Download Models** action
-(~1 GB together). Each model, including the backup, has a **Locate…** action
-for an existing copy. **Remove…** immediately deletes the selected download
-after confirmation, independently of Save. It removes only the manifest files,
-their partial downloads and the revision sentinel, never a located copy or
-separated audio. Download state and progress survive switching Preferences tabs
-or reopening the dialog. The backup has
-no manual download button (it is fetched on demand when a run needs it); an
-**Always use the backup model** toggle sits below the locator group. Each
-pack/model persists its located directory override (`vocalPackDir` /
-`rhythmPackDir` / `stemModelDir`).
-Backup routing is decided before inference from the available packs, the forced
-backup preference and the stem selection. A runtime pack failure does not switch
-models; recoverable GPU faults retry the same models on CPU.
+**Remove…** opens the **Remove Separation Model** dialog. Confirming deletes
+only that model's managed files, including wrong-sized files, `.part` files
+and the revision marker. A separate located copy and existing stems stay
+intact. With a located copy, the button reads **Remove Download…**. If the
+located and managed folders are the same, removal is unavailable.
 
-GPU acceleration uses the **DirectML** execution provider. The bundled ONNX
-Runtime is a DirectML build (one DLL serves CPU and GPU, with `DirectML.dll`
-shipped alongside); the renderer threads a `useGpu` flag through to the backend
-session options. Using the GPU is **opt-in** — the `stems.useGpu` preference
-defaults off. The Preferences ▸ Stems toggle is enabled unless a GPU probe
-positively reports software-only rendering (`detectGpuFromInfo`): DirectML runs
-on any Direct3D-12 adapter, so an integrated GPU that Chromium's probe reports as
-inactive or without a vendorId must still be offered. Provider configuration
-is shared in `stems/StemOnnxProvider.cpp`. DirectML requests a high-performance
-hardware GPU rather than adapter index zero, and
-logs the actual selected adapter's description, vendor/device IDs and dedicated
-memory. Preferences lists the adapters detected by Electron's safe `basic`
-probe; this is not a claim about the device selected by the backend.
-Graph fusion remains disabled: it breaks dynamic htdemucs compilation, and local
+### Model preloading
+
+**Preferences ▸ Stems ▸ Preload models when choosing stems** is on by default
+(`stems.preloadModels`). Opening the picker sends `STEM_PRELOAD` for installed
+packs only, or for the vocal specialist when the backup is forced. A worker
+creates ONNX sessions without running inference. On a shared-memory GPU it
+can preload rhythm alongside vocals if Windows reports at least 8 GiB each
+of available RAM and commit and 4 GiB of unused local GPU budget. The worker
+rechecks after loading rhythm and before each vocal inference. If headroom
+falls it releases the speculative rhythm session. Unknown budgets and
+low-memory retries keep the one-model limit.
+
+**Start** checks for missing models. Once the worker receives the job,
+it won't start another preload. If a model the job needs is still loading,
+the dialog shows **Finishing model preload…**.
+The job reuses matching sessions and loads any remaining models when it
+needs them. An in-flight load that the job doesn't need gets a cancellation
+request. Closing the picker or opening a download prompt sends
+`STEM_PRELOAD_CANCEL`. Turning off preloading defers loading until **Start**.
+
+Removing or locating a model sends `STEM_MODEL_INVALIDATE` for that pack.
+The worker checks file identity, size and modification time at preload and
+first use, including the vocal pack's external weights. It also checks for
+cancellation while reading, verifying and rewriting the GPU graph. The
+`gpu-graph` timing excludes ONNX session creation.
+
+### Stem quality and inference
+
+The `quality` field on `STEM_SEPARATE` sets the overlap between windows:
+**Fast** 2%, **Balanced** 15%, **Best** 25%. The picker starts on Balanced
+and remembers the last choice. More overlap gives adjacent estimates more
+audio to blend and usually takes longer. It doesn't change the model.
+Short clips can require the same number of windows at every setting.
+
+Both RoFormer models use a 2,048-point STFT with a 441-sample hop at
+44.1 kHz with a periodic Hann window. `MelRoformerVocals` applies a complex
+mask and blends 11-second chunks with Hamming weights. `BsRoformerRhythm`
+receives four masked spectrograms per 8-second chunk. It reconstructs only
+the requested drums and bass outputs. Selecting both shares one pass.
+Both spectral engines have identity tests.
+
+Each htdemucs specialist processes a normalised 7.8-second stereo window
+(343,980 samples). It returns drums, bass, Other and vocals in that order.
+The backend keeps the specialist's own part and blends overlapping windows
+with triangular weights. Only the backup vocal model uses extra passes on
+**Best**: the backend realigns and averages four time-shifted estimates.
+
+### Stem progress and cancellation
+
+Separation runs on a worker, outside the audio callback. The engine sends
+`STEM_PROGRESS` at most once per 100 ms, except when the stage or detail
+changes or progress reaches 100%. The optional `chunks` field counts completed
+and total model chunks across all passes, including internal vocal removal.
+`chunks.byStem` shows each stem's total. When `chunks.sharedRhythm` is true,
+drums and bass show the same chunks, counted once in the job total. A residual
+`other` needs no extra chunks.
+
+The engine learns average vocal and rhythm chunk times in this process,
+separately for CPU and GPU. This includes input preparation, inference and
+reconstruction, but excludes model loading and retried passes. Cleanup
+estimates scale with the length of the audio. Before measurements are
+available, CPU inference reserves a smaller share of the bar for cleanup
+than GPU inference. When vocal cleanup overlaps rhythm separation, the
+bar follows the slower worker and counts that time only once.
+`vocalCleanupPercent` keeps updating even if the rhythm model
+finishes first. The Other stem reports progress through its spectral cleanup
+without adding model chunks.
+
+The dialog updates elapsed time and progress on a 100 ms timer. While
+waiting for model loads, it uses up to half the next chunk's initial
+allowance, or less than one point while waiting for the picker preload.
+Only engine messages advance the completed chunk count. CSS
+interpolates the bar using a transform. This keeps the values current when
+Chromium delays animation callbacks, but cannot force a screen refresh.
+While the dialog is open and transport is stopped, the timeline suspends
+its Pixi ticker and playhead loop. It still paints changes such as newly
+placed stems. Playback or closing the dialog resumes continuous animation.
+
+**Separating Stems** shows the trimmed clip length or full library item
+length, elapsed time since preparation began, and the processor in use.
+The CPU/GPU badge follows the engine, not the saved preference. A GPU
+retry or a switch to CPU appears as a notice. The dialog stays open during
+**Adding stems…** until imports and placement requests settle.
+
+`STEM_SEPARATE_CANCEL` asks the worker to stop. Source reads, resampling,
+cleanup and WAV writes check for cancellation between blocks. During ONNX
+inference, `runCancellable()` checks every 50 ms and calls `SetTerminate()`
+on cancellation. The current operator can take longer to return.
+
+Closing the app during active processing asks for confirmation. During
+**Adding stems…**, cancellation is disabled. The renderer waits for the
+job and any final imports before checking for unsaved changes.
+Opening a project from File Explorer also waits for the stem workflow.
+A project reset or lost engine connection cancels a pending exit and
+abandons outstanding imports.
+
+### Stem import and placement
+
+Before sending `STEM_PARTIAL`, the engine checks the staged WAV's format,
+frame count and audio data length, builds waveform peaks and renames the
+file. Cancellation discards unpublished files and peaks. On `STEM_FAILED`,
+including cancellation, the renderer finishes importing published stems
+and retries any failed partial import once. Errors other than cancellation
+stay in **Stem Separation Failed** until dismissed, unless the user has
+already confirmed exit.
+
+On `STEM_READY` the renderer waits for imports in progress, then imports
+any missing results. A hidden window skips the wait for the dialog to
+repaint. In a visible window a 100 ms timer backs up the animation frame.
+
+Each result includes the sample rate, duration, channel count and, when
+available, a waveform cache reference. Main validates the path and file.
+If the cache is missing or invalid, the renderer reads the WAV instead.
+[Waveform reuse](#waveform-reuse) avoids another request during placement.
+
+Library jobs process a whole source or sample and add the results to the
+library only. The Library doesn't offer separation on a stem, but a timeline
+clip can use a previously separated stem as its source. The renderer sends
+`clipId` and the backend reads that clip's source window
+`[inMs, inMs + durationMs)` from `ProjectState` and pads any portion beyond
+the file with silence. It never modifies the source.
+
+Separation uses the current decoded cache entry, not an older WAV saved with
+the project. On an MP3 cache miss the worker decodes through `DecodedCache`
+before extracting the window (ADR 0029). A stem inherits the source tempo
+and grid phase, even if no beat falls inside the window until the clip's
+phase offset is applied. Only in-window beat positions are stored, and
+only a whole number of beats within half an output frame is recorded as its
+musical length, so an off-grid trim follows the same warp as the source.
+
+Imports can overlap, but the renderer places tracks in picker order. Each
+clip keeps the source clip's position, duration, reverse, warp, pitch and
+beat offset. Placement uses the latest timing if analysis finishes during
+separation. If the source has no tempo, later detection doesn't snap the
+stem to the grid. The completion message distinguishes library imports from
+confirmed placements. After 15 seconds without a clip acknowledgement,
+placement remains unconfirmed until a late reply or project snapshot.
+
+Each run gets a `stems\<sourceFileName>-stems` folder beside the project.
+Repeat runs add `-2`, `-3` and so on. Unsaved projects use the temporary
+workspace until the first save. Files use `<sourceName> - <stem> - <guid>.wav`.
+Long paths shorten the title, not the stem name or per-run GUID.
+The renderer imports each WAV as a top-level `stem` item. It inherits
+available tempo, beat grid, key and variable-tempo information and shares
+the source's media ID for tags and artwork. The WAV plays directly without
+another decoded copy.
+
+### Stem GPU providers
+
+The CPU is the default (`stems.useGpu` off). With GPU acceleration on,
+**Automatic** prefers an installed Windows ML provider, then DirectML,
+then CPU. Choosing a specific Windows ML provider tries only that provider
+before DirectML and CPU. Choosing **DirectML** bypasses Windows ML provider
+selection. A retry changes the provider or its settings, not the model.
+
+The MSVC GPU build can load ONNX Runtime and the Windows ML catalogue
+from the same compatible x64 Windows App Runtime 2 framework installed by
+Windows or the Store. Its ONNX Runtime can be newer than the bundled 1.24.4
+ABI. If the framework is absent or incompatible, the bundled ONNX Runtime
+and `DirectML.dll` still support offline CPU and GPU use on Windows 10.
+
+With a GPU available and the engine connected, **Preferences ▸ Stems**
+sends `STEM_PROVIDER_QUERY`. `STEM_PROVIDER_STATUS`
+lists certified providers matching a hardware adapter, installed first in
+automatic selection order (NVIDIA TensorRT RTX, AMD GPU, Intel OpenVINO).
+It includes versions when available, the current download and any error.
+Only **Install** sends `STEM_PROVIDER_INSTALL` with an offered name. The
+worker checks it against the catalogue again before asking Windows to
+install it. `STEM_PROVIDER_CANCEL` requests cancellation. Installation
+is immediate; **Save** applies the choice without removing any provider.
+Disabling acceleration disables provider selection and installation without
+forgetting the selection. An active download can still be cancelled.
+
+`STEM_PRELOAD` and `STEM_SEPARATE` share the same `gpuProvider` preference
+and never request installation. `STEM_PROGRESS.gpuProvider` identifies
+the actual GPU provider, including switches to DirectML during recovery.
+Neither the provider nor the runtime is a separate model or a replacement
+for the graphics driver.
+
+An installed provider can be `NotReady` in a fresh process. The backend
+activates it before registering the library. `StemOnnxProvider.cpp` selects
+a GPU device, not a CPU or NPU, and logs the vendor and device IDs, assigned
+node counts and partitions. Check the **backend** process's GPU engines;
+OpenVINO work can appear on Compute instead of 3D. For OpenVINO, Silverdaw
+requests one low-priority GPU stream with kernel reuse to leave room for
+desktop rendering. A Windows ML provider failure, no assigned GPU nodes
+or non-finite output triggers a retry via DirectML if available, otherwise
+on CPU. Installing or switching providers invalidates cached GPU settings
+at the next configuration, not mid-inference.
+
+The Preferences ▸ Stems toggle is enabled unless a GPU probe
+positively reports software-only rendering (`detectGpuFromInfo`). An integrated
+GPU that Chromium reports as inactive or without a vendor ID may still work
+with DirectML. DirectML requests a high-performance hardware GPU rather than
+adapter index zero. It logs the selected adapter's description, IDs, driver
+version and dedicated memory. Preferences lists the adapters detected by
+Electron's safe `basic` probe; this is not a claim about the device selected
+by the backend.
+
+If DirectML selects Intel `8086:7D51` with driver `32.0.101.9150`, the backend
+uses the CPU before loading any model. This driver can crash during vocal model
+loading without returning an ONNX error. The saved preference is unchanged.
+DirectML graph fusion is disabled: it breaks dynamic htdemucs compilation, and local
 real-model checks found large output differences between fused and unfused vocal
-and rhythm sessions.
-ONNX warnings are retained in diagnostics so partial CPU placement is no longer
-hidden.
+and rhythm sessions. The DirectML provider also sets `disable_metacommands`
+to `True` so it uses standard GPU kernels. With driver metacommands enabled,
+a real-model trace on Intel Arc 140T (32.0.101.9261) returned all zeros from
+the first vocal attention projection, followed later by NaNs. Changing just
+this option restored close agreement with CPU output. Disabling the GPU
+memory arena alone produced finite but incorrect audio.
 
-The path is hardened against recoverable GPU faults — both a timeout/TDR device
-reset **and** running
-out of (often shared, integrated-GPU) memory transparently retry the whole job on
-the CPU so the user still gets their stems. After either failure, the backend
-quarantines DirectML for the lifetime of that process. Later jobs route directly
-to the CPU instead of retrying a GPU already known to fail; restarting the
-backend clears the quarantine. Model, decode, cancellation, and unrelated ONNX
-inference errors do not quarantine the GPU. Failure to initialise the GPU
-provider also selects and retains the CPU fallback. On memory-constrained
-integrated GPUs the fixed-shape RoFormer models may simply not fit, in which
-case the run falls back
-to the CPU; GPU acceleration is therefore treated as a best-effort,
-dedicated-GPU-oriented option rather than a guaranteed speed-up.
+### Stem GPU recovery
 
-The raw, denormalised stereo mixture used by the RoFormer packs is built once
-per job and shared by the vocal and rhythm paths. Backup-only htdemucs jobs do
-not build it. Fixed-shape ONNX tensor wrappers are also reused across chunks,
-and the rhythm spectral engine keeps its iSTFT working buffers for the next
-stem and chunk instead of reallocating them.
+`StemOnnxSessions` owns the provider and model cache for all three paths.
+Recovery happens before synthesis or overlap-add, so a failed load or run
+retries only the current chunk with the same input. Completed chunks, vocal
+subtraction, cleanup and published stems are not repeated.
+
+On a DirectML memory error, the backend drops all sessions and provider options
+and retries once with a fresh DirectML provider. It disables CPU arena
+caching for that provider's CPU operators and releases each model after its
+last chunk. On unified-memory GPUs, Windows ML and DirectML release each
+model after its last chunk even before a failure. The engine checks memory
+architecture through Direct3D 12 and keeps the one-model limit if it cannot
+identify the adapter or its memory type. The [preload budget](#model-preloading)
+permits a second session in memory, not two concurrent inference passes.
+
+Every input and output tensor is checked for non-finite values. Invalid
+input fails before inference rather than retrying the same corrupt input. A
+successful GPU call can still return invalid numbers, which would otherwise
+spread from the vocal estimate into the rhythm input and residual. Silence is
+valid. Invalid CPU output fails the job.
+
+DirectML device loss or non-finite DirectML output sends the chunk to the CPU.
+If the low-memory retry also fails with a recoverable error, the same chunk
+runs on CPU. DirectML stays disabled for the rest of the process, including
+later jobs. A newly selected or installed Windows ML provider can still run.
+Cancellation, invalid models and unrelated errors don't trigger a DirectML
+memory retry.
+
+Cancelled or failed jobs drop their sessions. CPU passes request arena
+shrinkage on their last chunk, and CPU RoFormer sessions disable memory
+pattern caching to avoid a second large workspace.
+
+### Stem memory and threading
+
+The RoFormer engines process one chunk at a time. Both reuse ONNX tensor
+wrappers, FFT buffers and a precomputed synthesis envelope. Only the
+requested rhythm stems need full-length output buffers.
+
+When both packs are available, the rhythm engine subtracts the vocal
+estimate before cleanup to reduce bleed. It reuses the estimate if vocals
+were requested or runs an internal vocal pass otherwise. Without the vocal
+pack it uses the original mix.
+
+Jobs that need neither a backup specialist nor a residual reuse the decoded
+audio directly. Otherwise, the engine keeps a normalised mix for those
+steps. In a four-stem job, once vocal cleanup finishes, the engine reuses
+the buffer holding the sum of vocals, drums and bass for **Other**. It
+releases the mix before cleaning up **Other**.
 
 `inferenceIntraOpThreads()` (`stems/InferenceThreads.cpp`) counts physical
 cores via `GetLogicalProcessorInformationEx` and caps the worker count at
 `logical − 2`, with a minimum of one. If it cannot count physical cores it
 uses the capped logical count. This avoids assigning a worker to every
 hyperthread sibling and leaves headroom for the bridge and message threads.
-GPU sessions keep this pool
-for operators that DirectML cannot execute, but disable idle thread spinning so
-workers sleep rather than consume CPU while waiting for work. This applies to
-all stem models through the shared provider configuration; CPU-only sessions
-and CPU fallback retain their existing settings.
+The count includes efficiency cores. A performance-core-only cap reduced the
+pool from 14 to 6 on a non-hyperthreaded Core Ultra 9 285H and made separation
+about 2.5 times slower in the July 2026 trial.
+GPU sessions keep this pool for operators that the GPU cannot execute.
+They disable idle thread spinning so workers sleep while waiting for work.
 
-GPU acceleration does not move the entire pipeline to the adapter: spectral
-analysis, reconstruction and cleanup still run on the CPU, and unsupported ONNX
-operators can require CPU execution and intermediate transfers. The current
-vocal model uses RMSNormalization operators that the bundled DirectML provider
-assigns to the CPU, so GPU utilisation alone does not measure separation
-throughput.
+### GPU graph optimisations
 
-When the vocal and rhythm quality packs are both active, vocal cleanup runs on
-one reserved processor while rhythm inference uses the model worker pool. The
-separation thread continues to own progress and stem-ready callbacks, so the
-vocal can be published as soon as cleanup finishes without concurrent bridge
-callbacks. Cancellation stops both tasks, and a failed GPU attempt still
-discards its staged notifications before the CPU retry.
+DirectML and OpenVINO use provider-specific
+[graph optimisations](../backend/src/stems/GpuRoformerGraph.cpp)
+at session creation, including preload. The engine converts the pinned
+Mel-Band graph from ONNX opset 23 to 21 in memory.
+The bundled provider can then keep reshapes, casts and transposes on the GPU.
+The 96 `RMSNormalization` nodes use equivalent FP32 operations with the
+original last-axis reduction, epsilon and learned scales. The external weights
+still load from the model folder. Neither file is rewritten.
 
-Cancellation aborts the **in-flight** ONNX run rather than waiting for the
-current chunk (which can take tens of seconds on a slow CPU) to finish. Each
-`Session::Run` is wrapped by `runCancellable()` (`stems/StemRunCancellation.h`),
-which spins a lightweight watcher thread that calls `Ort::RunOptions::SetTerminate()`
-the moment the cancel flag is set; ONNX Runtime then unwinds at the next op
-boundary and the resulting `Ort::Exception` is translated to a normal
-`StemFailureCode::Cancelled`. So `STEM_SEPARATE_CANCEL` lands in well under a
-second instead of up to a whole chunk later.
+OpenVINO uses standard attention operations on the original four-dimensional
+tensors and tanh-approximated `Gelu` instead of the Microsoft extensions.
+This lets the GPU compile the vocal network as one partition. The rhythm
+graph floors L2 denominators at the smallest normal FP16 number (2⁻¹⁴)
+instead of 1e-12. This keeps the reciprocal finite for quiet bands after
+vocal subtraction. It can slightly change the output near silence.
+Unverified packs or rejected conversions go to DirectML rather than compiling
+the high-memory original vocal graph with OpenVINO.
 
-The separation-progress dialog is driven by the reactive `stemSeparationState`
-and reports **"Loading … model…"** while an uncached ONNX session is being
-created. Cached sessions skip that stage. If DirectML has fallen back, the
-dialog reports that separation is continuing on the CPU. The dialog stays open
-through a final **"Writing files…"** phase: on `STEM_READY` the
-renderer marks the job finalising (`markStemSeparationFinalizing`) and only
-clears the state — dismissing the dialog — once the stems have been read,
-imported, and placed on the timeline. This stops the dialog from vanishing
-seconds before the new clips appear during the (main-thread-bound) import.
+On DirectML the largest temporal attention calculations run in four groups
+of independent bands for vocals or independent heads for rhythm. Each group
+still sees every frame. This reduces temporary storage without shortening
+the audio window or changing overlap. On integrated GPUs this storage
+competes with the desktop for system RAM.
 
-A **timeline** separation (started from a placed clip) also lands each stem on its
-own new track aligned to the source clip's start; a **library** separation
-(started from a source or sample library item) imports the stems to the library only,
-leaving it to the user to drag them onto the timeline. The audio that is separated
-is always the selected clip's (or library item's) **own** library item — a stem is
-a standalone WAV, so re-separating an already-separated stem separates that stem's
-audio, not the original source (which may no longer be in the library). The
-library panel hides **Separate Stems** on stems (they are already separated), but a
-stem placed on the timeline can still be re-separated from its clip. A timeline
-separation only processes the **clip's own time window** (`[inMs, inMs + durationMs)`
-of its library item, sent as the `clipId` whose window the backend reads from
-`ProjectState`), so the stem WAVs
-are clip-length and drop in already aligned; a library separation has no clip and
-separates the **whole track**. Either way the source is untouched
-(non-destructive) and each stem is added to the library as a top-level **stem**
-item. Because each stem is sample-aligned with its source it
-**inherits** the source's analysis (BPM, beat grid, key, variable-tempo flag)
-rather than being re-analysed. On disk each separation writes its WAVs into a
-`stems\<sourceFileName>-stems` folder named after the original source file
-(disambiguated with `-2`/`-3`… for repeat runs), so it matches the
-`samples/<sourceFileName>/` grouping and travels with the project folder when it
-is moved or synced between machines; an **unsaved** project writes them to the
-temporary workspace (`<temp>/Silverdaw/stems`) and they are migrated into the
-project folder on the first save (or discarded if the project is never saved).
-Each stem file basename uses the source's friendly library name plus a **unique
-GUID token** (`<sourceName> - <stem> - <guid>.wav`) so regenerating stems from the
-same source
-never overwrites earlier files — including when an unsaved temp workspace is later
-merged into a saved project's `stems` folder. A stem inherits the source's **media
-GUID**, so it keeps the original's tags and artwork (resolved from the central
-`metadata/` + `covers/` store, see *Project state model*) even after the source
-item is removed. Because separated stems
-are already WAV, they are played back directly from their project file — the
-`DecodedCache` short-circuits a WAV source (it only transcodes non-WAV formats),
-so no redundant (and, for float stems, lossy) decoded copy is written to the
-central cache. Track transports are restarted on every play-prime, so a short
-stem clip that has played to its end resumes correctly on the next seek + play
-(an `AudioTransportSource` auto-stops at EOF and repositioning alone would not
-clear that, leaving the clip silent until reloaded).
+The graph loader checks each export against its pinned size and SHA-256.
+Keep those pins in sync with the [vocal](../frontend/src/main/stems/melBandRoformerModel.ts)
+and [rhythm](../frontend/src/main/stems/bsRoformerRhythmModel.ts) download
+manifests. Recheck operator compatibility and numerical parity before
+changing a pin.
+DirectML uses the original for other revisions, as do CPU sessions and CPU
+fallback. If DirectML rejects the conversion at load, it tries the original;
+device loss and memory errors still follow the normal recovery path.
+Spectral analysis, reconstruction and cleanup remain on CPU.
 
-Optionally, each stem can be passed through a **post-separation cleanup and
-enhancement** pass before it is written (Preferences ▸ Stems, off by default per
-stem, with a Light / Medium / Strong strength). Drums, bass and the residual each
-have a small purpose-built DSP unit in `backend/src/dsp/` (`DrumEnhancer`,
-`BassEnhancer`, `OtherEnhancer`) that runs a cleanup stage followed by an
-enhancement stage; the vocal path runs an RNNoise denoise and then
-`VocalEnhancer`:
+### Stem cleanup
 
-- **Vocals** — for the htdemucs backup vocal a cross-stem **de-bleed** (a Wiener
-  mask built from `mixture − vocal`) runs first, then **RNNoise** (xiph,
-  BSD-2-Clause; fetched and statically linked via CMake) suppresses broadband
-  noise and separation artefacts, then `VocalEnhancer` applies a subsonic
-  high-pass and a gentle downward expander on the quiet bleed.
-- **Drums** — high-pass + expander cleanup, then a **transient designer** that
-  emphasises the attack of each hit for punch.
-- **Bass** — high-pass + low-passed-detector expander cleanup, then a **harmonic
-  exciter** that adds a high-passed harmonic layer above ~120 Hz (without boosting
-  the sub/fundamental band) so the bass keeps its definition on small speakers.
-- **Other** (the residual) — high-pass + a shallow STFT spectral attenuation that
-  shaves the musical-noise floor, then a mid/side **stereo widener** that opens up
-  the image while preserving the mono sum.
+In **Preferences ▸ Stems**, cleanup defaults to off for each stem. Choose
+**Light**, **Medium** or **Strong** independently for each one. Cleanup
+changes only the new WAVs, never the source.
 
-**Model-aware gentling.** The cleanup parameters were tuned for the dirtier
-htdemucs stems; the RoFormer quality packs produce far cleaner stems, so each
-`*EnhanceOptions` struct carries a `cleanModel` flag the separator sets per stem:
-vocals when `haveVocalPack`, drums/bass when `useRhythmPack`, and the residual
-`other` only when it is the full mixture-consistency residual built from both packs
-(`mixtureConsistency && haveVocalPack && haveRhythmPack`). On the clean path the
-processing is scaled right back: the vocal **cross-stem de-bleed is skipped
-entirely** (it would gut a clean vocal on dense mixes — the symptom that prompted
-this) and the denoise wet + expander run far gentler; the drum transient boost is
-×0.4, the bass harmonic blend and the residual widener / spectral reduction are
-×0.5, and the drum/bass expander range and ratio-excess are halved. The htdemucs
-backup path keeps the original (stronger) settings (`cleanModel=false`). Because the
-vocal-removal cascade already strips vocal bleed from the rhythm input, aggressive
-post-cleanup is largely redundant on the RoFormer path.
+| Stem | Processing |
+| --- | --- |
+| Vocals | For backup vocals, `VocalDebleeder` uses the mixture minus the vocal to reduce instrument bleed. RNNoise then reduces noise and `VocalEnhancer` applies a high-pass filter and downward expander. |
+| Drums | `DrumEnhancer` filters low frequencies, reduces quiet spill and emphasises the attack of each hit. |
+| Bass | `BassEnhancer` filters and expands the signal, then adds upper harmonics to help the bass carry on small speakers. |
+| Other | `OtherEnhancer` reduces low-frequency and spectral noise, then widens the stereo image while preserving the mono sum. |
 
-On the drum, bass and residual paths the cleanup stage self-bypasses on dense,
-sustained or low-contrast material, but the enhancement stage still runs
-afterwards (it is a no-op on silence), and a soft-knee limiter on those three
-paths keeps the added energy from clipping. The whole pass is non-destructive — it
-only shapes the freshly written stem WAVs and never touches the user's source, and
-it is a guaranteed no-op when disabled, empty, or silent. See
-[`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) for RNNoise attribution.
+The separator sets `cleanModel` for RoFormer vocals, RoFormer drums and
+bass, and **Other** calculated from both packs. These stems need less
+processing. RoFormer vocals skip `VocalDebleeder` and use gentler denoising
+and expansion. Drums get 40% of the usual transient boost. Bass gets half
+the usual harmonic blend. Other gets half the usual widening and spectral
+reduction. The drum and bass expanders also apply less attenuation.
 
-When verbose diagnostic logging is enabled, `stem-perf` entries record renderer
-preparation and import durations, backend decode, normalisation, separation and
-WAV-write durations, ONNX session cache hits or misses, progress-message counts
-and each job's total duration. RoFormer profile entries further split each run
-into setup, host STFT/tensor preparation, ONNX inference, synthesis,
-overlap-add, and finalisation. These timings are emitted in Release builds and
-run only on the existing stem worker or renderer orchestration paths.
+**Remove Reverb & Echo** is a separate choice under Vocals in **Separate
+Stems**. It applies only to this run. `STEM_SEPARATE` carries `dereverb`
+and `dereverbStrength` independently of `enhanceVocals`. `Dereverberator`
+estimates late reflections from the recent spectrum. It runs after any
+de-bleed and before denoising. Stronger settings can also dry out held
+notes. `VocalRestorer` runs last to restore brightness and level. It uses
+the loud passages measured before reverb reduction as the reference, so
+quiet gaps and tails don't drive the level adjustment.
+
+When both quality packs run and vocals are requested, optional vocal cleanup
+runs alongside rhythm inference and drum and bass cleanup. The inference
+worker sends provider changes with model progress. Only the separation
+thread reports progress and publishes files. If drums or bass finish first,
+their WAVs stay staged until vocals are published. Cancellation stops both
+tasks and leaves published stems intact. Stem denoising uses at most two
+workers, including the cleanup caller, and stays serial on a one-worker
+budget. Each channel has its own RNNoise state. Its one-frame delay lets the
+denoiser blend into the previous input frame without a track-length delay
+buffer. Only the caller forwards the two channels' combined progress.
+
+### Stem diagnostics
+
+With diagnostic logging enabled, filter for `stem-perf` and follow `job=` across
+`renderer.log` and `backend.log`. The renderer records model checks, preparation,
+progress, cancellations, imports and track placement. The backend records
+decoding, model loads, separation, cleanup, WAV writes and publication. Each
+`inference-start` is flushed before the model runs; look for its `inference-end`
+and duration. `chunk=` counts calls within that model pass, while `chunks=`
+counts the whole attempt, including shared rhythm work only once. Job summaries
+give the outcome, counts and elapsed time. Overlapping cleanup and inference
+times are not additive. `main.log` records model checks, downloads, location
+and removal by model ID, including timings, file counts and byte totals.
+
+`backend.log` includes the ONNX Runtime version, provider settings and
+warnings. Tensor entries report the number of values, zeros, NaNs and
+infinities, the first invalid index (zero-based) and the peak and RMS of
+finite values. They don't include the tensor contents.
+
+`gpu-sample` records RAM and commit headroom before and after successful
+GPU inference and roughly every 500 ms during the call. DirectML can also
+report DXGI usage and budget. On unified memory, local usage can be shared
+system RAM. Samples can miss brief peaks.
+
+Compare those timings with `frame-gap` entries in `renderer.log`. The job
+summary counts visible animation callback gaps of at least 50 ms and
+Chromium long tasks. Gaps and tasks of at least 100 ms get individual
+entries. `timerTicks` counts dialog updates during a gap. `callbackLagMs`
+compares callback time with the frame timestamp. Check focus and visibility
+before interpreting gaps. These numbers don't tell you when Windows
+displayed a frame.
 
 ## Decoding compressed sources
 
@@ -3379,7 +3499,7 @@ Silverdaw writes the file to
 `samples\<sourceFileName>\<name>-sample-001.wav` — grouped in a per-source subfolder
 named after the source's (sanitised) file name, under the current project folder, or
 under the temporary workspace
-(`<temp>/Silverdaw/samples`) when the project has not been saved yet; temp samples
+(`samples/`) when the project has not been saved yet; temp samples
 migrate into the project folder on the first save. The numeric
 suffix increments for duplicate base names. Sample, slice and channel exports
 stage their WAVs before adding them to the originating project's library. If you
@@ -4714,12 +4834,12 @@ monitoring.
 
 ## Preferences
 
-User preferences are persisted as JSON at `%APPDATA%/Silverdaw/preferences.json`
-and edited via the in-app **Edit → Preferences…** dialog. The dialog is
-**transactional**: **Save** persists edits and **Cancel** (or `Esc`) discards
-them. Some controls preview changes live; cancelling restores the previous
-MIDI input selection, for example. The settings are organised into eight tabs
-on a left-hand sidebar:
+**Edit ▸ Preferences…** stores settings in `%APPDATA%\Silverdaw\preferences.json`.
+**Save** applies edits and **Cancel** (or `Esc`) discards them, including
+live previews such as the MIDI input selection. File operations are separate:
+[downloading, locating or removing a model](#model-downloads-and-removal)
+and [installing a GPU provider](#stem-gpu-providers) take effect immediately.
+The sidebar has eight tabs:
 
 - **General** — appearance: the **waveform display** mode (single vs. left/right
   channels), library tile imagery, and toast notifications.
@@ -4759,12 +4879,8 @@ on a left-hand sidebar:
   (right-handed, default) or **M** (left-handed). It is a renderer-only
   preference (`scratch.crossfaderCutKey`, values `KeyZ` / `KeyM`) that is never
   sent to the backend; an unrecognised persisted value falls back to `KeyZ`.
-- **Stems** — stem-separation model management (a combined **Download Models**
-  action for the two RoFormer quality packs, plus **Locate…** and download
-  removal for each of the
-  vocal, drums/bass, and backup models, an **Always use the backup model** toggle
-  below them, per-stem cleanup options, and the experimental **GPU
-  acceleration** toggle).
+- **Stems** — [model downloads, location and removal](#stem-separation),
+  preloading, forced backup, per-stem cleanup and optional GPU acceleration.
 - **Developer** — diagnostic logging, log folder and DevTools access.
 
 ### MIDI controller preferences
@@ -4908,8 +5024,11 @@ Persisted fields:
 - **Show Developer Tools** — enables DevTools shortcuts independently of file
   logging.
 - **Stem-separation settings** — `stems.useGpu` (GPU acceleration, default off),
-  `stems.quality` (Fast / Balanced / Best — the inference + RoFormer chunk
-  overlap), `stems.useBackupModel` (force the htdemucs backup for every stem,
+  `stems.gpuProvider` (`auto` by default, `directml` or a supported Windows ML
+  execution provider name),
+  `stems.preloadModels` (load installed models in the picker, default on),
+  `stems.quality` (last preset, initially Balanced),
+  `stems.useBackupModel` (force the htdemucs backup for every stem,
   default off), and the per-stem cleanup toggles + strengths (`enhanceVocals` /
   `enhanceDrums` / `enhanceBass` / `enhanceOther` and their `*Strength`).
 - **Located model directories** — optional override paths to existing on-disk
@@ -5433,11 +5552,12 @@ shows an **AUTO** tag, so it is clear the lane is in charge. While automated the
 Filter / Tone / Sends / Compressor / Punch / Saturation / Bit Crusher sliders and the header Pan animate to the current automated
 value (the static value remains the resting baseline the curve rides). The keyboard/value nudges
 snap to the parameter default so 0 / centre is always reachable. The backend publishes an
-immutable `TrackAutomationSnapshot` per track (lock-free + retire queue) and samples it on a
-fixed 256-frame control quantum at the block-start transport position, driving the existing
-smoothed targets and snapping on seek/loop/play discontinuities, restoring neutral when a lane
-clears; mixdown samples the same curves so
-exports match playback. Authoring helpers (`setAutomationRamp`, `copyAutomationToTrack`,
+immutable `TrackAutomationSnapshot` per track. If any track in the render
+snapshot has automation, playback and mixdown process all tracks in chunks of
+at most 256 frames. Effect parameters follow the input position; gain, sends
+and pan follow the output position after plugin latency compensation. Targets
+snap on seek, loop or playback discontinuities. Clearing a lane restores the
+manual setting. Authoring helpers (`setAutomationRamp`, `copyAutomationToTrack`,
 `createFilterCrossfade`) build curves directly — e.g. an opposing filter sweep across two
 tracks. Values are stored in native units; only the lane renderer normalises to pixels.
 
@@ -5522,14 +5642,6 @@ Older projects that lack a stored pyramid auto-bake one on the next load. The
 clip's beat-marker loop **stride-steps** by a precomputed `ceil(minMarkerSpacingPx /
 pxPerBeat)` so a 5-minute clip at 120 BPM doesn't iterate every beat when only a
 handful of markers fit on screen.
-
-**Live clip peak reuse.** Split, duplicate, and paste operations reuse complete
-summary peaks and, for stereo sources, both channel arrays already held by the
-source clip. Their `CLIP_ADD` payload sets `requestWaveform` to `false`, so the
-backend does not reload and re-announce the same cache file. Missing, incomplete,
-and older payloads default to requesting waveform data. Matching
-`WAVEFORM_READY` envelopes are also ignored before cache-file IPC when the
-renderer already holds data with the announced shape, rate, and sample rate.
 
 **Hot-path library lookups** go through the `libraryStore.byId` Pinia getter (an
 `O(items)`-built `Record<string, LibraryItem>` cached and refreshed only when the
@@ -5738,7 +5850,7 @@ reconfigure the Debug cache out from under your dev session.
 
 ## Packaging for Windows
 
-See the [1.14.0 release record](development-plan.md#release-acceptance-1140).
+See the [2.0.0 release record](development-plan.md#release-acceptance-200).
 Building packages does not run the quality gates,
 publish a GitHub release or submit to the Microsoft Store.
 Previous releases' test and manual sign-offs are not evidence

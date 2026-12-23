@@ -16,31 +16,29 @@ const toastsEnabled = defineModel<boolean>('toastsEnabled', { required: true })
         Choose how clip waveforms are drawn in the timeline and Clip
         Editor. Mono clips always show a single waveform.
       </p>
-      <div class="space-y-2">
-        <label
-          class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-        >
+      <div
+        class="radio-group"
+        role="radiogroup"
+        aria-label="Waveform display"
+      >
+        <label>
           <input
             v-model="waveformDisplayMode"
             type="radio"
             name="waveform-display-mode"
             value="summary"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Single waveform</span>
             <span class="text-zinc-500"> — One combined waveform per clip</span>
           </span>
         </label>
-        <label
-          class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-        >
+        <label>
           <input
             v-model="waveformDisplayMode"
             type="radio"
             name="waveform-display-mode"
             value="stereo"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Left and right</span>

@@ -29,6 +29,7 @@ import {
   isMixdownFailedPayload,
   isMixdownProgressPayload,
   TrackExportReadySchema,
+  StemProviderStatusSchema,
   isStemProgressPayload,
   isStemPartialPayload,
   isStemReadyPayload,
@@ -218,6 +219,10 @@ function narrowPayload(type: BridgeInboundType, payload: unknown): BridgeInbound
       return isMixdownDonePayload(payload) ? { type, payload } : payloadMismatch(type, payload)
     case 'MIXDOWN_FAILED':
       return isMixdownFailedPayload(payload) ? { type, payload } : payloadMismatch(type, payload)
+    case 'STEM_PROVIDER_STATUS': {
+      const parsed = StemProviderStatusSchema.safeParse(payload)
+      return parsed.success ? { type, payload: parsed.data } : payloadMismatch(type, payload)
+    }
     case 'STEM_PROGRESS':
       return isStemProgressPayload(payload) ? { type, payload } : payloadMismatch(type, payload)
     case 'STEM_PARTIAL':

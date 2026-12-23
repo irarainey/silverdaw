@@ -449,14 +449,15 @@ const calibrationLabel = computed(() => {
           <h2 class="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
             Record Window
           </h2>
-          <div class="space-y-2">
-            <label
-              class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-            >
+          <div
+            class="radio-group"
+            role="radiogroup"
+            aria-label="Record Window"
+          >
+            <label>
               <input
                 type="radio"
                 name="record-window"
-                class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
                 value="start"
                 :disabled="locked"
                 :checked="windowMode === 'start'"
@@ -467,13 +468,10 @@ const calibrationLabel = computed(() => {
                 <span class="text-zinc-500"> — begins at the top of the project</span>
               </span>
             </label>
-            <label
-              class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-            >
+            <label>
               <input
                 type="radio"
                 name="record-window"
-                class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
                 value="playhead"
                 :disabled="locked"
                 :checked="windowMode === 'playhead'"
@@ -484,14 +482,10 @@ const calibrationLabel = computed(() => {
                 <span class="text-zinc-500"> — runs until you stop</span>
               </span>
             </label>
-            <label
-              class="flex items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-              :class="hasSelection && !locked ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'"
-            >
+            <label>
               <input
                 type="radio"
                 name="record-window"
-                class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
                 value="selection"
                 :disabled="locked || !hasSelection"
                 :checked="windowMode === 'selection'"
@@ -585,14 +579,15 @@ const calibrationLabel = computed(() => {
           <h2 class="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
             Recording
           </h2>
-          <div class="space-y-2">
-            <label
-              class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-            >
+          <div
+            class="radio-group"
+            role="radiogroup"
+            aria-label="Recording"
+          >
+            <label>
               <input
                 type="radio"
                 name="record-mode"
-                class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
                 value="music"
                 :checked="recordingMode === 'music'"
                 @change="onRecordingMode('music')"
@@ -602,13 +597,10 @@ const calibrationLabel = computed(() => {
                 <span class="text-zinc-500"> — takes the project tempo and beat markers</span>
               </span>
             </label>
-            <label
-              class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-            >
+            <label>
               <input
                 type="radio"
                 name="record-mode"
-                class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
                 value="simple"
                 :checked="recordingMode === 'simple'"
                 @change="onRecordingMode('simple')"
@@ -618,21 +610,21 @@ const calibrationLabel = computed(() => {
                 <span class="text-zinc-500"> — no tempo, for speech and sound effects</span>
               </span>
             </label>
-            <label
-              class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-            >
-              <input
-                type="checkbox"
-                class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
-                :checked="cleanupEnabled"
-                @change="onCleanupChange"
-              >
-              <span class="min-w-0 flex-1 truncate leading-tight">
-                <span class="font-medium text-zinc-200">Clean Up Background Noise</span>
-                <span class="text-zinc-500"> — for microphone vocals</span>
-              </span>
-            </label>
           </div>
+          <label
+            class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
+          >
+            <input
+              type="checkbox"
+              class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
+              :checked="cleanupEnabled"
+              @change="onCleanupChange"
+            >
+            <span class="min-w-0 flex-1 truncate leading-tight">
+              <span class="font-medium text-zinc-200">Clean Up Background Noise</span>
+              <span class="text-zinc-500"> — for microphone vocals</span>
+            </span>
+          </label>
         </section>
       </div>
     </div>

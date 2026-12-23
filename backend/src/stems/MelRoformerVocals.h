@@ -2,8 +2,8 @@
 
 // Mel-Band RoFormer ("Kim Vocal 2" / SYHFT) vocal separator. Wraps the ONNX
 // neural core with the host-side STFT/iSTFT engine (MelRoformerSpectral) and the
-// track-level chunk driver (8 s step / ~11 s window, Hamming overlap-add, peak
-// normalisation) that the model was exported for. Produces an isolated VOCAL
+// track-level chunk driver (~11 s windows, preset-dependent Hamming overlap-add,
+// peak normalisation). Produces an isolated VOCAL
 // stem at the SAME level as the input mixture, so the hybrid separator can keep
 // `other = mix - (vocals + drums + bass)` mixture-consistent.
 //
@@ -17,8 +17,12 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
 
+#include "StemGpuFallback.h"
+
 namespace silverdaw
 {
+
+class MelRoformerSpectral;
 
 class MelRoformerVocals
 {
@@ -34,15 +38,14 @@ public:
     // boundaries and, when true, throws StemSeparationError{Cancelled}. Returns a
     // stereo buffer of the same length as `mixture`, at the mixture's level.
     juce::AudioBuffer<float> separate(const juce::File& modelFile,
-                                      const juce::AudioBuffer<float>& mixture, bool useGpu,
+                                      const juce::AudioBuffer<float>& mixture, StemOnnxSessions& sessions,
                                       double overlap, const std::function<void(double)>& onProgress,
                                       const std::function<bool()>& shouldCancel,
-                                      const std::function<void(bool)>& onModelLoadState = {},
+                                      const StemModelStateFn& onModelState = {},
                                       const juce::String& performanceJobId = {});
 
 private:
-    struct Impl;
-    std::unique_ptr<Impl> impl;
+    std::unique_ptr<MelRoformerSpectral> spectral;
 };
 
 } // namespace silverdaw

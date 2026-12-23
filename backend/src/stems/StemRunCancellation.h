@@ -1,78 +1,165 @@
 #pragma once
 
-#include <atomic>
 #include <chrono>
 #include <functional>
+#include <optional>
 #include <thread>
+#include <utility>
 
 #include <onnxruntime_cxx_api.h>
+#include <onnxruntime_run_options_config_keys.h>
 
+#include "Log.h"
 #include "StemSeparator.h"
 
 namespace silverdaw::stems
 {
 
-// Runs one ONNX inference with prompt, mid-run cancellation.
-//
-// `runFn(runOptions)` performs the actual `Ort::Session::Run(...)` using the
-// supplied RunOptions. While it executes, a lightweight watcher thread polls
-// `shouldCancel()` and, the moment it returns true, calls
-// `RunOptions::SetTerminate()` — ONNX Runtime then aborts the in-flight run at
-// the next op boundary (typically well under a second) instead of the caller
-// having to wait for the whole ~8-11 s chunk to finish. The watcher is always
-// joined before `runOptions` is destroyed.
-//
-// A terminate surfaces as an `Ort::Exception`; when a cancel is in effect this
-// is translated to `StemSeparationError(Cancelled)` so it flows through the
-// normal cancellation path rather than being reported as an inference failure.
-// Any genuine ONNX error is rethrown unchanged.
-template <typename RunFn>
-void runCancellable(const std::function<bool()>& shouldCancel, RunFn&& runFn)
+struct InferenceChunk
 {
-    Ort::RunOptions runOptions;
-    std::atomic<bool> stopWatcher{false};
-    std::thread watcher;
+    const juce::String& jobId;
+    juce::String model;
+    bool usesGpu;
+    int number;
+    int total;
+    juce::String provider = usesGpu ? "directml" : "cpu";
+};
 
-    if (shouldCancel)
+struct InferenceTensors
+{
+    const Ort::Value* inputs;
+    const Ort::Value* outputs;
+    size_t count;
+};
+
+std::optional<size_t> inspectStemTensors(const Ort::Value* tensors, size_t count,
+                                         const juce::String& fields, bool isInput);
+
+struct InvalidStemOutput final : StemSeparationError
+{
+    InvalidStemOutput(const InferenceChunk& chunk, size_t tensor)
+        : StemSeparationError(StemFailureCode::Inference,
+              "The " + chunk.model + " model returned non-finite values in output " +
+                  juce::String(static_cast<int>(tensor + 1)) + " of chunk " + juce::String(chunk.number) + ".")
     {
-        watcher = std::thread(
-            [&runOptions, &stopWatcher, &shouldCancel]()
+    }
+};
+
+class StemCancellationWatcher
+{
+public:
+    StemCancellationWatcher(const StemCancelFn& shouldCancel, std::function<void()> cancel,
+                            std::function<void()> sample = {})
+    {
+        if (!shouldCancel) return;
+        worker = std::thread([this, shouldCancel, cancel = std::move(cancel), sample = std::move(sample)]
+        {
+            using Clock = std::chrono::steady_clock;
+            constexpr auto interval = std::chrono::milliseconds(500);
+            auto next = Clock::now() + interval;
+            do
             {
-                while (! stopWatcher.load(std::memory_order_relaxed))
+                if (shouldCancel())
                 {
-                    if (shouldCancel())
+                    try { cancel(); }
+                    catch (const Ort::Exception& error)
                     {
-                        runOptions.SetTerminate();
-                        return;
+                        log::warn("stems", "ONNX cancellation failed: " + juce::String(error.what()));
                     }
-                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    return;
                 }
-            });
+                if (sample && Clock::now() >= next)
+                {
+                    sample();
+                    next = Clock::now() + interval;
+                }
+            } while (!finished.wait(50));
+        });
     }
 
-    // Joins the watcher on every exit path (normal return or exception) before
-    // `runOptions` goes out of scope. Declared before the try so it unwinds last.
-    struct WatcherJoin
+    ~StemCancellationWatcher()
     {
-        std::atomic<bool>& stop;
-        std::thread& thread;
-        ~WatcherJoin()
-        {
-            stop.store(true, std::memory_order_relaxed);
-            if (thread.joinable()) thread.join();
-        }
-    } join{stopWatcher, watcher};
+        finished.signal();
+        if (worker.joinable()) worker.join();
+    }
 
+private:
+    juce::WaitableEvent finished;
+    std::thread worker;
+};
+
+// ORT checks the flag on the exact options passed to the constructor, not their parent.
+template <typename... ModelArgs>
+std::unique_ptr<Ort::Session> loadCancellable(Ort::Env& env, Ort::SessionOptions& options,
+                                             const StemCancelFn& shouldCancel, ModelArgs... model)
+{
+    throwIfStemCancelled(shouldCancel);
+    const StemCancellationWatcher watcher(shouldCancel, [&] { options.SetLoadCancellationFlag(true); });
     try
     {
-        runFn(runOptions);
+        auto session = std::make_unique<Ort::Session>(env, model..., options);
+        throwIfStemCancelled(shouldCancel);
+        return session;
     }
     catch (const Ort::Exception&)
     {
-        if (shouldCancel && shouldCancel())
+        throwIfStemCancelled(shouldCancel);
+        throw;
+    }
+}
+
+template <typename RunFn>
+void runCancellable(const InferenceChunk& chunk, const std::function<bool()>& shouldCancel,
+                    const InferenceTensors& tensors,
+                    RunFn&& runFn, const std::function<juce::String()>& memorySample = {})
+{
+    Ort::RunOptions runOptions;
+    // Cached sessions otherwise retain a full pass's scratch space while the next model runs.
+    if (!chunk.usesGpu && chunk.number == chunk.total)
+        runOptions.AddConfigEntry(kOrtRunOptionsConfigEnableMemoryArenaShrinkage, "cpu:0");
+    const auto fields = " job=" + chunk.jobId + " model=" + chunk.model +
+                        " provider=" + chunk.provider +
+                        " chunk=" + juce::String(chunk.number) + "/" + juce::String(chunk.total);
+    const auto sample = [&](const char* phase)
+    {
+        log::debug("stem-perf", "gpu-sample" + fields + " phase=" + phase + memorySample());
+    };
+
+    // Flush the start before entering ONNX so a stalled call leaves a trace.
+    if (inspectStemTensors(tensors.inputs, tensors.count, fields, true))
+        throw StemSeparationError(StemFailureCode::Inference, "The input audio contains invalid values.");
+    log::info("stem-perf", "inference-start" + fields);
+    if (memorySample) sample("before");
+    const auto started = std::chrono::steady_clock::now();
+    const auto finish = [&](const char* outcome)
+    {
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        log::info("stem-perf", "inference-end" + fields + " outcome=" + outcome +
+                      " durationMs=" + juce::String(std::chrono::duration<double, std::milli>(elapsed).count(), 1));
+    };
+    try
+    {
+        const StemCancellationWatcher watcher(shouldCancel, [&] { runOptions.SetTerminate(); },
+                                               [&] { if (memorySample) sample("running"); });
+        runFn(runOptions);
+        if (memorySample) sample("after");
+    }
+    catch (const Ort::Exception&)
+    {
+        const bool cancelled = shouldCancel && shouldCancel();
+        finish(cancelled ? "cancelled" : "failed");
+        if (cancelled)
             throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
         throw;
     }
+    // DirectML can report success with NaNs that would poison the residual and later passes.
+    if (const auto invalid = inspectStemTensors(tensors.outputs, tensors.count, fields, false))
+    {
+        finish("invalid-output");
+        throwIfStemCancelled(shouldCancel);
+        throw InvalidStemOutput(chunk, *invalid);
+    }
+    finish("complete");
 }
 
 } // namespace silverdaw::stems

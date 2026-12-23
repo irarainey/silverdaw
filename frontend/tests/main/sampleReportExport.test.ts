@@ -2,7 +2,7 @@ import { dirname, join, resolve } from 'node:path'
 import { cp, readFile } from 'node:fs/promises'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerProjectHandlers } from '@main/ipc/projectHandlers'
-import { getProjectMediaDirs, projectMediaDirsFor } from '@main/audioPaths'
+import { getProjectMediaDirs, isAllowedAudioPath, isWithinStemsWriteRoot, projectMediaDirsFor } from '@main/audioPaths'
 import { IPC } from '@shared/ipc-channels'
 
 const handlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>())
@@ -24,6 +24,7 @@ const webContents = { mainFrame: {}, printToPDF: vi.fn().mockResolvedValue(Buffe
 const event = { sender: webContents, senderFrame: webContents.mainFrame }
 const { confirmActive, prepareOpen, prepareRecovery, chooseSaveAs, exportSampleReport } = IPC.project
 const project = resolve('project', 'Mix.silverdaw')
+const unsavedRoot = resolve('test-workspace', 'Silverdaw-0123456789abcdef')
 const customFolder = resolve('pdfs')
 const call = async (channel: string, ...args: unknown[]) => handlers.get(channel)!(event, ...args)
 
@@ -31,6 +32,7 @@ describe('Audio Sample Report export session', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     registerProjectHandlers({
+      unsavedRoot,
       getMainWindow: () => ({ webContents }) as never,
       consumePendingOpenPath: () => null,
       prefs: { get: () => ({ paths: {} }), bumpRecentProject: () => false } as never
@@ -97,6 +99,10 @@ describe('Audio Sample Report export session', () => {
     await call(prepareRecovery, autosave, null)
     expect(getProjectMediaDirs()).toEqual(projectMediaDirsFor(dirname(original)))
     await call(confirmActive, null, 'Untitled', true)
-    expect(getProjectMediaDirs()).toEqual(projectMediaDirsFor(resolve('test-workspace', 'Silverdaw')))
+    expect(getProjectMediaDirs()).toEqual(projectMediaDirsFor(unsavedRoot))
+    const stems = join(unsavedRoot, 'stems', 'song-stems')
+    expect(isWithinStemsWriteRoot(stems)).toBe(true)
+    expect(isAllowedAudioPath(join(stems, 'vocals.wav'))).toBe(true)
+    expect(isAllowedAudioPath(resolve('test-workspace', 'Silverdaw', 'stems', 'vocals.wav'))).toBe(false)
   })
 })

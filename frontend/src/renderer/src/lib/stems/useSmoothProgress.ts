@@ -1,32 +1,21 @@
-// Smooths the coarse, bursty backend stem-separation progress into a continuously-moving bar.
-//
-// The backend reports real progress only once per inference chunk, and on a slow machine a chunk
-// can take over a minute — so a bar bound directly to the reported percent freezes for ages then
-// jumps. This layer keeps the bar visibly and *honestly* moving: it snaps up to each real value as
-// it arrives, then between milestones it creeps at the pace actually observed so far (the size of
-// the last real jump over the time it took), aiming to arrive at the projected next milestone just
-// as it lands. Before any pace has been observed (the first chunk) it falls back to a gentle
-// default creep. Purely presentational — the smoothed value is never sent back or persisted.
+// Interpolate within a load or chunk. The engine owns all milestones and completion.
 
 import { getCurrentScope, onScopeDispose, ref, watch, type Ref } from 'vue'
+import type { StemSeparationActiveState } from '@/lib/stemSeparationState'
+import { startStemFrameTrace } from './stemFrameTrace'
 
-// Cold-start creep (percent per second) used only until a real milestone gap has been observed.
-// Kept gentle so the bar can't sprint ahead of a slow job before its true pace is known.
+// Limit the lead until the first chunk gives us a measured pace.
 const DEFAULT_TRICKLE_PER_SEC = 0.4
-// Cold-start creep cap: at most this far above the last real percent before any pace is known.
-// Deliberately small — a large headroom lets the bar overshoot on a slow first chunk and then
-// sit frozen for minutes while the real value catches up (the "stuck at 28%" bug).
 const DEFAULT_TRICKLE_HEADROOM = 4
-// Never trickle past this (only reaching 100 once the job is finalising).
+const COLD_CPU_CHUNK_SECONDS = 15
+const MODEL_LOAD_SECONDS = 8
 const TRICKLE_MAX = 98
-// Clamp the observed pace to sane bounds so a tiny/instant milestone gap can't make the bar race
-// or stall completely.
-const MIN_OBSERVED_PACE = 0.1
-const MAX_OBSERVED_PACE = 10
-// Ease speeds (fraction of the remaining gap per second) for snapping up to a real milestone and
-// for the final drive to 100.
+// Ease through the last quarter instead of hitting a hard stop on a slow chunk.
+const EASE_FRACTION = 0.25
 const CATCHUP_PER_SEC = 8
 const DONE_PER_SEC = 8
+// CSS interpolates between updates without laying out the dialog on every frame.
+const DISPLAY_INTERVAL_MS = 100
 
 /** Per-step creep tuning derived from the observed milestone pace (omitted during cold start). */
 export interface SmoothStepConfig {
@@ -58,92 +47,126 @@ export function nextSmoothProgress(
     v += Math.max(step * 2, (clampedTarget - v) * Math.min(1, step * CATCHUP_PER_SEC))
     return Math.min(clampedTarget, v)
   }
-  // Steady creep between milestones: at the observed pace toward the projected next milestone, or
-  // the gentle cold-start defaults until a pace is known.
   const trickle = Math.max(0, config?.tricklePerSec ?? DEFAULT_TRICKLE_PER_SEC)
-  const cap = Math.min(TRICKLE_MAX, config?.cap ?? clampedTarget + DEFAULT_TRICKLE_HEADROOM)
-  if (v < cap) v = Math.min(cap, v + step * trickle)
+  const cap = config
+    ? Math.min(99, config.cap)
+    : Math.min(TRICKLE_MAX, clampedTarget + DEFAULT_TRICKLE_HEADROOM)
+  if (v < cap) {
+    const remaining = cap - v
+    const easeSpan = (cap - clampedTarget) * EASE_FRACTION
+    const advance = step * trickle
+    v += Math.min(advance, remaining * (1 - Math.exp(-advance / easeSpan)))
+  }
   return v
 }
 
-export interface SmoothProgressOptions {
-  /** Real 0..100 progress reported by the backend. */
-  target: () => number
-  /** True while a job is in progress (drives start/stop + reset of the animation). */
-  active: () => boolean
-  /** True once the job is finalising (write stage) so the bar drives to 100. */
-  done: () => boolean
+/** A fixed four-point head start can skip several chunks on a long recording. */
+export function initialChunkPace(target: number, total?: number, cpu = false): SmoothStepConfig | undefined {
+  if (!total) return undefined
+  const headroom = Math.min(DEFAULT_TRICKLE_HEADROOM, 100 / total)
+  const seconds = cpu ? COLD_CPU_CHUNK_SECONDS : DEFAULT_TRICKLE_HEADROOM / DEFAULT_TRICKLE_PER_SEC
+  return { tricklePerSec: headroom / seconds, cap: target + headroom }
+}
+
+type Progress = Pick<StemSeparationActiveState,
+  'jobId' | 'startedAt' | 'stage' | 'detail' | 'percent' | 'chunks' | 'cancelling' | 'provider'>
+
+// Share the first chunk's headroom with loading, not an additional chunk.
+function loadingPace(percent: number, total?: number): SmoothStepConfig {
+  const chunk = initialChunkPace(percent, total)
+  const headroom = chunk ? (chunk.cap - percent) / 2 : 0.9
+  return { tricklePerSec: headroom / MODEL_LOAD_SECONDS, cap: percent + headroom }
+}
+
+/** Measure consecutive separation intervals, not model loads or overlapping cleanup ticks. */
+export function createChunkPace() {
+  let start: { ms: number; completed: number; percent: number } | undefined
+  let model: string | undefined
+  let chunkMs = 0
+  let span = 0
+
+  return ({ stage, detail, percent, chunks, provider }: Progress, nowMs: number): SmoothStepConfig | undefined => {
+    // The next model can have a very different duration and share of the bar per chunk.
+    if (stage === 'prepare' || detail !== model || (stage === 'load-model' && detail)) {
+      start = undefined
+      chunkMs = 0
+      span = 0
+      model = detail
+    }
+    if (stage !== 'separate' || !chunks) {
+      start = undefined
+      return stage === 'load-model' ? loadingPace(percent, chunks?.total) : undefined
+    }
+    const { completed, total } = chunks
+    if (start && completed > start.completed) {
+      const count = completed - start.completed
+      const measuredMs = (nowMs - start.ms) / count
+      if (measuredMs > 0 && percent > start.percent) {
+        chunkMs = chunkMs ? (chunkMs + measuredMs) / 2 : measuredMs
+        span = (percent - start.percent) / count
+      }
+    }
+    if (start?.completed !== completed) start = { ms: nowMs, completed, percent }
+    if (completed >= total) return { tricklePerSec: 0, cap: percent }
+    if (!chunkMs) return initialChunkPace(percent, total, provider === 'cpu')
+    return { tricklePerSec: span * 1000 / chunkMs, cap: percent + span }
+  }
 }
 
 /** Animated, continuously-moving progress percent for the stem-separation dialog. */
-export function useSmoothProgress(opts: SmoothProgressOptions): { displayPercent: Ref<number> } {
+export function useSmoothProgress(state: Readonly<Ref<Progress | null>>, traceFrames = false) {
   const displayPercent = ref(0)
-  let raf: number | null = null
+  const elapsedSeconds = ref(0)
+  let timer: ReturnType<typeof setInterval> | undefined
   let lastTs = 0
-  // Milestone-pace tracking (all in the rAF timebase; seconds).
-  let lastRealTarget = 0
-  let lastRealSec = 0
-  let observedPace = 0
-  let projectedCap = 0
+  let trace: ReturnType<typeof startStemFrameTrace> | undefined
+  let measure = createChunkPace()
+  let config: SmoothStepConfig | undefined
 
-  const resetPace = (): void => {
-    lastRealTarget = 0
-    lastRealSec = 0
-    observedPace = 0
-    projectedCap = 0
-  }
-
-  const frame = (ts: number): void => {
-    const dt = lastTs > 0 ? Math.min(0.1, (ts - lastTs) / 1000) : 0.016
+  const update = (): void => {
+    const active = state.value
+    if (!active) return
+    const ts = performance.now()
+    trace?.tick(ts)
+    elapsedSeconds.value = Math.max(0, Math.floor((ts - active.startedAt) / 1000))
+    const dt = Math.min(DISPLAY_INTERVAL_MS, ts - lastTs) / 1000
     lastTs = ts
-    const target = opts.target()
-
-    // On each genuine forward milestone, measure the pace from the previous one and project the
-    // next milestone to be a similar jump — so the creep aims to arrive there right on time.
-    if (target > lastRealTarget + 1e-6) {
-      const nowSec = ts / 1000
-      const deltaPct = target - lastRealTarget
-      if (lastRealSec > 0) {
-        const interval = Math.max(0.001, nowSec - lastRealSec)
-        observedPace = Math.min(MAX_OBSERVED_PACE, Math.max(MIN_OBSERVED_PACE, deltaPct / interval))
-        projectedCap = Math.min(TRICKLE_MAX, target + deltaPct)
-      }
-      lastRealTarget = target
-      lastRealSec = nowSec
+    const done = active.stage === 'write'
+    const current = displayPercent.value
+    const interpolating = active.stage === 'separate' || active.stage === 'load-model'
+    if (!active.cancelling && (done || interpolating || active.percent > current)) {
+      displayPercent.value = nextSmoothProgress(current, active.percent, done, dt, config)
     }
-
-    const config =
-      observedPace > 0 ? { tricklePerSec: observedPace, cap: projectedCap } : undefined
-    displayPercent.value = nextSmoothProgress(displayPercent.value, target, opts.done(), dt, config)
-    raf = requestAnimationFrame(frame)
   }
 
   const stop = (): void => {
-    if (raf !== null) {
-      cancelAnimationFrame(raf)
-      raf = null
-    }
+    clearInterval(timer)
+    timer = undefined
+    trace?.stop()
+    trace = undefined
   }
 
   watch(
-    opts.active,
-    (isActive) => {
-      if (isActive) {
-        if (raf === null) {
-          lastTs = 0
-          displayPercent.value = 0
-          resetPace()
-          raf = requestAnimationFrame(frame)
-        }
-      } else {
+    state,
+    (active, previous) => {
+      if (active?.jobId !== previous?.jobId) {
         stop()
         displayPercent.value = 0
-        resetPace()
+        elapsedSeconds.value = 0
+        measure = createChunkPace()
+        if (active) {
+          lastTs = performance.now()
+          if (traceFrames) trace = startStemFrameTrace(active, () => state.value)
+          // Bridge messages and timers can still run when Chromium stops issuing frames.
+          timer = setInterval(update, DISPLAY_INTERVAL_MS)
+        }
       }
+      if (!active) return
+      config = measure(active, performance.now())
     },
-    { immediate: true }
+    { immediate: true, flush: 'sync' }
   )
 
   if (getCurrentScope()) onScopeDispose(stop)
-  return { displayPercent }
+  return { displayPercent, elapsedSeconds }
 }

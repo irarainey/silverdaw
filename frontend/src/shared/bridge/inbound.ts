@@ -13,7 +13,9 @@ import type {
 } from './scratch'
 import { ScratchPatternSchema, ScratchSourcePeaksReadyPayloadSchema } from './scratch'
 import { SNAP_GRIDS } from '../snapGrid'
+import { StemGpuProviderSchema, type StemProviderStatus } from './stemProviders'
 
+export * from './stemProviders'
 export * from './scratch'
 import type {
   MidiControlPayload,
@@ -842,7 +844,9 @@ export const LibraryItemAnalysisPayloadSchema = z.object({
   /** Set when this analysis is a user-driven manual tempo (not automatic detection),
    *  so the renderer skips auto-aligning placed clips on this echo — manual grid
    *  edits re-align only on Clip Editor Save. */
-  manual: z.boolean().optional()
+  manual: z.boolean().optional(),
+  /** A copied grid describes existing placement, not a new detection to align to. */
+  inherited: z.boolean().optional()
 })
 export type LibraryItemAnalysisPayload = z.infer<typeof LibraryItemAnalysisPayloadSchema>
 
@@ -1080,10 +1084,24 @@ export type StemName = z.infer<typeof StemNameSchema>
 /** Separation tick; `percent` is 0..100 and monotonic within one job. */
 export const StemProgressPayloadSchema = z.object({
   jobId: z.string().min(1),
+  gpuProvider: StemGpuProviderSchema.optional(),
   // Present only for timeline-clip separations; absent for library-source jobs.
   clipId: z.string().min(1).optional(),
   stage: z.enum(['prepare', 'load-model', 'separate', 'cleanup', 'write']),
   percent: z.number(),
+  chunks: z.object({
+    completed: z.number().int().nonnegative(),
+    total: z.number().int().positive(),
+    byStem: z.record(StemNameSchema, z.number().int().nonnegative()).optional(),
+    sharedRhythm: z.boolean().optional()
+  }).refine(({ completed, total, byStem, sharedRhythm }) => {
+    if (completed > total) return false
+    if (!byStem) return !sharedRhythm
+    if (sharedRhythm && (byStem.drums === 0 || byStem.drums !== byStem.bass)) return false
+    return byStem.vocals + byStem.drums + (sharedRhythm ? 0 : byStem.bass) + byStem.other === total
+  }).optional(),
+  // Vocal cleanup can advance at the same time as the rhythm sections.
+  vocalCleanupPercent: z.number().int().min(0).max(100).optional(),
   // Optional context for the current step (e.g. the stem name being separated).
   detail: z.string().optional()
 })
@@ -1094,6 +1112,9 @@ export const StemFileSchema = z.object({
   attribution: RecordingAttributionSchema.optional(),
   stem: StemNameSchema,
   filePath: z.string().min(1),
+  waveform: WaveformReadyPayloadSchema.pick({
+    cachePath: true, peakCount: true, peaksPerSecond: true
+  }).optional(),
   sampleRate: z.number().positive().optional(),
   durationMs: z.number().nonnegative().optional(),
   channelCount: z.number().int().positive().optional()
@@ -1221,6 +1242,7 @@ export interface BridgeInboundMap {
   MIXDOWN_DONE: MixdownDonePayload
   TRACK_EXPORT_READY: z.infer<typeof import('./trackExport').TrackExportReadySchema>
   MIXDOWN_FAILED: MixdownFailedPayload
+  STEM_PROVIDER_STATUS: StemProviderStatus
   STEM_PROGRESS: StemProgressPayload
   STEM_PARTIAL: StemPartialPayload
   STEM_READY: StemReadyPayload
@@ -1312,6 +1334,7 @@ const INBOUND_TYPES: ReadonlySet<BridgeInboundType> = new Set<BridgeInboundType>
   'MIXDOWN_DONE',
   'TRACK_EXPORT_READY',
   'MIXDOWN_FAILED',
+  'STEM_PROVIDER_STATUS',
   'STEM_PROGRESS',
   'STEM_PARTIAL',
   'STEM_READY',
