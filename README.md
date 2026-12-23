@@ -53,9 +53,9 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
 
 - **Project library.** Drop audio files onto the Library to import them, or use
   the Import button and **File ▸ Import to Library…**. **File ▸ Import from
-  Project…** copies selected stems and samples from another saved project in
-  your configured project folder. Importing a scratch sample also brings its
-  editable notation and original source audio. You can also drop a file
+  Project…** copies selected stems, samples and recordings from another saved
+  project in your configured project folder. Importing a scratch sample also
+  brings its editable notation and original source audio. You can drop a file
   directly onto a timeline track to import and place it, or onto empty timeline
   space to create a track for it. Dropping several files creates one new track
   per file. Filter the Library by track name, artist, or BPM with the field
@@ -64,15 +64,28 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
   cover art (or a per-kind icon when there's none); right-click a tile to
   **Update Image…** with your own picture, or **Remove** / **Restore** the image —
   all per-tile and non-destructive.
-- **File browser.** The **Files** tab beside the Library browses folders of
-  audio on your own drives, showing each track's cover art, title, artist,
-  album, type and length. Listen to a file through your audio output device
-  before deciding, then import it with one click. Drag a file straight onto a track to
-  import it and place it in one go, or drop it below the last track to get a new
-  track for it. Add folders with the button on the
-  left — that pick is the only thing that lets Silverdaw read them — and they
-  are remembered the next time you open the app. Filter by track name or artist,
-  and drive the whole list from the keyboard.
+- **Browse and audition files.** In **Files**, use the folder button on the
+  left to add a music folder. Silverdaw remembers the folders you choose.
+  Double-click a file to listen, then drag it to **Library** to import it,
+  onto a track to place it, or below the last track to create a new one.
+- **Detect BPM and key before importing.** Right-click selected files or a
+  folder and choose **Detect BPM and Key**. A folder's count and progress
+  include its subfolders, even when closed or filtered out. Failed files retry
+  automatically. Silverdaw reuses saved results across projects when you
+  import an unchanged file.
+- **Find matching tracks.** In **Files**, search by track name, file name or
+  artist. Use **+ Filter** to combine conditions. For example, choose
+  **BPM ▸ Between** 100 and 120, then **Key ▸ Equals** C major. The results
+  include both BPM limits and must match every condition. You can also
+  choose all major or minor keys, or filter text by field. Filtering uses
+  saved results without starting analysis. Click a tag to remove it or
+  **Clear All** to start over.
+- **Clear saved analysis.** In **Preferences ▸ Developer**, choose
+  [**Clear Caches…**](docs/developer-guide.md#clear-application-caches).
+  Confirming stops Files analysis and clears the folder index and saved
+  results across projects. It also removes unused temporary stems, tags and
+  cover art from unsaved projects when safe. Your chosen folders, source
+  audio and project Library items stay intact.
 - **Record audio.** Press record in the transport to capture a vocal, an
   instrument, or anything else through your microphone or line input while the
   arrangement plays under you. Record from the start of the project, from the
@@ -121,9 +134,9 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
 - **Crossfade transitions.** Extend a clip edge over an adjacent clip to create
   a crossfade. Use the clip menu's **Crossfade** group to choose a Smooth or
   Fade out/in recipe, or remove it.
-- **Automatic analysis.** Imported audio is analysed for key, tempo (BPM), and
-  beat positions, so clips can line up musically. Once a clip's tempo is known it
-  automatically snaps to the timeline's bar grid so its bars line up with the
+- **Automatic analysis.** Imports reuse saved results or detect the key, tempo
+  (BPM) and beat positions so clips can line up musically. Once a clip's tempo
+  is known it snaps to the timeline's bar grid so its bars line up with the
   project — handy when a clip has a silent intro — and you can turn this off in
   Preferences. Two independent detectors are used: when the first is unsure of a
   tempo, a second settles it, and anything still doubtful is marked **tempo
@@ -305,7 +318,7 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
 
 ## Supported audio
 
-- **Import:** WAV, AIFF, FLAC, MP3, AAC / M4A / MP4, and Windows Media audio.
+- **Import and Files:** WAV, AIFF (`.aif` or `.aiff`), FLAC, MP3 and M4A.
 - **Export:** Both dialogs offer WAV (16-bit, 24-bit or 32-bit float), FLAC
   and AIFF (16- or 24-bit), and MP3 (128, 192 or 320 kbps). Mixdown defaults
   to 16-bit WAV; Export Tracks defaults to 24-bit WAV.

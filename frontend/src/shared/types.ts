@@ -7,6 +7,11 @@ export type DiagnosticLogsResult =
   | { ok: true; path: string; zipped: boolean; warning?: string }
   | { ok: false; error: string }
 
+export interface CacheCleanupResult {
+  removed: number
+  workspace: 'checked' | 'history' | 'protected'
+}
+
 export interface OpenedAudioFile {
   filePath: string
   fileName: string
@@ -152,6 +157,8 @@ export interface FileBrowserFolderIndex {
    * listing would be cached as though it were the truth.
    */
   unavailable?: boolean
+  /** Unreadable subfolders; a partial listing cannot establish deletion. */
+  skippedFolders?: string[]
 }
 
 /**

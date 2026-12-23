@@ -12,7 +12,7 @@
 // runs fixtures and spec bodies in the same worker process, so the auto fixture in
 // `fixtures/silverdaw.ts` sees exactly what these helpers recorded.
 
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -28,7 +28,8 @@ const tracked = new Set<string>()
  * directory name, so anything that does survive a crash says what produced it.
  */
 export function makeTrackedTempDir(label: string): string {
-  const dir = mkdtempSync(join(tmpdir(), `${PREFIX}${label}-`))
+  // Expand Windows 8.3 TEMP aliases before the app compares fixture paths with realpath.
+  const dir = mkdtempSync(join(realpathSync.native(tmpdir()), `${PREFIX}${label}-`))
   tracked.add(dir)
   return dir
 }

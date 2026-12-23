@@ -1,5 +1,17 @@
 <script setup lang="ts">
 import PanelFilterInput from '@/components/PanelFilterInput.vue'
+import { useFileBrowserStore } from '@/stores/fileBrowserStore'
+
+const browser = useFileBrowserStore()
+
+function dropOnLibrary(event: DragEvent): void {
+  const path = browser.draggingPath
+  if (!path) return
+  event.preventDefault()
+  event.stopPropagation()
+  browser.setDragPath(null)
+  void browser.importFile(path)
+}
 
 type LibraryPanelTab = 'files' | 'library' | 'trackfx' | 'projectfx' | 'plugins'
 
@@ -19,6 +31,11 @@ const emit = defineEmits<{
 const activeTab = defineModel<LibraryPanelTab>('activeTab', { required: true })
 const filterQuery = defineModel<string>('filterQuery', { required: true })
 const filesFilterQuery = defineModel<string>('filesFilterQuery', { required: true })
+
+function toggleFilterEditor(): void {
+  browser.filterEditorOpen = props.collapsed || !browser.filterEditorOpen
+  if (props.collapsed) emit('toggleCollapsed')
+}
 </script>
 
 <template>
@@ -60,6 +77,8 @@ const filesFilterQuery = defineModel<string>('filesFilterQuery', { required: tru
         :class="activeTab === 'library' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'"
         :aria-pressed="activeTab === 'library'"
         @click="activeTab = 'library'"
+        @dragover="browser.draggingPath && $event.preventDefault()"
+        @drop="dropOnLibrary"
       >
         Library
       </button>
@@ -128,6 +147,15 @@ const filesFilterQuery = defineModel<string>('filesFilterQuery', { required: tru
         @activate="emit('filesActivate')"
         @cleared="emit('filesCleared')"
       />
+      <button
+        type="button"
+        class="rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[11px] normal-case tracking-normal text-zinc-200 outline-none hover:bg-zinc-700 focus:border-sky-500"
+        :aria-expanded="browser.filterEditorOpen && !props.collapsed"
+        aria-label="Add file filter"
+        @click="toggleFilterEditor"
+      >
+        + Filter
+      </button>
     </div>
   </header>
 </template>

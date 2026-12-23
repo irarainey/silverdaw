@@ -7,6 +7,7 @@
 #include "TestSupport.h"
 
 #include "../src/dsp/BpmDetector.h"
+#include "../src/commands/FileAnalysisCommands.h"
 #include "../src/dsp/BpmAudioLoader.h"
 #include "../src/dsp/MiniBpmEstimator.h"
 #include "../src/dsp/PercussiveEmphasis.h"
@@ -37,6 +38,22 @@ std::vector<double> makeImpulseOdf(double totalSec, const std::vector<double>& p
         if (idx >= 1 && idx + 1 < static_cast<int>(odf.size())) odf[static_cast<size_t>(idx)] = 1.0;
     }
     return odf;
+}
+
+void testFileTempoRoundTrip()
+{
+    auto* data = new juce::DynamicObject();
+    const juce::var tempo(data);
+    const std::vector<double> beats{0.02, 0.51, 1.02};
+    writeDetectedTempo(*data, 120.012345, beats, -0.004, true, true);
+    const auto cached = readDetectedTempo(tempo);
+    require(cached && cached->bpm == 120.012345 && cached->beatAnchorSec == -0.004
+            && cached->variableTempo && cached->lowConfidence && cached->beatTimesSec == beats,
+            "a cached detection retains the full beat grid");
+    writeDetectedTempo(*data, 120, {0.2, 0.1}, 0, false, false);
+    require(!readDetectedTempo(tempo), "invalid cached beats must fall back to detection");
+    writeDetectedTempo(*data, 0, {}, 0, false, false);
+    require(readDetectedTempo(tempo).has_value(), "no tempo is a completed detection");
 }
 
 void testConsistentOffsetEstimated()
@@ -172,11 +189,16 @@ void testTempoNeedsEvidence()
     auto dir = makeTempDir("tempo-evidence");
     juce::AudioFormatManager fm;
     fm.registerBasicFormats();
+    const auto invalid = dir.getChildFile("invalid.wav");
+    require(BpmDetector::analyse(invalid, fm).decodeFailed, "missing audio must be retryable");
+    require(invalid.replaceWithText("invalid audio"), "could not write invalid fixture");
+    require(BpmDetector::analyse(invalid, fm).decodeFailed, "read errors must not count as no pulse");
     for (const auto& file : {writeClickWav(dir, "short.wav", 120.0, 0.01, 44100.0),
                              writeClickWav(dir, "silent.wav", 0.0, 10.0, 44100.0),
                              writeClickWav(dir, "tone.wav", 1.0, 10.0, 44100.0, 440.0, 10.0)})
     {
         const auto analysis = BpmDetector::analyse(file, fm);
+        require(!analysis.decodeFailed, "readable audio without a pulse is not a decode error");
         require(analysis.bpm == 0.0 && analysis.beatTimesSec.empty(), "no pulse means no tempo or grid");
     }
     dir.deleteRecursively();
@@ -627,7 +649,9 @@ void testPercussiveEmphasisKeepsSignalLevel()
 } // namespace
 
 void addBpmDetectorTests(std::vector<TestCase>& tests)
-{    tests.push_back({"Grid phase: constant offset is recovered", testConsistentOffsetEstimated});
+{
+    tests.push_back({"Files analysis retains full precision and rejects invalid beats", testFileTempoRoundTrip});
+    tests.push_back({"Grid phase: constant offset is recovered", testConsistentOffsetEstimated});
     tests.push_back({"Grid phase: aligned grid reports ~zero", testZeroOffsetLeavesAnchor});
     tests.push_back({"Grid phase: inconsistent jitter flagged by MAD", testInconsistentOffsetsFlaggedByMad});
     tests.push_back({"Grid phase: sparse onsets decline", testSparseOnsetsReturnFalse});

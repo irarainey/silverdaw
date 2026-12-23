@@ -30,6 +30,10 @@ vi.mock('node:fs/promises', () => ({
 vi.mock('music-metadata', () => ({ parseFile: parseFileMock }))
 
 import { registerFileBrowserHandlers, restoreFileBrowserRoots } from '@main/ipc/fileBrowserHandlers'
+import { FileAnalysisCache } from '@main/fileAnalysisCache'
+import * as cleanup from '@main/cacheCleanup'
+import { IPC } from '@shared/ipc-channels'
+import { FILE_ANALYSIS_BATCH_SIZE } from '@shared/bridge/fileAnalysis'
 import { resetFileBrowserIndexes, setFileBrowserIndexCachePath } from '@main/fileBrowserIndex'
 import { isAllowedAudioPath } from '@main/audioPaths'
 import { buildDefaultPrefs, type Preferences } from '@main/preferences'
@@ -67,7 +71,7 @@ describe('file browser IPC', () => {
   let flush: ReturnType<typeof vi.fn>
   const sendToRenderer = vi.fn()
   let destroyed = false
-  const mainWindow = { isDestroyed: () => destroyed, webContents: { send: sendToRenderer } }
+  const mainWindow = { isDestroyed: () => destroyed, webContents: { send: sendToRenderer, mainFrame: {} } }
 
   beforeEach(() => {
     handlers.clear()
@@ -81,6 +85,7 @@ describe('file browser IPC', () => {
     store = buildDefaultPrefs()
     flush = vi.fn()
     registerFileBrowserHandlers({
+      unsavedRoot: abs('workspace'),
       getMainWindow: () => mainWindow as never,
       prefs: { get: () => store, flushSaveSync: flush, schedulePrefsSave: flush } as never
     })
@@ -96,6 +101,54 @@ describe('file browser IPC', () => {
     showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [folder] })
     return await call('fileBrowser:addFolder')
   }
+
+  it('only clears from the project window and waits for a save already across IPC', async () => {
+    const event = { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame }
+    const clear = handlers.get(IPC.fileBrowser.clearCaches)!
+    const save = handlers.get(IPC.fileBrowser.saveAnalysis)!
+    const cleanupSpy = vi.spyOn(cleanup, 'clearApplicationCaches').mockResolvedValue({ removed: 1, workspace: 'checked' })
+    let finish!: (saved: boolean) => void
+    const saving = vi.spyOn(FileAnalysisCache.prototype, 'save')
+      .mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    try {
+      await expect(clear({}, [])).rejects.toThrow('project window')
+      await expect(clear(event, { root: ROOT })).rejects.toThrow('Invalid')
+      const write = save(event, abs('track.wav'), {}, true)
+      const pending = clear(event, [])
+      await expect(clear(event, [])).rejects.toThrow('already running')
+      expect(cleanupSpy).not.toHaveBeenCalled()
+      finish(true)
+      await write
+      await expect(pending).resolves.toMatchObject({ removed: 1 })
+      expect(cleanupSpy).toHaveBeenCalledWith('/tmp', abs('workspace'), [])
+      expect(flush).not.toHaveBeenCalled()
+    } finally {
+      saving.mockRestore()
+      cleanupSpy.mockRestore()
+    }
+  })
+
+  it('bounds saved analysis reads and returns only completed summaries without grids', async () => {
+    const channel = 'fileBrowser:analysisSummaries'
+    const song = abs('song.wav')
+    const tempo = { bpm: 115, beats: [0, 0.52], beatAnchorSec: 0, variableTempo: false }
+    const lookup = vi.spyOn(FileAnalysisCache.prototype, 'lookup')
+      .mockResolvedValueOnce({ stamp: 's', key: null, tempo })
+      .mockResolvedValueOnce({ stamp: 's', tempo })
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error('File unavailable'))
+    try {
+      await expect(call(channel, [42])).rejects.toThrow('Invalid file analysis batch')
+      await expect(call(channel, Array(FILE_ANALYSIS_BATCH_SIZE + 1).fill(song))).rejects.toThrow()
+      expect(lookup).not.toHaveBeenCalled()
+      expect(await call(channel, [song, abs('partial.wav'), abs('new.wav'), abs('gone.wav')])).toEqual({
+        summaries: { [song]: { bpm: 115, key: null, variableTempo: false } }, incomplete: true
+      })
+      expect(lookup).toHaveBeenCalledWith(song, 'display')
+    } finally {
+      lookup.mockRestore()
+    }
+  })
 
   it('persists an added folder and grants audio reads inside it', async () => {
     const folder = abs('Added')

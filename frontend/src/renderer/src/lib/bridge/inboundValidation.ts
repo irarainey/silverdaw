@@ -9,6 +9,7 @@
 import { log } from '@/lib/log'
 import {
   isBridgeInboundType,
+  FileAnalysedSchema,
   isAudioDeviceChangedPayload,
   isAudioDevicesListPayload,
   isPluginListPayload,
@@ -165,6 +166,10 @@ function narrowPayload(type: BridgeInboundType, payload: unknown): BridgeInbound
       return isScratchSourcePeaksReadyPayload(payload) ? { type, payload } : payloadMismatch(type, payload)
     case 'SAMPLE_SAVED':
       return isSampleSavedPayload(payload) ? { type, payload } : payloadMismatch(type, payload)
+    case 'FILE_ANALYSED': {
+      const result = FileAnalysedSchema.safeParse(payload)
+      return result.success ? { type, payload: result.data } : payloadMismatch(type, payload)
+    }
     case 'LIBRARY_ITEM_ANALYSIS':
       return isLibraryItemAnalysisPayload(payload) ? { type, payload } : payloadMismatch(type, payload)
     case 'LIBRARY_ITEM_ATTRIBUTION': {

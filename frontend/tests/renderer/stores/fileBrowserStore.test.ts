@@ -8,6 +8,7 @@ import {
   resetFileBrowserIndexProgress
 } from '@/stores/fileBrowserStore'
 import { usePreviewStore } from '@/stores/previewStore'
+import { fileAnalysisQueue } from '@/lib/library/fileAnalysis'
 import type {
   FileBrowserFileTags,
   FileBrowserFolderIndex,
@@ -123,6 +124,22 @@ describe('useFileBrowserStore tree', () => {
     expect(getIndex).toHaveBeenCalledWith(ROOT)
   })
 
+  it('counts files in closed subfolders, independent of the filter, and updates on refresh', async () => {
+    const browser = useFileBrowserStore()
+    await browser.hydrate()
+    browser.setFilter('Top')
+    expect(browser.folderFileCounts).toEqual({ [ROOT]: 2, [NESTED]: 1 })
+
+    refreshIndex.mockResolvedValueOnce({
+      ...buildIndex(ROOT),
+      folders: { ...listing, [NESTED]: [] }
+    })
+    await browser.refresh(ROOT)
+    expect(browser.folderFileCounts).toEqual({ [ROOT]: 1, [NESTED]: 0 })
+    await browser.removeFolder(ROOT)
+    expect(browser.folderFileCounts).toEqual({})
+  })
+
   it('retries hydrating after a failed folder read', async () => {
     const browser = useFileBrowserStore()
     listFolders.mockRejectedValueOnce(new Error('ipc down'))
@@ -132,6 +149,16 @@ describe('useFileBrowserStore tree', () => {
 
     await browser.hydrate()
     expect(browser.roots).toEqual([ROOT])
+  })
+
+  it('targets the entire chosen folder even when a filter hides a collapsed subfolder', async () => {
+    const browser = useFileBrowserStore()
+    await browser.hydrate()
+    browser.setFilter('Top')
+
+    expect(browser.filesInFolder(ROOT)).toEqual([TOP_FILE, DEEP_FILE])
+    expect(browser.filesInFolder(NESTED)).toEqual([DEEP_FILE])
+    expect(browser.filesInFolder('C:\\other')).toEqual([])
   })
 
   it('opens a nested folder without going back to disk for its contents', async () => {
@@ -251,6 +278,24 @@ describe('useFileBrowserStore removal', () => {
 
     browser.select('D:\\other\\Song.mp3')
     expect(browser.selectedPath).toBe('D:\\other\\Song.mp3')
+  })
+
+  it('ranges only over visible files and keeps the group when right-clicking a member', async () => {
+    const browser = useFileBrowserStore()
+    await browser.hydrate()
+    await browser.expand(ROOT)
+    await browser.expand(NESTED)
+    browser.select(DEEP_FILE)
+    browser.selectFile(TOP_FILE, { ctrlKey: false, shiftKey: true })
+    expect(browser.filesForMenu(DEEP_FILE)).toEqual([DEEP_FILE, TOP_FILE])
+    browser.selectFile(TOP_FILE, { ctrlKey: true, shiftKey: false })
+    expect([...browser.selection]).toEqual([DEEP_FILE])
+    browser.selectAllFiles()
+    expect(browser.filesForMenu(TOP_FILE)).toEqual([DEEP_FILE, TOP_FILE])
+    browser.setFilter('Top')
+    expect(browser.filesForMenu(TOP_FILE)).toEqual([TOP_FILE])
+    await browser.removeFolder(ROOT)
+    expect(browser.selection.size).toBe(0)
   })
 
   it('tracks the dragged row path so the timeline can see the drag before the drop', () => {
@@ -440,6 +485,18 @@ describe('useFileBrowserStore keyboard navigation', () => {  it('walks the visib
 })
 
 describe('useFileBrowserStore filter', () => {
+  it('keeps skipped branches accessible but does not remove a root hidden by tags', async () => {
+    const browser = useFileBrowserStore()
+    await browser.hydrate()
+    browser.select(ROOT)
+    browser.setFilterTags([{ field: 'artist', op: 'equals', value: 'DJ' }])
+    expect(browser.rows).toEqual([])
+    await browser.removeSelectedFolder()
+    expect(removeFolder).not.toHaveBeenCalled()
+    browser.skippedFolders[NESTED] = [NESTED]
+    expect(browser.rows.map((row) => row.path)).toEqual([ROOT, NESTED])
+  })
+
   it('matches on track name and artist, ignoring case, but never the album', () => {
     const info = { title: 'Night Drive', artist: 'The Band', album: 'Neon Roads' }
 
@@ -588,6 +645,49 @@ describe('useFileBrowserStore filter', () => {
 })
 
 describe('useFileBrowserStore refresh', () => {
+  it('never prunes queued files against an overlapping, failed or incomplete refresh', async () => {
+    const browser = useFileBrowserStore()
+    await browser.hydrate()
+    fileAnalysisQueue.enqueue([TOP_FILE, DEEP_FILE], ROOT)
+    try {
+      let reject!: (error: Error) => void
+      refreshIndex.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
+      const first = browser.refresh(ROOT)
+      emitProgress({ root: ROOT, folders: { [ROOT]: [] } })
+      await browser.refresh(ROOT)
+      expect(fileAnalysisQueue.folderProgress(ROOT)?.pending).toBe(2)
+      reject(new Error('offline'))
+      await first
+      expect(fileAnalysisQueue.folderProgress(ROOT)?.pending).toBe(2)
+      refreshIndex.mockResolvedValueOnce({ ...buildIndex(ROOT), folders: { [ROOT]: [] }, skippedFolders: [NESTED] })
+      await browser.refresh(ROOT)
+      expect(fileAnalysisQueue.folderProgress(ROOT)?.pending).toBe(2)
+      refreshIndex.mockResolvedValueOnce({ ...buildIndex(ROOT), folders: { [ROOT]: [] } })
+      await browser.refresh(ROOT)
+      expect(fileAnalysisQueue.folderProgress(ROOT)).toBeUndefined()
+    } finally {
+      fileAnalysisQueue.removeWhere(() => true)
+    }
+  })
+
+  it('withholds partial counts until a rescan and still allows complete siblings', async () => {
+    const browser = useFileBrowserStore()
+    const skipped = `${ROOT}\\Offline`
+    const index = buildIndex(ROOT)
+    index.folders[ROOT] = [...listing[ROOT]!, { path: skipped, name: 'Offline', kind: 'directory' }]
+    index.folders[skipped] = []
+    getIndex.mockResolvedValueOnce({ ...index, skippedFolders: [skipped] })
+    await browser.hydrate()
+    expect(browser.skippedFolders[ROOT]).toEqual([skipped])
+    expect(browser.skippedFolders[skipped]).toEqual([skipped])
+    expect(browser.folderFileCounts[ROOT]).toBeUndefined()
+    expect(browser.filesInFolder(ROOT)).toEqual([])
+    expect(browser.filesInFolder(NESTED)).toEqual([DEEP_FILE])
+    await browser.refresh(skipped)
+    expect(browser.skippedFolders).toEqual({})
+    expect(browser.folderFileCounts[ROOT]).toBe(2)
+  })
+
   it('re-crawls the added root that contains the folder asked for', async () => {
     const browser = useFileBrowserStore()
     await browser.hydrate()
@@ -745,6 +845,8 @@ describe('useFileBrowserStore index progress', () => {
 
     // The index call has not returned, yet the user can already see the folder.
     expect(browser.rows.map((row) => row.path)).toEqual([ROOT, NESTED, TOP_FILE])
+    expect(browser.folderFileCounts[ROOT]).toBeUndefined()
+    expect(browser.filesInFolder(ROOT)).toEqual([])
     crawl.resolve()
     await hydrating
   })

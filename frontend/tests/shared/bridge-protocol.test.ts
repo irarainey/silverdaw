@@ -7,6 +7,7 @@ import {
   isEngineErrorPayload,
   isEngineAudioStatusPayload,
   isLibraryItemAnalysisPayload,
+  FileAnalysedSchema,
   isMixdownDonePayload,
   TrackExportStartSchema,
   isMidiDevicesListPayload,
@@ -67,6 +68,7 @@ const INBOUND_TYPES = {
   CLIP_EDITOR_PEAKS_READY: true,
   SAMPLE_SAVED: true,
   LIBRARY_ITEM_ANALYSIS: true,
+  FILE_ANALYSED: true,
   LIBRARY_ITEM_ATTRIBUTION: true,
   TEMPO_CORRECTION_APPLIED: true,
   CLIP_WARP_APPLIED: true,
@@ -907,11 +909,26 @@ describe('isProjectDirtyPayload', () => {
   })
 })
 
+it('accepts an independent Files result and rejects malformed grids', () => {
+  const tempo = { bpm: 120, beatAnchorSec: -0.01, beats: [0.49, 0.99], variableTempo: false }
+  const reply = { requestId: 'request', ok: true, tempo }
+  expect(FileAnalysedSchema.safeParse(reply).success).toBe(true)
+  expect(FileAnalysedSchema.safeParse({ requestId: 'request', ok: true, decoded: true }).success).toBe(true)
+  expect(FileAnalysedSchema.safeParse({ requestId: 'request', ok: true, decoded: false }).success).toBe(false)
+  expect(FileAnalysedSchema.safeParse({ ...reply, tempo: { ...tempo, beats: ['invalid'] } }).success).toBe(false)
+  expect(FileAnalysedSchema.safeParse({ ...reply, tempo: { ...tempo, beats: [0.5, 0.4] } }).success).toBe(false)
+  expect(FileAnalysedSchema.safeParse({ ...reply, tempo: { ...tempo, bpm: 0 } }).success).toBe(false)
+  expect(FileAnalysedSchema.safeParse({ ...reply, tempo: { ...tempo, bpm: 0, beats: [] } }).success).toBe(true)
+  expect(FileAnalysedSchema.safeParse({ requestId: 'request', ok: false, error: 'Missing file' }).success).toBe(true)
+})
+
 describe('isLibraryItemAnalysisPayload', () => {
   it('accepts only boolean flags for inherited grids', () => {
     const analysis = { itemId: 'stem', bpm: 120, beatAnchorSec: 0, beats: [0], variableTempo: false }
     expect(isLibraryItemAnalysisPayload({ ...analysis, inherited: true })).toBe(true)
     expect(isLibraryItemAnalysisPayload({ ...analysis, inherited: 'true' })).toBe(false)
+    expect(isLibraryItemAnalysisPayload({ ...analysis, decodeFailed: true })).toBe(true)
+    expect(isLibraryItemAnalysisPayload({ ...analysis, decodeFailed: 'true' })).toBe(false)
   })
 
   it('accepts a complete analysis payload', () => {

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useFileBrowserStore, fileBrowserRowIndentPx, fileBrowserFileTypeLabel, MIME_FILE_BROWSER_PATH } from '@/stores/fileBrowserStore'
 import { formatTrackTime } from '@/lib/library/trackTime'
+import FileAnalysisCells from '@/components/FileAnalysisCells.vue'
 
 const props = defineProps<{
   row: {
@@ -28,7 +29,7 @@ const title = computed(() => {
 const isPlaying = computed(() => browser.isPlaying(props.row.path))
 // A format the engine cannot read is decoded on demand, so the click has a delay.
 const isPreparing = computed(() => browser.preparingPath === props.row.path)
-const isSelected = computed(() => browser.selectedPath === props.row.path)
+const isSelected = computed(() => browser.selection.has(props.row.path))
 const typeLabel = computed(() => fileBrowserFileTypeLabel(props.row.path))
 
 const durationLabel = computed(() => {
@@ -121,10 +122,10 @@ watch(
 
 <template>
   <div
-    class="group flex h-8 cursor-pointer select-none items-center gap-2 rounded pr-2 text-xs text-zinc-300 hover:bg-zinc-800/60"
+    class="file-browser-columns group h-8 cursor-pointer select-none rounded text-xs text-zinc-300 hover:bg-zinc-800/60"
     :class="[
       isSelected && !props.row.pinned ? 'bg-sky-500/15' : isPlaying ? 'bg-zinc-800/60' : '',
-      props.row.pinned ? 'rounded-none' : ''
+      props.row.pinned ? 'rounded-none' : 'border-t border-zinc-800/60'
     ]"
     :style="{ paddingLeft: fileBrowserRowIndentPx(props.row.depth) + 'px' }"
     :role="props.row.pinned ? undefined : 'treeitem'"
@@ -132,9 +133,9 @@ watch(
     :aria-selected="props.row.pinned ? undefined : isSelected"
     :data-selected="props.row.pinned ? undefined : isSelected"
     draggable="true"
-    title="Drag onto a track to add it. Double-click to preview."
-    @click="browser.select(props.row.path)"
-    @dblclick="browser.togglePlay(props.row.path)"
+    aria-description="Drag onto a track to add it. Double-click to preview."
+    @click="browser.selectFile(props.row.path, $event)"
+    @dblclick.exact="browser.togglePlay(props.row.path)"
     @dragstart="onDragStart"
     @dragend="onDragEnd"
     @contextmenu.prevent.stop="emit('contextMenu', { event: $event, path: props.row.path })"
@@ -166,27 +167,31 @@ watch(
     <span
       class="min-w-0 flex-1 truncate"
       :class="isPlaying ? 'text-sky-400' : isSelected ? 'text-sky-200' : 'text-zinc-200'"
-      :title="props.row.path"
+      :aria-description="props.row.path"
     >{{ title }}</span>
     <span
       v-if="props.row.pinned"
       class="shrink-0 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-sky-300"
     >Playing</span>
-    <span class="w-40 shrink-0 truncate text-zinc-500">{{ fileInfo?.artist ?? '' }}</span>
-    <span class="w-40 shrink-0 truncate text-zinc-500">{{ fileInfo?.album ?? '' }}</span>
-    <span class="w-12 shrink-0 truncate text-zinc-500">{{ typeLabel }}</span>
+    <span class="file-artist text-zinc-500">{{ fileInfo?.artist ?? '' }}</span>
+    <span class="file-album text-zinc-500">{{ fileInfo?.album ?? '' }}</span>
+    <FileAnalysisCells
+      :path="props.row.path"
+      :epoch="browser.coverEpoch"
+    />
+    <span class="file-type text-zinc-500">{{ typeLabel }}</span>
     <span
-      class="w-12 shrink-0 text-right font-mono tabular-nums"
+      class="file-time font-mono tabular-nums"
       :class="positionLabel ? 'text-sky-400' : 'text-zinc-600'"
     >{{ positionLabel }}</span>
     <span
-      class="w-12 shrink-0 text-right font-mono tabular-nums text-zinc-500"
+      class="file-time font-mono tabular-nums text-zinc-500"
     >{{ durationLabel }}</span>
 
     <!-- The row's own double-click plays the file; the buttons here have their own
          meaning, so a quick second click on one must not also start playback. -->
     <div
-      class="flex shrink-0 items-center gap-1"
+      class="file-actions flex items-center justify-end gap-1"
       @dblclick.stop
     >
       <button

@@ -6,6 +6,7 @@
 // splitting is deferred to preserve the schema/guard boundary.
 
 import { z } from 'zod'
+import { TempoGridSchema, type FileAnalysed } from './fileAnalysis'
 import type {
   ScratchPatternRecordedPayload,
   ScratchSessionStatePayload,
@@ -825,22 +826,16 @@ export const SampleSavedPayloadSchema = z.discriminatedUnion('ok', [
 export type SampleSavedPayload = z.infer<typeof SampleSavedPayloadSchema>
 
 /** Beats use source seconds. A zero BPM completes detection without replacing the grid. */
-export const LibraryItemAnalysisPayloadSchema = z.object({
+export const LibraryItemAnalysisPayloadSchema = TempoGridSchema.extend({
   itemId: z.string(),
-  bpm: z.number(),
-  /** Regression-derived beat-grid phase anchor in seconds; may be negative. */
-  beatAnchorSec: z.number(),
-  beats: z.array(z.number()),
-  variableTempo: z.boolean(),
   /** Whole beats of music the item's file contains; 0 means none (a hand-set tempo
    *  clears it). Refines the item's source BPM — see ADR 0024. */
   musicalBeats: z.number().int().optional(),
-  /** Auto-classification hint; user can override via `audioType`. */
-  lowConfidence: z.boolean().optional(),
   /** Decoded PCM cache path reused for clip playback. */
   playbackFilePath: z.string().optional(),
   /** Detection timed out; prompt the user to retry without invalidating any prior grid. */
   timedOut: z.boolean().optional(),
+  decodeFailed: z.boolean().optional(),
   /** Set when this analysis is a user-driven manual tempo (not automatic detection),
    *  so the renderer skips auto-aligning placed clips on this echo — manual grid
    *  edits re-align only on Clip Editor Save. */
@@ -1215,6 +1210,7 @@ export interface BridgeInboundMap {
   CLIP_EDITOR_PEAKS_READY: ClipEditorPeaksReadyPayload
   SAMPLE_SAVED: SampleSavedPayload
   LIBRARY_ITEM_ANALYSIS: LibraryItemAnalysisPayload
+  FILE_ANALYSED: FileAnalysed
   LIBRARY_ITEM_ATTRIBUTION: z.infer<typeof LibraryItemAttributionSchema>
   TEMPO_CORRECTION_APPLIED: TempoCorrectionAppliedPayload
   CLIP_WARP_APPLIED: ClipWarpAppliedPayload
@@ -1307,6 +1303,7 @@ const INBOUND_TYPES: ReadonlySet<BridgeInboundType> = new Set<BridgeInboundType>
   'CLIP_EDITOR_PEAKS_READY',
   'SAMPLE_SAVED',
   'LIBRARY_ITEM_ANALYSIS',
+  'FILE_ANALYSED',
   'LIBRARY_ITEM_ATTRIBUTION',
   'TEMPO_CORRECTION_APPLIED',
   'CLIP_WARP_APPLIED',

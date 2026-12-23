@@ -110,7 +110,7 @@ async function readTags(filePath: string): Promise<FileBrowserFileTags> {
 }
 
 /** Run `worker` over `items`, at most `limit` at a time. */
-async function forEachLimited<T>(
+export async function forEachLimited<T>(
   items: readonly T[],
   limit: number,
   worker: (item: T) => Promise<void>
@@ -213,6 +213,7 @@ export async function buildFolderIndex(
       logMain('WARN ', 'fileBrowser:index', 'root unavailable, not caching:', canonical)
       return index
     }
+    if (!ok) (index.skippedFolders ??= []).push(dir)
     index.folders[dir] = entries
     let found = 0
     for (const entry of entries) {
@@ -264,7 +265,7 @@ export function setFileBrowserIndexCachePath(path: string | null): void {
   cacheLoad = null
 }
 
-function cachePath(): string {
+export function fileBrowserIndexPath(): string {
   return cachePathOverride ?? join(app.getPath('userData'), 'file-browser-index.json')
 }
 
@@ -327,7 +328,7 @@ export function loadFileBrowserIndexCache(): Promise<void> {
 async function readCacheFile(): Promise<void> {
   let raw: string
   try {
-    raw = await readFile(cachePath(), 'utf8')
+    raw = await readFile(fileBrowserIndexPath(), 'utf8')
   } catch {
     return
   }
@@ -353,7 +354,7 @@ async function readCacheFile(): Promise<void> {
  * than truncated JSON.
  */
 export async function saveFileBrowserIndexCache(): Promise<void> {
-  const path = cachePath()
+  const path = fileBrowserIndexPath()
   const tempPath = `${path}.tmp`
   try {
     await mkdir(dirname(path), { recursive: true })
@@ -391,7 +392,7 @@ export async function getFolderIndex(
   // the user an empty folder for the rest of the session, and caching it would
   // do so after a restart too. Left out of both, so plugging the drive back in
   // and asking again simply works.
-  if (index.unavailable === true) return index
+  if (index.unavailable || index.skippedFolders?.length) return index
   indexes.set(key, index)
   await saveFileBrowserIndexCache()
   return index
@@ -403,7 +404,7 @@ export async function forgetFolderIndex(root: string): Promise<void> {
   await saveFileBrowserIndexCache()
 }
 
-/** Test seam: clear every index held in memory. */
+/** Drop in-memory listings and the cached startup read. */
 export function resetFileBrowserIndexes(): void {
   indexes.clear()
   cacheLoad = null

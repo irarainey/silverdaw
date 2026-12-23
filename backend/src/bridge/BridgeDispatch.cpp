@@ -8,6 +8,7 @@
 #include "CommandHelpers.h"
 #include "DecodedCache.h"
 #include "EditUndoState.h"
+#include "FileAnalysisCommands.h"
 #include "LibraryCommands.h"
 #include "Log.h"
 #include "MarkerCommands.h"
@@ -213,7 +214,11 @@ bool dispatchLibrary(const DispatchContext& ctx)
     const auto& decodedCache = ctx.decodedCache;
     auto& session = ctx.session;
 
-    if (type == "LIBRARY_ITEM_RELINK")
+    if (type == "FILE_ANALYSE")
+    {
+        silverdaw::handleFileAnalyse(payload, engine, bridge, peakPool, decodedCache);
+    }
+    else if (type == "LIBRARY_ITEM_RELINK")
     {
         silverdaw::log::info("bridge", "recv LIBRARY_ITEM_RELINK itemId=" + payload.getProperty("itemId", "").toString() +
                                             " path=" + payload.getProperty("filePath", "").toString());

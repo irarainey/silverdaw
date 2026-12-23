@@ -67,6 +67,7 @@ export const useLibraryStore = defineStore('library', {
     items: [],
     nextItemIndex: 1,
     importTotal: 0,
+    importController: new AbortController(),
     importDone: 0,
     imports: [],
     currentDragItemId: null,
@@ -110,7 +111,12 @@ export const useLibraryStore = defineStore('library', {
     ...peaksActions,
     ...softReplaceActions,
     /** Clears state before a reset PROJECT_STATE rebuilds the catalogue. */
-    clear(): void {
+    clear(softReplace = false): void {
+      if (!softReplace) {
+        this.importController.abort()
+        this.importController = new AbortController()
+        this.importTotal = this.importDone = 0
+      }
       // Revoke cover-art URLs so Blobs can be collected.
       for (const item of this.items) {
         if (item.coverArtUrl) {
@@ -209,6 +215,7 @@ export const useLibraryStore = defineStore('library', {
       // Snapshot-driven adds already mirror backend truth, so they do not echo.
       if (audio.fromSnapshot !== true) {
         sendBridge('LIBRARY_ADD', {
+          cachedTempo: audio.cachedTempo,
           sourceTags: audio.sourceTags,
           attribution: audio.attribution,
           itemId: id,

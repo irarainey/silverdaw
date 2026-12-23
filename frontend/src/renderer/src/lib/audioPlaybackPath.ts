@@ -35,8 +35,8 @@ export function isBackendNativeAudioPath(filePath: string): boolean {
 /**
  * Write already-decoded PCM to the shared transcode cache and return the WAV
  * path, or null when the write failed. The cache key is derived from the source
- * path and decoded geometry, so importing and auditioning the same file reuse
- * one WAV.
+ * path, size, modification time and decoded geometry so imports, auditions
+ * and Files analysis can reuse one WAV.
  */
 export async function writePlaybackWav(
   sourcePath: string,

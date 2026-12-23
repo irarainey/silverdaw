@@ -31,6 +31,10 @@ DecodeResult writeDecodedBlocks(juce::AudioFormatReader& reader, juce::AudioForm
 // `.tmp` and rejects every good decode.
 bool decodedWavIsUsable(const juce::File& wav);
 
+// Caller owns the temporary WAV; browsing a large folder must not fill the playback cache.
+bool decodeToWav(const juce::File& sourceFile, const juce::File& tmpPath,
+                 juce::AudioFormatManager& formatManager, const std::function<void()>& checkpoint = {});
+
 // Deep read-ahead priming avoids JUCE BufferingAudioSource dropping cold samples at play start.
 class DecodedCache
 {

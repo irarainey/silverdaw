@@ -19,6 +19,7 @@ import type {
   TransitionRecipe
 } from './inbound'
 import type { SnapGrid } from '../snapGrid'
+import type { DetectedTempo, FileAnalyse } from './fileAnalysis'
 import type { TrackExportStartPayload } from './trackExport'
 import type { ExportFormat } from './exportFormat'
 import type {
@@ -152,6 +153,7 @@ export interface ClipEditorPeaksRequestPayload {
 
 /** Register a library item so its durable fields persist; volatile data (peaks, URLs) is rebuilt on demand. */
 export interface LibraryAddPayload {
+  cachedTempo?: DetectedTempo
   attribution?: RecordingAttribution
   sourceTags?: Pick<RecordingAttribution, 'title' | 'artist' | 'album' | 'isrc' | 'composer' | 'label' | 'copyright'>
   itemId: string
@@ -640,6 +642,7 @@ export interface BridgeOutboundMap {
   LIBRARY_ITEM_SAVE_AS_SAMPLE: LibraryItemSaveAsSamplePayload
   CLIP_EDITOR_PEAKS_REQUEST: ClipEditorPeaksRequestPayload
   LIBRARY_ADD: LibraryAddPayload
+  FILE_ANALYSE: FileAnalyse
   LIBRARY_REMOVE: LibraryRemovePayload
   LIBRARY_DELETE_ARTIFACTS: LibraryDeleteArtifactsPayload
   LIBRARY_REANALYSE: LibraryReanalysePayload
@@ -1362,6 +1365,7 @@ export const bridgeOutboundPayloadKinds: {
   LIBRARY_ITEM_SAVE_AS_SAMPLE: 'payload',
   CLIP_EDITOR_PEAKS_REQUEST: 'payload',
   LIBRARY_ADD: 'payload',
+  FILE_ANALYSE: 'payload',
   LIBRARY_REMOVE: 'payload',
   LIBRARY_DELETE_ARTIFACTS: 'payload',
   LIBRARY_REANALYSE: 'payload',

@@ -1,4 +1,7 @@
 import { defineStore } from 'pinia'
+import { fileSelectionActions, type FileSelection } from './fileBrowserSelection'
+import { analysisRows, fileAnalysisQueue } from '@/lib/library/fileAnalysis'
+import { createFileFilter, fileBrowserActiveFilter, type FileFilterTag } from '@/lib/library/fileBrowserFilter'
 import { log } from '@/lib/log'
 import { ensureBackendPlayablePath, isBackendNativeAudioPath } from '@/lib/audioPlaybackPath'
 import { importAudioPathsIntoLibrary } from '@/lib/importAudio'
@@ -7,6 +10,8 @@ import { useProjectStore } from '@/stores/projectStore'
 import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
 import { toggleTransportPlayback } from '@/lib/transport/useTransportSkip'
+
+export { fileBrowserActiveFilter, fileBrowserFileMatchesFilter, FILE_BROWSER_FILTER_MIN_LENGTH } from '@/lib/library/fileBrowserFilter'
 
 /** Tag data for one browsed file, plus its cover Blob URL. */
 export interface FileBrowserFileInfo {
@@ -43,7 +48,7 @@ export interface FileBrowserIndexStatus {
   listed: boolean
 }
 
-interface FileBrowserState {
+interface FileBrowserState extends FileSelection {
   /** Added folders, in the order the user added them. */
   roots: string[]
   expanded: Record<string, boolean>
@@ -53,6 +58,9 @@ interface FileBrowserState {
    * costs no disk access once a root is indexed.
    */
   children: Record<string, FileBrowserEntry[]>
+  /** Audio files in each completed folder, including its subfolders. */
+  folderFileCounts: Record<string, number>
+  skippedFolders: Record<string, string[]>
   /**
    * Roots whose crawl is in flight, with how far it has got. A large library
    * takes seconds to index, so its row reports progress instead of the tree
@@ -82,10 +90,6 @@ interface FileBrowserState {
    * keeps covers as lazy as they were — only what is on screen is re-read.
    */
   coverEpoch: number
-  /** The file whose name was last clicked, or null when nothing is selected. */
-  /** Path of the selected file or folder row, or null. Selecting a folder the
-   *  user added arms the Delete key to remove it. */
-  selectedPath: string | null
   /** Path of the row being dragged onto the timeline, or null. Mirrors the drag
    *  because `dragover` cannot read `dataTransfer`, so the timeline has no other
    *  way to recognise the drag before the drop. */
@@ -102,45 +106,14 @@ interface FileBrowserState {
   playbackPaths: Record<string, string>
   /** Free-text filter applied to files; folders with no match are hidden too. */
   filter: string
+  filterTags: FileFilterTag[]
+  filterEditorOpen: boolean
   /** Bumped to ask the tree to take keyboard focus back from the filter box. */
   treeFocusRequest: number
   /** Tree scroll offset, kept here so switching tabs and back restores the view. */
   scrollTop: number
   hydrated: boolean
-}
-
-/**
- * Shortest query that actually filters. One or two characters match almost
- * every track, so filtering on them narrows nothing while making the whole tree
- * jump about as the user types the first letters of a word.
- */
-export const FILE_BROWSER_FILTER_MIN_LENGTH = 3
-
-/**
- * The query actually being applied, which is empty while the box holds too
- * little to search with. Everything that hides rows goes through this rather
- * than the raw text, so a half-typed word leaves the tree exactly as it was.
- */
-export function fileBrowserActiveFilter(filter: string): string {
-  const query = filter.trim()
-  return query.length >= FILE_BROWSER_FILTER_MIN_LENGTH ? query : ''
-}
-
-/**
- * Match a browsed file by the track name shown in its row or its artist. The
- * file name is included because an untagged file displays it as the track name,
- * so filtering matches what the user can actually read on screen.
- */
-export function fileBrowserFileMatchesFilter(
-  query: string,
-  name: string,
-  info: FileBrowserFileInfo | undefined
-): boolean {
-  const needle = query.trim().toLocaleLowerCase()
-  if (needle.length === 0) return true
-
-  const fields = [info?.title ?? '', name, info?.artist ?? '']
-  return fields.some((field) => field.toLocaleLowerCase().includes(needle))
+  indexEpoch: number
 }
 
 /**
@@ -197,23 +170,35 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
     roots: [],
     expanded: {},
     children: {},
+    folderFileCounts: {},
+    skippedFolders: {},
     indexing: {},
     unavailable: {},
     info: {},
     coverRequested: {},
     coverEpoch: 0,
     selectedPath: null,
+    anchorPath: null,
+    selection: new Set(),
     draggingPath: null,
     auditionSourcePath: null,
     preparingPath: null,
     playbackPaths: {},
     filter: '',
+    filterTags: [],
+    filterEditorOpen: false,
     treeFocusRequest: 0,
     scrollTop: 0,
-    hydrated: false
+    hydrated: false,
+    indexEpoch: 0
   }),
 
   getters: {
+    needsAnalysisFilter: (state) => state.filterTags.some((tag) => tag.field === 'bpm' || tag.field === 'key'),
+    activeFilter(state) {
+      const query = fileBrowserActiveFilter(state.filter)
+      return query || state.filterTags.length ? createFileFilter(query, state.filterTags) : null
+    },
     /**
      * Depth-first flattening of the expanded tree. Rendering a flat list keeps the
      * row markup non-recursive and makes the disclosure logic directly testable.
@@ -228,36 +213,23 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
      */
     rows(state): FileBrowserRow[] {
       const out: FileBrowserRow[] = []
-      const query = fileBrowserActiveFilter(state.filter)
-      const filtering = query.length > 0
-
-      /**
-       * A folder whose contents are not indexed yet cannot be proven empty of
-       * matches, so it stays visible rather than hiding files that are still
-       * being crawled.
-       */
-      const hasMatchBeneath = (dir: string): boolean => {
-        const entries = state.children[dir]
-        if (entries === undefined) return true
-        return entries.some((entry) =>
-          entry.kind === 'directory'
-            ? hasMatchBeneath(entry.path)
-            : fileBrowserFileMatchesFilter(query, entry.name, state.info[entry.path])
-        )
-      }
+      const matches = this.activeFilter
+      const needsAnalysis = this.needsAnalysisFilter
+      // Cover reads replace info objects; musical filters don't depend on them.
+      const needsInfo = !!fileBrowserActiveFilter(state.filter) ||
+        state.filterTags.some((tag) => tag.field === 'title' || tag.field === 'artist')
 
       const walk = (dir: string, depth: number, isRoot: boolean, name: string): void => {
-        if (filtering && !hasMatchBeneath(dir)) return
-        const expanded = filtering || state.expanded[dir] === true
+        const expanded = !!matches || state.expanded[dir] === true
+        const index = out.length
         out.push({ path: dir, name, kind: 'directory', depth, isRoot, expanded })
         if (!expanded) return
         for (const entry of state.children[dir] ?? []) {
           if (entry.kind === 'directory') {
             walk(entry.path, depth + 1, false, entry.name)
           } else {
-            if (!fileBrowserFileMatchesFilter(query, entry.name, state.info[entry.path])) {
-              continue
-            }
+            const analysis = needsAnalysis ? analysisRows.get(entry.path.toLowerCase()) : undefined
+            if (matches && !matches(entry.name, needsInfo ? state.info[entry.path] : undefined, analysis)) continue
             out.push({
               path: entry.path,
               name: entry.name,
@@ -268,6 +240,9 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
             })
           }
         }
+        // Prune empty branches in a single pass, keeping incomplete listings visible.
+        if (matches && out.length === index + 1 && state.children[dir] &&
+          !state.skippedFolders[dir] && !state.unavailable[dir] && !state.indexing[dir]) out.pop()
       }
       for (const root of state.roots) walk(root, 0, true, folderDisplayName(root))
       return out
@@ -314,8 +289,8 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
     },
 
     /** True when a filter is hiding every file the tree would otherwise show. */
-    filterHidesEverything(state): boolean {
-      if (fileBrowserActiveFilter(state.filter).length === 0) return false
+    filterHidesEverything(): boolean {
+      if (!this.activeFilter) return false
       return !this.rows.some((row) => row.kind === 'file')
     },
 
@@ -357,6 +332,21 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
   },
 
   actions: {
+    invalidateIndexes(): void {
+      for (const entry of Object.values(this.info)) {
+        if (entry.coverArtUrl) URL.revokeObjectURL(entry.coverArtUrl)
+      }
+      this.info = {}
+      this.coverRequested = {}
+      this.children = {}
+      this.folderFileCounts = {}
+      this.skippedFolders = {}
+      this.unavailable = {}
+      this.forgetSelection(() => true)
+      this.hydrated = false
+      this.indexEpoch++
+    },
+
     async hydrate(): Promise<void> {
       if (this.hydrated) return
       this.hydrated = true
@@ -426,8 +416,8 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
      * still running; the returned index is the same data, applied again as the
      * authoritative copy once the walk is done.
      */
-    async loadIndex(root: string, options?: { refresh?: boolean }): Promise<void> {
-      if (this.indexing[root] !== undefined) return
+    async loadIndex(root: string, options?: { refresh?: boolean }): Promise<boolean> {
+      if (this.indexing[root] !== undefined) return false
       this.indexing[root] = { fileCount: 0, taggedCount: 0, listed: false }
       // A re-crawl replaces the subtree rather than merging into it, or a folder
       // deleted on disk would survive as a listing nothing overwrites. Cleared
@@ -435,7 +425,7 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
       // meanwhile are kept rather than thrown away by a late wipe.
       if (options?.refresh === true) {
         for (const dir of Object.keys(this.children)) {
-          if (dir === root || isUnder(dir, root)) delete this.children[dir]
+          if (dir === root || isUnder(dir, root)) this.forgetListing(dir)
         }
       }
       try {
@@ -443,8 +433,24 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
           options?.refresh === true
             ? await window.silverdaw.refreshFileBrowserIndex(root)
             : await window.silverdaw.getFileBrowserIndex(root)
-        for (const [dir, entries] of Object.entries(index.folders)) {
+        if (!this.roots.includes(root)) return false
+        for (const skipped of index.skippedFolders ?? []) {
+          for (const dir of [skipped, ...ancestorsOf(skipped, root)]) {
+            (this.skippedFolders[dir] ??= []).push(skipped)
+          }
+        }
+        // Longer paths first so each subfolder's total is ready before its parent.
+        for (const dir of Object.keys(index.folders).sort((a, b) => b.length - a.length)) {
+          const entries = index.folders[dir]!
           this.children[dir] = entries
+          if (this.skippedFolders[dir]) {
+            delete this.folderFileCounts[dir]
+            continue
+          }
+          this.folderFileCounts[dir] = entries.reduce(
+            (count, entry) => count + (entry.kind === 'file' ? 1 : this.folderFileCounts[entry.path] ?? 0),
+            0
+          )
         }
         // A root that could not be read at all is flagged rather than left
         // looking like an empty folder; a crawl that worked clears the flag.
@@ -457,8 +463,11 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
           // the Blob is not dropped on the floor and leaked.
           this.info[filePath] = fileBrowserInfoWithTags(this.info[filePath], tags)
         }
+        return !index.unavailable && !index.skippedFolders?.length && index.folders[root] !== undefined
       } catch (err) {
         log.warn('fileBrowser', `index failed for ${root}: ${String(err)}`)
+        if (this.roots.includes(root)) this.unavailable[root] = true
+        return false
       } finally {
         delete this.indexing[root]
       }
@@ -496,7 +505,14 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
         log.error('fileBrowser', `removeFolder failed: ${String(err)}`)
         return
       }
+      fileAnalysisQueue.removeWhere((path) => !this.roots.some((root) => isUnder(path, root)))
       this.forgetSubtree(folder)
+    },
+
+    forgetListing(dir: string): void {
+      delete this.children[dir]
+      delete this.folderFileCounts[dir]
+      delete this.skippedFolders[dir]
     },
 
     /** Drop cached listings, metadata and cover URLs for a removed folder. */
@@ -509,7 +525,7 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
         delete this.coverRequested[path]
       }
       for (const path of Object.keys(this.children)) {
-        if (path === folder || isUnder(path, folder)) delete this.children[path]
+        if (path === folder || isUnder(path, folder)) this.forgetListing(path)
       }
       for (const path of Object.keys(this.expanded)) {
         if (path === folder || isUnder(path, folder)) delete this.expanded[path]
@@ -523,17 +539,24 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
       for (const path of Object.keys(this.playbackPaths)) {
         if (path === folder || isUnder(path, folder)) delete this.playbackPaths[path]
       }
-      // A selection inside a removed folder would otherwise outlive its row.
-      const selected = this.selectedPath
-      if (selected !== null && (selected === folder || isUnder(selected, folder))) {
-        this.selectedPath = null
-      }
+      this.forgetSelection((path) => path === folder || isUnder(path, folder))
     },
 
-    /** Single-click selection of a file or folder row, so it can be acted on
-     *  without playing or collapsing it. */
-    select(path: string): void {
-      this.selectedPath = path
+    ...fileSelectionActions,
+
+    /** Use the complete index, not the filtered and expanded rows on screen. */
+    filesInFolder(path: string): string[] {
+      if (!this.folderFileCounts[path]) return []
+      const files: string[] = []
+      const folders = new Set([path])
+      for (const folder of folders) {
+        for (const entry of this.children[folder] ?? []) {
+          if (!isUnder(entry.path, folder)) continue
+          if (entry.kind === 'directory') folders.add(entry.path)
+          else files.push(entry.path)
+        }
+      }
+      return files
     },
 
     /** Mirrors the dragged row's path for the duration of a drag onto the
@@ -545,17 +568,22 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
     /** Move the selection through the visible rows, so the arrow keys walk the
      *  tree exactly as it reads on screen: filtered and collapsed rows are not
      *  in `rows`, so they are skipped. Both ends stop rather than wrap. */
-    selectStep(delta: 1 | -1): void {
+    selectStep(delta: 1 | -1, extend = false): void {
       const visible = this.rows
       if (visible.length === 0) return
       const current = visible.findIndex((row) => row.path === this.selectedPath)
       if (current === -1) {
         // Entering the list from nowhere starts at the near end.
-        this.selectedPath = (delta === 1 ? visible[0] : visible[visible.length - 1])?.path ?? null
+        this.select(visible[delta === 1 ? 0 : visible.length - 1]!.path)
         return
       }
-      const next = visible[current + delta]
-      if (next) this.selectedPath = next.path
+      let index = current + delta
+      if (extend) {
+        while (visible[index]?.kind === 'directory') index += delta
+      }
+      const next = visible[index]
+      if (next && extend) this.selectFile(next.path, { ctrlKey: false, shiftKey: true })
+      else if (next) this.select(next.path)
     },
 
     /** Enter on the selection: open or close a folder, play or pause a file. */
@@ -572,20 +600,18 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
      *  added is removable — nested folders leave only with their root. */
     async removeSelectedFolder(): Promise<void> {
       const selected = this.selectedPath
-      if (selected === null || !this.roots.includes(selected)) return
+      if (selected === null || !this.roots.includes(selected) || !this.rows.some((row) => row.path === selected)) return
       await this.removeFolder(selected)
     },
 
-    /**
-     * Apply a filter. Everything it needs is already in the index, so this is a
-     * plain state write: no crawl, nothing to await, and no debounce to hide a
-     * cost that is no longer there. Matching folders are opened by the `rows`
-     * getter rather than here, so the user's own disclosure state is untouched
-     * and clearing the filter puts the tree back exactly as it was.
-     */
     setFilter(query: string): void {
       this.filter = query
-      if (fileBrowserActiveFilter(query).length === 0) this.revealAudition()
+      if (!this.activeFilter) this.revealAudition()
+    },
+
+    setFilterTags(tags: FileFilterTag[]): void {
+      this.filterTags = tags
+      if (!this.activeFilter) this.revealAudition()
     },
 
     /**
@@ -605,7 +631,7 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
       const root = this.roots.find((candidate) => isUnder(path, candidate))
       if (root === undefined) return
       for (const dir of ancestorsOf(path, root)) this.expanded[dir] = true
-      if (this.rows.some((row) => row.path === path)) this.selectedPath = path
+      if (this.rows.some((row) => row.path === path)) this.select(path)
     },
 
     /** Ask the tree to take keyboard focus, so the arrow and Enter keys work
@@ -642,7 +668,7 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
     async refresh(dir: string): Promise<void> {
       const root = this.roots.find((candidate) => candidate === dir || isUnder(dir, candidate))
       if (root === undefined) return
-      await this.loadIndex(root, { refresh: true })
+      if (!await this.loadIndex(root, { refresh: true })) return
       this.pruneMissing(root)
       this.invalidateCovers(root)
     },
@@ -687,7 +713,7 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
         delete this.coverRequested[path]
       }
       for (const path of Object.keys(this.children)) {
-        if (gone(path)) delete this.children[path]
+        if (gone(path)) this.forgetListing(path)
       }
       for (const path of Object.keys(this.expanded)) {
         if (gone(path)) delete this.expanded[path]
@@ -695,22 +721,23 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
       for (const path of Object.keys(this.playbackPaths)) {
         if (gone(path)) delete this.playbackPaths[path]
       }
-      if (this.selectedPath !== null && gone(this.selectedPath)) this.selectedPath = null
+      this.forgetSelection(gone)
+      fileAnalysisQueue.removeWhere(gone)
     },
 
     /**
-     * Fetch a visible row's cover art. Tags already arrived with the index, so
-     * this is the one read a row still makes, and only for artwork: a folder of
+     * Fetch a visible row's cover art separately from the indexed tags: a folder of
      * hundreds of files pays for the covers actually on screen and no more.
      */
     async ensureInfo(filePath: string): Promise<void> {
       if (this.coverRequested[filePath] === true) return
+      const epoch = this.indexEpoch
       this.coverRequested[filePath] = true
       const metadata = await window.silverdaw.readAudioMetadata(filePath).catch((err) => {
         log.warn('fileBrowser', `readAudioMetadata failed for ${filePath}: ${String(err)}`)
         return null
       })
-      if (!metadata) return
+      if (!metadata || epoch !== this.indexEpoch) return
       // Cover bytes stay out of reactive state; only the Blob URL is exposed.
       const { coverArt, title, artist, album, durationMs } = metadata
       // Merged field by field rather than spread: a file whose tags this read

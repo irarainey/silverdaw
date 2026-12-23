@@ -2,6 +2,7 @@ import { decodeAudioToPeaks, type detectMusicalKey } from '@/lib/audioDecode'
 import { log } from '@/lib/log'
 import { isBackendNativeAudioPath, writePlaybackWav } from '@/lib/audioPlaybackPath'
 import { probeAudioFile } from '@/lib/bridgeService'
+import { webAudioData } from '@/lib/library/fileTempoRequests'
 
 export interface GeneratedAudioGeometry {
   sampleRate: number
@@ -17,7 +18,7 @@ export type AudioImportFile = OpenedAudioFile | {
 }
 
 /** Consumes the standalone PCM after any playback transcode has finished. */
-async function detectImportKey(...args: Parameters<typeof detectMusicalKey>): Promise<string | undefined> {
+export async function detectImportKey(...args: Parameters<typeof detectMusicalKey>): Promise<string | undefined> {
   const worker = new Worker(new URL('./keyDetection.worker.ts', import.meta.url), { type: 'module' })
   let timeout: ReturnType<typeof setTimeout> | undefined
   try {
@@ -46,11 +47,13 @@ async function resolvePlaybackPath(
 
 export async function prepareAudioImport(
   opened: AudioImportFile,
-  generatedAudio?: GeneratedAudioGeometry
+  generatedAudio?: GeneratedAudioGeometry,
+  cachedKey?: string | null
 ): Promise<{
   decoded: AudioWaveform
   metadata: AudioMetadata | null
   detectedKey: string | undefined
+  keyFailed?: boolean
   trueSampleRate: number
   playbackFilePath: string
 }> {
@@ -68,21 +71,26 @@ export async function prepareAudioImport(
   }
 
   const [decoded, metadata] = await Promise.all([
-    decodeAudioToPeaks(opened.data),
+    webAudioData(opened.filePath, opened.data).then((data) =>
+      decodeAudioToPeaks(data, { includeChannels: cachedKey === undefined || !isBackendNativeAudioPath(opened.filePath) })),
     window.silverdaw.readAudioMetadata(opened.filePath).catch(() => null)
   ])
   const [probe, playbackFilePath] = await Promise.all([
     probeAudioFile(opened.filePath, { timeoutMs: 5000 }),
     resolvePlaybackPath(opened.filePath, decoded)
   ])
-  const detectedKey = await detectImportKey(decoded.channels, decoded.sampleRate).catch((err: unknown) => {
-    log.warn('import', `Key detection failed: ${String(err)}`)
-    return undefined
-  })
+  let keyFailed = false
+  const detectedKey = cachedKey !== undefined ? cachedKey ?? undefined
+    : await detectImportKey(decoded.channels, decoded.sampleRate).catch((err: unknown) => {
+      log.warn('import', `Key detection failed: ${String(err)}`)
+      keyFailed = true
+      return undefined
+    })
   return {
     decoded,
     metadata,
     detectedKey,
+    keyFailed,
     trueSampleRate: probe.ok ? probe.sampleRate : decoded.sampleRate,
     playbackFilePath
   }

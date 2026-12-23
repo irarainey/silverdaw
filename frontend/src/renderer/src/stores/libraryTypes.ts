@@ -13,6 +13,7 @@ export interface LibraryClipSource {
 
 /** Input to `libraryStore.addItem`; shared so domain action modules can call it via `this`. */
 export interface AddLibraryItemInput {
+  cachedTempo?: LibraryAddPayload['cachedTempo']
   attribution?: RecordingAttribution
   sourceTags?: LibraryAddPayload['sourceTags']
   kind?: LibraryItemKind
@@ -177,6 +178,7 @@ export interface LibraryState {
   items: LibraryItem[]
   nextItemIndex: number
   importTotal: number
+  importController: AbortController
   importDone: number
   imports: ImportEntry[]
   /** HTML5 dragover cannot read non-text `dataTransfer`; store the id here. */

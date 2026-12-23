@@ -1,5 +1,7 @@
 // Renderer-side audio decoding and fixed-rate peak generation for waveform drawing.
 
+import { DETECTED_KEY_NOTES } from './pitchKey'
+
 export const PEAKS_PER_SECOND = 500
 
 export function effectivePeaksPerSecond(sampleRate: number, requestedPeaksPerSecond: number): number {
@@ -8,11 +10,11 @@ export function effectivePeaksPerSecond(sampleRate: number, requestedPeaksPerSec
   return sampleRate / samplesPerPeak
 }
 
-const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] as const
 const MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88] as const
 const MINOR_PROFILE = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17] as const
 const KEY_MIN_CONFIDENCE_GAP = 0.002
 const KEY_WINDOW_SIZE = 4096
+const KEY_SECONDS = 120
 
 let audioContext: AudioContext | null = null
 function getAudioContext(): AudioContext {
@@ -31,6 +33,23 @@ export interface DecodeAudioToPeaksOptions {
    * and allocating it only to discard it stalls the main thread on GC.
    */
   includeChannels?: boolean
+}
+
+function copyChannels(audioBuffer: AudioBuffer, length = audioBuffer.length): Float32Array[] {
+  const channels: Float32Array[] = []
+  for (let c = 0; c < audioBuffer.numberOfChannels; c++) {
+    const copy = new Float32Array(length)
+    audioBuffer.copyFromChannel(copy, c)
+    channels.push(copy)
+  }
+  return channels
+}
+
+/** Consume the background read without generating any project waveforms. */
+export async function decodeForAnalysis(data: ArrayBuffer, needPlaybackWav: boolean) {
+  const buffer = await getAudioContext().decodeAudioData(data)
+  const length = needPlaybackWav ? buffer.length : Math.min(buffer.length, buffer.sampleRate * KEY_SECONDS)
+  return { sampleRate: buffer.sampleRate, channels: copyChannels(buffer, length) }
 }
 
 /** Decode browser-supported audio into waveform peaks and transferable PCM. */
@@ -55,15 +74,7 @@ export async function decodeAudioToPeaks(
   const audioBuffer = await ctx.decodeAudioData(data.slice(0))
 
   // Copy AudioBuffer views into standalone arrays for IPC transfer.
-  const channels: Float32Array[] = []
-  if (options.includeChannels !== false) {
-    for (let c = 0; c < audioBuffer.numberOfChannels; c++) {
-      const src = audioBuffer.getChannelData(c)
-      const copy = new Float32Array(src.length)
-      copy.set(src)
-      channels.push(copy)
-    }
-  }
+  const channels = options.includeChannels === false ? [] : copyChannels(audioBuffer)
 
   const peaks = computePeaks(audioBuffer, PEAKS_PER_SECOND)
   const channelPeaks = computeChannelPeaks(audioBuffer, PEAKS_PER_SECOND)
@@ -95,11 +106,11 @@ export function detectMusicalKey(channels: readonly Float32Array[], sampleRate: 
   const candidates: { key: string; score: number }[] = []
   for (let root = 0; root < 12; root++) {
     candidates.push({
-      key: `${NOTE_NAMES[root]} major`,
+      key: `${DETECTED_KEY_NOTES[root]} major`,
       score: correlation(normalised, rotatedProfile(MAJOR_PROFILE, root))
     })
     candidates.push({
-      key: `${NOTE_NAMES[root]} minor`,
+      key: `${DETECTED_KEY_NOTES[root]} minor`,
       score: correlation(normalised, rotatedProfile(MINOR_PROFILE, root))
     })
   }
@@ -130,10 +141,9 @@ function downmixForKeyDetection(
   sourceSampleRate: number
 ): { samples: Float32Array; sampleRate: number } | undefined {
   const targetSampleRate = 11025
-  const maxSeconds = 120
   const stride = Math.max(1, Math.floor(sourceSampleRate / targetSampleRate))
   const outputSampleRate = sourceSampleRate / stride
-  const sourceLength = Math.min(Math.floor(sourceSampleRate * maxSeconds), ...channels.map((channel) => channel.length))
+  const sourceLength = Math.min(Math.floor(sourceSampleRate * KEY_SECONDS), ...channels.map((channel) => channel.length))
   const taps = keyLowPass(stride)
   const sampleCount = Math.floor((sourceLength - taps.length) / stride) + 1
   if (sampleCount < KEY_WINDOW_SIZE) return undefined

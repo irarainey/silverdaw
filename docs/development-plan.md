@@ -6,6 +6,11 @@ Release acceptance records describe the named versions, not the current build.
 ## Release acceptance (2.0.0)
 
 **Preferences ▸ General** now offers **Dark** (default) and **Light** themes.
+The [Files tab](developer-guide.md#file-browser-files-tab) can detect BPM and
+key for selections or whole folders, filter by saved results and text, and
+reuse the results when you import audio. **Preferences ▸ Developer** adds
+[Clear Caches…](developer-guide.md#clear-application-caches) for saved Files
+data and unused temporary stems, tags and covers from unsaved projects.
 The [2.0.0 changelog](../CHANGELOG.md#200) also covers selective model downloads,
 removal and preloading, stem quality presets, GPU processing and recovery,
 progress reporting, clip alignment and startup fixes.
@@ -1183,6 +1188,11 @@ type-checked list of every currently-defined envelope.
 
 **Disk only:** audio files, peak caches, rendered stems, exported mixdowns, project files. The backend writes them to a stable location and sends the path; the renderer reads them via main-process IPC. No bulk bytes ever cross the WebSocket.
 
+For [Files analysis](developer-guide.md#bridge-protocol), Electron main
+authorises the audio path. `FILE_ANALYSE` carries a one-use request ID, not
+the path. `FILE_ANALYSED` reports the detected grid, completion of a temporary
+AIFF-to-WAV decode, or an error. No project item is needed.
+
 `CLIP_ADD` requests a waveform by default. The renderer can
 [reuse complete peaks](developer-guide.md#waveform-reuse) when splitting,
 duplicating or pasting a clip, or placing a stem.
@@ -1211,7 +1221,8 @@ whether the renderer draws the single summary lane or the stacked L/R lanes.
 | BPM / beat detection                        | JUCE backend (BTrack; MiniBPM tempo cross-check) |
 | Key detection                               | Electron renderer (Web Audio chroma analysis)   |
 | Stem separation                             | JUCE backend (ONNX Runtime / RoFormer + htdemucs backup), model download in Electron main |
-| File reading / writing                      | JUCE backend                                    |
+| Folder index and saved file analysis         | Electron main; the renderer queues detection and applies filters |
+| Project files, playback and exported audio   | JUCE backend                                    |
 | Project state (source of truth)             | JUCE backend (ValueTree)                        |
 | App preferences (theme, panel sizes)        | Electron main stores them in `preferences.json` |
 | Persisted view state (zoom, scroll, selected track, timeline range) | JUCE ValueTree; renderer mirrors it through PROJECT_SET_VIEW / PROJECT_STATE |
@@ -1377,7 +1388,10 @@ The primary interaction model for placing and organising audio:
 - All drag operations handled in Electron; resulting state changes sent to backend as commands
 
 ### 7.4 Beat & Key Detection
-For imported source audio:
+The [Files tab](developer-guide.md#file-browser-files-tab) can run detection
+before import. It stores results outside the project. An unchanged source
+can reuse its saved key and beat grid at import; **Reanalyse File** requests
+fresh detection. For imported source audio:
 
 - BTrack: BPM and beat-position markers, refined by a least-squares period+anchor
   fit and an onset-detection-function (ODF) autocorrelation pass. A guarded,
@@ -2182,12 +2196,14 @@ persists the open lane order and heights.
   through the native directory picker — the pick is the consent step and the
   only way a path becomes readable — persist in `preferences.json`
   (`ui.fileBrowserFolders`), and are re-trusted at startup. Rows show cover art,
-  tagged title / artist / album, file type, live playhead and duration; a file
-  auditions through the shared preview voice (`PREVIEW_LOAD` with an explicit
-  `filePath`) and imports through the ordinary import path. A now-playing bar
-  above the tree keeps the audition visible through scrolling and filtering, the
-  filter matches tags as well as names, and the tree is fully keyboard-driven.
-  Tag filtering, sorting, and preview-at-project-BPM remain Phase 8.
+  tagged title / artist / album, detected BPM and key, file type, live playhead
+  and duration. Files play through the shared preview voice (`PREVIEW_LOAD`
+  with an explicit `filePath`) and use the ordinary import path. A now-playing
+  bar keeps the audition accessible through scrolling and filtering.
+- **Files filters:** combine free text with removable conditions on BPM, key,
+  track name, artist and file name. Matches include closed subfolders. These
+  filters do not edit file metadata or add tags to Library items. See
+  [File browser](developer-guide.md#file-browser-files-tab).
 - **Library filter:** a field beside **Import** filters displayed names, artists,
   and BPM values; its circled clear button or **Escape** while focused restores
   the full Library.
@@ -2199,10 +2215,10 @@ persists the open lane order and heights.
 - **Saved clips** — **Library ▸ Save Clip to Library** on a timeline clip turns its trim window into a reusable library entry. Saved clips are non-destructive references back into their source file (same audio, same WAV cache, same BPM/key) and preserve the clip's warp defaults, grouped underneath the source they came from with a disclosure chevron whose tooltip is **Show saved clips** or **Hide saved clips**. Dragging a saved clip tile onto a track creates a **linked timeline clip**: it stores the saved clip's library id, shows a small chain badge in its title strip and is blocked from edge-resize on the timeline. The Clip Editor's **Apply trim** propagates the new window to every linked timeline instance atomically (collision-checked per track). **Library ▸ Unlink from Library** rebinds the instance to the underlying source item, preserving its current window. Saved clip removal silently unlinks every dependent timeline clip first — the audio plays on as an independent clip referencing the underlying source file. The Clip Editor's **Save Selection to Library** is the second producer of saved clips.
 - **Tile images:** library tiles can show embedded cover art or a fallback icon; this is toggleable via the persisted `uiStore.showLibraryTileImages` preference. The fallback is styled **per kind** when no cover shows (an original source: sky music-note on a sky tint; a stem: teal layers icon on a teal tint; a saved sample: indigo bars icon on an indigo tint), plus the persistent stem / sample corner badge. A tile's right-click menu manages its cover art: **Update Image…** (pick a new image, copied into the project's `covers/` dir as a per-item `coverArtOverride` shown on that tile only), **Remove Image** / **Restore Image** (a per-item `coverArtHidden` display flag that suppresses the cover without deleting the shared media-store image). Both are per-item, persisted in the project, and never mutate the GUID-keyed shared media store. List view is deferred to Phase 8.
 - **Inline rename:** single-click the name on any library tile (or pick **Rename…** from the right-click menu) edits it inline. Saved clips inherit a sensible default name from their source + offset.
-- **Vertical scroll:** virtualised list once item count exceeds visible height; library never overflows the panel.
-- **Tags:** Phase 8 chip-input on each card, stored on library items.
-- **Future library browsing:** Phase 8 adds tag filtering and sorting by name,
-  BPM, duration, or date added.
+- **Vertical scroll:** Library tiles scroll within the panel.
+- **Future Library browsing:** Phase 8 covers user-defined tags stored on
+  Library items, filtering by those tags and sorting by name, BPM, duration
+  or date added.
 - **Library item information dialog:** pick **Show information** from a library tile's right-click context menu (double-clicking the tile opens the Clip Editor instead) → opens a non-blocking dialog with file path, decoded cache path, sample rate, channel count, duration, detected BPM / key, embedded metadata (artist / title / cover art), the item type (source / stem / sample / clip), provenance labels (**Separated from** for stems, **Saved from** for samples, **Source** for clips / other items), and a list of every track on the timeline where this file is currently placed. Tag editing and jump-to-clip links are Phase 8 polish.
 - Rendered in Vue (panel) + Pixi (waveform thumbnails); no Pixi for the list cards.
 
@@ -2258,10 +2274,12 @@ state. The theme and panel sizes stay in `preferences.json`, not the project.
     project media store by GUID on load, falling back to the source file's
     embedded metadata via `audio:readMetadata` when it has no GUID.
   - **Timeline markers** — marker id and absolute project position.
-- **What is NOT saved:** undo history (always empty on load),
+- **What is NOT saved in the project file:** undo history (always empty on load),
   `PROJECT_STATE` reconnect tokens, audio engine caches (peaks cache lives
   in `%APPDATA%`), cover art, in-flight import progress, clip-group selection
-  state, library search / sort state.
+  state, Library search text, Files filters, the folder index and the shared
+  analysis cache. Clearing that cache does not change analysis already stored
+  on Library items.
 - **Missing files on load:** unresolved clips stay in the arrangement but do
   not play. The renderer reports the number of missing paths and opens
   **Missing Audio Files**. Each **Locate file…** action relinks all library
@@ -2402,11 +2420,12 @@ project transport.
   scope follows the clip's linked / unlinked state.
 
 ### 7.15 Audio Format Support
-- The backend reads WAV, AIFF, FLAC and WMA. For MP3 it decodes to the
-  playback cache with the bundled LAME, with a JUCE fallback (ADR 0029).
-- Unsupported formats that Web Audio can decode route through the renderer's
-  Web Audio + temp-WAV detour, producing a WAV in the cache that the backend
-  loads.
+- The file picker and Files tab accept WAV, AIFF, FLAC, MP3 and M4A.
+  The engine reads WAV, AIFF and FLAC directly and prefers the bundled
+  LAME decoder for MP3, with a JUCE fallback (ADR 0029).
+- Web Audio decodes M4A for a cached playback WAV. For AIFF the engine
+  supplies a temporary WAV for renderer analysis. See
+  [Audio formats](developer-guide.md#audio-formats).
 
 ### 7.16 DJ Performance Effects (turntable brake + backspin)
 Emulates a vinyl record-stop as a **non-destructive per-clip** on/off effect. At
@@ -3743,7 +3762,8 @@ playable at every point):
   defaults for the per-clip DJ turntable **Brake** — duration + curve — and
   **Backspin** — duration + intensity), [**Stems**](#77-stem-separation)
   (models, GPU providers and cleanup), **Developer** (diagnostic logging,
-  log folder and DevTools).
+  log folder, DevTools, MIDI Monitor and
+  [Clear Caches…](developer-guide.md#clear-application-caches)).
 - [x] Undo/redo surfaced in the Edit menu (Ctrl+Z / Ctrl+Y). Each
   bridge envelope that mutates the ValueTree is wrapped in its own
   JUCE `UndoManager` transaction by `dispatchBridgeMessage`; drag

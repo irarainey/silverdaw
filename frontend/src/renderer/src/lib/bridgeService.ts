@@ -8,6 +8,7 @@
 // timer/probe state that is intentionally module-private.
 
 import { useTransportStore } from '@/stores/transportStore'
+import { failFileTempoRequests } from '@/lib/library/fileTempoRequests'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { snapshotMixdownState } from '@/lib/mixdownState'
 import { clearMasterLevels } from '@/lib/audio/masterLevelChannel'
@@ -221,10 +222,12 @@ export function connect(): void {
 
 function openSocket(conn: BridgeConnection): void {
   const { url, token } = conn
+  if (socket) resetConnection()
   const ws = new WebSocket(url)
   socket = ws
 
   ws.addEventListener('open', () => {
+    if (socket !== ws) return
     reconnectPolicy.markConnected()
     // Fresh socket: reset liveness state before AUTH.
     pendingPing = null
@@ -241,11 +244,8 @@ function openSocket(conn: BridgeConnection): void {
   })
 
   ws.addEventListener('close', () => {
-    useTransportStore().setConnected(false)
-    socket = null
-    stopSocketHeartbeat()
-    clearMasterLevels()
-    clearTrackLevels()
+    if (socket !== ws) return
+    resetConnection()
     log.warn('bridge', 'socket closed')
     // Unexpected close starts mid-session recovery, then reconnects.
     if (!stopped) {
@@ -255,10 +255,12 @@ function openSocket(conn: BridgeConnection): void {
   })
 
   ws.addEventListener('error', () => {
+    if (socket !== ws) return
     log.error('bridge', 'socket error')
   })
 
   ws.addEventListener('message', (e) => {
+    if (socket !== ws) return
     // Binary frames violate the text-only protocol.
     if (typeof e.data !== 'string') {
       log.warn('bridge', 'unexpected non-text frame; dropping')
@@ -276,6 +278,15 @@ function openSocket(conn: BridgeConnection): void {
   })
 }
 
+function resetConnection(): void {
+  socket = null
+  useTransportStore().setConnected(false)
+  failFileTempoRequests()
+  stopSocketHeartbeat()
+  clearMasterLevels()
+  clearTrackLevels()
+}
+
 export function disconnect(): void {
   stopped = true
   if (reconnectTimer) {
@@ -283,11 +294,9 @@ export function disconnect(): void {
     reconnectTimer = null
   }
   reconnectPolicy.reset()
-  if (socket) {
-    socket.close()
-    socket = null
-  }
-  useTransportStore().setConnected(false)
+  const previous = socket
+  resetConnection()
+  previous?.close()
 }
 
 /** Send a typed command to the backend. Returns false when the socket is not connected. */

@@ -37,6 +37,7 @@ design roadmap, see the [Development Plan](development-plan.md).
 - [Scratch Editor](#scratch-editor)
 - [Recording](#recording)
 - [Preferences](#preferences)
+  - [Clear application caches](#clear-application-caches)
   - [MIDI controller preferences](#midi-controller-preferences)
   - [Audio output device](#audio-output-device)
 - [Project properties](#project-properties)
@@ -78,8 +79,8 @@ Silverdaw is a digital audio workstation built with a headless JUCE 8 audio engi
   `127.0.0.1` and gated by a per-session AUTH token.
 - **Frontend** (`frontend/`) — An Electron 45 + Vue 3 (Composition API, `<script setup>`) app
   built with electron-vite. The renderer talks to the bridge directly; the main process owns the
-  OS dialogs, routing for the renderer's menu actions, persisted preferences
-  and backend spawn.
+  OS dialogs, menu-action routing, preferences, folder index, saved file
+  analysis and backend launch.
 
 ```text
 +---------------------------+        ws://127.0.0.1:<port>      +-----------------------------+
@@ -108,6 +109,7 @@ Threading invariants:
 - **Peaks worker pool**: `juce::ThreadPool` of 4 workers computes / loads waveform peaks off the
   message thread. Requests for the same source and resolution share one job, which writes the
   disk cache and emits a small `WAVEFORM_READY` envelope for every waiting clip.
+  Tempo detection and AIFF decoding for the renderer use the same pool.
 
 ## Project layout
 
@@ -150,11 +152,13 @@ frontend/                Electron + Vue 3 app (TypeScript, electron-vite, pnpm)
   src/
     main/                Electron main process (window, menu, IPC, prefs,
                          backend spawn + supervisor, diagnostics, autosave,
-                         project paths and stem-model management)
+                         project paths, folder index, saved analysis and
+                         stem-model management)
     preload/             contextBridge surface exposed as window.silverdaw
     renderer/src/        Vue 3 SPA (Composition API, Pinia, PixiJS, Tailwind v4);
                          lib/ holds composables + audio/timeline/clip/midi/fx/
-                         automation/transport/export/stems helpers, plus
+                         automation/transport/export/stems helpers,
+                         lib/library/ (including Files analysis and filtering),
                          lib/scratch/ (one composable per Scratch Editor
                          concern: session, pointer dispatch, record control,
                          transport, backing, notation, replay, save/reopen) and
@@ -169,6 +173,7 @@ frontend/                Electron + Vue 3 app (TypeScript, electron-vite, pnpm)
     shared/              Bridge wire-protocol facade (bridge-protocol.ts re-exports)
                          → bridge/inbound.ts (zod inbound schemas + guards)
                          → bridge/outbound.ts (outbound typed payload contracts)
+                         → bridge/fileAnalysis.ts (file requests, results and grids)
                          → bridge/trackExport.ts and bridge/exportFormat.ts
                          inbound.ts also re-exports the MIDI, Scratch and
                          recording domain schemas
@@ -193,7 +198,10 @@ out of monolithic implementation files.
 
 **Latest version: [2.0.0](development-plan.md#release-acceptance-200)**
 (not yet released).
-It adds a choice of [Dark and Light themes](#preferences). The
+It adds a choice of [Dark and Light themes](#preferences) and
+[Files](#file-browser-files-tab) filters that combine text, BPM and key.
+You can analyse folders before import, reuse results across projects and
+[clear the saved results](#clear-application-caches). The
 [2.0.0 changelog](../CHANGELOG.md#200) also covers stem model management,
 GPU processing, progress reporting and startup fixes.
 See the [1.14.0 changelog](../CHANGELOG.md#1140) for changes to clip selection,
@@ -227,10 +235,10 @@ Silverdaw currently supports the core arrangement workflow:
   Explorer file directly onto an existing timeline track to import and place it.
   Dropping one file onto empty timeline space creates a fresh track for it, and
   dropping several files creates one new track per file at the drop position.
-- The library panel's **Files** tab browses folders of audio on disk, showing
-  each track's artwork, title, artist, album, type and length. Audition a file
-  through your chosen audio output device before importing it. Added folders are
-  remembered between sessions and are the only paths the browser may read. See
+- The library panel's **Files** tab browses folders of audio on disk. Audition
+  a file, detect BPM and key for a selection or a whole folder, and narrow the
+  results with **+ Filter**. Added folders are remembered between sessions and
+  are the only paths the browser may read. See
   [File browser (Files tab)](#file-browser-files-tab).
 - **File ▸ Import from Project…** lists saved projects from the configured
   project folder, then lets you select their managed stems, samples and
@@ -648,8 +656,8 @@ keeps what is heard and what is exported the same. The preview voice was never
 affected: it leaves `AudioTransportSource::setSource` on its two-channel
 default.
 
-The main remaining roadmap areas are region selection on timeline clips, richer
-library tagging / list view beyond the shipped name/artist/BPM filter, and the
+The main remaining roadmap areas are region selection on timeline clips,
+user-defined tags and a list view for the project Library, and the
 wider mixer / effects / automation work (a deeper per-clip processor chain
 beyond the per-track Tone EQ + Filter, Compressor, Punch, Saturation, and Bit Crusher,
 the project-wide Reverb and Delay sends, Glue Compressor, Safety Limiter, and Beat Repeat,
@@ -670,11 +678,18 @@ Clips reference their audio via `libraryItemId` — the source file path lives o
 library item itself. The backend resolves the actual on-disk file (always preferring the
 decoded-WAV cache) at the time it loads the clip's audio source.
 
-`PREVIEW_LOAD` is the one exception, and only for auditioning: it accepts an
+For auditioning, `PREVIEW_LOAD` accepts an
 optional absolute `filePath` that takes precedence over `libraryItemId`, so the
 [file browser](#file-browser-files-tab) can play a file that has not been
 imported and therefore has no library item. The backend rejects a path that is
 not an existing file, and still resolves the decoded-WAV cache for it.
+
+For analysis outside a project, main validates the source and writes a one-use
+request under `SILVERDAW_ANALYSIS_DIR`. `FILE_ANALYSE` carries its `requestId`
+and optionally `decodeAiff: true`. The engine consumes the request and replies
+with `FILE_ANALYSED` carrying the same ID and either a tempo grid, `decoded: true`
+for a temporary WAV, or an error. No source path or audio travels in these
+messages. See the [analysis schemas](../frontend/src/shared/bridge/fileAnalysis.ts).
 
 - `CLIP_ADD.requestWaveform` defaults to `true`. The renderer sends `false`
   when it can [reuse complete waveform data](#waveform-reuse).
@@ -1817,9 +1832,11 @@ files and directories created by that attempt. The temporary audio stays put.
 
 After a successful migration, the engine stops, releases the old clip handles,
 rebases paths, rebuilds playback and restores the playhead. It then clears the
-temporary workspace. The renderer separately copies `metadata/` and `covers/`
-on save and refreshes its paths from `PROJECT_STATE`. Starting a new project
-also clears the temporary workspace, so it is not permanent storage.
+temporary workspace. Electron main copies `metadata/` and `covers/` when
+choosing a new save location. The renderer refreshes its paths from
+`PROJECT_STATE`. Starting a new project also clears the temporary workspace.
+By contrast, [Clear Caches…](#clear-application-caches) checks individual
+temporary files and never deletes the workspace as a whole.
 
 `PROJECT_SAVE` and `PROJECT_SAVE_AS` receive `PROJECT_SAVED` replies;
 `PROJECT_AUTOSAVE` receives `PROJECT_AUTOSAVED`. The renderer matches each
@@ -1945,10 +1962,16 @@ WAV, AIFF and FLAC are readable by JUCE; for MP3, the backend prefers the
 bundled LAME decoder (see [Decoding compressed sources](#decoding-compressed-sources)).
 JUCE's Windows Media reader is not an MP4 reader.
 
-**M4A** therefore goes through the renderer's Web Audio decoder:
+**AIFF** needs the engine's decoder for key detection and waveform display.
+Main authorises the source and issues a one-use ID. `FILE_ANALYSE` with
+`decodeAiff` asks an engine worker to write a temporary WAV. Main reads and
+removes it after `FILE_ANALYSED`; no audio crosses the WebSocket.
+
+**M4A** goes through the renderer's Web Audio decoder:
 `AudioContext.decodeAudioData` decodes the file, the resulting PCM is shipped to main via
 `audio:writeTempWav` which writes a 32-bit float WAV into `%TEMP%/silverdaw-transcode-cache/`
-(keyed by a hash of source path + sample rate + channel count + length).
+(keyed by source path, file size, modification time and decoded audio format
+and length).
 `LIBRARY_ADD.filePath` retains the source path and `playbackFilePath` identifies
 the WAV. `CLIP_ADD` references the library item by ID, never by file path.
 
@@ -1974,9 +1997,10 @@ supported import that the backend cannot decode must be transcoded for playback.
 The transcode decision lives in
 [`audioPlaybackPath.ts`](../frontend/src/renderer/src/lib/audioPlaybackPath.ts), which owns
 the natively supported extension list, the cache write, and `ensureBackendPlayablePath()`
-for callers holding a raw on-disk path. Two callers need it:
+for callers holding a raw on-disk path. Three workflows use it:
 
 - **Import**, which already has the decoded PCM in hand and reuses the cache write.
+- **Detect BPM and Key** in Files, which needs a WAV for the tempo detector.
 - **The Files tab audition**, which plays files that were never imported and so has no
   library item or decoded cache to fall back on. It transcodes on first play, caches the
   result for the session, and keeps its row identity on the browsed file — the preview
@@ -1989,11 +2013,10 @@ The relevant code is in
 [`importAudio.ts`](../frontend/src/renderer/src/lib/importAudio.ts) and the `audio:writeTempWav`
 handler in [`audioHandlers.ts`](../frontend/src/main/ipc/audioHandlers.ts).
 
-Imports also preflight every file's **true** header sample rate via the
-`AUDIO_FILE_PROBE` envelope before adding it to the library — see
-[Project sample rate](#project-sample-rate). The probe avoids trusting the
-renderer's Web Audio decoder, which silently resamples to the AudioContext
-rate and so cannot report the source file's actual rate.
+Source imports request the file's header sample rate via `AUDIO_FILE_PROBE`
+before adding it to the library. Web Audio can resample to the AudioContext
+rate, so the decoded rate is only a fallback if the probe fails. See
+[Project sample rate](#project-sample-rate).
 
 ### Internal signal format and bit depth
 
@@ -2215,13 +2238,15 @@ skips the cache read.
 
 ## Audio analysis
 
-Imported source audio is analysed for musical key, tempo and beat positions.
+Silverdaw detects musical key, tempo and beat positions on import unless it
+already has results for the unchanged file. You can also run detection before
+importing anything in the [Files tab](#file-browser-files-tab).
 Generated stems can inherit their source's grid and metadata; simple one-shots
 have no beat grid. Where available, key and BPM appear on the library tile. A stable-tempo
 file shows a badge such as `124.37 BPM`; a variable-tempo file shows an amber
 `~ 124.37 BPM` badge. Beat analysis drives faint vertical beat markers on the
-clip waveform and — on the first import into a project — seeds the project
-tempo so the timeline grid lines up with the source. When automatic detection is
+clip waveform and can seed the project tempo when you place the first musical
+clip on a track. When automatic detection is
 uncertain the user can set a BPM by hand and slide the beat grid over the
 waveform to align it (see [BPM and beat detection](#bpm-and-beat-detection)).
 
@@ -2260,8 +2285,8 @@ persisted as `LIBRARY > ITEM.key`.
   the BTrack vendor copy. No FFTW dependency.
 
 The detector lives in [`backend/src/dsp/BpmDetector.cpp`](../backend/src/dsp/BpmDetector.cpp) and
-runs on the same `juce::ThreadPool` that produces peaks — kicked off from both the
-`LIBRARY_ADD` and `CLIP_ADD` dispatch handlers (whichever arrives first wins; the
+runs on the same `juce::ThreadPool` that produces peaks. In a project, either
+`LIBRARY_ADD` or `CLIP_ADD` can request detection (whichever arrives first wins; the
 helper `ensureBpmDetection` is idempotent and won't re-analyse a file the library
 already has a BPM for). The library tile context menu can also send
 `LIBRARY_REANALYSE`, which recreates the decoded-WAV cache and reruns detection
@@ -2366,12 +2391,14 @@ without ever locking the grid to off-beat energy on ambiguous material; it is a
 no-op on already-aligned tracks. The behaviour is covered by unit tests in
 `backend/tests/BpmDetectorTests.cpp`.
 
-When detection finishes the worker `MessageManager::callAsync`s back to the JUCE
-message thread to write `bpm`, `beats`, `beatAnchorSec`, `variableTempo`, `lowConfidence`,
-and the decoded playback cache path onto the matching `LIBRARY > ITEM` node and broadcast
+For a project item, the worker returns to the JUCE message thread via
+`MessageManager::callAsync` to update the matching `LIBRARY > ITEM` and broadcast
 `LIBRARY_ITEM_ANALYSIS { itemId, bpm, beatAnchorSec, beats, variableTempo, lowConfidence,
 playbackFilePath }`. A copied grid carries `inherited: true`; like a manual
 tempo echo, it does not trigger immediate or deferred grid alignment.
+`decodeFailed` and `timedOut` distinguish errors from a completed detection
+that found no plausible tempo. Neither error is cached as a result.
+
 The project BPM is seeded once, from the first musical clip
 placed **on a track**: the item must be on the timeline or own the tempo of
 a placed clip. The seed uses that clip's resolved BPM, including its musical
@@ -3739,12 +3766,12 @@ tab it is **not project-scoped**: the folders belong to the user and persist
 across projects and sessions.
 
 **Adding folders.** The folder button in the narrow fixed column on the left
-opens the native directory picker. That pick is the **consent step**: it is the
-only way a path enters the browser, and it is what grants read access. Chosen
-folders are stored in `preferences.json` as `ui.fileBrowserFolders` (absolute,
-de-duplicated paths only — `sanitiseFileBrowserFolders` drops anything else, so
-a hand-edited prefs file cannot widen the renderer's reach) and re-trusted at
-startup by `restoreFileBrowserRoots` before the renderer can ask for an index.
+opens the native directory picker. Picking a folder grants the browser read
+access to that folder and its subfolders. Silverdaw stores the chosen folders
+in `preferences.json` as `ui.fileBrowserFolders`.
+`sanitiseFileBrowserFolders` keeps unique absolute paths. At startup,
+`restoreFileBrowserRoots` trusts those paths before the renderer can ask
+for an index.
 Both the handlers and the crawl refuse any directory that is not a browser root
 or inside one (`isWithinFileBrowserRoot`). `fileBrowserIndex.ts` collects only
 subfolders and files with an importable audio extension, ignores symlinks so a
@@ -3754,15 +3781,11 @@ so files added or removed on disk since it was indexed are picked up; **Remove
 Folder** (offered only on a folder the user added — nested folders leave with
 their root) drops the folder, its index, cover URLs and read trust.
 
-**The index.** `fileBrowserIndex.ts` crawls an added root **once**, in the main
-process, and everything downstream reads the result: rendering a row, expanding
-a branch and filtering the tree all answer from it, so the tree touches the disk
-only when a folder is added, when the user asks for a refresh, or once at
-startup to reload the cache. (Cover art is the single exception, read per
-visible row — see **Rows** below.) One crawl produces both halves of what the
-tree needs — every folder's listing (`folders`) and every file's tags (`tags`) —
-because the filter matches on tags, so a lazy per-folder listing could never
-answer a search without walking everything anyway.
+**The index.** `fileBrowserIndex.ts` crawls a root in the main process when
+it is added, refreshed or missing from the index cache. It returns folder
+listings (`folders`) and file metadata (`tags`) for the whole tree. Expanding
+a branch and searching text use that in-memory index, including folders the
+user has never opened. Cover art and saved analysis are loaded separately.
 
 The walk is breadth-first over an explicit queue rather than recursion, so a
 deeply nested library cannot exhaust the stack, and tag reads run through a
@@ -3786,8 +3809,8 @@ cached as though it were the truth. When the *root itself* cannot be read the
 crawl stops and returns `unavailable: true`; `getFolderIndex` then neither
 remembers it in memory nor writes it to the cache, so plugging the drive back in
 and asking again simply crawls. The row says **Unavailable** and offers
-**Retry**. A *subfolder* failing is treated as local damage: it contributes an
-empty listing and the rest of the crawl is kept.
+**Retry**. A failed subfolder goes into `skippedFolders`. The rest of the
+listing remains usable, but main does not cache an incomplete crawl.
 
 **Progress.** A large library takes seconds to crawl, so the index is reported
 to the renderer *as it is built* rather than only when it is done. `getIndex`
@@ -3833,12 +3856,58 @@ the cache has been read, so `getFolderIndex` awaits the same shared promise: a
 root asked for mid-read waits for the cache rather than starting a crawl of a
 library that was already indexed last run.
 
+**Detect BPM and Key.** Right-click a folder or selected files and choose
+**Detect BPM and Key**. The number after a folder name counts all audio files
+in that folder and its subfolders. The folder command analyses that whole
+set, even when the list is filtered or a subfolder is closed. To analyse
+only selected files, use `Ctrl`+click to toggle individual files, `Shift`+click
+for a range or `Ctrl+A` for all files in the current list. The folder shows
+progress even when closed. A spinner marks **Queued** and **Analysing** files.
+**Unknown** means detection finished but could not identify that value.
+Files without a result have blank analysis cells.
+
+If a scan skips a folder, Files marks it **Unavailable** and shows the
+number of skipped folders on its parents instead of a partial file count.
+Choose **Retry** to scan again. Whole-folder detection is disabled for
+incomplete folders, but you can still analyse individual files and fully
+scanned subfolders.
+
+Failed files retry automatically after one second and then three seconds.
+If a file still fails, choose **Retry Analysis** on its row or right-click
+the folder and choose **Retry Failed Files**. Failed files do not count as
+completed. There is no completion toast. Switching tabs or projects does
+not stop the queue or add anything to the project. Opening or starting a
+project cancels imports still waiting for detection in the previous project.
+
+`FileAnalysisQueue` keeps up to five files active: one read ahead, one decode
+and key estimate, and up to three tempo jobs. AIFF decoding shares those
+three worker slots with tempo detection. This leaves one of the four
+shared engine workers available for other work. During playback or audition,
+the queue drops to one file at a time. It stops starting background work
+during recording, export, stem separation and engine recovery. Work already
+running can finish. `fileAnalysisSession.ts` preserves pending and failed
+paths across a renderer reload in `sessionStorage`, not across app restarts.
+Imports promote matching jobs and wait for them before opening an undo group.
+The [analysis request](#bridge-protocol) does not change project state.
+
+`FileAnalysisCache` stores results from Files and source imports under
+`file-analysis` in the app's user data folder, separate from the folder index.
+It checks the path, size, modification time and detector version. Importing
+an unchanged file from Files, Explorer or the file picker reuses the key and
+passes the full grid as `LIBRARY_ADD.cachedTempo`. The engine accepts a cached
+grid only for a new source item without a parent. It validates the grid and
+runs detection if the grid is invalid. It still prepares playback. Manual
+BPM edits stay in the project. **Reanalyse File** bypasses the saved result
+for one Library item. **Refresh** updates the folder listing and tags without
+rerunning detection. To remove shared results across all folders, see
+[Clear application caches](#clear-application-caches).
+
 **Rows.** Each file row shows a cover-art thumbnail (hover it for a larger
 preview, teleported to `body` so the scrolling tree cannot clip it), the track
-name from the file's tags falling back to the file name, artist, album, file
-type, a live playhead while the file is auditioning, and the tagged duration.
-Tags come from the index, so a row costs nothing to display. Cover art is the
-one thing left out of it and read lazily when a row mounts: it is large binary
+name from the file's tags falling back to the file name, artist, album, key,
+BPM, file type, a live playhead while auditioning, and the tagged duration.
+The BPM column shows two decimal places. A `~` marks a variable tempo.
+Tags come from the index. Cover art is read when a row mounts: it is large binary
 data, and eagerly reading a library of tens of thousands of files would create
 that many Blob URLs and bloat the cache file for artwork almost none of which is
 on screen. Cover bytes stay out of reactive state — only the Blob URL is
@@ -3852,8 +3921,8 @@ of columns it lands, matching how folder rows already behaved. The button
 cluster stops double-clicks so a quick second press on Play or Import cannot
 also toggle row playback.
 
-**Dragging a row onto a track.** A file row is `draggable`, so a browsed file can
-be imported and placed in one gesture. The row is not a library item yet, so the
+**Dragging a row.** Drop a file on the **Library** tab to import it, or on a
+track to import and place it in one gesture. The row is not a library item yet, so the
 drag cannot use `useDropZone`'s library path; it is handled by
 `useTimelineFileDrop`, which already had to import-then-place for an Explorer
 drop and now treats a browsed row as a second source of paths. The row's path
@@ -3880,8 +3949,8 @@ stored and cached per root rather than per folder. The crawl's tags are
 `undefined`, so a merge would keep showing an artist the user has since cleared
 on disk. `fileBrowserInfoWithTags` carries the already-fetched cover URL across
 that replacement, or a visible row's Blob would be dropped on the floor and
-leaked. `pruneMissing` then drops rows, selection and cover URLs for anything
-the re-crawl no longer lists.
+leaked. Only a complete re-crawl runs `pruneMissing` to drop stale selection,
+cover URLs and queued analysis for files that disappeared.
 
 Cover art needs its own step, because it is not part of the index: a refresh
 revokes and clears the cover state for the refreshed subtree and bumps
@@ -3906,8 +3975,8 @@ shunt the tree up and down under the pointer. Idle it holds a **Nothing playing*
 label and the same transport and Import controls in their disabled state, so the
 reserved space reads as the audition slot rather than as a gap. The strip is its
 own component, `FileBrowserAuditionBar.vue`, which reads `pinnedAudition`
-directly rather than taking it as a prop. The file stays
-listed in its own folder throughout.
+directly rather than taking it as a prop. The ordinary file row stays in its
+folder when it matches the active filters.
 
 A format the engine cannot decode is auditioned from a transcoded WAV (see
 [Audio formats](#audio-formats)), so the preview voice does not always hold the
@@ -3926,52 +3995,43 @@ path shown in the tree. Two consequences shape the store:
   the time the WAV is ready the audition is abandoned, so a slow decode cannot
   seize a voice something else has since taken.
 
-**Filtering.** The field in the panel header matches a file's tagged title, its
-displayed name, or its artist. Because the index already holds every folder and
-every file's tags, filtering is a **synchronous read of in-memory state** — no
-crawl, no IPC, no disk access — and files in folders the user has never opened
-are still found. Matching folders are force-expanded by the `rows` getter for as
-long as the filter is set, rather than by writing to `expanded`, so the user's
-own disclosure state is never touched and simply reappears when the filter is
-cleared. Clearing it also reopens the audition's folders and reselects it, so
-the view scrolls back to what is playing.
+**Filtering.** **Filter files** searches track name, file name and artist
+from three characters onwards. Choose **+ Filter**, select a field and
+comparison, enter a value if needed and click **Add**. Files must match
+the search **and** every tag. The three-character minimum applies only to
+the search box.
 
-`fileBrowserActiveFilter` treats anything shorter than
-`FILE_BROWSER_FILTER_MIN_LENGTH` (3) as no filter at all, since one or two
-characters match almost every track and so narrow nothing. Everything that hides
-rows reads the active filter rather than the raw text, so a half-typed word
-leaves the tree exactly as it was. No debounce is needed — with the index in
-place a keystroke costs a re-render and nothing more, exactly as the Library
-tab's filter does over its in-memory array.
+| Field | Comparisons |
+| --- | --- |
+| BPM | **Less than**, **At most**, **Equals**, **At least**, **Greater than** or **Between**. Comparisons use the displayed two-decimal BPM. **Between** includes both limits. |
+| Key | **Major keys**, **Minor keys** or **Equals** a specific note and mode, such as C major. Equivalent spellings such as D# and Eb match. |
+| Track Name, Artist, File Name | **Contains**, **Equals**, **Starts with**, **Ends with** or **Does not contain**, ignoring case. Track Name falls back to the file name without its extension when there is no title. |
 
-**Keyboard.** The tree is a single tab stop rather than one per row (list rows
-carry no focus ring — see the UI styling instructions). Switching to another tab
-unmounts the view, so returning to **Files** puts the tree back at the offset it
-was left at (kept in the store, which outlives the component), brings the
-selection into view if that offset does not already show it, and takes focus, so
-the keys below work without a click first. `↑` / `↓` walk the
-visible rows, so filtered and collapsed rows are skipped and both ends stop
-rather than wrap; `Enter` opens or closes a folder and plays or pauses a file;
-`Delete` removes a selected added folder. The same keys work from the filter
-field and drive the tree, and clearing the filter with `Escape` or its clear
-button hands keyboard focus back to the tree. Both app-wide keyboard owners —
-`onGlobalShortcutKey` — listen on `window` in the **capture** phase, so a
-component cannot call them off with `stopPropagation`. `lib/selectionKeys.ts` is
-the single opt-out: a list that drives its own selection marks its container
-`data-owns-selection-keys="true"`, and both owners stand down for the keys in
-`SELECTION_KEYS` (`ArrowUp`, `ArrowDown`, `Enter`) and for the `Delete`
-selection actions. The files tree claims those keys **whenever focus is inside
-it**, not only while a row is selected: the attribute expresses which container
-owns the keyboard, and the tree's own handlers already do nothing without a
-selection. Gating it on the selection instead let `Delete` fall through to the
-timeline's *Delete Clip* while the user was looking at the Files tab, which is
-destructive and invisible from there. `ArrowLeft` / `ArrowRight` are
-deliberately not in the set — no self-navigating list uses them, so they stay
-with the global playhead seek.
+For example, **BPM Less than 120** excludes `120.00`, while **BPM Between
+100 and 120** includes it. Add **Key Equals C major** to narrow either set.
+Click a tag to remove it. **Clear All** removes the tags and search text.
+The `rows` getter opens matching branches without changing `expanded`, so
+clearing the last filter restores the folder layout and reveals the current
+audition. Filters are not saved to the project or preferences.
 
-Focus stays on the tree container rather than moving row to row, so the tree
-names the selected row with `aria-activedescendant`; without it a screen reader
-announces the tree but never the row the arrow keys are on.
+A BPM or key tag uses saved results, not a new analysis. After indexing,
+`useFileFilterAnalysis` asks main for summaries in batches of up to 256 files,
+including closed folders. Main checks up to eight files at once and omits
+beat positions. A late reply cannot replace a newer job or result. Missing or
+unknown values do not match the field being filtered. Results update as
+analysis finishes. **Retry** on a loading error reads the summaries again;
+it does not run **Detect BPM and Key**.
+
+**Keyboard.** The tree is a single tab stop. `aria-activedescendant` names
+the selected row. Returning to **Files** restores the scroll position, brings
+the selection into view and focuses the tree. See the
+[Files shortcuts](#library-file-browser) for search and filter controls.
+
+`registerMenuShortcuts` and `onGlobalShortcutKey` listen on `window` during
+capture, before component handlers run. The tree marks its container with
+`data-owns-selection-keys="true"` even when nothing is selected. This lets
+the tree handle `↑`, `↓` and `Enter` and prevents `Delete` from reaching
+the timeline's **Delete Clip** command. `←` and `→` still seek the playhead.
 
 ## Scratch Editor
 
@@ -4839,8 +4899,9 @@ monitoring.
 **Edit ▸ Preferences…** stores settings in `%APPDATA%\Silverdaw\preferences.json`.
 **Save** applies edits and **Cancel** (or `Esc`) discards them, including
 live previews such as the MIDI input selection. File operations are separate:
-[downloading, locating or removing a model](#model-downloads-and-removal)
-and [installing a GPU provider](#stem-gpu-providers) take effect immediately.
+[downloading, locating or removing a model](#model-downloads-and-removal),
+[installing a GPU provider](#stem-gpu-providers) and
+[clearing caches](#clear-application-caches) take effect without **Save**.
 The sidebar has eight tabs:
 
 - **General** — choose **Dark** (pale text on charcoal, the default) or
@@ -4885,7 +4946,47 @@ The sidebar has eight tabs:
   sent to the backend; an unrecognised persisted value falls back to `KeyZ`.
 - **Stems** — [model downloads, location and removal](#stem-separation),
   preloading, forced backup, per-stem cleanup and optional GPU acceleration.
-- **Developer** — diagnostic logging, log folder and DevTools access.
+- **Developer** — diagnostic logging, log folder, DevTools access, MIDI Monitor
+  and **Clear Caches…**.
+
+### Clear application caches
+
+Choose **Edit ▸ Preferences… ▸ Developer ▸ Clear Caches…**. The confirmation
+opens with **Cancel** focused. Press `Esc` to go back, or choose **Clear
+Caches** to proceed immediately. Cancelling Preferences afterwards does not
+undo the cleanup. The tab reports how many files were removed.
+
+If the button is unavailable, wait for the engine to be ready and for folder
+indexing, imports, audition preparation, recording, export or stem separation
+to finish. You do not need to wait for background BPM and key detection.
+
+- **Files.** Cleanup stops queued and running analysis, discards pending
+  retries and clears the folder index and saved BPM, beat grids and keys
+  across projects. It keeps your folder list and filters. Files rebuilds
+  the index immediately if the tab is open, or when you next open it.
+  Clear any BPM or key filters to see unanalysed files. To restore results,
+  run **Detect BPM and Key**, import a source or choose **Reanalyse File**
+  on an existing Library source.
+- **Unsaved projects.** Cleanup checks the temporary workspace for unlinked
+  generated stems, cached tags and cover art. It keeps files used
+  by the current project, clipboard, audition or autosave snapshots. It
+  skips the workspace if there is undo or redo history, the project session
+  is unknown or recovery data cannot be verified.
+
+This is separate from **Project ▸ Clean up project files on remove**. It
+does not change saved projects, Library items, manual BPM edits, autosaves,
+original audio, recordings, samples, split channels or scratch audio. It also
+leaves shared playback caches and [model downloads](#model-downloads-and-removal)
+alone.
+
+[`useCacheCleanup.ts`](../frontend/src/renderer/src/lib/preferences/useCacheCleanup.ts)
+supplies names to **keep**, not paths to delete. The
+[main IPC handler](../frontend/src/main/ipc/fileBrowserHandlers.ts) waits for
+outstanding cache writes. Engine jobs already running can finish, but the
+renderer discards their results. [`cacheCleanup.ts`](../frontend/src/main/cacheCleanup.ts)
+checks app-owned filenames and directories without following junctions.
+Temporary analysis requests, AIFF outputs and staged stem files are eligible
+only if they predate the current session.
 
 ### MIDI controller preferences
 
@@ -5254,18 +5355,22 @@ buttons — carry no primary button and so have no default.
 
 ### Library file browser
 
-These apply to the bottom panel's **Files** tab, and only while a row is
-selected — see [File browser (Files tab)](#file-browser-files-tab).
+These apply to the bottom panel's [Files tab](#file-browser-files-tab).
+The tree takes focus when you return to the tab.
 
 | Input | Effect |
 |---|---|
 | `↑` / `↓` | Move the selection through the visible rows. Collapsed and filtered-out rows are skipped; both ends stop rather than wrap. |
+| `Shift+↑` / `Shift+↓` | Extend the file selection, skipping folders. |
+| `Ctrl+A` | Select all files in the current list when the tree has focus. |
 | `Enter` | Open or close the selected folder, or play / pause the selected file. |
-| `Delete` | Remove the selected folder from the browser. Only a folder you added can be removed; nested folders leave with their root. |
-| `Escape` (filter field) | Clear the filter and hand keyboard focus back to the tree. |
+| `Delete` | Remove a visible, selected folder you added from the browser, not from disk. Nested folders leave with their root. |
+| `Escape` (search box) | Clear the search text, keep the tags and return focus to the tree. |
+| `Enter` (filter value input) | Add the tag if the values are valid. |
+| `Escape` (filter editor) | Cancel the draft without changing the active filters. |
 
-The filter field passes `↑`, `↓`, and `Enter` through to the tree, so a file can
-be found and auditioned without leaving the search box.
+The search box forwards `↑`, `↓` and `Enter` to the tree so you can audition
+matches without leaving the box. `Delete` edits the search text there.
 
 ### Timeline commands
 
