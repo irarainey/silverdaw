@@ -54,7 +54,7 @@ struct StemResultFile
     double sampleRate = 0.0;
     double durationMs = 0.0;
     int channelCount = 0;
-    juce::File peaksFile{};
+    juce::File peaksFile;
     int peakCount = 0;
     double peaksPerSecond = 0.0;
 };

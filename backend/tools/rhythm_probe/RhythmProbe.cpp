@@ -9,6 +9,7 @@
 #include "../../src/core/Log.h"
 #include "../../src/stems/BsRoformerRhythm.h"
 #include "../../src/stems/StemOnnxSessions.h"
+#include "../../src/stems/StemSeparator.h"
 
 #include <cstdio>
 #include <iostream>
@@ -72,13 +73,14 @@ int main(int argc, char** argv)
     std::printf("input: %.1f s, %.0f Hz\n", frames / reader->sampleRate, reader->sampleRate);
 
     silverdaw::BsRoformerRhythm rhythm;
-    const bool useGpu =
+    silverdaw::StemSeparationRequest request;
+    request.useGpu =
         juce::SystemStats::getEnvironmentVariable("SILVERDAW_STEM_USE_GPU", "0") == "1";
     silverdaw::BsRoformerRhythmStems stems;
     try
     {
         silverdaw::StemOnnxSessions sessions;
-        sessions.configure(useGpu);
+        sessions.configure(request);
         stems = rhythm.separate(
             modelFile, mix, sessions, 0.5,
             [](double f) { std::printf("\r  progress %.0f%%", f * 100.0); std::fflush(stdout); },

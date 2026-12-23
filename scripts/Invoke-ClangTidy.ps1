@@ -470,6 +470,7 @@ $writer = [System.IO.StreamWriter]::new($ReportPath, $false, [System.Text.UTF8En
 # includer. Keyed by "file:line:col [check]" those collapse back to one.
 $seen = [System.Collections.Generic.HashSet[string]]::new()
 $warnings = [System.Collections.Generic.List[string]]::new()
+$warningDetails = [System.Collections.Generic.List[string]]::new()
 $compileErrors = [System.Collections.Generic.List[string]]::new()
 # Under -Strict a check finding is printed as `error:` rather than `warning:`,
 # so severity cannot be used to tell the two apart. The check name in brackets
@@ -490,7 +491,10 @@ try {
             $check = @($Matches[4] -split ',' | Where-Object { $_ -ne '-warnings-as-errors' })[0]
             if (-not $seen.Add("$location [$check]")) { return }
             if ($check -like 'clang-diagnostic-*') { $compileErrors.Add($line) }
-            else { $warnings.Add($check) }
+            elseif (-not $Filter -or $check -match $Filter) {
+                $warnings.Add($check)
+                if ($Strict -and $warningDetails.Count -lt 5) { $warningDetails.Add($line) }
+            }
         } elseif ($line -match $bareErrorPattern) {
             if ($seen.Add("compile:$line")) { $compileErrors.Add($line) }
         }
@@ -503,16 +507,13 @@ try {
 Write-Host ''
 Write-Host ''
 
-if ($Filter) {
-    $warnings = @($warnings | Where-Object { $_ -match $Filter })
-}
-
 if ($warnings.Count -eq 0) {
     Write-Host 'No clang-tidy warnings.' -ForegroundColor Green
 } else {
     Write-Host "$($warnings.Count) finding(s) by check:" -ForegroundColor Yellow
     $warnings | Group-Object | Sort-Object Count, Name -Descending |
         ForEach-Object { '{0,6}  {1}' -f $_.Count, $_.Name } | Write-Host
+    $warningDetails | ForEach-Object { Write-Host "  $_" }
 }
 
 # clang-tidy stops analysing a translation unit at its first compile error, so

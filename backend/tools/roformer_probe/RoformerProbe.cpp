@@ -9,6 +9,7 @@
 #include "../../src/core/Log.h"
 #include "../../src/stems/MelRoformerVocals.h"
 #include "../../src/stems/StemOnnxSessions.h"
+#include "../../src/stems/StemSeparator.h"
 
 #include <cmath>
 #include <cstdio>
@@ -49,13 +50,14 @@ int main(int argc, char** argv)
     std::printf("input: %.1f s, %.0f Hz\n", frames / reader->sampleRate, reader->sampleRate);
 
     silverdaw::MelRoformerVocals roformer;
-    const bool useGpu =
+    silverdaw::StemSeparationRequest request;
+    request.useGpu =
         juce::SystemStats::getEnvironmentVariable("SILVERDAW_STEM_USE_GPU", "0") == "1";
     juce::AudioBuffer<float> vocals;
     try
     {
         silverdaw::StemOnnxSessions sessions;
-        sessions.configure(useGpu);
+        sessions.configure(request);
         vocals = roformer.separate(
             modelFile, mix, sessions, 0.25,
             [](double f) { std::printf("\r  progress %.0f%%", f * 100.0); std::fflush(stdout); },
