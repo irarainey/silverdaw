@@ -3291,10 +3291,13 @@ into their output buffers. When both packs are available, the rhythm path
 subtracts the unprocessed vocal in place to reduce vocal bleed. It reuses
 the requested vocal estimate or runs an internal vocal pass if only rhythm
 is needed. Without the vocal pack it uses the raw mixture. The normalised mixture
-remains available for backup models and residual reconstruction. Backup-only
-htdemucs jobs do not build the raw mixture. Only requested rhythm stems get
-full-length output buffers and reconstruction. Fixed-shape ONNX tensor wrappers
-are reused across chunks, as are the rhythm spectral engine's iSTFT buffers.
+remains available for backup models and residual reconstruction. After vocal
+cleanup joins, **Other** replaces the extracted sum in place and releases the
+mixture before its own cleanup. Backup-only htdemucs jobs do not build the
+raw mixture. Only requested rhythm stems get full-length output buffers and
+reconstruction. Both packs reuse fixed-shape ONNX tensor wrappers, FFT scratch
+and a precomputed synthesis envelope. Each inverse transform accumulates
+directly into the reusable output chunk.
 
 `inferenceIntraOpThreads()` (`stems/InferenceThreads.cpp`) counts physical
 cores via `GetLogicalProcessorInformationEx` and caps the worker count at
@@ -3353,7 +3356,16 @@ runs alongside rhythm inference and drum and bass cleanup. The inference
 worker sends provider changes with model progress. Only the separation
 thread reports progress and publishes files. If drums or bass finish first,
 their WAVs stay staged until vocals are published. Cancellation stops both
-tasks and leaves published stems intact.
+tasks and leaves published stems intact. Stem denoising uses at most two
+workers, including the cleanup caller, and stays serial on a one-worker
+budget. Each channel has its own RNNoise state. Its one-frame delay lets the
+denoiser blend into the previous input frame without a track-length delay
+buffer. Only the caller forwards the two channels' combined progress.
+
+On placement, `waveformReusePayload` suppresses a second waveform request
+when the imported stem already has complete peaks, including both lanes at
+the same peak rate for stereo. Incomplete waveforms still use the normal
+`CLIP_ADD` waveform job.
 
 Cancellation aborts the **in-flight** ONNX run rather than waiting for the
 current chunk (which can take tens of seconds on a slow CPU) to finish. Each

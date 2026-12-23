@@ -29,13 +29,14 @@ namespace silverdaw
 //
 // `onProgress`, when set, is called with a monotonic 0..1 fraction as the
 // (potentially multi-second) denoise advances, so callers can keep a progress
-// bar moving instead of freezing for the whole pass.
+// bar moving instead of freezing for the whole pass. With two workers the caller
+// processes the left channel and remains the sole owner of both callbacks.
 class VocalDenoiser
 {
 public:
   static void process(juce::AudioBuffer<float>& buffer, double sampleRate, float wetAmount,
                       const std::function<void(double)>& onProgress = {},
-                      const enhancer_dsp::Checkpoint& checkpoint = {});
+                      const enhancer_dsp::Checkpoint& checkpoint = {}, int maxWorkers = 1);
 };
 
 } // namespace silverdaw

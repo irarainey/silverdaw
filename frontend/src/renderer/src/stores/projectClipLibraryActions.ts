@@ -11,6 +11,7 @@ import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
 import { shouldAutoWarpOnDrop, warpChangesTiming } from '@/lib/warp'
 import { fileStem } from './projectHelpers'
+import { waveformReusePayload } from './project-waveform-state'
 import type { ClipWarpMode } from '@shared/bridge-protocol'
 import type { LibraryItem } from '@/stores/libraryStore'
 import type { ProjectClipThis } from './projectClipContract'
@@ -200,10 +201,8 @@ export const clipLibraryActions = {
         positionMs
       )
       if (!clipId) return null
-      if (placement === 'exact' && !sourceBpm) {
-        const clip = this.clips[clipId]
-        if (clip) clip.skipAnalysisAlignment = true
-      }
+      const clip = this.clips[clipId]
+      if (clip && placement === 'exact' && !sourceBpm) clip.skipAnalysisAlignment = true
 
       // One undo step for the whole drop: clip add, inherited name, drop-time warp, inherited
       // envelope, and the track-gain re-push all fold into a single transaction.
@@ -214,11 +213,11 @@ export const clipLibraryActions = {
           libraryItemId: libraryItem.id,
           positionMs,
           ...(clipInMs > 0 || libraryItem.kind === 'clip' ? { inMs: clipInMs } : {}),
-          ...(libraryItem.kind === 'clip' || placement === 'exact' ? { durationMs: clipDurationMs } : {})
+          ...(libraryItem.kind === 'clip' || placement === 'exact' ? { durationMs: clipDurationMs } : {}),
+          ...(clip && libraryItem.kind === 'stem' ? waveformReusePayload(clip, library) : {})
         })
         if (inheritedName) {
-          const newClip = this.clips[clipId]
-          if (newClip) newClip.name = inheritedName
+          if (clip) clip.name = inheritedName
           sendBridge('CLIP_RENAME', { clipId, name: inheritedName })
         }
 

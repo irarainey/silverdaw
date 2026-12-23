@@ -698,6 +698,25 @@ void testStemMixtureDenormalisation()
     require(reused.getReadPointer(0) == samples, "pack-only jobs reuse the decoded allocation");
 }
 
+void testStemResidualReusesSum()
+{
+    juce::AudioBuffer<float> mixture(2, 2), sum(2, 2);
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        mixture.setSample(ch, 0, -1.0f);
+        mixture.setSample(ch, 1, 0.25f);
+        sum.setSample(ch, 0, 0.5f);
+        sum.setSample(ch, 1, static_cast<float>(ch));
+    }
+    const auto* storage = sum.getReadPointer(0);
+    const auto other = makeStemResidual(mixture, sum, 0.1f, 2.0f);
+    require(mixture.getNumSamples() == 0 && sum.getNumSamples() == 0, "release both inputs before Other cleanup");
+    require(other.getReadPointer(0) == storage, "Other reuses the full-length sum allocation");
+    requireNear(other.getSample(0, 0), -2.4, 1e-6, "subtract in the original amplitude domain");
+    requireNear(other.getSample(0, 1), 0.6, 1e-6, "left residual");
+    requireNear(other.getSample(1, 1), -0.4, 1e-6, "right residual");
+}
+
 void testVocalCleanupHonoursCancellation()
 {
     juce::AudioBuffer<float> vocal(2, 64);
@@ -1023,6 +1042,7 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem other cleanup reports progress", testOtherCleanupProgress});
     tests.push_back({"stem raw mixture denormalisation preserves samples", testStemMixtureDenormalisation});
     tests.push_back({"stem raw mixture follows the selected execution plan", testRawStemMixturePlanning});
+    tests.push_back({"stem residual reuses the extracted sum", testStemResidualReusesSum});
     tests.push_back({"stem vocal cleanup honours cancellation", testVocalCleanupHonoursCancellation});
 #if defined(SILVERDAW_STEM_SEPARATION)
     tests.push_back({"stem pending vocal cleanup publishes on caller", testPendingVocalCleanupPublishesOnCaller});

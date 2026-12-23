@@ -70,6 +70,22 @@ juce::AudioBuffer<float> prepareRawStemMixture(
     return raw;
 }
 
+juce::AudioBuffer<float> makeStemResidual(juce::AudioBuffer<float>& mixture, juce::AudioBuffer<float>& extractedSum,
+                                          float mean, float standardDeviation)
+{
+    jassert(mixture.getNumChannels() == extractedSum.getNumChannels());
+    jassert(mixture.getNumSamples() == extractedSum.getNumSamples());
+    for (int ch = 0; ch < mixture.getNumChannels(); ++ch)
+    {
+        const float* mix = mixture.getReadPointer(ch);
+        float* sum = extractedSum.getWritePointer(ch);
+        for (int i = 0; i < mixture.getNumSamples(); ++i)
+            sum[i] = (mix[i] * standardDeviation + mean) - sum[i];
+    }
+    mixture = {};
+    return std::exchange(extractedSum, {});
+}
+
 bool shouldBuildRawStemMixture(
     bool haveVocalPack, bool vocalsSelected, bool useRhythmPack) noexcept
 {

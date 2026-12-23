@@ -9,7 +9,10 @@
 #include <cstdint>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <limits>
+#include <memory>
+#include <rnnoise.h>
 #include <samplerate.h>
+#include <thread>
 #include <vector>
 
 namespace silverdaw::tests
@@ -72,18 +75,22 @@ void testWetZeroIsBitIdenticalPassthrough()
                     "wet=0 must leave the buffer untouched");
 }
 
-void testCancellationDuringDenoising()
+void testCancellationDuringDenoising(int workers)
 {
     auto buf = makeNoise(0.2, 8192, 2, 1);
     const auto original = buf;
     struct Cancelled {};
     try
     {
-        VocalDenoiser::process(buf, kSr, 1.0f, [](double progress)
-        {
-            if (progress > 0.6) throw Cancelled{};
-        });
-        require(false, "cancellation must propagate out of the second channel");
+        VocalDenoiser::process(
+            buf, kSr, 1.0f,
+            [](double progress)
+            {
+                if (progress > 0.6)
+                    throw Cancelled{};
+            },
+            {}, workers);
+        require(false, "cancellation must propagate out of stereo processing");
     }
     catch (const Cancelled&)
     {
@@ -156,21 +163,56 @@ void testNonFiniteInputSanitised()
     require(allFinite(buf), "NaN/Inf samples must be sanitised to finite output");
 }
 
+void testDenoiseFlushesPartialFrame()
+{
+    const int frame = rnnoise_get_frame_size();
+    auto audio = makeNoise(0.2, frame + 1, 1, 17);
+    const auto dry = audio;
+    const std::unique_ptr<DenoiseState, decltype(&rnnoise_destroy)> state(rnnoise_create(nullptr), rnnoise_destroy);
+    require(state != nullptr, "create independent reference denoiser");
+    const auto count = static_cast<size_t>(frame);
+    std::vector<float> input(3 * count), delayed(3 * count);
+    for (int i = 0; i < dry.getNumSamples(); ++i)
+        input[static_cast<size_t>(i)] = dry.getSample(0, i) * 32768.0f;
+    for (size_t start = 0; start < input.size(); start += count)
+        rnnoise_process_frame(state.get(), delayed.data() + start, input.data() + start);
+
+    VocalDenoiser::process(audio, 48000.0, 0.75f);
+    for (int i = 0; i < dry.getNumSamples(); ++i)
+    {
+        const float original = dry.getSample(0, i);
+        const float processed = delayed[count + static_cast<size_t>(i)] / 32768.0f;
+        requireNear(audio.getSample(0, i), original + 0.75f * (processed - original), 1e-7,
+                    "drop exactly one frame of delay and blend through the final partial frame");
+    }
+}
+
 void testPreservesShapeAndIsDeterministic()
 {
     auto a = makeNoise(0.15, 16000, 2, 99);
     juce::AudioBuffer<float> b;
     b.makeCopyOf(a);
 
-    VocalDenoiser::process(a, kSr, 0.75f);
+    const auto caller = std::this_thread::get_id();
+    const auto checkThread = [&] { require(std::this_thread::get_id() == caller, "callbacks stay on the caller"); };
+    double last = 0.0;
+    VocalDenoiser::process(
+        a, kSr, 0.75f,
+        [&](double fraction)
+        {
+            checkThread();
+            require(fraction >= last && fraction <= 1.0, "aggregate progress must be monotonic");
+            last = fraction;
+        },
+        checkThread, 2);
+    require(last == 1.0, "report completion for both channels");
     VocalDenoiser::process(b, kSr, 0.75f);
 
     require(a.getNumChannels() == 2 && a.getNumSamples() == 16000,
             "denoiser must preserve channel and sample counts");
     for (int ch = 0; ch < a.getNumChannels(); ++ch)
         for (int i = 0; i < a.getNumSamples(); ++i)
-            require(a.getSample(ch, i) == b.getSample(ch, i),
-                    "denoiser must be deterministic for identical input");
+            require(a.getSample(ch, i) == b.getSample(ch, i), "parallel and serial channels must be sample-identical");
 }
 
 } // namespace
@@ -181,7 +223,10 @@ void addVocalDenoiserTests(std::vector<TestCase>& tests)
                      testWetZeroIsBitIdenticalPassthrough});
     tests.push_back({"VocalDenoiser reduces broadband noise", testReducesBroadbandNoise});
     tests.push_back({"VocalDenoiser matches one-shot resampling across blocks", testDenoiseAcrossResamplingBoundaries});
-    tests.push_back({"VocalDenoiser can cancel mid-frame processing", testCancellationDuringDenoising});
+    tests.push_back({"VocalDenoiser can cancel mid-frame processing", [] { testCancellationDuringDenoising(1); }});
+    tests.push_back(
+        {"VocalDenoiser cancels stereo without partial output", [] { testCancellationDuringDenoising(2); }});
+    tests.push_back({"VocalDenoiser flushes partial frames in place", testDenoiseFlushesPartialFrame});
     tests.push_back({"VocalDenoiser keeps silence silent", testSilenceStaysSilent});
     tests.push_back({"VocalDenoiser sanitises non-finite input", testNonFiniteInputSanitised});
     tests.push_back({"VocalDenoiser preserves shape and is deterministic",

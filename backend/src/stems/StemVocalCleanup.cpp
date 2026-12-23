@@ -13,12 +13,10 @@ namespace
 constexpr int kStemSampleRate = 44100;
 } // namespace
 
-void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
-                             const juce::AudioBuffer<float>& normalisedMixture,
-                             float mixtureMean, float mixtureStandardDeviation,
-                             const StemSeparationRequest& request, bool vocalFromRoformer,
-                             const StemVocalCleanupProgressFn& onProgress,
-                             const StemCancelFn& shouldCancel)
+void processStemVocalCleanup(juce::AudioBuffer<float>& vocal, const juce::AudioBuffer<float>& normalisedMixture,
+                             float mixtureMean, float mixtureStandardDeviation, const StemSeparationRequest& request,
+                             bool vocalFromRoformer, const StemVocalCleanupProgressFn& onProgress,
+                             const StemCancelFn& shouldCancel, int denoiseWorkers)
 {
     const enhancer_dsp::Checkpoint checkpoint = [&] { throwIfStemCancelled(shouldCancel); };
     const auto report = [&](double fraction)
@@ -83,10 +81,10 @@ void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
                 + vocalEnhanceStrengthToString(request.vocalEnhance.strength)
                 + (vocalFromRoformer ? " (clean-model: de-bleed skipped)" : "")
                 + " denoiseWet=" + juce::String(wet, 2));
-        const StemStepTimer denoise(request.jobId, "denoise", counts);
+        const StemStepTimer denoise(request.jobId, "denoise", counts + " workers=" + juce::String(denoiseWorkers));
         VocalDenoiser::process(
             vocal, kStemSampleRate, wet, [&](double fraction) { report(dereverbBand + denoiseBand * fraction); },
-            checkpoint);
+            checkpoint, denoiseWorkers);
         denoise.finish();
         const StemStepTimer enhance(request.jobId, "enhance", counts);
         VocalEnhancer::process(vocal, kStemSampleRate, vocalOptions, checkpoint);

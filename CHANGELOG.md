@@ -18,11 +18,12 @@
 - Silverdaw asks you to download only the missing models for your selected stems.
 - Stem separation uses less memory on long recordings and when you select
   just drums or bass.
+- Vocal cleanup can process both stereo channels at once.
 - **Fast** and **Balanced** now use less overlap between sections of audio
   for quicker stem separation.
 - When you separate a clip on the GPU, each stem appears on the timeline
   as soon as it's ready.
-- Waveforms load faster for newly separated stems.
+- New stem tracks reuse the waveforms created during import.
 - Silverdaw can retry a failed section without restarting the whole separation.
 - The progress dialog shows the CPU or GPU provider in use, the clip length,
   elapsed time and progress for each stem.

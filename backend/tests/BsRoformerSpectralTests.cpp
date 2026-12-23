@@ -7,10 +7,10 @@
 // proving the framing, [channel,freq,frame] layout, iFFT and envelope-normalised
 // overlap-add all agree with the model's export contract.
 
+#include "BsRoformerSpectral.h"
 #include "TestRegistry.h"
 
-#include "BsRoformerSpectral.h"
-
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -75,7 +75,13 @@ void testIdentityRoundTrips()
         require(sigRms > 0.0, "channel has signal");
         require(errRms / sigRms < 1.0e-3,
                 "identity STFT/iSTFT reconstructs the chunk interior");
+        requireNear(re[0], in[0], 1e-5, "first centre-padded sample");
+        requireNear(re[n - 1], in[n - 1], 1e-5, "last centre-padded sample");
     }
+    std::fill(specReal.begin(), specReal.end(), 0.0f);
+    std::fill(specImag.begin(), specImag.end(), 0.0f);
+    sp.synthesizeStem(specReal.data(), specImag.data(), out.data());
+    require(rms(out.data(), 0, 2 * n) == 0.0, "reusing the output must not leak the previous stem");
 }
 
 void testZeroSpectrumSilences()

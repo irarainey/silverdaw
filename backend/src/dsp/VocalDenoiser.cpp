@@ -1,12 +1,16 @@
 #include "VocalDenoiser.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <memory>
-#include <vector>
-
+#include <mutex>
 #include <rnnoise.h>
 #include <samplerate.h>
+#include <utility>
+#include <vector>
 
 namespace silverdaw
 {
@@ -66,13 +70,24 @@ bool resampleMono(const float* in, int inLen, double inRate, double outRate, std
     return ! out.empty();
 }
 
-// Runs a 48 kHz mono signal through RNNoise, writing the denoised result into
-// `dst` (same length as `src`). RNNoise delays its output by exactly one frame
-// (FRAME_SIZE samples); that delay is compensated here by feeding one extra
-// frame of zeros to flush the tail and then dropping the leading frame, so
-// `dst[k]` is time-aligned with `src[k]`. Returns false on allocation failure.
-bool denoiseMono48k(const std::vector<float>& src, std::vector<float>& dst,
-                    const std::function<void(double)>& onFrameProgress, const enhancer_dsp::Checkpoint& checkpoint)
+// RNNoise v0.1.1 lazily builds process-wide FFT tables on its first frame.
+// Serialize only that frame, without feeding an extra frame into either channel.
+void processFirstFrame(DenoiseState* state, float* out, const float* in)
+{
+    static std::once_flag initialised;
+    bool processed = false;
+    std::call_once(initialised,
+                   [&]
+                   {
+                       rnnoise_process_frame(state, out, in);
+                       processed = true;
+                   });
+    if (!processed)
+        rnnoise_process_frame(state, out, in);
+}
+
+bool denoiseMono48k(std::vector<float>& samples, float wet, const std::function<void(double)>& onFrameProgress,
+                    const enhancer_dsp::Checkpoint& checkpoint)
 {
     const std::unique_ptr<DenoiseState, decltype(&rnnoise_destroy)> state(rnnoise_create(nullptr), rnnoise_destroy);
     if (!state) return false;
@@ -80,53 +95,112 @@ bool denoiseMono48k(const std::vector<float>& src, std::vector<float>& dst,
     const int frame = rnnoise_get_frame_size();
     if (frame <= 0) return false;
 
-    const size_t n = src.size();
+    const size_t n = samples.size();
     const auto frameSz = static_cast<size_t>(frame);
-    // Process whole frames only, with one extra frame past the input to flush
-    // the network's one-frame delayed tail. Rounding up to a frame boundary
-    // keeps every write inside `delayed`.
-    const size_t inFrames = (n + frameSz - 1) / frameSz; // ceil(n / frameSz)
-    const size_t totalFrames = inFrames + 1;             // + flush frame
-    const size_t padded = totalFrames * frameSz;
+    const size_t totalFrames = (n + frameSz - 1) / frameSz + 1; // flush the one-frame delay
 
     std::vector<float> in(frameSz, 0.0F);
     std::vector<float> out(frameSz, 0.0F);
-    std::vector<float> delayed(padded, 0.0F);
 
-    size_t frameIdx = 0;
-    // Report at most ~100 times to keep the progress callback cheap.
     const size_t reportEvery = std::max<size_t>(1, totalFrames / 100);
-    for (size_t pos = 0; pos < padded; pos += frameSz)
+    for (size_t frameIdx = 0; frameIdx < totalFrames; ++frameIdx)
     {
         if (checkpoint)
             checkpoint();
+        const size_t pos = frameIdx * frameSz;
         for (size_t i = 0; i < frameSz; ++i)
         {
             const size_t idx = pos + i;
-            in[i] = (idx < n) ? src[idx] * kPcmScale : 0.0F;
+            in[i] = (idx < n) ? samples[idx] * kPcmScale : 0.0F;
         }
-        rnnoise_process_frame(state.get(), out.data(), in.data());
-        for (size_t i = 0; i < frameSz; ++i)
-            delayed[pos + i] = out[i] / kPcmScale;
-        ++frameIdx;
-        if (onFrameProgress && (frameIdx % reportEvery == 0))
-            onFrameProgress(static_cast<double>(frameIdx) / static_cast<double>(totalFrames));
+        if (frameIdx == 0)
+            processFirstFrame(state.get(), out.data(), in.data());
+        else
+        {
+            rnnoise_process_frame(state.get(), out.data(), in.data());
+            // The output belongs to the previous frame. Its dry input has already
+            // been consumed, so blend there before the shared down-resample.
+            const size_t start = pos - frameSz;
+            const size_t count = std::min(frameSz, n - start);
+            for (size_t i = 0; i < count; ++i)
+            {
+                float& dry = samples[start + i];
+                dry += wet * (out[i] / kPcmScale - dry);
+            }
+        }
+        if (onFrameProgress && (frameIdx + 1) % reportEvery == 0)
+            onFrameProgress(0.05 + 0.90 * static_cast<double>(frameIdx + 1) / static_cast<double>(totalFrames));
     }
+    return true;
+}
 
-    dst.assign(n, 0.0F);
-    for (size_t i = 0; i < n; ++i)
+bool processChannel(const float* input, int length, double stemRate, float wet, std::vector<float>& result,
+                    const std::function<void(double)>& progress, const enhancer_dsp::Checkpoint& checkpoint)
+{
+    std::vector<float> samples;
+    if (!resampleMono(input, length, stemRate, kRnnoiseRate, samples, checkpoint) ||
+        !denoiseMono48k(samples, wet, progress, checkpoint))
+        return false;
+    if (stemRate == kRnnoiseRate)
+        result = std::move(samples);
+    else if (!resampleMono(samples.data(), static_cast<int>(samples.size()), kRnnoiseRate, stemRate, result,
+                           checkpoint))
+        return false;
+    // Round-trip filtering can land a sample or two short/long.
+    result.resize(static_cast<size_t>(length), 0.0f);
+    return true;
+}
+
+bool processStereo(const juce::AudioBuffer<float>& buffer, double rate, float wet,
+                   std::vector<std::vector<float>>& result, const std::function<void(double)>& onProgress,
+                   const enhancer_dsp::Checkpoint& checkpoint)
+{
+    struct Abandoned
     {
-        if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+    };
+    std::atomic<double> rightProgress{0.0};
+    std::atomic<bool> stop{false};
+    auto right = std::async(std::launch::async,
+                            [&]
+                            {
+                                return processChannel(
+                                    buffer.getReadPointer(1), buffer.getNumSamples(), rate, wet, result[1],
+                                    [&](double f) { rightProgress.store(f); },
+                                    [&]
+                                    {
+                                        if (stop.load())
+                                            throw Abandoned{};
+                                    });
+                            });
+    // Signal before the future joins on cancellation or failure of the left channel.
+    const juce::ScopeGuard stopRight{[&] { stop.store(true); }};
+    const auto report = [&](double left)
+    {
+        if (onProgress)
+            onProgress(0.5 * (left + rightProgress.load()));
+    };
+    if (!processChannel(buffer.getReadPointer(0), buffer.getNumSamples(), rate, wet, result[0], report, checkpoint))
+        return false;
+    while (right.wait_for(std::chrono::milliseconds(25)) != std::future_status::ready)
+    {
+        if (checkpoint)
             checkpoint();
-        dst[i] = delayed[i + frameSz]; // discard the one-frame leading delay
+        report(1.0);
     }
+    if (!right.get())
+        return false;
+    if (checkpoint)
+        checkpoint();
+    if (onProgress)
+        onProgress(1.0);
     return true;
 }
 
 } // namespace
 
 void VocalDenoiser::process(juce::AudioBuffer<float>& buffer, double sampleRate, float wetAmount,
-                            const std::function<void(double)>& onProgress, const enhancer_dsp::Checkpoint& checkpoint)
+                            const std::function<void(double)>& onProgress, const enhancer_dsp::Checkpoint& checkpoint,
+                            int maxWorkers)
 {
     const float wet = std::clamp(wetAmount, 0.0F, 1.0F);
     if (wet <= 0.0F) return;
@@ -141,51 +215,30 @@ void VocalDenoiser::process(juce::AudioBuffer<float>& buffer, double sampleRate,
     // Produce the processed channels into a scratch buffer first and only commit
     // once every channel succeeds, so a mid-way failure never leaves the stem
     // half-processed.
-    juce::AudioBuffer<float> result(numCh, numSamples);
-    for (int ch = 0; ch < numCh; ++ch)
+    std::vector<std::vector<float>> result(static_cast<size_t>(numCh));
+    if (numCh == 2 && maxWorkers >= 2)
     {
-        // Each channel owns an equal slice of the 0..1 progress range; the
-        // denoise loop fills the middle of that slice (resampling brackets it).
-        const double chBase = static_cast<double>(ch) / static_cast<double>(numCh);
-        const double chSpan = 1.0 / static_cast<double>(numCh);
-
-        std::vector<float> up;
-        if (!resampleMono(buffer.getReadPointer(ch), numSamples, sampleRate, kRnnoiseRate, up, checkpoint))
+        if (!processStereo(buffer, sampleRate, wet, result, onProgress, checkpoint))
             return;
-
-        std::vector<float> denoised;
-        const auto frameProgress = onProgress
-            ? std::function<void(double)>(
-                  [&](double f) { onProgress(chBase + chSpan * (0.05 + 0.90 * f)); })
-            : std::function<void(double)>{};
-        if (!denoiseMono48k(up, denoised, frameProgress, checkpoint))
-            return;
-
-        // Blend wet/dry at 48 kHz, before the single down-resample, so the dry
-        // and wet components share one identical filter path and cannot comb.
-        for (size_t i = 0; i < up.size(); ++i)
+    }
+    else
+    {
+        for (int ch = 0; ch < numCh; ++ch)
         {
-            if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
-                checkpoint();
-            up[i] += wet * (denoised[i] - up[i]);
+            const auto report = [&](double fraction)
+            {
+                if (onProgress)
+                    onProgress((ch + fraction) / numCh);
+            };
+            if (!processChannel(buffer.getReadPointer(ch), numSamples, sampleRate, wet, result[static_cast<size_t>(ch)],
+                                report, checkpoint))
+                return;
+            report(1.0);
         }
-
-        std::vector<float> down;
-        if (!resampleMono(up.data(), static_cast<int>(up.size()), kRnnoiseRate, sampleRate, down, checkpoint))
-            return;
-
-        // Round-trip resampling can land a sample or two short/long; copy what we
-        // have and zero-pad the remainder to keep the stem length exact.
-        float* dst = result.getWritePointer(ch);
-        const int avail = std::min(numSamples, static_cast<int>(down.size()));
-        std::copy_n(down.data(), avail, dst);
-        for (int i = avail; i < numSamples; ++i) dst[i] = 0.0F;
-
-        if (onProgress) onProgress(chBase + chSpan);
     }
 
     for (int ch = 0; ch < numCh; ++ch)
-        buffer.copyFrom(ch, 0, result, ch, 0, numSamples);
+        buffer.copyFrom(ch, 0, result[static_cast<size_t>(ch)].data(), numSamples);
 }
 
 } // namespace silverdaw

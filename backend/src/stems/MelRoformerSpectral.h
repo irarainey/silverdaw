@@ -17,10 +17,11 @@
 //   Mask:   complex multiply of the model mask onto the STFT, then iSTFT with an
 //           envelope (sum-of-window^2) normalisation.
 
-#include <vector>
+#include "RoformerWindow.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>
+#include <vector>
 
 namespace silverdaw
 {
@@ -56,7 +57,7 @@ public:
 
 private:
     juce::dsp::FFT fft;
-    std::vector<float> hann;     // analysis/synthesis window, size kNFft
+    RoformerWindow window{kNFft, kHop, kFrames};
     std::vector<float> fftScratch; // 2*kNFft work buffer, reused per window
 };
 

@@ -1,31 +1,30 @@
 #include "OnnxStemSeparator.h"
 
+#include "BsRoformerRhythm.h"
+#include "InferenceThreads.h"
+#include "Log.h"
+#include "MelRoformerVocals.h"
+#include "PeaksCache.h"
+#include "StemAudioFiles.h"
+#include "StemAudioPreparation.h"
+#include "StemOnnxSessions.h"
+#include "StemProgressPlan.h"
+#include "StemRhythmOverlap.h"
+#include "StemShifts.h"
+#include "StemStepTimer.h"
+#include "StemVocalCleanup.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <memory>
-#include <string>
-#include <vector>
-
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
-
+#include <memory>
 #include <onnxruntime_cxx_api.h>
-
-#include "Log.h"
-#include "PeaksCache.h"
-#include "StemOnnxSessions.h"
-#include "StemShifts.h"
-#include "BsRoformerRhythm.h"
-#include "MelRoformerVocals.h"
-#include "StemAudioFiles.h"
-#include "StemAudioPreparation.h"
-#include "StemProgressPlan.h"
-#include "StemRhythmOverlap.h"
-#include "StemStepTimer.h"
-#include "StemVocalCleanup.h"
+#include <string>
+#include <vector>
 
 namespace silverdaw
 {
@@ -189,6 +188,11 @@ class OnnxStemSeparator : public StemSeparator
                                     request.rhythmModelFile.existsAsFile();
         const auto isSelected = [&request](const char* stem) { return request.selects(stem); };
         const bool useRhythmPack = haveRhythmPack && (isSelected("drums") || isSelected("bass"));
+        // ORT leaves two logical processors outside its pool. Use at most those
+        // two for stereo cleanup, keeping single-worker machines sequential.
+        const int denoiseWorkers = request.vocalEnhance.enabled && isSelected("vocals")
+                                       ? std::min(kModelChannels, stems::inferenceIntraOpThreads())
+                                       : 1;
         // A rhythm-only job can still use the vocal pack to remove vocal bleed.
         juce::File vocalSessionFile;
         if (haveVocalPack && (isSelected("vocals") || useRhythmPack))
@@ -386,18 +390,8 @@ class OnnxStemSeparator : public StemSeparator
             juce::AudioBuffer<float> stemBuffer;
             if (synthesiseResidual)
             {
-                // other = mixture - Σ(extracted stems). The accumulated sum is in
-                // the time (denormalised) domain, so undo the mixture's
-                // normalisation on the fly to subtract in the same domain.
-                stemBuffer.setSize(kModelChannels, numSamples);
-                for (int ch = 0; ch < kModelChannels; ++ch)
-                {
-                    const float* mix = mixture.getReadPointer(ch);
-                    const float* sum = extractedSum.getReadPointer(ch);
-                    float* d = stemBuffer.getWritePointer(ch);
-                    for (int i = 0; i < numSamples; ++i)
-                        d[i] = (mix[i] * norm.std + norm.mean) - sum[i];
-                }
+                // Other is last and finishRhythm has joined the vocal worker.
+                stemBuffer = makeStemResidual(mixture, extractedSum, norm.mean, norm.std);
                 onProgress("cleanup", cleanupBase, stem);
             }
             else
@@ -522,17 +516,15 @@ class OnnxStemSeparator : public StemSeparator
                 onProgress("cleanup", cleanupBase, stem);
                 auto vocal = std::move(stemBuffer);
                 const auto& requestSnapshot = request;
-                // Inference leaves two processors free, so this single cleanup
-                // worker uses reserved capacity instead of oversubscribing ORT.
                 vocalCleanup.start(
-                    [vocal = std::move(vocal), &mixture, &vocalPercent, &cleanupMs, requestSnapshot, resultFile, tempFile, padding, stemCounts,
-                     mixtureMean = norm.mean, mixtureStd = norm.std](const StemCancelFn& cancel) mutable
+                    [vocal = std::move(vocal), &mixture, &vocalPercent, &cleanupMs, requestSnapshot, resultFile,
+                     tempFile, padding, stemCounts, denoiseWorkers, mixtureMean = norm.mean,
+                     mixtureStd = norm.std](const StemCancelFn& cancel) mutable
                     {
                         const StemStepTimer cleanup(requestSnapshot.jobId, "cleanup", stemCounts);
                         processStemVocalCleanup(
-                            vocal, mixture, mixtureMean, mixtureStd, requestSnapshot, true,
-                            [&](double fraction) { vocalPercent.store(static_cast<int>(100 * fraction)); },
-                            cancel);
+                            vocal, mixture, mixtureMean, mixtureStd, requestSnapshot, true, [&](double fraction)
+                            { vocalPercent.store(static_cast<int>(100 * fraction)); }, cancel, denoiseWorkers);
                         cleanupMs[0] = cleanup.finish();
                         const StemStepTimer write(requestSnapshot.jobId, "write-wav", stemCounts);
                         padding.clearFrom(vocal);
@@ -562,7 +554,7 @@ class OnnxStemSeparator : public StemSeparator
                         onProgress(
                             "cleanup", cleanupBase + cleanupSpan * fraction, stem);
                     },
-                    shouldCancel);
+                    shouldCancel, denoiseWorkers);
             }
             // Optional drum cleanup. Same contract: drums only, applied after the
             // raw drum buffer has been folded into the residual sum.

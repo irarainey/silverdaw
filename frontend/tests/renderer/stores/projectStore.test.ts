@@ -1835,6 +1835,24 @@ describe('projectStore', () => {
     expect(project.pendingRecoveredProjectId).toBeNull()
   })
 
+  it('reuses the imported stem waveform only when both stereo lanes are available', () => {
+    const project = useProjectStore()
+    const library = useLibraryStore()
+    const item = {
+      id: 'vocals', kind: 'stem' as const, filePath: 'C:\\audio\\vocals.wav', fileName: 'vocals.wav',
+      derivedFrom: { sourceItemId: 'song', sourceClipId: 'clip', inMs: 0, durationMs: 0 },
+      durationMs: 1000, sampleRate: 44100, channelCount: 2, peaksPerSecond: 500, peaks: new Float32Array(1000)
+    }
+    library.addItem(item)
+    const missing = project.addClipFromLibrary(project.addTrack(), item, 0, 'exact')
+    library.setItemChannelPeaks(item.id, [item.peaks.slice(), item.peaks.slice()], item.peaksPerSecond)
+    const ready = project.addClipFromLibrary(project.addTrack(), item, 0, 'exact')
+    const adds = sendMock.mock.calls.filter(([type]) => type === 'CLIP_ADD')
+    expect(adds[0]?.[1]).toMatchObject({ clipId: missing })
+    expect(adds[0]?.[1]).not.toHaveProperty('requestWaveform')
+    expect(adds[1]?.[1]).toMatchObject({ clipId: ready, requestWaveform: false })
+  })
+
   it('preserves fractional stem starts in the project and engine while ordinary drops still snap', () => {
     const project = useProjectStore()
     const library = useLibraryStore()

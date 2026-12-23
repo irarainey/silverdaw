@@ -1,7 +1,6 @@
 #include "BsRoformerSpectral.h"
 
 #include <algorithm>
-#include <cmath>
 
 namespace silverdaw
 {
@@ -19,18 +18,7 @@ inline int reflectIndex(int index, int samples) noexcept
 
 } // namespace
 
-BsRoformerSpectral::BsRoformerSpectral()
-    : fft(kFftOrder), hann(static_cast<size_t>(kNFft)),
-      fftScratch(static_cast<size_t>(2 * kNFft), 0.0f),
-      synthesisAccumulator(static_cast<size_t>(kChunkSamples), 0.0f),
-      synthesisEnvelope(static_cast<size_t>(kChunkSamples), 0.0f)
-{
-    // Periodic Hann (divisor n_fft, not n_fft-1) — matches torch.hann_window.
-    for (int n = 0; n < kNFft; ++n)
-        hann[static_cast<size_t>(n)] =
-            0.5f - 0.5f * std::cos(2.0f * juce::MathConstants<float>::pi * static_cast<float>(n) /
-                                   static_cast<float>(kNFft));
-}
+BsRoformerSpectral::BsRoformerSpectral() : fft(kFftOrder), fftScratch(static_cast<size_t>(2 * kNFft), 0.0f) {}
 
 void BsRoformerSpectral::analyze(const float* planarChunk, float* specReal, float* specImag)
 {
@@ -43,7 +31,7 @@ void BsRoformerSpectral::analyze(const float* planarChunk, float* specReal, floa
             for (int n = 0; n < kNFft; ++n)
             {
                 const int sample = reflectIndex(frame * kHop + n - kPad, kChunkSamples);
-                fftScratch[static_cast<size_t>(n)] = src[sample] * hann[static_cast<size_t>(n)];
+                fftScratch[static_cast<size_t>(n)] = src[sample] * window[n];
             }
             fft.performRealOnlyForwardTransform(fftScratch.data());
 
@@ -64,8 +52,7 @@ void BsRoformerSpectral::synthesizeStem(const float* stemReal, const float* stem
     for (int channel = 0; channel < kChannels; ++channel)
     {
         float* out = planarOut + static_cast<size_t>(channel) * kChunkSamples;
-        std::fill(synthesisAccumulator.begin(), synthesisAccumulator.end(), 0.0f);
-        std::fill(synthesisEnvelope.begin(), synthesisEnvelope.end(), 0.0f);
+        std::fill_n(out, kChunkSamples, 0.0f);
 
         for (int frame = 0; frame < kFrames; ++frame)
         {
@@ -90,23 +77,9 @@ void BsRoformerSpectral::synthesizeStem(const float* stemReal, const float* stem
 
             fft.performRealOnlyInverseTransform(fftScratch.data()); // normalised by 1/N
 
-            const int base = frame * kHop - kPad;
-            for (int n = 0; n < kNFft; ++n)
-            {
-                const int sample = base + n;
-                if (sample < 0 || sample >= kChunkSamples) continue;
-                const float w = hann[static_cast<size_t>(n)];
-                synthesisAccumulator[static_cast<size_t>(sample)] +=
-                    fftScratch[static_cast<size_t>(n)] * w;
-                synthesisEnvelope[static_cast<size_t>(sample)] += w * w;
-            }
+            window.addFrame(frame, fftScratch.data(), out);
         }
-
-        for (int i = 0; i < kChunkSamples; ++i)
-        {
-            const float e = synthesisEnvelope[static_cast<size_t>(i)];
-            out[i] = e > 1.0e-8f ? synthesisAccumulator[static_cast<size_t>(i)] / e : 0.0f;
-        }
+        window.normalise(out);
     }
 }
 
