@@ -134,12 +134,11 @@ function onCancel(): void {
           <div class="flex items-baseline justify-between gap-3 text-xs text-zinc-300">
             <span
               role="status"
-              class="mr-auto inline-flex items-center gap-1.5 tabular-nums"
+              class="inline-flex items-center gap-1.5 tabular-nums"
             >
               {{ stageLabel }}
               <BusySpinner v-if="!cancelling && (state?.stage === 'prepare' || state?.stage === 'load-model')" />
             </span>
-            <span class="font-mono tabular-nums">{{ Math.round(percent) }}%</span>
             <span
               class="shrink-0 font-mono tabular-nums"
               role="timer"
