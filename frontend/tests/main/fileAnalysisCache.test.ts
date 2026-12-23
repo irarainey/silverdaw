@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -8,8 +8,13 @@ import { registerFileBrowserRoot, registerIssuedPath, unregisterFileBrowserRoot 
 
 vi.mock('@main/log', () => ({ logMain: vi.fn() }))
 
+async function createAnalysisRoot(): Promise<string> {
+  // Windows CI can supply an 8.3 TEMP alias that the cache's realpath check expands.
+  return mkdtemp(join(await realpath(tmpdir()), 'silverdaw-analysis-'))
+}
+
 it('only hands out the temporary AIFF decode once and checks access again on read', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'silverdaw-aiff-'))
+  const root = await createAnalysisRoot()
   const path = join(root, 'track.AIF')
   const cache = new FileAnalysisCache(root)
   registerFileBrowserRoot(root)
@@ -35,7 +40,7 @@ it('only hands out the temporary AIFF decode once and checks access again on rea
 })
 
 it('reuses a complete grid across sessions, never after replacement or revocation', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'silverdaw-analysis-'))
+  const root = await createAnalysisRoot()
   const path = join(root, 'track.wav')
   const directory = join(root, 'cache')
   const cache = new FileAnalysisCache(directory)
