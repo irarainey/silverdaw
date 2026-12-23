@@ -13,6 +13,7 @@
 #include "StemBroadcast.h"
 #include "StemSeparationEngine.h"
 #include "StemSeparator.h"
+#include "WindowsMLProviders.h"
 
 namespace silverdaw
 {
@@ -21,6 +22,14 @@ using silverdaw::bridge::tryGetRequiredString;
 
 namespace
 {
+bool readGpuProvider(const juce::var& payload, StemSeparationRequest& request)
+{
+    if (!payload.hasProperty("gpuProvider")) return true;
+    const auto name = tryGetRequiredString(payload, "gpuProvider");
+    if (!name || (*name != "auto" && *name != "directml" && !stems::windowsMLGpuSpec(*name))) return false;
+    request.gpuProvider = *name;
+    return true;
+}
 
 void failInvalid(BridgeServer& bridge, const juce::String& jobId, const juce::String& clipId,
                  const juce::String& message)
@@ -95,12 +104,12 @@ void handleStemPreload(const juce::var& payload, StemSeparator& separator, juce:
     const auto jobId = tryGetRequiredString(payload, "jobId");
     const auto gpu = bridge::readOptionalBool(payload, "useGpu");
     if (!jobId) return;
-    if (!gpu)
+    StemSeparationRequest request;
+    if (!gpu || !readGpuProvider(payload, request))
     {
-        log::warn("stems", "Preload requires a GPU preference job=" + *jobId);
+        log::warn("stems", "Invalid preload GPU preference job=" + *jobId);
         return;
     }
-    StemSeparationRequest request;
     request.jobId = *jobId;
     request.useGpu = *gpu;
     const auto readPath = [&](const char* field, juce::File& file, bool directory)
@@ -265,6 +274,11 @@ void handleStemSeparate(const juce::var& payload,
         sourceItemId, request.startMs, request.lengthMs > 0.0 ? request.lengthMs : -1.0, 1.0);
     const juce::var useGpuVar = payload.getProperty("useGpu", juce::var());
     request.useGpu = useGpuVar.isBool() && static_cast<bool>(useGpuVar);
+    if (!readGpuProvider(payload, request))
+    {
+        failInvalid(bridge, jobId, clipId, "Unknown GPU provider. Check Preferences > Stems.");
+        return;
+    }
 
     const juce::var enhanceVar = payload.getProperty("enhanceVocals", juce::var());
     request.vocalEnhance.enabled = enhanceVar.isBool() && static_cast<bool>(enhanceVar);

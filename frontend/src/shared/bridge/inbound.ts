@@ -13,7 +13,9 @@ import type {
 } from './scratch'
 import { ScratchPatternSchema, ScratchSourcePeaksReadyPayloadSchema } from './scratch'
 import { SNAP_GRIDS } from '../snapGrid'
+import { StemGpuProviderSchema, type StemProviderStatus } from './stemProviders'
 
+export * from './stemProviders'
 export * from './scratch'
 import type {
   MidiControlPayload,
@@ -1079,24 +1081,10 @@ export type TrackLevelsPayload = z.infer<typeof TrackLevelsPayloadSchema>
 export const StemNameSchema = z.enum(['vocals', 'drums', 'bass', 'other'])
 export type StemName = z.infer<typeof StemNameSchema>
 
-const stemProviderName = z.enum([
-  'OpenVINOExecutionProvider',
-  'AMDGPUExecutionProvider',
-  'NvTensorRtRtxExecutionProvider'
-])
-export const StemProviderStatusSchema = z.discriminatedUnion('state', [
-  z.object({ state: z.literal('unavailable') }),
-  z.object({ state: z.literal('available'), name: stemProviderName }),
-  z.object({ state: z.literal('downloading'), name: stemProviderName }),
-  z.object({ state: z.literal('installed'), name: stemProviderName }),
-  z.object({ state: z.literal('failed'), error: z.string().min(1) })
-])
-export type StemProviderStatus = z.infer<typeof StemProviderStatusSchema>
-export type StemProviderName = z.infer<typeof stemProviderName>
-
 /** Separation tick; `percent` is 0..100 and monotonic within one job. */
 export const StemProgressPayloadSchema = z.object({
   jobId: z.string().min(1),
+  gpuProvider: StemGpuProviderSchema.optional(),
   // Present only for timeline-clip separations; absent for library-source jobs.
   clipId: z.string().min(1).optional(),
   stage: z.enum(['prepare', 'load-model', 'separate', 'cleanup', 'write']),

@@ -337,8 +337,15 @@ Turn off **Preload models when choosing stems** to wait until you click
 
 Silverdaw uses the CPU by default. To use your GPU, turn on **Use GPU
 acceleration for stem separation** under **Preferences ▸ Stems ▸ Hardware
-acceleration**. On supported GPUs, all three presets use the optimised vocal
-model without another download.
+acceleration**. **Automatic** prefers an installed Windows ML provider for
+your hardware. You can also choose a specific provider or the built-in
+**DirectML** option. Switching doesn't uninstall anything.
+
+If Windows offers another compatible provider, click **Install** to download
+it. Select the provider and click **Save**. The separation progress dialog
+shows which provider is running. If a Windows ML provider can't run,
+Silverdaw tries DirectML, then the CPU. On supported GPUs, all three presets
+use the optimised vocal model without another download.
 
 ## Documentation
 

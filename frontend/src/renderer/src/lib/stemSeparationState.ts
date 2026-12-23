@@ -56,6 +56,7 @@ export interface StemSeparationActiveState {
   /** Optional per-step context (e.g. the stem name currently being separated). */
   detail?: string
   provider?: 'cpu' | 'gpu'
+  gpuProvider?: StemProgressPayload['gpuProvider']
   providerNotice?: 'initial' | 'gpu-retry' | 'cpu-fallback'
   chunks?: StemProgressPayload['chunks']
   vocalCleanupPercent?: StemProgressPayload['vocalCleanupPercent']
@@ -160,6 +161,7 @@ export function applyStemProgress(payload: StemProgressPayload): void {
     ...active,
     status,
     provider,
+    gpuProvider: provider === 'gpu' ? payload.gpuProvider ?? active.gpuProvider : undefined,
     providerNotice,
     chunks: payload.chunks,
     vocalCleanupPercent: payload.vocalCleanupPercent,

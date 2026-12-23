@@ -33,13 +33,14 @@ void addStemFile(juce::DynamicObject& obj, const StemResultFile& stem, const juc
 void broadcastProgress(BridgeServer& bridge,
                        const juce::String& jobId,
                        const juce::String& clipId,
-                       StemProgress progress)
+                       const StemProgress& progress)
 {
     auto* obj = new juce::DynamicObject();
     obj->setProperty("jobId", jobId);
     if (clipId.isNotEmpty())
         obj->setProperty("clipId", clipId);
     obj->setProperty("stage", juce::String(progress.stage));
+    if (progress.gpuProvider.isNotEmpty()) obj->setProperty("gpuProvider", progress.gpuProvider);
     obj->setProperty("percent", juce::jlimit(0.0, 100.0, progress.percent));
     const juce::String detail(progress.detail);
     if (detail.isNotEmpty())

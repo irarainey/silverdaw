@@ -125,6 +125,7 @@ struct StemSeparationRequest
     // command layer resolves this from the renderer's gated `stems.useGpu`
     // preference, so a machine without a GPU never sets it.
     bool useGpu = false;
+    juce::String gpuProvider{"auto"};
     // Optional post-separation cleanup applied to the VOCALS stem only (other
     // stems are written untouched). Off by default; resolved by the command
     // layer from the `stems.enhanceVocals`/`stems.vocalEnhanceStrength`
@@ -178,8 +179,9 @@ struct StemProgress
     int completedChunks = 0;
     StemChunkTotals chunks{};
     int vocalCleanupPercent = -1;
+    juce::String gpuProvider;
 };
-using StemProgressFn = std::function<void(StemProgress)>;
+using StemProgressFn = std::function<void(const StemProgress&)>;
 // Per-stem completion sink: invoked on the worker thread the instant a stem's
 // WAV is written, so the UI can place its track while later stems still run.
 using StemReadyFn = std::function<void(const StemResultFile& stem)>;

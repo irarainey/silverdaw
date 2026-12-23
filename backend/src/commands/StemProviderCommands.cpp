@@ -2,8 +2,8 @@
 
 #include "BridgeServer.h"
 #include "PayloadHelpers.h"
-#ifdef SILVERDAW_WINDOWS_ML
 #include "WindowsMLProviders.h"
+#ifdef SILVERDAW_WINDOWS_ML
 #include <mutex>
 #endif
 
@@ -11,11 +11,23 @@ namespace silverdaw
 {
 namespace
 {
-void report(BridgeServer& bridge, const char* state, const juce::String& name = {}, const juce::String& error = {})
+using Providers = std::vector<stems::WindowsMLProvider>;
+
+void report(BridgeServer& bridge, const Providers& providers, const juce::String& downloading = {},
+            const juce::String& error = {})
 {
     auto* status = new juce::DynamicObject();
-    status->setProperty("state", state);
-    if (name.isNotEmpty()) status->setProperty("name", name);
+    juce::Array<juce::var> rows;
+    for (const auto& provider : providers)
+    {
+        auto* row = new juce::DynamicObject();
+        row->setProperty("name", provider.name);
+        row->setProperty("installed", provider.installed);
+        if (provider.version.isNotEmpty()) row->setProperty("version", provider.version);
+        rows.add(juce::var(row));
+    }
+    status->setProperty("providers", rows);
+    if (downloading.isNotEmpty()) status->setProperty("downloading", downloading);
     if (error.isNotEmpty()) status->setProperty("error", error);
     bridge.broadcast("STEM_PROVIDER_STATUS", juce::var(status));
 }
@@ -26,6 +38,7 @@ struct ProviderRequest
 {
     std::mutex mutex;
     bool busy = false;
+    Providers providers;
     juce::String installing;
     std::atomic<bool> cancel{false};
 };
@@ -36,17 +49,22 @@ void runRequest(BridgeServer& bridge, const juce::String& name)
 {
     const auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
     const auto stopped = [job] { return request.cancel.load() || (job && job->shouldExit()); };
+    juce::String error;
     const bool ok = name.isEmpty() || stems::installWindowsMLProvider(name, stopped);
-    const auto provider = stems::findWindowsMLProvider();
+    auto providers = stems::findWindowsMLProviders();
+    if (!providers)
+        error = "Could not check Windows ML providers. Try again.";
+    else if (!stopped() && name.isNotEmpty())
+    {
+        const auto selected = stems::selectWindowsMLProvider(*providers, name);
+        if (!ok || !selected || !selected->installed)
+            error = "Windows could not install the GPU provider. Check your connection and try again.";
+    }
     const std::scoped_lock lock(request.mutex);
     request.busy = false;
     request.installing.clear();
-    if (!stopped() && (!ok || (name.isNotEmpty() && (!provider || !provider->installed))))
-        report(bridge, "failed", {}, "Windows could not install the GPU provider. Check your connection and try again.");
-    else if (provider)
-        report(bridge, provider->installed ? "installed" : "available", provider->name);
-    else
-        report(bridge, "unavailable");
+    request.providers = providers ? std::move(*providers) : Providers{};
+    report(bridge, request.providers, {}, error);
 }
 #endif
 } // namespace
@@ -63,26 +81,27 @@ void handleStemProviderCommand(const juce::String& type, const juce::var& payloa
     }
     if (request.busy)
     {
-        if (request.installing.isNotEmpty()) report(bridge, "downloading", request.installing);
+        if (request.installing.isNotEmpty()) report(bridge, request.providers, request.installing);
         return;
     }
     if (type == "STEM_PROVIDER_INSTALL")
     {
         const auto name = bridge::tryGetRequiredString(payload, "name");
-        if (!name || name->isEmpty() || name->length() > 64)
+        const auto offered = name ? stems::selectWindowsMLProvider(request.providers, *name) : std::nullopt;
+        if (!offered || offered->installed)
         {
-            report(bridge, "failed", {}, "Invalid GPU provider.");
+            report(bridge, request.providers, {}, "This GPU provider is not available. Check again.");
             return;
         }
-        request.installing = *name;
-        report(bridge, "downloading", *name);
+        request.installing = offered->name;
+        report(bridge, request.providers, request.installing);
     }
     request.busy = true;
     request.cancel = false;
     pool.addJob([&bridge, name = request.installing] { runRequest(bridge, name); });
 #else
     juce::ignoreUnused(type, payload, pool);
-    report(bridge, "unavailable");
+    report(bridge, {});
 #endif
 }
 } // namespace silverdaw

@@ -13,8 +13,10 @@ export async function resolveStemRuntime(prefs: StemPrefsDto) {
     prefs.useBackupModel ? '' : window.silverdaw.getVocalPackPath(),
     prefs.useBackupModel ? '' : window.silverdaw.getRhythmPackPath()
   ])
+  const useGpu = prefs.useGpu && gpu.available
   return {
-    useGpu: prefs.useGpu && gpu.available,
+    useGpu,
+    gpuProvider: useGpu ? prefs.gpuProvider : undefined,
     roformerModelPath: vocals || undefined,
     rhythmModelPath: rhythm || undefined
   }

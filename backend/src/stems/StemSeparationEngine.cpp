@@ -203,7 +203,7 @@ void runStemSeparationJob(StemSeparationRequest request, StemSeparator& separato
     juce::String outcome{"unknown"};
 
     const StemProgressFn onProgress =
-        [&bridge, &jobId, &clipId, &performance, &progressCoalescer](StemProgress progress)
+        [&bridge, &jobId, &clipId, &performance, &progressCoalescer](const StemProgress& progress)
     {
         const bool emit = progressCoalescer.shouldEmit(progress.stage, progress.percent, progress.detail);
         performance.recordProgress(progress, emit);

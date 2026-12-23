@@ -21,7 +21,7 @@ namespace stem_bridge
 void broadcastProgress(BridgeServer& bridge,
                        const juce::String& jobId,
                        const juce::String& clipId,
-                       StemProgress progress);
+                       const StemProgress& progress);
 
 // One stem finished while the job is still running; lets the UI place its track
 // immediately. The final STEM_READY still lists every stem.

@@ -39,15 +39,21 @@ it('routes only recognised GPU providers to Preferences without changing a separ
   beginStemSeparation('job', { sourceItemId: 'item', sourceName: 'Song' }, ['vocals'])
   const type = 'STEM_PROVIDER_STATUS'
   const name = 'OpenVINOExecutionProvider'
-  for (const state of ['available', 'downloading', 'installed']) {
-    const message = validateInbound({ type, payload: { state, name } })
+  const providers = [
+    { name: 'AMDGPUExecutionProvider', installed: true, version: '2.1' },
+    { name, installed: false }
+  ]
+  for (const payload of [{ providers }, { providers, downloading: name },
+    { providers: [{ name, installed: true }] }, { providers: [], error: 'Check again' }]) {
+    const message = validateInbound({ type, payload })
     if (message?.type !== type) throw new Error('Missing provider status')
     stemBridgeHandlers.STEM_PROVIDER_STATUS(message.payload)
-    expect(stemProviderStatus.value).toEqual({ state, name })
+    expect(stemProviderStatus.value).toEqual(payload)
   }
   expect(snapshotStemSeparationState()?.jobId).toBe('job')
-  expect(validateInbound({ type, payload: { state: 'available', name: 'QNNExecutionProvider' } })).toBeNull()
-  expect(validateInbound({ type, payload: { state: 'installed' } })).toBeNull()
+  expect(validateInbound({ type, payload: { providers: [{ name: 'QNNExecutionProvider', installed: true }] } })).toBeNull()
+  expect(validateInbound({ type, payload: { providers: [{ name }] } })).toBeNull()
+  expect(validateInbound({ type, payload: { providers: [providers[0], providers[0]] } })).toBeNull()
 })
 
 it.each(['frame', 'timeout', 'hidden'])('finishes stem imports once (%s)', async (winner) => {

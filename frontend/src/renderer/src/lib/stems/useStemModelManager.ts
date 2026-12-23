@@ -9,7 +9,8 @@ import { useStemQualityModels } from './useStemQualityModels'
 const changing = ref<StemModelKind | null>(null)
 
 export function useStemModelManager() {
-  const gpu = ref<StemGpuStatus>({ available: false, name: null })
+  const gpu = ref<StemGpuStatus | null>(null)
+  const gpuError = ref(false)
   const modelInfo = ref<StemModelInfo | null>(null)
   const error = ref<string | null>(null)
   const separation = useStemSeparationState()
@@ -25,14 +26,19 @@ export function useStemModelManager() {
     modelInfo.value = await window.silverdaw.getStemModelInfo()
   }
 
+  async function refreshGpu(): Promise<void> {
+    gpuError.value = false
+    try {
+      gpu.value = await window.silverdaw.getStemGpuStatus()
+    } catch (err) {
+      log.warn('stems', `Could not check GPU: ${String(err)}`)
+      gpuError.value = true
+    }
+  }
+
   async function refresh(): Promise<void> {
     try {
-      const [gpuStatus] = await Promise.all([
-        window.silverdaw.getStemGpuStatus(),
-        refreshBackup(),
-        quality.refreshQuality()
-      ])
-      gpu.value = gpuStatus
+      await Promise.all([refreshGpu(), refreshBackup(), quality.refreshQuality()])
     } catch (err) {
       log.warn('stems', `Could not check separation models: ${String(err)}`)
       error.value = 'Could not check installed separation models.'
@@ -70,6 +76,7 @@ export function useStemModelManager() {
   return {
     ...quality,
     gpu,
+    gpuError,
     models,
     busy,
     changing,

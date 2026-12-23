@@ -20,7 +20,8 @@ struct StemOnnxProvider
 
 StemOnnxProvider configureStemOnnxProvider(Ort::SessionOptions& options, bool useGpu);
 #ifdef SILVERDAW_WINDOWS_ML
-StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& options, juce::String& registered);
+StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& options, juce::String& registered,
+                                       const juce::String& requested);
 void checkWindowsMLAssignment(const Ort::Session& session, const juce::String& model, const juce::String& provider);
 #endif
 

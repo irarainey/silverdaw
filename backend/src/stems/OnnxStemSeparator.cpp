@@ -134,7 +134,7 @@ class OnnxStemSeparator : public StemSeparator
   public:
     int preloadModels(const StemSeparationRequest& request, const StemCancelFn& stop) override
     {
-        sessions.configure(request.useGpu);
+        sessions.configure(request);
         int count = 0;
         const auto warm = [&](const juce::String& model, const juce::File& file, size_t tensors, bool roformer)
         {
@@ -168,9 +168,11 @@ class OnnxStemSeparator : public StemSeparator
             if (!completed) sessions.clear();
         }};
         throwIfStemCancelled(shouldCancel);
-        const bool usingGpu = sessions.configure(request.useGpu);
+        const bool usingGpu = sessions.configure(request);
         const char* provider = usingGpu ? "gpu" : "cpu";
-        report({"prepare", 0.0, request.useGpu && !usingGpu ? "gpu-fallback" : provider});
+        StemProgress preparing{"prepare", 0.0, request.useGpu && !usingGpu ? "gpu-fallback" : provider};
+        preparing.gpuProvider = sessions.gpuProvider();
+        report(preparing);
 
         // Which engine produces each stem. The optional RoFormer quality packs are
         // the primary engine when installed: vocals come from the vocal pack and
@@ -249,6 +251,7 @@ class OnnxStemSeparator : public StemSeparator
             progress.stage = stage;
             progress.percent = percent;
             progress.detail = detail;
+            progress.gpuProvider = sessions.gpuProvider();
             report(progress);
         };
         report(progress);

@@ -14,6 +14,7 @@ import type {
   LibraryItemKind,
   RecordingAttribution,
   StemName,
+  StemGpuPreference,
   StemProviderName,
   TransitionRecipe
 } from './inbound'
@@ -1050,7 +1051,7 @@ export type DereverbStrength = StemEnhanceStrength
 
 /** Installed models only. No source, output directory or inference is needed while picking stems. */
 export type StemPreloadPayload = Pick<StemSeparatePayload,
-  'jobId' | 'roformerModelPath' | 'rhythmModelPath' | 'useGpu'> & { modelDir?: string }
+  'jobId' | 'roformerModelPath' | 'rhythmModelPath' | 'useGpu' | 'gpuProvider'> & { modelDir?: string }
 
 export interface StemSeparatePayload {
   jobId: string
@@ -1088,6 +1089,7 @@ export interface StemSeparatePayload {
    * `stems.useGpu` preference, gated by GPU detection.
    */
   useGpu: boolean
+  gpuProvider?: StemGpuPreference
   /**
    * Apply post-separation cleanup to the VOCALS stem only (sub-bass high-pass +
    * gentle downward expander to tame inter-phrase bleed). Off by default;

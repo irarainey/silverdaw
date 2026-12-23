@@ -132,26 +132,32 @@ void StemOnnxSessions::clear() noexcept
     configured = false;
 }
 
-bool StemOnnxSessions::configure(bool requestGpu)
+bool StemOnnxSessions::configure(const StemSeparationRequest& request)
 {
-    const bool useGpu = fallback.shouldUseGpu(requestGpu);
 #ifdef SILVERDAW_WINDOWS_ML
     const auto generation = stems::windowsMLGeneration();
-    if (useGpu && generation != providerGeneration)
+    if (request.useGpu && (generation != providerGeneration || requestedProvider != request.gpuProvider))
     {
+        requestedProvider = request.gpuProvider;
         providerGeneration = generation;
         configured = false;
         skipWindowsML = false;
     }
 #endif
+    return configure(request.useGpu);
+}
+
+bool StemOnnxSessions::configure(bool requestGpu)
+{
+    const bool useGpu = fallback.shouldUseGpu(requestGpu);
     if (configured && provider.usesGpu == useGpu) return provider.usesGpu;
     clear();
 #ifdef SILVERDAW_WINDOWS_ML
-    if (useGpu && !skipWindowsML)
+    if (useGpu && !skipWindowsML && requestedProvider != "directml")
     {
         try
         {
-            provider = configureWindowsMLGpu(env, options, registeredProvider);
+            provider = configureWindowsMLGpu(env, options, registeredProvider, requestedProvider);
         }
         catch (const Ort::Exception& error)
         {
@@ -190,8 +196,8 @@ bool StemOnnxSessions::tryWindowsML(const StemModelPass& pass, const std::functi
                                "; trying DirectML: " + error);
         skipWindowsML = true;
         configured = false;
-        if (pass.onModelState) pass.onModelState(StemModelState::GpuRetry);
-        if (!configure(true) && pass.onModelState) pass.onModelState(StemModelState::CpuFallback);
+        const bool retryGpu = configure(true);
+        if (pass.onModelState) pass.onModelState(retryGpu ? StemModelState::GpuRetry : StemModelState::CpuFallback);
     };
     try
     {

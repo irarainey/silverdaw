@@ -114,6 +114,7 @@ type EnsureResult = { ok: true } | { ok: false; error: string }
 
 const PREFS = {
   useGpu: true,
+  gpuProvider: 'OpenVINOExecutionProvider' as const,
   quality: 'balanced' as 'fast' | 'balanced' | 'best',
   useBackupModel: false,
   preloadModels: true,
@@ -170,6 +171,7 @@ const FULL_DISPATCH = {
   stems: ALL_STEMS,
   quality: 'balanced',
   useGpu: true,
+  gpuProvider: 'OpenVINOExecutionProvider',
   enhanceVocals: false,
   vocalEnhanceStrength: 'medium',
   enhanceDrums: false,
@@ -273,7 +275,7 @@ describe('stem selection dialog', () => {
     api.getRhythmPackPath.mockResolvedValue('')
     await requestStemSeparationForClip('c1')
     await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', {
-      jobId: 'job-123', useGpu: true, roformerModelPath: FULL_DISPATCH.roformerModelPath,
+      jobId: 'job-123', useGpu: true, gpuProvider: PREFS.gpuProvider, roformerModelPath: FULL_DISPATCH.roformerModelPath,
       rhythmModelPath: undefined
     }))
     expect(api.ensureVocalPack).not.toHaveBeenCalled()
@@ -287,13 +289,13 @@ describe('stem selection dialog', () => {
   it('hands the preload to the confirmed job without cancelling it', async () => {
     await requestStemSeparationForLibraryItem('i1')
     await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', {
-      jobId: 'job-123', useGpu: true, roformerModelPath: FULL_DISPATCH.roformerModelPath,
+      jobId: 'job-123', useGpu: true, gpuProvider: PREFS.gpuProvider, roformerModelPath: FULL_DISPATCH.roformerModelPath,
       rhythmModelPath: FULL_DISPATCH.rhythmModelPath
     }))
     toggleStemSelection('vocals')
     await confirmStemSelection()
     expect(sendMock).toHaveBeenLastCalledWith('STEM_SEPARATE', expect.objectContaining({
-      jobId: 'job-123', stems: ['vocals']
+      jobId: 'job-123', stems: ['vocals'], gpuProvider: PREFS.gpuProvider
     }))
     expect(sendMock).toHaveBeenCalledTimes(2)
   })

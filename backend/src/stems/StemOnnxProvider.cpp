@@ -115,10 +115,15 @@ bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options,
 } // namespace
 
 #ifdef SILVERDAW_WINDOWS_ML
-StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& options, juce::String& registered)
+StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& options, juce::String& registered,
+                                       const juce::String& requested)
 {
-    const auto selected = stems::activateInstalledWindowsMLProvider();
-    if (!selected || !selected->installed) return {};
+    const auto selected = stems::activateInstalledWindowsMLProvider(requested);
+    if (!selected || !selected->installed)
+    {
+        if (requested != "auto") log::warn("stems", requested + " unavailable; trying DirectML.");
+        return {};
+    }
 
     const auto& name = selected->name;
     if (registered != name)

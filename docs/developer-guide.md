@@ -3164,21 +3164,29 @@ failure does not switch models. GPU recovery changes the execution provider
 or its memory settings, not the selected model.
 
 **CPU only** is the default (`stems.useGpu` off). With GPU acceleration on,
-the engine prefers a locally installed Windows ML provider, then DirectML,
-then CPU. The MSVC GPU build loads ONNX Runtime and the Windows ML catalogue
+**Automatic** prefers an installed Windows ML provider, then DirectML,
+then CPU. Choosing a specific Windows ML provider tries only that provider
+before DirectML and CPU. Choosing **DirectML** bypasses Windows ML provider
+selection. The MSVC GPU build loads ONNX Runtime and the Windows ML catalogue
 from the same compatible x64 Windows App Runtime 2 framework installed by
 Windows or the Store. Its ONNX Runtime can be newer than the bundled 1.24.4
 ABI. If the framework is absent or incompatible, the bundled ONNX Runtime
 and `DirectML.dll` still support offline CPU and GPU use on Windows 10.
 
-Preferences ▸ Stems sends `STEM_PROVIDER_QUERY`. The backend looks for
-certified NVIDIA TensorRT RTX, AMD GPU or Intel OpenVINO providers, preferring
-one already installed. Only **Download Provider** sends `STEM_PROVIDER_INSTALL`
-with the offered name. The worker checks it against the catalogue again before
-asking Windows to install it. `STEM_PROVIDER_CANCEL` requests cancellation;
-`STEM_PROVIDER_STATUS` reports availability, download, installation or error.
-Preload and separation never request installation. Neither the provider nor
-the runtime is a separate model or a replacement for the graphics driver.
+**Preferences ▸ Stems** sends `STEM_PROVIDER_QUERY`. `STEM_PROVIDER_STATUS`
+lists certified providers matching a hardware adapter, installed first in
+automatic selection order (NVIDIA TensorRT RTX, AMD GPU, Intel OpenVINO).
+It includes versions when available, the current download and any error.
+Only **Install** sends `STEM_PROVIDER_INSTALL` with an offered name. The
+worker checks it against the catalogue again before asking Windows to
+install it. `STEM_PROVIDER_CANCEL` requests cancellation. Installation
+is immediate; **Save** applies the choice without removing any provider.
+
+`STEM_PRELOAD` and `STEM_SEPARATE` share the same `gpuProvider` preference
+and never request installation. `STEM_PROGRESS.gpuProvider` identifies
+the actual GPU provider, including switches to DirectML during recovery.
+Neither the provider nor the runtime is a separate model or a replacement
+for the graphics driver.
 
 An installed provider can be `NotReady` in a fresh process. The backend
 activates it before registering the library. `StemOnnxProvider.cpp` selects
@@ -3188,7 +3196,7 @@ OpenVINO work can appear on Compute instead of 3D. Silverdaw requests one
 low-priority GPU stream with kernel reuse to leave room for desktop rendering.
 A provider failure, no assigned GPU nodes or non-finite output causes a
 retry via DirectML without redoing prior
-chunks. A successful provider installation invalidates cached GPU settings
+chunks. Installing or switching providers invalidates cached GPU settings
 at the next configuration, not mid-inference.
 
 The Preferences ▸ Stems toggle is enabled unless a GPU probe
@@ -5053,6 +5061,8 @@ Persisted fields:
 - **Show Developer Tools** — enables DevTools shortcuts independently of file
   logging.
 - **Stem-separation settings** — `stems.useGpu` (GPU acceleration, default off),
+  `stems.gpuProvider` (`auto` by default, `directml` or a supported Windows ML
+  execution provider name),
   `stems.preloadModels` (load installed models in the picker, default on),
   `stems.quality` (last preset, initially Balanced),
   `stems.useBackupModel` (force the htdemucs backup for every stem,

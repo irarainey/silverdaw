@@ -66,6 +66,7 @@ const {
   autosaveEnabled,
   autosaveIntervalSeconds,
   useGpuForStems,
+  gpuProvider,
   preloadModels,
   useBackupModel,
   enhanceVocals,
@@ -285,6 +286,7 @@ function onMidiInputEnabled(identifier: string, enabled: boolean): void {
             <PreferencesStemsTab
               v-else-if="activeTab === 'stems'"
               v-model:use-gpu-for-stems="useGpuForStems"
+              v-model:gpu-provider="gpuProvider"
               v-model:preload-models="preloadModels"
               v-model:use-backup-model="useBackupModel"
               v-model:enhance-vocals="enhanceVocals"

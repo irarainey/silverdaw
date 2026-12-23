@@ -1,5 +1,6 @@
 // Cross-process IPC/contextBridge shapes shared by main, preload and renderer.
 
+import type { StemGpuPreference } from './bridge/stemProviders'
 import type { StemQuality, VocalEnhanceStrength, DrumEnhanceStrength, BassEnhanceStrength, OtherEnhanceStrength } from './bridge/outbound'
 
 export type DiagnosticLogsResult =
@@ -256,6 +257,7 @@ export interface StemGpuStatus {
 /** Persisted stem-separation preferences surfaced to the renderer. */
 export interface StemPrefsDto {
   useGpu: boolean
+  gpuProvider: StemGpuPreference
   preloadModels: boolean
   quality: StemQuality
   useBackupModel: boolean

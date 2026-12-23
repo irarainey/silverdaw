@@ -8,8 +8,6 @@ interface StrengthOption {
 }
 
 const props = defineProps<{
-  /** Section heading (e.g. "Vocal cleanup"). */
-  title: string
   /** Primary checkbox label. */
   checkboxLabel: string
   /** Explanatory copy shown under the checkbox. */
@@ -38,9 +36,6 @@ function onStrengthChange(value: StemEnhanceStrength): void {
 
 <template>
   <div>
-    <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
-      {{ title }}
-    </h2>
     <label class="flex cursor-pointer items-start gap-3">
       <input
         type="checkbox"
@@ -48,15 +43,15 @@ function onStrengthChange(value: StemEnhanceStrength): void {
         class="mt-0.5 h-4 w-4 cursor-pointer accent-sky-500"
         @change="onEnabledChange"
       >
-      <span class="flex-1">
-        <span class="block font-medium text-zinc-200">{{ checkboxLabel }}</span>
-        <span class="mt-0.5 block text-zinc-500">{{ description }}</span>
-      </span>
+      <span class="w-12 shrink-0 font-medium text-zinc-200">{{ checkboxLabel }}</span>
+      <span class="flex-1 text-zinc-500">{{ description }}</span>
     </label>
 
     <div
       v-if="props.enabled"
-      class="mt-3 space-y-2"
+      class="mt-2 ml-7 grid grid-cols-3 gap-2"
+      role="radiogroup"
+      :aria-label="`${checkboxLabel} cleanup strength`"
     >
       <label
         v-for="option in options"
@@ -71,10 +66,10 @@ function onStrengthChange(value: StemEnhanceStrength): void {
           class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           @change="onStrengthChange(option.value)"
         >
-        <span class="min-w-0 flex-1 truncate leading-tight">
-          <span class="font-medium text-zinc-200">{{ option.label }}</span>
-          <span class="text-zinc-500"> — {{ option.hint }}</span>
-        </span>
+        <span
+          class="font-medium text-zinc-200"
+          :title="option.hint"
+        >{{ option.label }}</span>
       </label>
     </div>
   </div>

@@ -32,7 +32,8 @@ class StemOnnxSessions
 {
 public:
     StemOnnxSessions();
-    bool configure(bool requestGpu);
+    bool configure(const StemSeparationRequest& request);
+    juce::String gpuProvider() const { return provider.usesGpu ? provider.name() : juce::String{}; }
     void clear() noexcept;
     double vocalChunkWeight() const { return timings.vocalWeight(provider.usesGpu); }
     bool singleGpuModel() const noexcept { return provider.usesGpu && (provider.unifiedMemory || lowMemoryRetry); }
@@ -54,6 +55,7 @@ private:
     };
 
     Model& load(const StemModelPass& pass, int chunk, size_t tensorCount, bool retry);
+    bool configure(bool requestGpu);
     bool tryWindowsML(const StemModelPass& pass, const std::function<void()>& attempt);
 
     Ort::Env env;
@@ -64,6 +66,7 @@ private:
     StemOnnxProvider provider;
 #ifdef SILVERDAW_WINDOWS_ML
     juce::String registeredProvider;
+    juce::String requestedProvider;
     unsigned providerGeneration = 0;
     bool skipWindowsML = false;
 #endif

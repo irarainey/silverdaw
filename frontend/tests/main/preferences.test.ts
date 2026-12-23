@@ -115,6 +115,14 @@ describe('sanitiseUiPrefs', () => {
 describe('sanitiseStemPrefs', () => {
   const stemBase = buildDefaultPrefs().stems
 
+  it('defaults older GPU preferences to automatic and preserves a valid provider on partial updates', () => {
+    expect(sanitiseStemPrefs({ useGpu: true }, stemBase).gpuProvider).toBe('auto')
+    const selected = sanitiseStemPrefs({ gpuProvider: 'OpenVINOExecutionProvider' }, stemBase)
+    expect(sanitiseStemPrefs({ quality: 'fast' }, selected).gpuProvider).toBe('OpenVINOExecutionProvider')
+    expect(sanitiseStemPrefs({ gpuProvider: 'unknown' }, selected).gpuProvider).toBe('OpenVINOExecutionProvider')
+    expect(sanitiseStemPrefs({ gpuProvider: 'directml' }, selected).gpuProvider).toBe('directml')
+  })
+
   it('enables preloading for older preferences and preserves an explicit opt-out', () => {
     expect(sanitiseStemPrefs({ useGpu: true }, stemBase).preloadModels).toBe(true)
     const disabled = sanitiseStemPrefs({ preloadModels: false }, stemBase)

@@ -292,11 +292,19 @@ void testWindowsMLProviderSelection()
     const stems::WindowsMLProvider generic{"WebGpuExecutionProvider", {}, true, {}};
     const stems::WindowsMLProvider missing{"NvTensorRtRtxExecutionProvider", {}, false, {}};
     const stems::WindowsMLProvider ready{"OpenVINOExecutionProvider", {}, true, {}};
-    require(!stems::selectWindowsMLProvider({npu, generic}), "only hardware-specific GPU providers qualify");
-    const auto offer = stems::selectWindowsMLProvider({npu, missing});
-    require(offer && offer->name == missing.name && !offer->installed, "offer the missing GPU package");
-    const auto chosen = stems::selectWindowsMLProvider({missing, generic, ready});
+    const stems::WindowsMLProvider amd{"AMDGPUExecutionProvider", {}, true, {}};
+    const stems::WindowsMLProvider duplicate{"OpenVINOExecutionProvider", {}, false, {}};
+    const auto rows = stems::orderWindowsMLProviders({npu, missing, generic, duplicate, ready, amd});
+    require(rows.size() == 3 && rows.front().name == amd.name, "list compatible providers once in priority order");
+    const auto offer = stems::selectWindowsMLProvider(rows, missing.name);
+    require(offer && !offer->installed, "offer a download even when another provider is installed");
+    const auto chosen = stems::selectWindowsMLProvider(rows, ready.name);
     require(chosen && chosen->name == ready.name && chosen->installed, "use an installed provider before a download");
+    const auto automatic = stems::selectWindowsMLProvider(rows, "auto");
+    require(automatic && automatic->name == amd.name, "automatic prefers installed providers");
+    require(!stems::selectWindowsMLProvider({missing}, "auto") &&
+            !stems::selectWindowsMLProvider({amd}, ready.name) && !stems::selectWindowsMLProvider(rows, "directml"),
+            "do not substitute another Windows ML provider or trigger a download");
 }
 #endif
 

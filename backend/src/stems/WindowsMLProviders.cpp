@@ -62,7 +62,8 @@ BOOL CALLBACK collect(WinMLEpHandle /*provider*/, const WinMLEpInfo* info, void*
     {
         auto& providers = *static_cast<std::vector<WindowsMLProvider>*>(context);
         providers.push_back({juce::String::fromUTF8(info->name), {}, info->readyState != WinMLEpReadyState_NotPresent,
-                             juce::String::fromUTF8(info->packageFamilyName)});
+                             juce::String::fromUTF8(info->packageFamilyName),
+                             info->version ? juce::String::fromUTF8(info->version) : juce::String{}});
     }
     return TRUE;
 }
@@ -97,15 +98,24 @@ public:
         if (SUCCEEDED(apartment)) RoUninitialize();
     }
 
-    std::optional<WindowsMLProvider> preferred(bool activateInstalled = false)
+    std::optional<std::vector<WindowsMLProvider>> list() const
     {
         std::vector<WindowsMLProvider> providers;
         if (!handle || !succeeded(api().enumerate(handle, collect, &providers), "discovery")) return {};
-        providers.erase(std::remove_if(providers.begin(), providers.end(), [](const auto& candidate)
+        auto ordered = orderWindowsMLProviders(providers);
+        ordered.erase(std::remove_if(ordered.begin(), ordered.end(), [](const auto& candidate)
         {
-            return candidate.name == "OpenVINOExecutionProvider" && !hasAdapter(0x8086);
-        }), providers.end());
-        auto selected = selectWindowsMLProvider(providers);
+            const auto* spec = windowsMLGpuSpec(candidate.name);
+            return !spec || !hasAdapter(spec->vendor);
+        }), ordered.end());
+        return ordered;
+    }
+
+    std::optional<WindowsMLProvider> lookup(const juce::String& requested, bool activateInstalled = false)
+    {
+        const auto providers = list();
+        if (!providers) return {};
+        auto selected = selectWindowsMLProvider(*providers, requested);
         if (!selected || !succeeded(api().find(handle, selected->name.toRawUTF8(), selected->family.toRawUTF8(),
                                                &provider), "lookup") ||
             !provider)
@@ -145,34 +155,48 @@ private:
 };
 } // namespace
 
-std::optional<WindowsMLProvider> selectWindowsMLProvider(const std::vector<WindowsMLProvider>& providers)
+std::vector<WindowsMLProvider> orderWindowsMLProviders(const std::vector<WindowsMLProvider>& providers)
 {
-    // Prefer a ready hardware-specific implementation over any download.
-    for (const bool installed : {true, false})
-        for (const auto* name : {"NvTensorRtRtxExecutionProvider", "AMDGPUExecutionProvider",
-                                "OpenVINOExecutionProvider"})
-            for (const auto& candidate : providers)
-                if (candidate.installed == installed && candidate.name == name)
-                    return candidate;
+    std::vector<WindowsMLProvider> result;
+    for (const auto& spec : gpuProviders)
+    {
+        const WindowsMLProvider* match = nullptr;
+        for (const auto& row : providers)
+        {
+            if (row.name != spec.name) continue;
+            match = &row;
+            if (row.installed) break;
+        }
+        if (match) result.push_back(*match);
+    }
+    std::stable_partition(result.begin(), result.end(), [](const auto& row) { return row.installed; });
+    return result;
+}
+
+std::optional<WindowsMLProvider> selectWindowsMLProvider(const std::vector<WindowsMLProvider>& providers,
+                                                       const juce::String& requested)
+{
+    for (const auto& row : providers)
+        if (requested == row.name || (requested == "auto" && row.installed)) return row;
     return {};
 }
 
-std::optional<WindowsMLProvider> findWindowsMLProvider()
+std::optional<std::vector<WindowsMLProvider>> findWindowsMLProviders()
 {
-    if (!api().available()) return {};
-    return Catalog{}.preferred();
+    if (!api().available()) return std::vector<WindowsMLProvider>{};
+    return Catalog{}.list();
 }
 
-std::optional<WindowsMLProvider> activateInstalledWindowsMLProvider()
+std::optional<WindowsMLProvider> activateInstalledWindowsMLProvider(const juce::String& requested)
 {
     if (!api().available()) return {};
-    return Catalog{}.preferred(true);
+    return Catalog{}.lookup(requested, true);
 }
 
 bool installWindowsMLProvider(const juce::String& requested, const std::function<bool()>& cancelled)
 {
     Catalog catalog;
-    const auto selected = catalog.preferred();
+    const auto selected = catalog.lookup(requested);
     if (!selected || selected->name != requested || cancelled()) return false;
     if (selected->installed) return true;
 

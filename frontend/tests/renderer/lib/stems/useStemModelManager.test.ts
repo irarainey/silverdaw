@@ -37,6 +37,15 @@ describe('useStemModelManager', () => {
     expect(mgr.models.value.htdemucs?.installed).toBe(false)
   })
 
+  it('distinguishes a failed GPU check from no compatible GPU and still loads the models', async () => {
+    stubSilverdaw({ getStemGpuStatus: vi.fn().mockRejectedValue(new Error('Unavailable')) })
+    const mgr = useStemModelManager()
+    await mgr.refresh()
+    expect(mgr.gpu.value).toBeNull()
+    expect(mgr.gpuError.value).toBe(true)
+    expect(mgr.models.value.htdemucs?.installed).toBe(false)
+  })
+
   it('locate validates a chosen directory and refreshes', async () => {
     const mgr = useStemModelManager()
     await mgr.locate('htdemucs')

@@ -70,6 +70,19 @@ describe('stemSeparationState', () => {
     clearStemSeparationState()
   })
 
+  it('shows the actual GPU provider across retries and clears its name on CPU fallback', () => {
+    beginStemSeparation('j1', { sourceItemId: 's1', sourceName: 'Loop' }, ['bass'])
+    const tick = { jobId: 'j1', percent: 0 }
+    applyStemProgress({ ...tick, stage: 'prepare', detail: 'gpu', gpuProvider: 'OpenVINOExecutionProvider' })
+    applyStemProgress({ ...tick, stage: 'load-model' })
+    expect(snapshotStemSeparationState()?.gpuProvider).toBe('OpenVINOExecutionProvider')
+    applyStemProgress({ ...tick, stage: 'load-model', detail: 'gpu-retry', gpuProvider: 'directml' })
+    expect(snapshotStemSeparationState()?.gpuProvider).toBe('directml')
+    applyStemProgress({ ...tick, stage: 'load-model', detail: 'gpu-fallback' })
+    expect(snapshotStemSeparationState()?.gpuProvider).toBeUndefined()
+    clearStemSeparationState()
+  })
+
   it('keeps the GPU retry notice until the failed chunk completes', () => {
     beginStemSeparation('j1', { sourceItemId: 's1', sourceName: 'Loop' }, ['bass'])
     const tick = { jobId: 'j1', percent: 20, chunks: { completed: 1, total: 5 } }

@@ -9,6 +9,7 @@ import {
 } from '@/lib/stemSeparationState'
 import { useFocusTrap } from '@/lib/useFocusTrap'
 import { cancelActiveStemSeparation } from '@/lib/stems/stemSeparationFlow'
+import { GPU_PROVIDER_LABELS } from '@/lib/stems/stemProviderStatus'
 import {
   PROVIDER_NOTICES,
   STEM_LABELS,
@@ -113,7 +114,10 @@ function onCancel(): void {
               v-if="!confirmingClose && state?.provider"
               class="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 font-mono text-[11px] font-medium tracking-wide text-zinc-300"
               role="status"
-            ><span class="sr-only">Separating on </span>{{ state.provider.toUpperCase() }}</span>
+            >
+              <span class="sr-only">Separating on </span>{{ state.provider.toUpperCase() }}
+              <template v-if="state.gpuProvider"> · {{ GPU_PROVIDER_LABELS[state.gpuProvider] }}</template>
+            </span>
           </div>
           <p
             v-if="!confirmingClose && !failure"

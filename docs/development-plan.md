@@ -1307,8 +1307,9 @@ RoFormer packs are downloaded on demand into `%USERPROFILE%\Silverdaw\Models`
 in both development and packaged builds, or located in a user-selected
 directory. GPU acceleration is opt-in (`stems.useGpu` defaults off). The
 renderer disables the option for a software-only GPU probe. The backend
-prefers an installed Windows ML GPU provider and verifies that it was assigned
-work. **Preferences ▸ Stems** can ask Windows to install a compatible provider.
+prefers an installed Windows ML GPU provider in **Automatic** mode and verifies
+that it was assigned work. **Preferences ▸ Stems** lists compatible Windows ML
+providers for installation or selection and offers DirectML as a manual choice.
 The bundled runtime supports DirectML and CPU without Windows ML.
 
 | Approach          | Pros                                      | Cons                                  |

@@ -4,7 +4,8 @@
 
 ### Added
 
-- **Preferences ▸ Stems** lets you install a Windows ML provider for your GPU.
+- **Preferences ▸ Stems** lets you install compatible GPU providers and choose
+  which one to use.
 - You can remove individual models in **Preferences ▸ Stems** to free up disk space.
 - Silverdaw can start loading models while you choose stems.
 - **New Project** shows a spinner while the project opens.
@@ -22,7 +23,7 @@
   as soon as it's ready.
 - Waveforms load faster for newly separated stems.
 - Silverdaw can retry a failed section without restarting the whole separation.
-- The progress dialog shows whether the CPU or GPU is in use, the clip length,
+- The progress dialog shows the CPU or GPU provider in use, the clip length,
   elapsed time and progress for each stem.
 - The progress bar better reflects how long each model takes.
 - Stem separation errors stay on screen until you dismiss them.

@@ -1,33 +1,43 @@
 <script setup lang="ts">
-import { watch } from 'vue'
+import { computed, watch } from 'vue'
 import BusySpinner from '@/components/BusySpinner.vue'
 import { send } from '@/lib/bridgeService'
-import { stemProviderStatus as status } from '@/lib/stems/stemProviderStatus'
+import { GPU_PROVIDER_LABELS as labels, stemProviderStatus as status } from '@/lib/stems/stemProviderStatus'
 import { useTransportStore } from '@/stores/transportStore'
-import type { StemProviderName } from '@shared/bridge-protocol'
+import type { StemGpuPreference, StemProviderName } from '@shared/bridge-protocol'
+import type { StemGpuStatus } from '@shared/types'
 
-defineProps<{ busy: boolean }>()
-
-const labels: Record<StemProviderName, string> = {
-  OpenVINOExecutionProvider: 'Intel OpenVINO',
-  AMDGPUExecutionProvider: 'AMD GPU',
-  NvTensorRtRtxExecutionProvider: 'NVIDIA TensorRT RTX'
-}
+const props = defineProps<{ gpu: StemGpuStatus; busy: boolean }>()
+const enabled = defineModel<boolean>('enabled', { required: true })
+const provider = defineModel<StemGpuPreference>('provider', { required: true })
 const transport = useTransportStore()
+
+const choices = computed(() => {
+  const installed = status.value?.providers.filter(row => row.installed) ?? []
+  const preferred = installed[0]?.name ?? 'directml'
+  return [
+    { name: 'auto', hint: status.value?.error ? '' : `Prefers ${labels[preferred]}` },
+    ...installed.map(row => ({ name: row.name, hint: `Installed${row.version ? ` · ${row.version}` : ''}` })),
+    { name: 'directml', hint: 'Built in' }
+  ] as const
+})
+const available = computed(() => status.value?.providers.filter(row => !row.installed) ?? [])
+const unavailable = computed(() => !choices.value.some(row => row.name === provider.value))
+
+function disconnected(): void {
+  status.value = { providers: [], error: 'Could not reach the audio engine.' }
+}
 
 function check(): void {
   status.value = undefined
-  if (transport.connected && !send('STEM_PROVIDER_QUERY')) disconnected()
+  if (transport.connected && props.gpu.available && !send('STEM_PROVIDER_QUERY')) disconnected()
 }
 
-function disconnected(): void {
-  status.value = { state: 'failed', error: 'Could not reach the audio engine.' }
-}
-
-function download(): void {
-  if (status.value?.state !== 'available') return
-  const { name } = status.value
-  if (send('STEM_PROVIDER_INSTALL', { name })) status.value = { state: 'downloading', name }
+function install(name: StemProviderName): void {
+  const current = status.value
+  if (props.busy || !current || current.downloading ||
+    !current.providers.some(row => row.name === name && !row.installed)) return
+  if (send('STEM_PROVIDER_INSTALL', { name })) status.value = { providers: current.providers, downloading: name }
   else disconnected()
 }
 
@@ -35,49 +45,146 @@ function cancel(): void {
   if (!send('STEM_PROVIDER_CANCEL')) disconnected()
 }
 
-watch(() => transport.connected, check, { immediate: true })
+watch([() => transport.connected, () => props.gpu.available], check, { immediate: true })
 </script>
 
 <template>
-  <div
-    v-if="transport.connected && status?.state !== 'unavailable'"
-    class="mt-2 ml-7 flex items-center gap-2 text-[11px] text-zinc-400"
-    aria-live="polite"
-  >
-    <template v-if="!status">
-      <BusySpinner /> Checking for a Windows ML provider…
-    </template>
-    <template v-else-if="status.state === 'failed'">
-      <span class="text-red-400">{{ status.error }}</span>
-      <button
-        type="button"
-        class="dialog-btn-cancel ml-auto py-1 text-[11px] outline-none focus:border-sky-500"
-        @click="check"
+  <div>
+    <div class="mb-2 flex items-center justify-between gap-3">
+      <h2 class="shrink-0 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+        Hardware acceleration
+      </h2>
+      <span
+        v-if="gpu.available && gpu.name"
+        class="truncate text-[11px] text-zinc-400"
+        :title="gpu.name"
+      >{{ gpu.name }}</span>
+    </div>
+    <label
+      class="flex items-start gap-3"
+      :class="gpu.available ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'"
+    >
+      <input
+        v-model="enabled"
+        type="checkbox"
+        :disabled="!gpu.available"
+        class="mt-0.5 h-4 w-4 cursor-pointer accent-sky-500 disabled:cursor-not-allowed"
       >
-        Check Again
-      </button>
-    </template>
-    <template v-else-if="status.state === 'available'">
-      <span>Windows can download and install {{ labels[status.name] }} for your GPU. This is optional.</span>
-      <button
-        type="button"
-        :disabled="busy"
-        class="dialog-btn-primary ml-auto shrink-0 py-1 text-[11px] outline-none focus:border-sky-400"
-        @click="download"
+      <span class="flex-1">
+        <span class="block font-medium text-zinc-200">Use GPU acceleration for stem separation</span>
+        <span class="mt-0.5 block text-zinc-500">
+          <template v-if="gpu.available">
+            {{ enabled ? 'Turn this off if separation fails or the display resets.' : 'Off uses only the CPU.' }}
+          </template>
+          <template v-else>No compatible GPU was detected, so separation runs on the CPU.</template>
+        </span>
+      </span>
+    </label>
+    <fieldset
+      v-if="gpu.available"
+      class="mt-3 min-w-0 space-y-2 text-xs text-zinc-400"
+    >
+      <legend class="mb-1 font-medium text-zinc-200">
+        GPU provider
+      </legend>
+      <p v-if="!transport.connected">
+        Waiting for the audio engine…
+      </p>
+      <p
+        v-else-if="!status"
+        role="status"
+        class="flex items-center gap-2"
       >
-        Download Provider
-      </button>
-    </template>
-    <template v-else-if="status.state === 'downloading'">
-      <BusySpinner /> Downloading and installing {{ labels[status.name] }}…
-      <button
-        type="button"
-        class="dialog-btn-cancel ml-auto shrink-0 py-1 text-[11px] outline-none focus:border-sky-500"
-        @click="cancel"
-      >
-        Cancel Download
-      </button>
-    </template>
-    <span v-else-if="status.state === 'installed'">Windows ML provider installed: {{ labels[status.name] }}.</span>
+        <BusySpinner /> Checking for Windows ML providers…
+      </p>
+      <template v-else>
+        <label
+          v-for="choice in choices"
+          :key="choice.name"
+          class="flex cursor-pointer items-center gap-3 rounded-md border bg-zinc-950/40 px-3 py-2.5"
+          :class="provider === choice.name ? 'border-sky-500/50' : 'border-zinc-800 hover:border-zinc-700'"
+        >
+          <input
+            v-model="provider"
+            type="radio"
+            name="stem-gpu-provider"
+            :value="choice.name"
+            :aria-label="labels[choice.name]"
+            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
+          >
+          <span class="shrink-0 font-medium text-zinc-200">{{ labels[choice.name] }}</span>
+          <span class="ml-auto truncate text-[11px]">{{ choice.hint }}</span>
+        </label>
+        <div
+          v-if="available.length"
+          class="space-y-2 border-t border-zinc-800 pt-2"
+        >
+          <p class="text-[11px]">
+            Available from Windows ML
+          </p>
+          <div
+            v-for="row in available"
+            :key="row.name"
+            class="flex items-center gap-2"
+          >
+            <span class="mr-auto truncate font-medium text-zinc-200">{{ labels[row.name] }}</span>
+            <template v-if="status.downloading === row.name">
+              <span
+                role="status"
+                class="flex items-center gap-2"
+              ><BusySpinner /> Installing…</span>
+              <button
+                type="button"
+                class="dialog-btn-cancel py-1 text-[11px] outline-none focus:border-sky-500"
+                @click="cancel"
+              >
+                Cancel Download
+              </button>
+            </template>
+            <button
+              v-else
+              type="button"
+              :aria-label="`Install ${labels[row.name]}`"
+              :disabled="busy || !!status.downloading"
+              class="dialog-btn-primary shrink-0 py-1 text-[11px] outline-none focus:border-sky-400"
+              @click="install(row.name)"
+            >
+              Install
+            </button>
+          </div>
+        </div>
+        <div
+          v-if="status.error"
+          role="alert"
+          class="flex items-center gap-2"
+        >
+          <span class="text-red-400">{{ status.error }}</span>
+          <button
+            type="button"
+            class="dialog-btn-cancel ml-auto shrink-0 py-1 text-[11px] outline-none focus:border-sky-500"
+            @click="check"
+          >
+            Check Again
+          </button>
+        </div>
+        <p
+          v-else-if="unavailable"
+          class="text-amber-300"
+        >
+          {{ labels[provider] }} is unavailable. Silverdaw will try DirectML instead.
+        </p>
+        <p class="text-[11px] text-zinc-500">
+          <template v-if="available.length">
+            Install downloads a provider now. Save applies your choice.
+          </template>
+          <template v-else-if="provider === 'directml'">
+            DirectML skips Windows ML. If needed, Silverdaw uses the CPU.
+          </template>
+          <template v-else>
+            If Windows ML can't run, Silverdaw tries DirectML, then the CPU.
+          </template>
+        </p>
+      </template>
+    </fieldset>
   </div>
 </template>
