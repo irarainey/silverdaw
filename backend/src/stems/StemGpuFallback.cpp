@@ -21,9 +21,9 @@ StemGpuFault classifyStemGpuFault(const juce::String& message)
     return outOfMemory ? StemGpuFault::OutOfMemory : StemGpuFault::Other;
 }
 
-bool StemGpuFallbackState::shouldUseGpu(bool requested) const noexcept
+bool StemGpuFallbackState::shouldUseGpu(bool requested, bool windowsMLCandidate) const noexcept
 {
-    return requested && ! quarantined;
+    return requested && (windowsMLCandidate || !quarantined);
 }
 
 bool StemGpuFallbackState::isQuarantined() const noexcept

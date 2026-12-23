@@ -27,6 +27,7 @@
 - The progress dialog shows the CPU or GPU provider in use, the clip length,
   elapsed time and progress for each stem.
 - The progress bar accounts for cleanup after the last chunk is processed.
+- Drum and bass cleanup can run while vocal cleanup finishes.
 - Stem separation errors stay on screen until you dismiss them.
 - Diagnostic logs show how long each step takes and each model's input and
   output levels.
@@ -34,6 +35,9 @@
 ### Fixed
 
 - Fixed crashes and silent stems on some graphics cards.
+- Switching GPU providers works after a DirectML failure.
+- Cancelling a model download in Preferences no longer interrupts a shared
+  download in the stem dialog.
 - Stems stay in sync with trimmed clips and keep their pitch, warp and reverse
   settings.
 - Stem separation no longer cuts off audio at the start or end of a clip.

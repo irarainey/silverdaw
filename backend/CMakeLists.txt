@@ -658,7 +658,7 @@ if(SILVERDAW_ENABLE_STEM_SEPARATION)
                 src/stems/WindowsMLRuntime.cpp src/stems/WindowsMLProviders.cpp)
             target_include_directories(silverdaw_backend_core PRIVATE "${winml_sdk_SOURCE_DIR}/include")
             target_compile_definitions(silverdaw_backend_core PUBLIC SILVERDAW_WINDOWS_ML=1)
-            target_link_libraries(silverdaw_backend_core PUBLIC runtimeobject onecoreuap)
+            target_link_libraries(silverdaw_backend_core PUBLIC runtimeobject onecoreuap d3d12)
         endif()
         set_source_files_properties(src/stems/GpuRoformerGraph.cpp PROPERTIES
             INCLUDE_DIRECTORIES "${protozero_SOURCE_DIR}/include")

@@ -8,7 +8,7 @@ namespace silverdaw
 
 class StemOnnxSessions;
 enum class StemModelState { Loading, GpuRetry, CpuFallback, Ready };
-using StemModelStateFn = std::function<void(StemModelState)>;
+using StemModelStateFn = std::function<void(StemModelState, const juce::String& gpuProvider)>;
 
 bool isUnsafeStemGpuDriver(unsigned int vendorId, unsigned int deviceId, const juce::String& driverVersion);
 enum class StemGpuFault { Other, DeviceLost, OutOfMemory };
@@ -17,7 +17,7 @@ StemGpuFault classifyStemGpuFault(const juce::String& message);
 class StemGpuFallbackState
 {
 public:
-    bool shouldUseGpu(bool requested) const noexcept;
+    bool shouldUseGpu(bool requested, bool windowsMLCandidate = false) const noexcept;
     bool isQuarantined() const noexcept;
     void quarantine() noexcept;
 

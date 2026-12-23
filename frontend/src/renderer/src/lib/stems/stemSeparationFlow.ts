@@ -18,8 +18,7 @@ import {
 import { forgetStemJob, registerStemJob } from '@/lib/stems/createStemTracks'
 import {
   startDownloadRun,
-  type DownloadRunHandle,
-  type DownloadSource
+  type DownloadRunHandle
 } from '@/lib/stems/stemModelDownloadRunner'
 import { MODEL_SOURCES, type StemModelKind, type StemModelSource } from '@/lib/stems/stemModelSources'
 import { resolveStemRuntime, startStemPreload } from '@/lib/stems/stemModelPreload'
@@ -439,14 +438,7 @@ export async function confirmModelDownload(): Promise<void> {
   const runToken = Symbol('model-download-run')
   activeRunId = runToken
 
-  const downloadSources: DownloadSource[] = sources.map(({ src, totalBytes, presentBytes }) => ({
-    totalBytes,
-    presentBytes,
-    ensure: () => src.ensure(),
-    onProgress: (handler: (p: { receivedBytes: number; fileName: string }) => void) =>
-      src.onProgress((p) => handler({ receivedBytes: p.receivedBytes, fileName: p.fileName })),
-    cancel: () => src.cancel()
-  }))
+  const downloadSources = sources.map((entry) => entry.src.download(entry))
 
   const { handle, done } = startDownloadRun(downloadSources, (progress) => {
     if (activeRunId !== runToken) return

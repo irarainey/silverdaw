@@ -45,6 +45,7 @@ struct StemProgressBand
     bool overlapsVocals = false;
 
     double percentAtChunk(int completed, int vocalCleanupPercent = -1) const;
+    double percentAfterRhythm(double foreground, int vocalCleanupPercent) const;
 };
 
 struct StemProgressPlan

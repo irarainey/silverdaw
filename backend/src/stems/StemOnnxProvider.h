@@ -15,6 +15,11 @@ struct StemOnnxProvider
     juce::String windowsML;
 
     bool isOpenVino() const { return windowsML == "OpenVINOExecutionProvider"; }
+    bool isDirectML() const noexcept { return usesGpu && windowsML.isEmpty(); }
+    bool singleGpuModel(bool directMLMemoryRetry) const noexcept
+    {
+        return (usesGpu && unifiedMemory) || (isDirectML() && directMLMemoryRetry);
+    }
     juce::String name() const { return windowsML.isNotEmpty() ? windowsML : juce::String(usesGpu ? "directml" : "cpu"); }
 };
 

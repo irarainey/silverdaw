@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 #include <rnnoise.h>
@@ -66,15 +67,11 @@ bool resampleMono(const float* in, int inLen, double inRate, double outRate,
 bool denoiseMono48k(const std::vector<float>& src, std::vector<float>& dst,
                     const std::function<void(double)>& onFrameProgress)
 {
-    DenoiseState* st = rnnoise_create(nullptr);
-    if (st == nullptr) return false;
+    const std::unique_ptr<DenoiseState, decltype(&rnnoise_destroy)> state(rnnoise_create(nullptr), rnnoise_destroy);
+    if (!state) return false;
 
     const int frame = rnnoise_get_frame_size();
-    if (frame <= 0)
-    {
-        rnnoise_destroy(st);
-        return false;
-    }
+    if (frame <= 0) return false;
 
     const size_t n = src.size();
     const auto frameSz = static_cast<size_t>(frame);
@@ -99,14 +96,13 @@ bool denoiseMono48k(const std::vector<float>& src, std::vector<float>& dst,
             const size_t idx = pos + i;
             in[i] = (idx < n) ? src[idx] * kPcmScale : 0.0F;
         }
-        rnnoise_process_frame(st, out.data(), in.data());
+        rnnoise_process_frame(state.get(), out.data(), in.data());
         for (size_t i = 0; i < frameSz; ++i)
             delayed[pos + i] = out[i] / kPcmScale;
         ++frameIdx;
         if (onFrameProgress && (frameIdx % reportEvery == 0))
             onFrameProgress(static_cast<double>(frameIdx) / static_cast<double>(totalFrames));
     }
-    rnnoise_destroy(st);
 
     dst.assign(n, 0.0F);
     for (size_t i = 0; i < n; ++i)

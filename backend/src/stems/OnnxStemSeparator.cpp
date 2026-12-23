@@ -132,25 +132,27 @@ Normalisation computeNormalisation(const juce::AudioBuffer<float>& mixture)
 class OnnxStemSeparator : public StemSeparator
 {
   public:
-    int preloadModels(const StemSeparationRequest& request, const StemCancelFn& stop) override
+    int preloadModels(const StemSeparationRequest& request, const StemPreloadStopFn& stop) override
     {
         sessions.configure(request);
         int count = 0;
-        const auto warm = [&](const juce::String& model, const juce::File& file, size_t tensors, bool roformer)
+        const auto warm = [&](StemPreloadModel kind, const juce::String& model, const juce::File& file, size_t tensors)
         {
-            if (stop() || (count > 0 && sessions.singleGpuModel()) || file == juce::File() || !file.existsAsFile()) return;
-            sessions.preload({request.jobId, model, file, 0, stop, {}, roformer}, tensors);
+            if (stop(StemPreloadModel::Next) || (count > 0 && sessions.singleGpuModel()) ||
+                file == juce::File() || !file.existsAsFile()) return;
+            const StemCancelFn cancel = [&] { return stop(kind); };
+            sessions.preload({request.jobId, model, file, 0, cancel, {}, kind != StemPreloadModel::BackupVocals}, tensors);
             ++count;
         };
         if (request.modelDir != juce::File())
         {
             // The backup uses separate specialists. Don't load all four speculatively.
-            warm("htdemucs-vocals", modelFileFor(request.modelDir, "vocals"), 1, false);
+            warm(StemPreloadModel::BackupVocals, "htdemucs-vocals", modelFileFor(request.modelDir, "vocals"), 1);
         }
         else
         {
-            warm("vocals", request.roformerModelFile, 1, true);
-            warm("rhythm", request.rhythmModelFile, 2, true);
+            warm(StemPreloadModel::Vocals, "vocals", request.roformerModelFile, 1);
+            warm(StemPreloadModel::Rhythm, "rhythm", request.rhythmModelFile, 2);
         }
         return count;
     }
@@ -246,13 +248,21 @@ class OnnxStemSeparator : public StemSeparator
         const auto plan = makeStemProgressPlan(request, numSamples, stride, overlap, haveVocalPack, haveRhythmPack,
                                                sessions.progressTimings(), usingGpu);
         std::array<double, kStemNames.size()> cleanupMs{};
+        const auto& rhythmBand = plan.bands[isSelected("drums") ? 1 : 2];
+        bool rhythmDone = false;
+        std::atomic<int> vocalPercent{-1};
         StemProgress progress{"prepare", plan.bands.front().base, "", 0, plan.chunks};
+        progress.gpuProvider = preparing.gpuProvider;
         const auto onProgress = [&](const char* stage, double percent, const char* detail)
         {
+            if (rhythmDone && rhythmBand.overlapsVocals)
+            {
+                progress.vocalCleanupPercent = vocalPercent.load();
+                percent = rhythmBand.percentAfterRhythm(percent, progress.vocalCleanupPercent);
+            }
             progress.stage = stage;
             progress.percent = percent;
             progress.detail = detail;
-            progress.gpuProvider = sessions.gpuProvider();
             report(progress);
         };
         report(progress);
@@ -281,7 +291,6 @@ class OnnxStemSeparator : public StemSeparator
         // model run, so run it lazily on the first of the two and cache both; the
         // second stem is then served from the cache without a second inference.
         BsRoformerRhythmStems rhythmStems;
-        bool rhythmDone = false;
 
         const bool removeVocalsBeforeRhythm = haveVocalPack && useRhythmPack;
 
@@ -316,14 +325,22 @@ class OnnxStemSeparator : public StemSeparator
             timer.finish();
         };
         // Only the job thread reports progress and publishes files.
-        std::atomic<int> vocalPercent{-1};
         PendingStemVocalCleanup vocalCleanup(shouldCancel, finishStem);
+        const auto finishRhythm = [&]
+        {
+            vocalCleanup.publishIfReady(true, [&]
+            {
+                if (vocalPercent.load() != progress.vocalCleanupPercent || juce::String(progress.detail) != "vocals")
+                    onProgress("cleanup", plan.bands.back().base, "vocals");
+            });
+        };
 
         for (size_t s = 0; s < kStemNames.size(); ++s)
         {
             const auto* stem = kStemNames[s];
             if (! isSelected(stem)) continue;
             throwIfStemCancelled(shouldCancel);
+            if (juce::String(stem) == "other") finishRhythm();
             const auto& band = plan.bands[s];
             const double stemBase = band.base;
             const double stemSpan = band.separation + band.cleanup;
@@ -342,8 +359,9 @@ class OnnxStemSeparator : public StemSeparator
                 const bool waitingForVocals = finished && band.overlapsVocals && progress.vocalCleanupPercent < 100;
                 onProgress(finished ? "cleanup" : "separate", percent, waitingForVocals ? "vocals" : sepDetail);
             };
-            const auto modelState = [&](StemModelState state)
+            const auto modelState = [&](StemModelState state, const juce::String& gpuProvider)
             {
+                progress.gpuProvider = gpuProvider;
                 const char* detail = sepDetail;
                 if (state == StemModelState::GpuRetry) detail = "gpu-retry";
                 if (state == StemModelState::CpuFallback) detail = "gpu-fallback";
@@ -601,10 +619,10 @@ class OnnxStemSeparator : public StemSeparator
             padding.clearFrom(stemBuffer);
             writeStemWav(tempFile, stemBuffer, shouldCancel);
             write.finish();
-            finishStem(resultFile);
+            vocalCleanup.publishAfterVocals(resultFile);
         }
 
-        vocalCleanup.publishIfReady(true);
+        finishRhythm();
         sessions.progressTimings().recordCleanup(usingGpu, request, numSamples, cleanupMs);
         onProgress("write", 100.0, "");
         completed = true;

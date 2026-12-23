@@ -836,6 +836,59 @@ describe('abandonActiveStemSeparation', () => {
 })
 
 describe('model download concurrency', () => {
+  it('keeps separation downloading when Preferences detaches and replays the latest progress', async () => {
+    const { useStemQualityModels } = await import('@/lib/stems/useStemQualityModels')
+    const preferences = useStemQualityModels()
+    packsMissing(800, 400)
+    let finishVocal!: (v: EnsureResult) => void
+    let finishRhythm!: (v: EnsureResult) => void
+    api.ensureVocalPack.mockReturnValue(new Promise<EnsureResult>((resolve) => { finishVocal = resolve }))
+    api.ensureRhythmPack.mockReturnValue(new Promise<EnsureResult>((resolve) => { finishRhythm = resolve }))
+    const preferenceRun = preferences.downloadQualityModels()
+    await vi.waitFor(() => expect(api.ensureVocalPack).toHaveBeenCalledOnce())
+    const tick = { receivedBytes: 300, totalBytes: 800, fileName: 'vocal', fileIndex: 0, fileCount: 2 }
+    progressHandlers.vocal?.(tick)
+    await startClipSeparation()
+    const separationRun = confirmModelDownload()
+    expect(useStemModelFlow().value?.receivedBytes).toBe(300)
+    expect(api.onVocalPackDownloadProgress).toHaveBeenCalledOnce()
+    preferences.cancelQualityDownload()
+    await preferenceRun
+    expect(api.cancelVocalPackDownload).not.toHaveBeenCalled()
+    progressHandlers.vocal?.({ ...tick, receivedBytes: 600 })
+    expect(preferences.qualityPercent.value).toBe(25)
+    expect(useStemModelFlow().value?.receivedBytes).toBe(600)
+    finishVocal({ ok: true })
+    finishRhythm({ ok: true })
+    await separationRun
+    expect(api.ensureVocalPack).toHaveBeenCalledOnce()
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', FULL_DISPATCH)
+  })
+
+  it('only cancels a shared transfer when its last owner leaves', async () => {
+    const { useStemQualityModels } = await import('@/lib/stems/useStemQualityModels')
+    const preferences = useStemQualityModels()
+    packsMissing(800, 400)
+    let finishVocal!: (v: EnsureResult) => void
+    api.ensureVocalPack.mockReturnValue(new Promise<EnsureResult>((resolve) => { finishVocal = resolve }))
+    await startClipSeparation()
+    const separationRun = confirmModelDownload()
+    const preferenceRun = preferences.downloadQualityModels()
+    await vi.waitFor(() => expect(preferences.qualityBusy.value).toBe(true))
+    await vi.waitFor(() => {
+      progressHandlers.vocal?.({ receivedBytes: 600, totalBytes: 800, fileName: 'vocal', fileIndex: 0, fileCount: 2 })
+      expect(preferences.qualityPercent.value).toBe(50)
+    })
+    cancelModelFlow()
+    await separationRun
+    expect(api.cancelVocalPackDownload).not.toHaveBeenCalled()
+    preferences.cancelQualityDownload()
+    expect(api.cancelVocalPackDownload).toHaveBeenCalledOnce()
+    finishVocal({ ok: false, error: 'Cancelled' })
+    await preferenceRun
+    expect(sendMock).not.toHaveBeenCalled()
+  })
+
   it('starts both quality packs simultaneously before either resolves', async () => {
     packsMissing(800, 400)
     let resolveVocal!: (v: EnsureResult) => void

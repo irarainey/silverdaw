@@ -26,15 +26,19 @@ class PreloadProbe final : public StemSeparator
     juce::WaitableEvent started, resume, released;
     juce::File loaded;
     bool stopped = false;
+    bool cancelVocal = false;
+    bool cancelRhythm = false;
     int calls = 0;
 
-    int preloadModels(const StemSeparationRequest& request, const StemCancelFn& stop) override
+    int preloadModels(const StemSeparationRequest& request, const StemPreloadStopFn& stop) override
     {
         ++calls;
         loaded = request.roformerModelFile;
         started.signal();
         resume.wait(5000);
-        stopped = stop();
+        stopped = stop(StemPreloadModel::Next);
+        cancelVocal = stop(StemPreloadModel::Vocals);
+        cancelRhythm = stop(StemPreloadModel::Rhythm);
         return 1;
     }
 
@@ -66,7 +70,11 @@ void testStemPreloadHandoff()
     payload.getDynamicObject()->setProperty("roformerModelPath", model.getFullPathName());
     handleStemPreload(payload, probe, pool);
     require(probe.started.wait(5000), "a CPU preload must reach the worker");
-    probe.claimPreload();
+    StemSeparationRequest selected;
+    selected.roformerModelFile = model;
+    selected.stems = {"vocals"};
+    std::atomic<bool> cancelled{false};
+    probe.claimPreload(selected, cancelled);
     bool waitingForPreload = false;
     {
         const auto preload = probe.acquirePreload([&](StemProgress progress)
@@ -75,9 +83,38 @@ void testStemPreloadHandoff()
             probe.resume.signal();
         });
         require(waitingForPreload, "Start distinguishes an in-flight picker preload from a fresh load");
-        require(probe.stopped && probe.loaded == model, "Start stops further loads but keeps the in-flight model");
+        require(probe.stopped && !probe.cancelVocal && probe.loaded == model,
+                "Start stops further loads but keeps the in-flight model");
     }
     require(probe.released.wait(0), "unused sessions are released on job exit");
+}
+
+void testStemPreloadSelection()
+{
+    PreloadProbe probe;
+    std::atomic<bool> cancelled{false};
+    juce::ThreadPool pool(1);
+    StemSeparationRequest request;
+    request.jobId = "picker";
+    const auto dir = makeTempDir("stem-preload-selection");
+    request.roformerModelFile = dir.getChildFile("vocals.onnx");
+    request.rhythmModelFile = dir.getChildFile("rhythm.onnx");
+    const auto claim = [&](const char* stem, bool cancel)
+    {
+        probe.preloadAsync(request, pool);
+        require(probe.started.wait(5000), "preload should be active");
+        request.stems = {stem};
+        probe.claimPreload(request, cancelled);
+        cancelled.store(cancel);
+        probe.resume.signal();
+        const auto preload = probe.acquirePreload();
+    };
+    claim("vocals", false);
+    require(!probe.cancelVocal && probe.cancelRhythm, "vocals alone stop an in-flight rhythm load");
+    claim("drums", false);
+    require(!probe.cancelVocal && !probe.cancelRhythm, "drums keep the internal vocal pass");
+    claim("bass", true);
+    require(probe.cancelVocal && probe.cancelRhythm, "job cancellation also interrupts claimed loads");
 }
 
 void testStemPreloadCancellation()
@@ -102,6 +139,33 @@ void testStemPreloadCancellation()
 }
 
 #if defined(SILVERDAW_STEM_SEPARATION)
+void testStemGpuSessionRetention()
+{
+    StemOnnxProvider provider;
+    provider.usesGpu = true;
+    require(provider.singleGpuModel(true), "DirectML memory pressure limits retention");
+    provider.windowsML = "OpenVINOExecutionProvider";
+    require(!provider.singleGpuModel(true), "a different discrete GPU does not inherit DirectML pressure");
+    provider.unifiedMemory = true;
+    require(provider.singleGpuModel(false), "Windows ML shares the integrated GPU preload limit");
+    provider.windowsML.clear();
+    require(provider.singleGpuModel(false), "DirectML also limits retention before a failure");
+}
+
+void testStemCancellationWatcher()
+{
+    juce::WaitableEvent polling, interrupted;
+    std::atomic<bool> cancelled{false};
+    const stems::StemCancellationWatcher watcher([&]
+    {
+        polling.signal();
+        return cancelled.load();
+    }, [&] { interrupted.signal(); });
+    require(polling.wait(5000), "watcher starts without waiting for the first interval");
+    cancelled.store(true);
+    require(interrupted.wait(5000), "cancellation interrupts in-flight ONNX work");
+}
+
 void testFailedChunkOnly()
 {
     StemGpuFallbackState fallback;
@@ -567,6 +631,10 @@ void testOverlappingCleanupProgress()
     require(lastChunk > 72 && lastChunk < 80 && other.cleanup > 6,
             "when vocals outlast rhythm, the last chunk leaves time for both cleanup steps");
     require(rhythm.percentAtChunk(42, 90) > lastChunk, "cleanup alone advances the bar");
+    requireNear(rhythm.percentAfterRhythm(bass.base, 75), lastChunk + rhythm.cleanup, 1e-6,
+                "drums can finish without counting unfinished vocals");
+    requireNear(rhythm.percentAfterRhythm(other.base, 100), other.base, 1e-6,
+                "finishing vocals after bass rejoins the residual boundary");
     requireNear(rhythm.percentAtChunk(42, 100), rhythm.base + rhythm.separation, 1e-6,
                 "the shared interval ends only when both workers finish");
     requireNear(rhythm.percentAtChunk(21, 100), rhythm.base + rhythm.separation / 2, 1e-6,
@@ -597,6 +665,7 @@ void testBackupWindows()
 void addStemChunkTests(std::vector<TestCase>& tests)
 {
     tests.push_back({"stem preload hands an in-flight model to Start", testStemPreloadHandoff});
+    tests.push_back({"stem preload cancels only unneeded sessions at Start", testStemPreloadSelection});
     tests.push_back({"stem preload cancellation only releases the matching picker", testStemPreloadCancellation});
 #ifdef SILVERDAW_WINDOWS_ML
     tests.push_back({"stem Windows ML selects an installed GPU provider before offering downloads", testWindowsMLProviderSelection});
@@ -608,6 +677,8 @@ void addStemChunkTests(std::vector<TestCase>& tests)
     tests.push_back({"stem DirectML grouped attention preserves vocal and rhythm outputs", testGroupedAttention});
 #endif
 #if defined(SILVERDAW_STEM_SEPARATION)
+    tests.push_back({"stem GPU session retention follows the active adapter", testStemGpuSessionRetention});
+    tests.push_back({"stem watcher interrupts active ONNX work", testStemCancellationWatcher});
     tests.push_back({"stem GPU fallback retries only the failed chunk", testFailedChunkOnly});
     tests.push_back({"stem GPU memory retry can stay on the GPU", testGpuMemoryRetry});
     tests.push_back({"stem chunk retry honours cancellation and propagates errors", testChunkRetryLimits});

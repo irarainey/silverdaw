@@ -161,7 +161,7 @@ describe('quality model downloads', () => {
     const { MODEL_SOURCES } = await import('@/lib/stems/stemModelSources')
     const download = useStemQualityModels().downloadQualityModels()
     await vi.waitFor(() => expect(api.ensureVocalPack).toHaveBeenCalledOnce())
-    const attached = MODEL_SOURCES.vocalPack.ensure()
+    const attached = MODEL_SOURCES.vocalPack.download(missing).ensure()
     expect(api.ensureVocalPack).toHaveBeenCalledOnce()
     api.getVocalPackState.mockResolvedValue(installed)
     pending.resolve({ ok: true })

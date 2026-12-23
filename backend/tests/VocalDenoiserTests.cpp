@@ -73,6 +73,27 @@ void testWetZeroIsBitIdenticalPassthrough()
                     "wet=0 must leave the buffer untouched");
 }
 
+void testCancellationDuringDenoising()
+{
+    auto buf = makeNoise(0.2, 8192, 2, 1);
+    const auto original = buf;
+    struct Cancelled {};
+    try
+    {
+        VocalDenoiser::process(buf, kSr, 1.0f, [](double progress)
+        {
+            if (progress > 0.6) throw Cancelled{};
+        });
+        require(false, "cancellation must propagate out of the second channel");
+    }
+    catch (const Cancelled&)
+    {
+        for (int ch = 0; ch < buf.getNumChannels(); ++ch)
+            for (int i = 0; i < buf.getNumSamples(); ++i)
+                require(buf.getSample(ch, i) == original.getSample(ch, i), "no partial denoise is committed");
+    }
+}
+
 void testReducesBroadbandNoise()
 {
     const int n = static_cast<int>(kSr); // 1 s
@@ -132,6 +153,7 @@ void addVocalDenoiserTests(std::vector<TestCase>& tests)
     tests.push_back({"VocalDenoiser wet=0 is a bit-identical passthrough",
                      testWetZeroIsBitIdenticalPassthrough});
     tests.push_back({"VocalDenoiser reduces broadband noise", testReducesBroadbandNoise});
+    tests.push_back({"VocalDenoiser can cancel mid-frame processing", testCancellationDuringDenoising});
     tests.push_back({"VocalDenoiser keeps silence silent", testSilenceStaysSilent});
     tests.push_back({"VocalDenoiser sanitises non-finite input", testNonFiniteInputSanitised});
     tests.push_back({"VocalDenoiser preserves shape and is deterministic",

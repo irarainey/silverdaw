@@ -258,6 +258,9 @@ void testGpuFallbackQuarantine()
     fallback.quarantine();
     require(fallback.isQuarantined(), "recoverable failure quarantines the GPU");
     require(! fallback.shouldUseGpu(true), "later GPU requests route to CPU");
+    require(fallback.shouldUseGpu(true, true), "a different Windows ML provider can still be tried");
+    require(!fallback.shouldUseGpu(false, true), "CPU-only never probes a provider");
+    require(!fallback.shouldUseGpu(true), "trying Windows ML must not re-enable failed DirectML");
 }
 
 void testRecoverableGpuFaultMessages()
@@ -628,6 +631,47 @@ void testPendingVocalCleanupAbortCancelsWorker()
     cleanup.abort();
     require(cancellation(), "aborting overlap is visible to worker cancellation");
 }
+
+void testRhythmPublicationWaitsForVocals()
+{
+    juce::WaitableEvent release;
+    juce::StringArray order;
+    PendingStemVocalCleanup cleanup({}, [&](const StemResultFile& file) { order.add(file.stem); });
+    cleanup.start([&](const StemCancelFn&)
+    {
+        require(release.wait(5000), "rhythm cleanup must not block on vocals");
+        return StemResultFile{"vocals"};
+    });
+    cleanup.publishAfterVocals({"drums"});
+    cleanup.publishAfterVocals({"bass"});
+    require(order.isEmpty(), "rhythm files stay staged until vocals succeed");
+    release.signal();
+    cleanup.publishIfReady(true);
+    requireEqual(order.joinIntoString(","), "vocals,drums,bass", "publish staged files in stem order");
+}
+
+void testFailedVocalsDiscardDeferredRhythm()
+{
+    juce::WaitableEvent release;
+    int published = 0;
+    PendingStemVocalCleanup cleanup({}, [&](const StemResultFile&) { ++published; });
+    cleanup.start([&](const StemCancelFn&) -> StemResultFile
+    {
+        require(release.wait(5000), "rhythm can stage before vocal cleanup fails");
+        throw StemSeparationError(StemFailureCode::Io, "vocal write failed");
+    });
+    cleanup.publishAfterVocals({"drums"});
+    release.signal();
+    try
+    {
+        cleanup.publishIfReady(true);
+        require(false, "vocal write failure must reach the caller");
+    }
+    catch (const StemSeparationError& error)
+    {
+        require(error.code == StemFailureCode::Io && published == 0, "no staged file is published on failure");
+    }
+}
 #endif
 
 void testRawStemMixturePlanning()
@@ -859,6 +903,8 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
 #if defined(SILVERDAW_STEM_SEPARATION)
     tests.push_back({"stem pending vocal cleanup publishes on caller", testPendingVocalCleanupPublishesOnCaller});
     tests.push_back({"stem pending vocal cleanup aborts worker", testPendingVocalCleanupAbortCancelsWorker});
+    tests.push_back({"stem rhythm files publish after concurrent vocals", testRhythmPublicationWaitsForVocals});
+    tests.push_back({"stem failed vocals leave staged rhythm unpublished", testFailedVocalsDiscardDeferredRhythm});
 #endif
     tests.push_back({"default separator fails fast without model", testDefaultSeparatorFailsFastWithoutModel});
     tests.push_back({"stem quality maps to overlap", testOverlapForStemQuality});

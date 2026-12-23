@@ -145,28 +145,71 @@ const char* stemFailureCodeToString(StemFailureCode code) noexcept
     return "invalid";
 }
 
+struct StemSeparator::PreloadSelection
+{
+    std::mutex mutex;
+    StemSeparationRequest selected;
+    StemCancelFn cancelled;
+
+    bool needed(const StemSeparationRequest& picker, StemPreloadModel model)
+    {
+        const std::scoped_lock lock(mutex);
+        if (!cancelled || cancelled() || selected.useGpu != picker.useGpu ||
+            (selected.useGpu && selected.gpuProvider != picker.gpuProvider))
+            return false;
+        const bool rhythm = selected.rhythmModelFile != juce::File() &&
+                            (selected.selects("drums") || selected.selects("bass"));
+        if (model == StemPreloadModel::Rhythm)
+            return rhythm && selected.rhythmModelFile == picker.rhythmModelFile;
+        if (model == StemPreloadModel::Vocals)
+            return (selected.selects("vocals") || rhythm) && selected.roformerModelFile == picker.roformerModelFile;
+        return selected.selects("vocals") && selected.roformerModelFile == juce::File() &&
+               selected.modelDir == picker.modelDir;
+    }
+};
+
 void StemSeparator::preloadAsync(StemSeparationRequest request, juce::ThreadPool& pool)
 {
     pickerJobId = request.jobId;
+    pickerSelection = std::make_shared<PreloadSelection>();
     const auto generation = ++preloadGeneration;
-    pool.addJob([this, generation, request = std::move(request)]
+    pool.addJob([this, generation, request = std::move(request), selection = pickerSelection]
     {
         const std::scoped_lock lock(preloadMutex);
         const auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
-        const auto stop = [&] { return generation != preloadGeneration.load() || (job && job->shouldExit()); };
-        if (stop()) return;
+        const auto stop = [&](StemPreloadModel model)
+        {
+            if (job && job->shouldExit()) return true;
+            if (generation == preloadGeneration.load()) return false;
+            return model == StemPreloadModel::Next || !selection->needed(request, model);
+        };
+        if (stop(StemPreloadModel::Next)) return;
         const StemStepTimer timer(request.jobId, "preload", "gpu=" + juce::String(static_cast<int>(request.useGpu)));
         releasePreloadedModels();
+        const auto failed = [&](const std::exception& error)
+        {
+            releasePreloadedModels();
+            timer.finish("outcome=failed");
+            log::warn("stems", "Preload failed; will load on demand job=" + request.jobId + " error=" + error.what());
+        };
         try
         {
             const int count = preloadModels(request, stop);
             timer.finish("models=" + juce::String(count));
         }
+        catch (const StemSeparationError& error)
+        {
+            if (error.code == StemFailureCode::Cancelled)
+            {
+                // Keep earlier successful loads for the job claiming this picker.
+                timer.finish("outcome=cancelled");
+                return;
+            }
+            failed(error);
+        }
         catch (const std::exception& error)
         {
-            releasePreloadedModels();
-            timer.finish("outcome=failed");
-            log::warn("stems", "Preload failed; will load on demand job=" + request.jobId + " error=" + error.what());
+            failed(error);
         }
     });
 }
@@ -175,6 +218,7 @@ void StemSeparator::cancelPreload(const juce::String& jobId, juce::ThreadPool& p
 {
     if (jobId != pickerJobId || jobId.isEmpty()) return;
     pickerJobId.clear();
+    pickerSelection.reset();
     const auto generation = ++preloadGeneration;
     pool.addJob([this, generation, jobId]
     {
@@ -186,9 +230,15 @@ void StemSeparator::cancelPreload(const juce::String& jobId, juce::ThreadPool& p
     });
 }
 
-void StemSeparator::claimPreload()
+void StemSeparator::claimPreload(const StemSeparationRequest& request, const std::atomic<bool>& cancelFlag)
 {
     pickerJobId.clear();
+    if (auto selection = std::move(pickerSelection))
+    {
+        const std::scoped_lock lock(selection->mutex);
+        selection->selected = request;
+        selection->cancelled = [&cancelFlag] { return cancelFlag.load(); };
+    }
     ++preloadGeneration;
 }
 
@@ -315,8 +365,8 @@ void runStemSeparationAsync(StemSeparationRequest request,
                             std::atomic<bool>& busyFlag)
 {
     busyFlag.store(true);
-    separator.claimPreload();
     cancelFlag.store(false);
+    separator.claimPreload(request, cancelFlag);
 
     pool.addJob([request = std::move(request), &separator, &bridge, &decodedCache, &cancelFlag, &busyFlag]() mutable
                 { runStemSeparationJob(std::move(request), separator, bridge, decodedCache, cancelFlag, busyFlag); });

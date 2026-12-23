@@ -2,6 +2,7 @@
 
 #include "Log.h"
 #include "StemGpuFallback.h"
+#include "StemRunCancellation.h"
 
 #include <algorithm>
 #include <onnxruntime_session_options_config_keys.h>
@@ -386,12 +387,14 @@ std::string readVerifiedGraph(const juce::File& file, const Export& spec, Roform
 } // namespace
 
 std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::SessionOptions& options,
-                                                   const juce::File& file, RoformerPack pack, RoformerGpu gpu)
+                                                   const juce::File& file, RoformerPack pack, RoformerGpu gpu,
+                                                   const std::function<bool()>& shouldCancel)
 {
     const auto& spec = pack == RoformerPack::Vocals ? vocalExport : rhythmExport;
     const bool openVino = gpu == RoformerGpu::OpenVINO;
     const auto label = (openVino ? "OpenVINO " : "DirectML ") + juce::String(spec.name) + " graph";
     const auto model = readVerifiedGraph(file, spec, pack, gpu);
+    throwIfStemCancelled(shouldCancel);
     if (model.empty())
     {
         if (openVino) throw Ort::Exception("No verified low-memory OpenVINO graph for this pack", ORT_EP_FAIL);
@@ -405,7 +408,7 @@ std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::Se
         if (pack == RoformerPack::Vocals)
             local.AddConfigEntry(kOrtSessionOptionsModelExternalInitializersFileFolderPath,
                                  file.getParentDirectory().getFullPathName().toRawUTF8());
-        auto session = std::make_unique<Ort::Session>(env, model.data(), model.size(), local);
+        auto session = loadCancellable(env, local, shouldCancel, model.data(), model.size());
         log::info("stems", label + " loaded: opset=" + (pack == RoformerPack::Vocals ? "21" : "17") +
                                (openVino ? juce::String{} : " attentionGroups=" + juce::String(attentionGroups)));
         return session;

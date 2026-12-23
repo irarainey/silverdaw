@@ -20,6 +20,7 @@ struct RhythmProgressEvent
     Type type;
     double fraction = 0.0;
     StemModelState state = StemModelState::Ready;
+    juce::String gpuProvider;
 };
 
 struct RhythmProgressQueue
@@ -34,6 +35,11 @@ PendingStemVocalCleanup::PendingStemVocalCleanup(
     : externalCancel(std::move(shouldCancel)), publish(std::move(onReady)),
       aborted(std::make_shared<std::atomic<bool>>(false))
 {
+}
+
+PendingStemVocalCleanup::~PendingStemVocalCleanup()
+{
+    abort();
 }
 
 void PendingStemVocalCleanup::start(
@@ -69,6 +75,17 @@ void PendingStemVocalCleanup::publishIfReady(bool wait, const std::function<void
     auto resultFile = future->get();
     future.reset();
     publish(resultFile);
+    for (const auto& file : deferred) publish(file);
+    deferred.clear();
+}
+
+void PendingStemVocalCleanup::publishAfterVocals(const StemResultFile& file)
+{
+    publishIfReady(false);
+    if (hasPending())
+        deferred.push_back(file);
+    else
+        publish(file);
 }
 
 StemCancelFn PendingStemVocalCleanup::cancellation() const
@@ -113,11 +130,11 @@ BsRoformerRhythmStems runStemRhythmWithVocalOverlap(
                     progressQueue->events.push_back(
                         {RhythmProgressEvent::Type::Separation, fraction});
                 },
-                [progressQueue](StemModelState state)
+                [progressQueue](StemModelState state, const juce::String& gpuProvider)
                 {
                     const std::scoped_lock lock(progressQueue->mutex);
                     progressQueue->events.push_back(
-                        {RhythmProgressEvent::Type::ModelLoad, 0.0, state});
+                        {RhythmProgressEvent::Type::ModelLoad, 0.0, state, gpuProvider});
                 });
         });
 
@@ -134,7 +151,7 @@ BsRoformerRhythmStems runStemRhythmWithVocalOverlap(
             if (event.type == RhythmProgressEvent::Type::Separation)
                 callbacks.onProgress(event.fraction);
             else
-                callbacks.onModelState(event.state);
+                callbacks.onModelState(event.state, event.gpuProvider);
         }
     };
 
@@ -148,7 +165,7 @@ BsRoformerRhythmStems runStemRhythmWithVocalOverlap(
         }
         drainProgress();
         auto result = rhythmFuture.get();
-        vocalCleanup.publishIfReady(true, callbacks.drainVocalProgress);
+        vocalCleanup.publishIfReady(false, callbacks.drainVocalProgress);
         return result;
     }
     catch (...)

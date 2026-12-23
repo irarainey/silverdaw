@@ -25,24 +25,24 @@ double elapsedMs(Clock::time_point start)
 std::unique_ptr<Ort::Session> createStemSession(Ort::Env& env, const Ort::SessionOptions& options,
                                                 const StemModelPass& pass, const StemOnnxProvider& provider)
 {
+    throwIfStemCancelled(pass.shouldCancel);
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
     if (provider.usesGpu && pass.roformer && (provider.windowsML.isEmpty() || provider.isOpenVino()))
     {
         const auto pack = pass.model == "vocals" ? stems::RoformerPack::Vocals : stems::RoformerPack::Rhythm;
         const auto gpu = provider.isOpenVino() ? stems::RoformerGpu::OpenVINO : stems::RoformerGpu::DirectML;
-        if (auto session = stems::tryGpuRoformerSession(env, options, pass.file, pack, gpu))
+        if (auto session = stems::tryGpuRoformerSession(env, options, pass.file, pack, gpu, pass.shouldCancel))
             return session;
     }
 #endif
     const auto path = pass.file.getFullPathName();
+    auto local = options.Clone();
     if (!provider.usesGpu && pass.roformer)
     {
         // RoFormer memory patterns can allocate a second multi-GiB workspace on chunk two.
-        auto cpuOptions = options.Clone();
-        cpuOptions.DisableMemPattern();
-        return std::make_unique<Ort::Session>(env, path.toWideCharPointer(), cpuOptions);
+        local.DisableMemPattern();
     }
-    return std::make_unique<Ort::Session>(env, path.toWideCharPointer(), options);
+    return stems::loadCancellable(env, local, pass.shouldCancel, path.toWideCharPointer());
 }
 } // namespace
 
@@ -149,11 +149,15 @@ bool StemOnnxSessions::configure(const StemSeparationRequest& request)
 
 bool StemOnnxSessions::configure(bool requestGpu)
 {
-    const bool useGpu = fallback.shouldUseGpu(requestGpu);
+    bool tryWindowsProvider = false;
+#ifdef SILVERDAW_WINDOWS_ML
+    tryWindowsProvider = !skipWindowsML && requestedProvider != "directml";
+#endif
+    const bool useGpu = fallback.shouldUseGpu(requestGpu, tryWindowsProvider);
     if (configured && provider.usesGpu == useGpu) return provider.usesGpu;
     clear();
 #ifdef SILVERDAW_WINDOWS_ML
-    if (useGpu && !skipWindowsML && requestedProvider != "directml")
+    if (useGpu && tryWindowsProvider)
     {
         try
         {
@@ -163,17 +167,20 @@ bool StemOnnxSessions::configure(bool requestGpu)
         {
             log::warn("stems", "Windows ML initialisation failed; trying DirectML: " + juce::String(error.what()));
         }
+        if (!provider.usesGpu) skipWindowsML = true;
     }
 #endif
-    if (!provider.usesGpu) provider = configureStemOnnxProvider(options, useGpu);
+    const bool allowDirectML = fallback.shouldUseGpu(requestGpu);
+    if (!provider.usesGpu) provider = configureStemOnnxProvider(options, allowDirectML);
     const bool usesGpu = provider.usesGpu;
     // DirectML also runs some operators on CPU. Avoid retaining their arena after memory pressure.
-    if (usesGpu && lowMemoryRetry) options.DisableCpuMemArena();
+    const bool disableArena = provider.isDirectML() && lowMemoryRetry;
+    if (disableArena) options.DisableCpuMemArena();
     log::info("stem-perf", "runtime version=" + juce::String(Ort::GetVersionString()) +
                   " provider=" + provider.name() +
-                  " cpuArena=" + (usesGpu && lowMemoryRetry ? "off" : "on"));
+                  " cpuArena=" + (disableArena ? "off" : "on"));
     configured = true;
-    if (useGpu && !usesGpu) fallback.quarantine();
+    if (allowDirectML && !usesGpu) fallback.quarantine();
     return usesGpu;
 }
 
@@ -193,11 +200,12 @@ bool StemOnnxSessions::tryWindowsML(const StemModelPass& pass, const std::functi
     {
         throwIfStemCancelled(pass.shouldCancel);
         log::warn("stems", "Windows ML " + provider.name() + " failed for " + pass.model +
-                               "; trying DirectML: " + error);
+                               (fallback.isQuarantined() ? "; using CPU: " : "; trying DirectML: ") + error);
         skipWindowsML = true;
         configured = false;
         const bool retryGpu = configure(true);
-        if (pass.onModelState) pass.onModelState(retryGpu ? StemModelState::GpuRetry : StemModelState::CpuFallback);
+        if (pass.onModelState)
+            pass.onModelState(retryGpu ? StemModelState::GpuRetry : StemModelState::CpuFallback, gpuProvider());
     };
     try
     {
@@ -239,7 +247,7 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
     const bool cached = model.session && model.file == pass.file;
     if (!cached)
     {
-        if (!retry && pass.onModelState) pass.onModelState(StemModelState::Loading);
+        if (!retry && pass.onModelState) pass.onModelState(StemModelState::Loading, gpuProvider());
         model = {};
         Model loaded;
         loaded.file = pass.file;
@@ -258,7 +266,7 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
             loaded.outputs.push_back(loaded.names.back().get());
         }
         model = std::move(loaded);
-        if (pass.onModelState) pass.onModelState(StemModelState::Ready);
+        if (pass.onModelState) pass.onModelState(StemModelState::Ready, gpuProvider());
     }
     if (!cached || chunk == 1)
         log::info("stem-perf", "session job=" + pass.jobId + " model=" + pass.file.getFileNameWithoutExtension() +
@@ -297,15 +305,16 @@ double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Va
         retry = true;
         if (retryGpu)
         {
-            if (pass.onModelState) pass.onModelState(StemModelState::GpuRetry);
+            if (pass.onModelState) pass.onModelState(StemModelState::GpuRetry, gpuProvider());
             // Drop the failed device's allocator and all idle weights before reloading.
             lowMemoryRetry = true;
             configured = false;
             if (configure(true)) return true;
         }
         fallback.quarantine();
-        if (pass.onModelState) pass.onModelState(StemModelState::CpuFallback);
-        return configure(false);
+        configure(false);
+        if (pass.onModelState) pass.onModelState(StemModelState::CpuFallback, gpuProvider());
+        return false;
     };
     throwIfStemCancelled(pass.shouldCancel);
     const bool startedOnWindowsML = provider.windowsML.isNotEmpty();

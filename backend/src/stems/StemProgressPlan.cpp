@@ -77,6 +77,13 @@ double StemProgressBand::percentAtChunk(int completed, int vocalCleanupPercent) 
     return base + vocalLeadSpan + (separation - vocalLeadSpan) * (completed - vocalLead) / (chunks - vocalLead);
 }
 
+double StemProgressBand::percentAfterRhythm(double foreground, int vocalCleanupPercent) const
+{
+    if (!overlapsVocals) return foreground;
+    const double unfinished = 1.0 - std::clamp(vocalCleanupPercent, 0, 100) / 100.0;
+    return foreground - separation * unfinished;
+}
+
 StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int samples,
                                       int stride, double overlap, bool vocalPack, bool rhythmPack,
                                       const StemChunkTimings& timings, bool gpu)

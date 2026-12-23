@@ -12,6 +12,7 @@
 
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
 #include <dml_provider_factory.h>
+#include <d3d12.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 #endif
@@ -28,6 +29,38 @@ void configureCpuOptions(Ort::SessionOptions& options)
 }
 
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+bool hasUnifiedMemory(ID3D12Device& device)
+{
+    D3D12_FEATURE_DATA_ARCHITECTURE architecture{};
+    if (SUCCEEDED(device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture))))
+        return architecture.UMA != FALSE;
+    log::warn("stems", "Unknown GPU memory architecture; keeping one model at a time.");
+    return true;
+}
+
+#ifdef SILVERDAW_WINDOWS_ML
+bool windowsMLUnifiedMemory(unsigned vendor, unsigned deviceId)
+{
+    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+    if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))))
+    {
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+        for (UINT index = 0; SUCCEEDED(factory->EnumAdapters1(index, adapter.ReleaseAndGetAddressOf())); ++index)
+        {
+            DXGI_ADAPTER_DESC1 desc{};
+            if (FAILED(adapter->GetDesc1(&desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ||
+                desc.VendorId != vendor || desc.DeviceId != deviceId)
+                continue;
+            Microsoft::WRL::ComPtr<ID3D12Device> device;
+            if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(device.GetAddressOf()))))
+                return hasUnifiedMemory(*device.Get());
+        }
+    }
+    log::warn("stems", "Could not inspect the Windows ML adapter; keeping one model at a time.");
+    return true;
+}
+#endif
+
 juce::String sampleMemory(IDXGIAdapter3* adapter)
 {
     constexpr auto mib = 1024ULL * 1024ULL;
@@ -58,6 +91,8 @@ juce::String sampleMemory(IDXGIAdapter3* adapter)
 
 bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options, StemOnnxProvider& provider)
 {
+    // Keep the one-model limit if the selected device cannot be inspected.
+    provider.unifiedMemory = true;
     // ORT 1.24 GetDMLDevice returns a borrowed pointer owned by the options' factory.
     IDMLDevice* dmlDevice = nullptr;
     const Ort::Status status(api.GetDMLDevice(options, &dmlDevice));
@@ -80,11 +115,7 @@ bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options,
         log::warn("stems", "Could not resolve the selected DirectML adapter description");
         return false;
     }
-    D3D12_FEATURE_DATA_ARCHITECTURE architecture{};
-    if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture))))
-        provider.unifiedMemory = architecture.UMA != FALSE;
-    else
-        log::warn("stems", "Could not query DirectML memory architecture");
+    provider.unifiedMemory = hasUnifiedMemory(*device.Get());
 
     if (log::isEnabled(log::Level::Debug))
     {
@@ -152,11 +183,13 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
                                       R"("GPU_ENABLE_KERNELS_REUSE":"YES","GPU_QUEUE_PRIORITY":"LOW"}})";
         }
         options.AppendExecutionProvider_V2(env, {device}, settings);
-        log::info("stems", "Windows ML GPU provider=" + name + " vendorId=" + juce::String(device.Device().VendorId()) +
-                               " deviceId=" + juce::String(device.Device().DeviceId()));
         StemOnnxProvider provider;
         provider.usesGpu = true;
         provider.windowsML = name;
+        provider.unifiedMemory = windowsMLUnifiedMemory(device.Device().VendorId(), device.Device().DeviceId());
+        log::info("stems", "Windows ML GPU provider=" + name + " vendorId=" + juce::String(device.Device().VendorId()) +
+                               " deviceId=" + juce::String(device.Device().DeviceId()) +
+                               " unifiedMemory=" + (provider.unifiedMemory ? "1" : "0"));
         if (log::isEnabled(log::Level::Debug))
             provider.memorySample = [] { return sampleMemory(nullptr); };
         return provider;

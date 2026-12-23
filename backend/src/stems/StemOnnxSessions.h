@@ -38,7 +38,7 @@ public:
     void clear() noexcept;
     StemChunkTimings& progressTimings() noexcept { return timings; }
     void finishPass(const StemModelPass& pass, const RoformerPerformance& performance);
-    bool singleGpuModel() const noexcept { return provider.usesGpu && (provider.unifiedMemory || lowMemoryRetry); }
+    bool singleGpuModel() const noexcept { return provider.singleGpuModel(lowMemoryRetry); }
     void preload(const StemModelPass& pass, size_t tensorCount);
     void releasePreloaded(const juce::File& vocal = {}, const juce::File& rhythm = {}) noexcept;
 

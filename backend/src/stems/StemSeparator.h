@@ -187,6 +187,8 @@ using StemProgressFn = std::function<void(const StemProgress&)>;
 using StemReadyFn = std::function<void(const StemResultFile& stem)>;
 // Polled at safe points so a long separation can bail promptly on cancel.
 using StemCancelFn = std::function<bool()>;
+enum class StemPreloadModel { Next, Vocals, Rhythm, BackupVocals };
+using StemPreloadStopFn = std::function<bool(StemPreloadModel)>;
 
 // Thrown by `separate` on any failure; the engine maps it to STEM_FAILED.
 struct StemSeparationError : std::runtime_error
@@ -213,7 +215,7 @@ class StemSeparator
     // Message thread: only while the actual separation slot is idle.
     void preloadAsync(StemSeparationRequest request, juce::ThreadPool& pool);
     void cancelPreload(const juce::String& jobId, juce::ThreadPool& pool);
-    void claimPreload();
+    void claimPreload(const StemSeparationRequest& request, const std::atomic<bool>& cancelFlag);
 
     // Worker only: hand over the session cache, including on an early decode failure.
     auto acquirePreload(const StemProgressFn& report = {})
@@ -237,11 +239,13 @@ class StemSeparator
                                           const StemCancelFn& shouldCancel) = 0;
 
   protected:
-    virtual int preloadModels(const StemSeparationRequest& /*request*/, const StemCancelFn& /*stop*/) { return 0; }
+    virtual int preloadModels(const StemSeparationRequest& /*request*/, const StemPreloadStopFn& /*stop*/) { return 0; }
     virtual void releasePreloadedModels() noexcept {}
 
   private:
     juce::String pickerJobId;
+    struct PreloadSelection;
+    std::shared_ptr<PreloadSelection> pickerSelection;
     std::atomic<unsigned> preloadGeneration{0};
     std::mutex preloadMutex;
 };

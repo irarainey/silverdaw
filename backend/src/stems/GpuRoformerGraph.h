@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <juce_core/juce_core.h>
 #include <onnxruntime_cxx_api.h>
 
@@ -15,7 +16,8 @@ enum class RoformerGpu { DirectML, OpenVINO };
 
 // DirectML can retry the original file; OpenVINO must fall back to DirectML.
 std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::SessionOptions& options,
-                                                   const juce::File& file, RoformerPack pack, RoformerGpu gpu);
+                                                   const juce::File& file, RoformerPack pack, RoformerGpu gpu,
+                                                   const std::function<bool()>& shouldCancel);
 
 namespace detail
 {

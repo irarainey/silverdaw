@@ -3005,14 +3005,18 @@ CMake bundles ONNX Runtime, not the MIT-licensed weights. Electron main's
 [Silverdaw on Hugging Face](https://huggingface.co/silverdaw), checks each
 download's SHA-256 and size, and commits it atomically. Locating existing
 files checks names and sizes, not hashes. The two quality packs total about
-1 GB; the backup is about 1.2 GiB.
+1 GB; the backup is about 1.2 GiB. Preferences and the separation dialog
+share each active download and its progress. Cancelling one stops the
+transfer only if the other is not using it.
 
 **Preferences ▸ Stems ▸ Preload models when choosing stems** is on by default
 (`stems.preloadModels`). Opening the picker sends `STEM_PRELOAD` for installed
 packs only, or for the vocal specialist when the backup is forced. A worker
 creates ONNX sessions without running inference. Shared-memory GPUs and GPUs
 in low-memory retry mode preload at most one model. Start rechecks the selected
-models and reuses matching sessions. Closing the picker or opening a download
+models and reuses matching sessions. It asks ONNX Runtime to cancel an
+unneeded load, but keeps the vocal pass needed to remove bleed from rhythm
+stems. Load cancellation is best effort. Closing the picker or opening a download
 prompt sends `STEM_PRELOAD_CANCEL` to release speculative sessions. Turning
 the preference off defers model loading until Start.
 
@@ -3236,8 +3240,10 @@ subtraction, cleanup and published stems are not repeated.
 On a DirectML memory error, the backend drops all sessions and provider options
 and retries once with a fresh DirectML provider. It disables CPU arena
 caching for that provider's CPU operators and releases each model after its
-last chunk. On unified-memory GPUs, DirectML releases
-each model after its last chunk even before a failure. This trades warm model
+last chunk. On unified-memory GPUs, Windows ML and DirectML release each
+model after its last chunk even before a failure. The engine checks memory
+architecture through Direct3D 12 and keeps the one-model limit if it cannot
+identify the adapter or its memory type. This trades warm model
 loads for lower memory use. It cannot shrink fixed model inputs.
 
 Every input and output tensor is checked for non-finite values. Invalid
@@ -3249,8 +3255,9 @@ valid. Invalid CPU output fails the job.
 DirectML device loss or non-finite DirectML output sends the chunk to the CPU.
 If the low-memory retry also fails with a recoverable error, the same chunk
 runs on CPU. DirectML stays disabled for the rest
-of the process, including later jobs. GPU initialisation failure also selects
-CPU. Cancellation, invalid models and unrelated errors do not trigger retries.
+of the process, including later jobs. A newly selected or installed Windows
+ML provider can still run. Cancellation, invalid models and unrelated errors
+do not trigger retries.
 Cancelled or failed jobs drop their sessions. CPU passes request arena
 shrinkage on their last chunk, and CPU RoFormer sessions disable memory
 pattern caching to avoid a second large workspace.
@@ -3318,16 +3325,18 @@ device loss and memory errors still follow the normal recovery path.
 Spectral analysis, reconstruction and cleanup remain on CPU.
 
 When both quality packs run and vocals are requested, optional vocal cleanup
-runs on a separate worker alongside rhythm inference. The
-separation thread continues to own progress and stem-ready callbacks, so the
-vocal can be published as soon as cleanup finishes without concurrent bridge
-callbacks. Cancellation stops both tasks and leaves published stems intact.
+runs alongside rhythm inference and drum and bass cleanup. The inference
+worker sends provider changes with model progress. Only the separation
+thread reports progress and publishes files. If drums or bass finish first,
+their WAVs stay staged until vocals are published. Cancellation stops both
+tasks and leaves published stems intact.
 
 Cancellation aborts the **in-flight** ONNX run rather than waiting for the
 current chunk (which can take tens of seconds on a slow CPU) to finish. Each
 `Session::Run` is wrapped by `runCancellable()` (`stems/StemRunCancellation.h`),
-which spins a lightweight watcher thread that calls `Ort::RunOptions::SetTerminate()`
-the moment the cancel flag is set; ONNX Runtime then unwinds at the next op
+which checks for cancellation every 50 ms and wakes immediately on completion.
+On cancellation it calls `Ort::RunOptions::SetTerminate()`. ONNX Runtime then
+unwinds at the next op
 boundary and the resulting `Ort::Exception` is translated to a normal
 `StemFailureCode::Cancelled`. Cancellation latency depends on the current
 operator. The renderer stops pending imports when cancellation is requested.
