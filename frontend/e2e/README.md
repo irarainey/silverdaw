@@ -85,7 +85,9 @@ selection and playback without importing. The
 AIFF decoding, retry after reload and reuse of saved results after restart.
 The filter journey reloads before searching a closed folder so visible rows
 cannot supply the result. It combines BPM, key and text filters, clears them
-and checks that filtering did not analyse another file. Run both specs
+and checks that filtering did not analyse another file. The cleanup journey
+checks cancellation, removal of an abandoned temporary stem and rebuilding
+the index without changing the open project or source audio. Run both specs
 with `pnpm test:e2e file-browser-audition file-analysis`.
 
 The timeline is a PixiJS canvas with no DOM for individual clips. Check
@@ -176,9 +178,12 @@ record a take or validate microphone capture.
 ## Isolation
 
 Each launch gets a throwaway `--user-data-dir`, which isolates preferences,
-recent projects, the folder index, saved file analysis and Electron's
-single-instance lock. A spec can therefore run while an ordinary Silverdaw
-is open.
+recent projects, autosaves, the folder index, saved file analysis and
+Electron's single-instance lock. The fixture also sets `TEMP` and `TMP` to
+`<userDataDir>\Temp` by default. This keeps **New Project** and the
+[cache cleanup journey](journeys/file-analysis.e2e.ts) away from a real
+unsaved workspace. Only pass `launchApp({ tempDir })` a disposable test
+directory.
 
 A journey that has to prove state survives a restart is the one exception: pass
 `launchApp({ userDataDir })` to relaunch onto the profile the previous session

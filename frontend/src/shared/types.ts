@@ -7,6 +7,11 @@ export type DiagnosticLogsResult =
   | { ok: true; path: string; zipped: boolean; warning?: string }
   | { ok: false; error: string }
 
+export interface CacheCleanupResult {
+  removed: number
+  workspace: 'checked' | 'history' | 'protected'
+}
+
 export interface OpenedAudioFile {
   filePath: string
   fileName: string

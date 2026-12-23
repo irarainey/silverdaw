@@ -37,6 +37,7 @@ design roadmap, see the [Development Plan](development-plan.md).
 - [Scratch Editor](#scratch-editor)
 - [Recording](#recording)
 - [Preferences](#preferences)
+  - [Clear application caches](#clear-application-caches)
   - [MIDI controller preferences](#midi-controller-preferences)
   - [Audio output device](#audio-output-device)
 - [Project properties](#project-properties)
@@ -199,7 +200,8 @@ out of monolithic implementation files.
 (not yet released).
 It adds a choice of [Dark and Light themes](#preferences) and
 [Files](#file-browser-files-tab) filters that combine text, BPM and key.
-You can analyse folders before import and reuse results across projects. The
+You can analyse folders before import, reuse results across projects and
+[clear the saved results](#clear-application-caches). The
 [2.0.0 changelog](../CHANGELOG.md#200) also covers stem model management,
 GPU processing, progress reporting and startup fixes.
 See the [1.14.0 changelog](../CHANGELOG.md#1140) for changes to clip selection,
@@ -1830,9 +1832,11 @@ files and directories created by that attempt. The temporary audio stays put.
 
 After a successful migration, the engine stops, releases the old clip handles,
 rebases paths, rebuilds playback and restores the playhead. It then clears the
-temporary workspace. The renderer separately copies `metadata/` and `covers/`
-on save and refreshes its paths from `PROJECT_STATE`. Starting a new project
-also clears the temporary workspace, so it is not permanent storage.
+temporary workspace. Electron main copies `metadata/` and `covers/` when
+choosing a new save location. The renderer refreshes its paths from
+`PROJECT_STATE`. Starting a new project also clears the temporary workspace.
+By contrast, [Clear Caches…](#clear-application-caches) checks individual
+temporary files and never deletes the workspace as a whole.
 
 `PROJECT_SAVE` and `PROJECT_SAVE_AS` receive `PROJECT_SAVED` replies;
 `PROJECT_AUTOSAVE` receives `PROJECT_AUTOSAVED`. The renderer matches each
@@ -3762,12 +3766,12 @@ tab it is **not project-scoped**: the folders belong to the user and persist
 across projects and sessions.
 
 **Adding folders.** The folder button in the narrow fixed column on the left
-opens the native directory picker. That pick is the **consent step**: it is the
-only way a path enters the browser, and it is what grants read access. Chosen
-folders are stored in `preferences.json` as `ui.fileBrowserFolders` (absolute,
-de-duplicated paths only — `sanitiseFileBrowserFolders` drops anything else, so
-a hand-edited prefs file cannot widen the renderer's reach) and re-trusted at
-startup by `restoreFileBrowserRoots` before the renderer can ask for an index.
+opens the native directory picker. Picking a folder grants the browser read
+access to that folder and its subfolders. Silverdaw stores the chosen folders
+in `preferences.json` as `ui.fileBrowserFolders`.
+`sanitiseFileBrowserFolders` keeps unique absolute paths. At startup,
+`restoreFileBrowserRoots` trusts those paths before the renderer can ask
+for an index.
 Both the handlers and the crawl refuse any directory that is not a browser root
 or inside one (`isWithinFileBrowserRoot`). `fileBrowserIndex.ts` collects only
 subfolders and files with an importable audio extension, ignores symlinks so a
@@ -3893,8 +3897,10 @@ an unchanged file from Files, Explorer or the file picker reuses the key and
 passes the full grid as `LIBRARY_ADD.cachedTempo`. The engine accepts a cached
 grid only for a new source item without a parent. It validates the grid and
 runs detection if the grid is invalid. It still prepares playback. Manual
-BPM edits stay in the project.
-**Reanalyse File** bypasses the saved result.
+BPM edits stay in the project. **Reanalyse File** bypasses the saved result
+for one Library item. **Refresh** updates the folder listing and tags without
+rerunning detection. To remove shared results across all folders, see
+[Clear application caches](#clear-application-caches).
 
 **Rows.** Each file row shows a cover-art thumbnail (hover it for a larger
 preview, teleported to `body` so the scrolling tree cannot clip it), the track
@@ -4893,8 +4899,9 @@ monitoring.
 **Edit ▸ Preferences…** stores settings in `%APPDATA%\Silverdaw\preferences.json`.
 **Save** applies edits and **Cancel** (or `Esc`) discards them, including
 live previews such as the MIDI input selection. File operations are separate:
-[downloading, locating or removing a model](#model-downloads-and-removal)
-and [installing a GPU provider](#stem-gpu-providers) take effect immediately.
+[downloading, locating or removing a model](#model-downloads-and-removal),
+[installing a GPU provider](#stem-gpu-providers) and
+[clearing caches](#clear-application-caches) take effect without **Save**.
 The sidebar has eight tabs:
 
 - **General** — choose **Dark** (pale text on charcoal, the default) or
@@ -4939,7 +4946,47 @@ The sidebar has eight tabs:
   sent to the backend; an unrecognised persisted value falls back to `KeyZ`.
 - **Stems** — [model downloads, location and removal](#stem-separation),
   preloading, forced backup, per-stem cleanup and optional GPU acceleration.
-- **Developer** — diagnostic logging, log folder and DevTools access.
+- **Developer** — diagnostic logging, log folder, DevTools access, MIDI Monitor
+  and **Clear Caches…**.
+
+### Clear application caches
+
+Choose **Edit ▸ Preferences… ▸ Developer ▸ Clear Caches…**. The confirmation
+opens with **Cancel** focused. Press `Esc` to go back, or choose **Clear
+Caches** to proceed immediately. Cancelling Preferences afterwards does not
+undo the cleanup. The tab reports how many files were removed.
+
+If the button is unavailable, wait for the engine to be ready and for folder
+indexing, imports, audition preparation, recording, export or stem separation
+to finish. You do not need to wait for background BPM and key detection.
+
+- **Files.** Cleanup stops queued and running analysis, discards pending
+  retries and clears the folder index and saved BPM, beat grids and keys
+  across projects. It keeps your folder list and filters. Files rebuilds
+  the index immediately if the tab is open, or when you next open it.
+  Clear any BPM or key filters to see unanalysed files. To restore results,
+  run **Detect BPM and Key**, import a source or choose **Reanalyse File**
+  on an existing Library source.
+- **Unsaved projects.** Cleanup checks the temporary workspace for unlinked
+  generated stems, cached tags and cover art. It keeps files used
+  by the current project, clipboard, audition or autosave snapshots. It
+  skips the workspace if there is undo or redo history, the project session
+  is unknown or recovery data cannot be verified.
+
+This is separate from **Project ▸ Clean up project files on remove**. It
+does not change saved projects, Library items, manual BPM edits, autosaves,
+original audio, recordings, samples, split channels or scratch audio. It also
+leaves shared playback caches and [model downloads](#model-downloads-and-removal)
+alone.
+
+[`useCacheCleanup.ts`](../frontend/src/renderer/src/lib/preferences/useCacheCleanup.ts)
+supplies names to **keep**, not paths to delete. The
+[main IPC handler](../frontend/src/main/ipc/fileBrowserHandlers.ts) waits for
+outstanding cache writes. Engine jobs already running can finish, but the
+renderer discards their results. [`cacheCleanup.ts`](../frontend/src/main/cacheCleanup.ts)
+checks app-owned filenames and directories without following junctions.
+Temporary analysis requests, AIFF outputs and staged stem files are eligible
+only if they predate the current session.
 
 ### MIDI controller preferences
 

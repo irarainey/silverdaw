@@ -100,6 +100,10 @@ hosted plugin — it still draws no Silverdaw interface of its own.
   Main validates paths and issues one-use IDs for `FILE_ANALYSE`. The engine
   returns `FILE_ANALYSED` without adding a library item. Filters read saved
   summaries; a source import can reuse the key and full beat grid.
+  For [cache cleanup](docs/developer-guide.md#clear-application-caches),
+  the renderer stops the queue and identifies files to keep. Main waits for
+  pending writes, checks autosaves and chooses deletion targets only in its
+  own caches and the unsaved workspace.
 - **Stem separation** runs in backend workers. The renderer checks which
   models the selection needs and sends local paths, not model or audio bytes.
   Preload and separation share ONNX sessions. The engine validates each WAV

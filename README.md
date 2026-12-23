@@ -80,6 +80,12 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
   choose all major or minor keys, or filter text by field. Filtering uses
   saved results without starting analysis. Click a tag to remove it or
   **Clear All** to start over.
+- **Clear saved analysis.** In **Preferences ▸ Developer**, choose
+  [**Clear Caches…**](docs/developer-guide.md#clear-application-caches).
+  Confirming stops Files analysis and clears the folder index and saved
+  results across projects. It also removes unused temporary stems, tags and
+  cover art from unsaved projects when safe. Your chosen folders, source
+  audio and project Library items stay intact.
 - **Record audio.** Press record in the transport to capture a vocal, an
   instrument, or anything else through your microphone or line input while the
   arrangement plays under you. Record from the start of the project, from the

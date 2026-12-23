@@ -15,12 +15,16 @@ const sessionSchema = z.object({
 })
 export type AnalysisSession = z.infer<typeof sessionSchema>
 
+export function forgetAnalysisSession(): void {
+  sessionStorage.removeItem(SESSION_KEY)
+}
+
 /** Transfer unfinished paths across renderer reloads, never audio or one-use request IDs. */
 export function useFileAnalysisSession(): void {
   try {
     const saved = sessionStorage.getItem(SESSION_KEY)
     if (saved) {
-      sessionStorage.removeItem(SESSION_KEY)
+      forgetAnalysisSession()
       fileAnalysisQueue.restore(sessionSchema.parse(JSON.parse(saved)))
     }
   } catch (err) {

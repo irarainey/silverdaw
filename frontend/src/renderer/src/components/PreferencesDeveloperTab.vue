@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useCacheCleanup } from '@/lib/preferences/useCacheCleanup'
+import DestructiveConfirmation from './DestructiveConfirmation.vue'
+
 defineProps<{
   initialLoggingEnabled: boolean
   initialDevToolsEnabled: boolean
@@ -10,6 +13,7 @@ defineProps<{
 const loggingEnabled = defineModel<boolean>('loggingEnabled', { required: true })
 const devToolsEnabled = defineModel<boolean>('devToolsEnabled', { required: true })
 const logDirectory = defineModel<string>('logDirectory', { required: true })
+const { confirming, clearing, blocked, keepWorkspace, message, failed, clear } = useCacheCleanup()
 </script>
 
 <template>
@@ -85,6 +89,53 @@ const logDirectory = defineModel<string>('logDirectory', { required: true })
       >
         Open MIDI Monitor…
       </button>
+    </div>
+
+    <div class="border-t border-zinc-800 pt-4">
+      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+        Application caches
+      </h2>
+      <p class="mb-3 text-zinc-400">
+        Clear the Files index and saved BPM and key results. Also remove unused
+        temporary stems, tags and cover art from unsaved projects.
+      </p>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        :disabled="blocked || clearing"
+        class="dialog-btn-cancel outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+        @click="confirming = true"
+      >
+        Clear Caches…
+      </button>
+      <p
+        v-if="message || blocked"
+        role="status"
+        class="mt-2"
+        :class="failed ? 'text-red-400' : 'text-zinc-400'"
+      >
+        {{ message || 'Wait for the engine and file operations to finish.' }}
+      </p>
+      <DestructiveConfirmation
+        v-model="confirming"
+        title="Clear Application Caches"
+        :action="clearing ? 'Clearing…' : 'Clear Caches'"
+        :disabled="blocked"
+        :busy="clearing"
+        @confirm="clear"
+      >
+        <p>
+          Stop queued and running Files analysis and clear saved BPM and key results now?
+          Files will rebuild its folder index when you browse.
+        </p>
+        <p v-if="keepWorkspace">
+          Temporary project files will be kept to protect undo and redo.
+        </p>
+        <p v-else>
+          Unlinked temporary stems, tags and cover art from unsaved projects will also be removed.
+        </p>
+        <p>Projects, autosaves, source audio, selected folders and preferences won't change.</p>
+      </DestructiveConfirmation>
     </div>
 
     <p

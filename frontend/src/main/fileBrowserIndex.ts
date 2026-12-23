@@ -265,7 +265,7 @@ export function setFileBrowserIndexCachePath(path: string | null): void {
   cacheLoad = null
 }
 
-function cachePath(): string {
+export function fileBrowserIndexPath(): string {
   return cachePathOverride ?? join(app.getPath('userData'), 'file-browser-index.json')
 }
 
@@ -328,7 +328,7 @@ export function loadFileBrowserIndexCache(): Promise<void> {
 async function readCacheFile(): Promise<void> {
   let raw: string
   try {
-    raw = await readFile(cachePath(), 'utf8')
+    raw = await readFile(fileBrowserIndexPath(), 'utf8')
   } catch {
     return
   }
@@ -354,7 +354,7 @@ async function readCacheFile(): Promise<void> {
  * than truncated JSON.
  */
 export async function saveFileBrowserIndexCache(): Promise<void> {
-  const path = cachePath()
+  const path = fileBrowserIndexPath()
   const tempPath = `${path}.tmp`
   try {
     await mkdir(dirname(path), { recursive: true })
@@ -404,7 +404,7 @@ export async function forgetFolderIndex(root: string): Promise<void> {
   await saveFileBrowserIndexCache()
 }
 
-/** Test seam: clear every index held in memory. */
+/** Drop in-memory listings and the cached startup read. */
 export function resetFileBrowserIndexes(): void {
   indexes.clear()
   cacheLoad = null

@@ -8,7 +8,9 @@ Release acceptance records describe the named versions, not the current build.
 **Preferences ▸ General** now offers **Dark** (default) and **Light** themes.
 The [Files tab](developer-guide.md#file-browser-files-tab) can detect BPM and
 key for selections or whole folders, filter by saved results and text, and
-reuse the results when you import audio.
+reuse the results when you import audio. **Preferences ▸ Developer** adds
+[Clear Caches…](developer-guide.md#clear-application-caches) for saved Files
+data and unused temporary stems, tags and covers from unsaved projects.
 The [2.0.0 changelog](../CHANGELOG.md#200) also covers selective model downloads,
 removal and preloading, stem quality presets, GPU processing and recovery,
 progress reporting, clip alignment and startup fixes.
@@ -2272,10 +2274,12 @@ state. The theme and panel sizes stay in `preferences.json`, not the project.
     project media store by GUID on load, falling back to the source file's
     embedded metadata via `audio:readMetadata` when it has no GUID.
   - **Timeline markers** — marker id and absolute project position.
-- **What is NOT saved:** undo history (always empty on load),
+- **What is NOT saved in the project file:** undo history (always empty on load),
   `PROJECT_STATE` reconnect tokens, audio engine caches (peaks cache lives
   in `%APPDATA%`), cover art, in-flight import progress, clip-group selection
-  state, Library search text, Files filters and the user's folder index.
+  state, Library search text, Files filters, the folder index and the shared
+  analysis cache. Clearing that cache does not change analysis already stored
+  on Library items.
 - **Missing files on load:** unresolved clips stay in the arrangement but do
   not play. The renderer reports the number of missing paths and opens
   **Missing Audio Files**. Each **Locate file…** action relinks all library
@@ -3758,7 +3762,8 @@ playable at every point):
   defaults for the per-clip DJ turntable **Brake** — duration + curve — and
   **Backspin** — duration + intensity), [**Stems**](#77-stem-separation)
   (models, GPU providers and cleanup), **Developer** (diagnostic logging,
-  log folder and DevTools).
+  log folder, DevTools, MIDI Monitor and
+  [Clear Caches…](developer-guide.md#clear-application-caches)).
 - [x] Undo/redo surfaced in the Edit menu (Ctrl+Z / Ctrl+Y). Each
   bridge envelope that mutates the ValueTree is wrapped in its own
   JUCE `UndoManager` transaction by `dispatchBridgeMessage`; drag

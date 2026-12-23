@@ -13,6 +13,8 @@
 - In **Files**, you can combine filters for BPM, key, track name, artist and
   file name.
 - The Library reuses saved BPM and key results across projects.
+- **Preferences ▸ Developer** can clear Files caches and unused temporary
+  stems, tags and cover art from unsaved projects.
 - In **Preferences ▸ Stems**, you can install and select a GPU provider for
   stem separation.
 - In **Preferences ▸ Stems**, you can free up disk space by removing individual

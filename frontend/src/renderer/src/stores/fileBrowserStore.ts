@@ -113,6 +113,7 @@ interface FileBrowserState extends FileSelection {
   /** Tree scroll offset, kept here so switching tabs and back restores the view. */
   scrollTop: number
   hydrated: boolean
+  indexEpoch: number
 }
 
 /**
@@ -188,7 +189,8 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
     filterEditorOpen: false,
     treeFocusRequest: 0,
     scrollTop: 0,
-    hydrated: false
+    hydrated: false,
+    indexEpoch: 0
   }),
 
   getters: {
@@ -330,6 +332,21 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
   },
 
   actions: {
+    invalidateIndexes(): void {
+      for (const entry of Object.values(this.info)) {
+        if (entry.coverArtUrl) URL.revokeObjectURL(entry.coverArtUrl)
+      }
+      this.info = {}
+      this.coverRequested = {}
+      this.children = {}
+      this.folderFileCounts = {}
+      this.skippedFolders = {}
+      this.unavailable = {}
+      this.forgetSelection(() => true)
+      this.hydrated = false
+      this.indexEpoch++
+    },
+
     async hydrate(): Promise<void> {
       if (this.hydrated) return
       this.hydrated = true
@@ -714,12 +731,13 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
      */
     async ensureInfo(filePath: string): Promise<void> {
       if (this.coverRequested[filePath] === true) return
+      const epoch = this.indexEpoch
       this.coverRequested[filePath] = true
       const metadata = await window.silverdaw.readAudioMetadata(filePath).catch((err) => {
         log.warn('fileBrowser', `readAudioMetadata failed for ${filePath}: ${String(err)}`)
         return null
       })
-      if (!metadata) return
+      if (!metadata || epoch !== this.indexEpoch) return
       // Cover bytes stay out of reactive state; only the Blob URL is exposed.
       const { coverArt, title, artist, album, durationMs } = metadata
       // Merged field by field rather than spread: a file whose tags this read

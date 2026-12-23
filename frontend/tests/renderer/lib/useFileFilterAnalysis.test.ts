@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, nextTick } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { FILE_ANALYSIS_BATCH_SIZE, type FileAnalysisBatch } from '@shared/bridge-protocol'
-import { analysisRows } from '@/lib/library/fileAnalysis'
+import { analysisRows, clearFileAnalysis } from '@/lib/library/fileAnalysis'
 import { useFileFilterAnalysis } from '@/lib/library/useFileFilterAnalysis'
 import { useFileBrowserStore } from '@/stores/fileBrowserStore'
 
@@ -93,4 +93,21 @@ it('keeps partial results visible, supports retry and removes stale summaries', 
   await vi.waitFor(() => expect(status.value).toBe('idle'))
   expect(browser.filterHidesEverything).toBe(true)
   expect(analysisRows.has(id)).toBe(false)
+})
+
+it('discards a delayed musical filter lookup across cache cleanup', async () => {
+  const browser = useFileBrowserStore()
+  browser.setFilterTags([{ field: 'key', op: 'major' }])
+  let finish!: (result: FileAnalysisBatch) => void
+  read.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+  scope.run(useFileFilterAnalysis)
+  await clearFileAnalysis(async () => {
+    await nextTick()
+    browser.invalidateIndexes()
+  })
+  finish(saved)
+  await nextTick()
+  expect(analysisRows.size).toBe(0)
+  expect(browser.roots).toEqual([root])
+  expect(browser.children).toEqual({})
 })

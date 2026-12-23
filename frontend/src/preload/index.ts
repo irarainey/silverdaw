@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import type { FileAnalysis, FileAnalysisBatch } from '../shared/bridge/fileAnalysis'
 import type {
   AudioMetadata,
+  CacheCleanupResult,
   MediaGeometryOrigin,
   DebugPreferences,
   DiagnosticLogsResult,
@@ -64,6 +65,8 @@ const api = {
     ipcRenderer.invoke(IPC.audio.readMetadata, filePath),
   /** Folders the user added to the library file browser, in display order. */
   listFileBrowserFolders: (): Promise<string[]> => ipcRenderer.invoke(IPC.fileBrowser.listFolders),
+  clearApplicationCaches: (keep: string[] | null): Promise<CacheCleanupResult> =>
+    ipcRenderer.invoke(IPC.fileBrowser.clearCaches, keep),
   fileAnalysisSummaries: (paths: string[]): Promise<FileAnalysisBatch> =>
     ipcRenderer.invoke(IPC.fileBrowser.analysisSummaries, paths),
   lookupFileAnalysis: (path: string, mode: 'display' | 'detect' | 'import'): Promise<FileAnalysis | null> =>

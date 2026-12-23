@@ -1,10 +1,65 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { closeSilverdaw, expect, test } from '../fixtures/silverdaw'
 import { createToneWav, writeToneWav } from '../helpers/audioFixtures'
 import { stubOpenDialog } from '../helpers/dialogs'
 import { libraryItem, libraryItemTempo, libraryItems } from '../helpers/library'
-import { startNewProject } from '../helpers/startup'
+import { invokeMenuItem } from '../helpers/menu'
+import { copyProjectFixture, FIXTURE_AUDIO_FILE } from '../helpers/projectFixtures'
+import { startNewProject, waitForStartupReady } from '../helpers/startup'
+
+test('Developer clears Files caches and abandoned stems without changing the open project', async ({ silverdaw }) => {
+  const { page, electronApp, userDataDir } = silverdaw
+  const project = copyProjectFixture()
+  await waitForStartupReady(page)
+  await stubOpenDialog(electronApp, [project])
+  await page.getByRole('button', { name: 'Open Project…' }).click()
+  await expect(libraryItem(page, FIXTURE_AUDIO_FILE)).toBeVisible({ timeout: 30_000 })
+  const audio = createToneWav({ fileName: 'test-song.wav', seconds: 4, pulseBpm: 120 })
+  const original = await readFile(audio)
+  const files = page.getByRole('button', { name: 'Files', exact: true })
+  await files.click()
+  await stubOpenDialog(electronApp, [dirname(audio)])
+  await page.getByRole('button', { name: 'Add a folder to the file browser' }).click()
+  const row = page.getByRole('treeitem').filter({ hasText: 'test-song' })
+  await row.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Detect BPM and Key' }).click()
+  await expect(row.getByLabel(/^BPM: \d/)).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Library', exact: true }).click()
+  const source = await readFile(project)
+  const abandoned = join(userDataDir, 'Temp', 'Silverdaw', 'stems', 'song-stems', `Song - bass - ${randomUUID()}.wav`)
+  await mkdir(dirname(abandoned), { recursive: true })
+  await writeFile(abandoned, 'temporary')
+  const results = join(userDataDir, 'file-analysis')
+  await invokeMenuItem(page, 'Edit', 'Preferences')
+  const dialog = page.getByRole('dialog', { name: 'Preferences' })
+  await dialog.getByRole('tab', { name: 'Developer' }).click()
+  const clear = dialog.getByRole('button', { name: 'Clear Caches…' })
+  await clear.click()
+  const popup = page.getByRole('alertdialog', { name: 'Clear Application Caches' })
+  await expect(popup.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(clear).toBeFocused()
+  expect(await readdir(results)).toHaveLength(1)
+  expect(await readFile(abandoned, 'utf8')).toBe('temporary')
+  await clear.click()
+  await popup.getByRole('button', { name: 'Clear Caches' }).click()
+  await expect(dialog.getByRole('status')).toContainText('Removed')
+  expect(await readdir(results)).toHaveLength(0)
+  await expect(readFile(abandoned)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(readFile(join(userDataDir, 'file-browser-index.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(libraryItem(page, FIXTURE_AUDIO_FILE)).toBeVisible()
+  await expect(page.getByLabel('Unsaved changes')).toBeHidden()
+  expect((await readFile(project)).equals(source)).toBe(true)
+  expect((await readFile(audio)).equals(original)).toBe(true)
+  writeToneWav(join(dirname(audio), 'added.wav'))
+  await files.click()
+  await expect(page.getByRole('treeitem').filter({ hasText: 'added' })).toBeVisible()
+  await expect(row).toBeVisible()
+  await expect(row.getByLabel(/^BPM:/)).toHaveCount(0)
+})
 
 test('Files combines filter tags with search and finds saved analysis in closed folders', async ({ silverdaw }) => {
   const { page, electronApp } = silverdaw

@@ -1,4 +1,4 @@
-import { shallowReactive } from 'vue'
+import { ref, shallowReactive } from 'vue'
 import { isAiffSource, summariseFileAnalysis, type FileAnalysis, type LibraryItemAnalysisPayload } from '@shared/bridge-protocol'
 import type { LibraryItem } from '@/stores/libraryTypes'
 import { decodeForAnalysis } from '@/lib/audioDecode'
@@ -18,7 +18,22 @@ export interface AnalysisRow {
 
 // Neither the queue nor the display summaries belong to the current project.
 export const analysisRows = shallowReactive(new Map<string, AnalysisRow>())
-const imports = new WeakMap<LibraryItem, FileAnalysis>()
+let imports = new WeakMap<LibraryItem, FileAnalysis>()
+export const clearingAnalysis = ref(false)
+
+/** Fence replies from display reads and import saves already across IPC. */
+export async function clearFileAnalysis<T>(clear: () => Promise<T>): Promise<T> {
+  if (clearingAnalysis.value) throw new Error('Already clearing analysis.')
+  clearingAnalysis.value = true
+  imports = new WeakMap()
+  fileAnalysisQueue.removeWhere(() => true)
+  try {
+    return await clear()
+  } finally {
+    analysisRows.clear()
+    clearingAnalysis.value = false
+  }
+}
 
 function show(path: string, result: FileAnalysis): void {
   const summary = summariseFileAnalysis(result)
@@ -30,16 +45,18 @@ function show(path: string, result: FileAnalysis): void {
 }
 
 export async function loadAnalysisRow(path: string): Promise<void> {
+  if (clearingAnalysis.value) return
+  const session = imports
   const id = path.toLowerCase()
   const previous = analysisRows.get(id)
   if (previous && previous.state !== 'done') return
   try {
     const value = await window.silverdaw.lookupFileAnalysis(path, 'display')
-    if (analysisRows.get(id) !== previous) return
+    if (session !== imports || analysisRows.get(id) !== previous) return
     if (value) show(path, value)
     else analysisRows.delete(id)
   } catch (err) {
-    if (analysisRows.get(id) === previous) analysisRows.delete(id)
+    if (session === imports && analysisRows.get(id) === previous) analysisRows.delete(id)
     log.warn('fileAnalysis', `Cannot read analysis for ${path}: ${String(err)}`)
   }
 }
@@ -86,9 +103,11 @@ export const fileAnalysisQueue = new FileAnalysisQueue({
 
 /** Read the full grid only for an explicit import, never from the display summary. */
 export async function lookupImportAnalysis(path: string, force = false): Promise<FileAnalysis | null> {
+  if (clearingAnalysis.value) return null
+  const session = imports
   try {
     const result = await window.silverdaw.lookupFileAnalysis(path, 'import')
-    if (!result) return null
+    if (!result || session !== imports) return null
     if (force) return { stamp: result.stamp }
     const row = analysisRows.get(path.toLowerCase())
     if (result.tempo && (!row || row.state === 'done')) show(path, result)
@@ -106,7 +125,7 @@ export function trackImportAnalysis(
   detectedKey: string | undefined,
   keyFailed = false
 ): void {
-  if (!item || !previous || (previous.tempo && previous.key !== undefined)) return
+  if (clearingAnalysis.value || !item || !previous || (previous.tempo && previous.key !== undefined)) return
   imports.set(item, { stamp: previous.stamp, key: keyFailed ? undefined : detectedKey ?? null })
 }
 
@@ -120,8 +139,10 @@ export async function finishImportAnalysis(item: LibraryItem | undefined, payloa
   const { bpm, beatAnchorSec, beats, variableTempo, lowConfidence } = payload
   result.tempo = { bpm, beatAnchorSec, beats, variableTempo, lowConfidence }
   const path = item.filePath
+  const session = imports
   try {
     if (await window.silverdaw.saveFileAnalysis(path, result, false)) {
+      if (session !== imports) return
       const row = analysisRows.get(path.toLowerCase())
       if (row?.state === 'queued' || row?.state === 'running') return
       if (result.key !== undefined) fileAnalysisQueue.acceptImportResult(path)

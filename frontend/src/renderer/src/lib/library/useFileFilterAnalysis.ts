@@ -2,7 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { FILE_ANALYSIS_BATCH_SIZE, type FileAnalysisSummary } from '@shared/bridge-protocol'
 import { useFileBrowserStore } from '@/stores/fileBrowserStore'
 import { log } from '@/lib/log'
-import { analysisRows } from './fileAnalysis'
+import { analysisRows, clearingAnalysis } from './fileAnalysis'
 
 /** Hidden files never mount analysis cells. Read their summaries only for a musical filter. */
 export function useFileFilterAnalysis() {
@@ -10,7 +10,7 @@ export function useFileFilterAnalysis() {
   const status = ref<'idle' | 'loading' | 'failed'>('idle')
   const retry = ref(0)
   const paths = computed(() => {
-    if (!browser.needsAnalysisFilter) return null
+    if (clearingAnalysis.value || !browser.needsAnalysisFilter) return null
     if (Object.keys(browser.indexing).length) return 'indexing'
     const files = new Map<string, string>()
     for (const entries of Object.values(browser.children)) {

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import {
-  analysisRows, fileAnalysisQueue, finishImportAnalysis, loadAnalysisRow,
+  analysisRows, clearFileAnalysis, fileAnalysisQueue, finishImportAnalysis, loadAnalysisRow,
   lookupImportAnalysis, trackImportAnalysis
 } from '@/lib/library/fileAnalysis'
 import type { LibraryItem } from '@/stores/libraryTypes'
@@ -20,6 +20,25 @@ afterEach(() => {
   fileAnalysisQueue.removeWhere(() => true)
   analysisRows.clear()
   vi.unstubAllGlobals()
+})
+
+it('clears queued work, folder progress and late cache replies without changing imported audio', async () => {
+  let resume!: () => void
+  const pending = new Promise<void>((resolve) => { resume = resolve })
+  const lookupFileAnalysis = async () => { await pending; return { stamp: 's', key: 'C major', tempo } }
+  const saveFileAnalysis = async () => { await pending; return true }
+  vi.stubGlobal('window', { silverdaw: { lookupFileAnalysis, saveFileAnalysis } })
+  const row = loadAnalysisRow('other.wav')
+  trackImportAnalysis(item, { stamp: 's' }, 'C major')
+  const save = finishImportAnalysis(item, payload)
+  fileAnalysisQueue.enqueue(['queued.wav'], 'album')
+  await clearFileAnalysis(async () => {
+    expect(fileAnalysisQueue.snapshot().files).toHaveLength(0)
+    expect(fileAnalysisQueue.folderProgress('album')).toBeUndefined()
+  })
+  resume()
+  await Promise.all([row, save])
+  expect(analysisRows.size).toBe(0)
 })
 
 it('keeps failures retryable across cached imports and partial results until both detectors finish', async () => {

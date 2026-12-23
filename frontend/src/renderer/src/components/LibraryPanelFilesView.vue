@@ -150,6 +150,8 @@ async function restoreTreeView(): Promise<void> {
   el.focus()
 }
 
+// Rebuild a cleared listing only when the Files tab is in use.
+watch(() => browser.indexEpoch, () => { void browser.hydrate() })
 onMounted(async () => {
   // Rows only exist once the added folders have been listed, and an empty tree
   // cannot be scrolled, so the restore waits for the first listing.

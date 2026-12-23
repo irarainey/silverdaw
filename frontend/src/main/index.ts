@@ -300,7 +300,7 @@ app.whenReady().then(async () => {
   // reason: a sweep is housekeeping, and a decode that finds its WAV gone
   // simply transcodes again.
   void sweepTranscodeCache()
-  registerFileBrowserHandlers({ getMainWindow: () => mainWindow, prefs })
+  registerFileBrowserHandlers({ getMainWindow: () => mainWindow, prefs, unsavedRoot: workspace.root })
 
   registerPreferencesHandlers({
     getMainWindow: () => mainWindow,
