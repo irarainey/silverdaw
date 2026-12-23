@@ -26,11 +26,10 @@ It does not use this graph's vocals or `other` output. When all four stems
 are requested, `other` is the mixture minus vocals, drums and bass; a partial
 selection that includes `other` uses the htdemucs `other` model.
 
-The `torch.stft` / `torch.istft` are stripped out of the graph: the ONNX core
-consumes a precomputed STFT and returns the masked per-stem spectrogram, and the
-host application runs the STFT and per-stem iSTFT. This keeps the graph portable
-(standard ONNX ops, opset 17, no contrib operators) so it runs on the CPU and on
-DirectX 12 GPUs via ONNX Runtime's DirectML execution provider.
+The host application computes the STFT, passes it to the model and runs
+the inverse STFT on each returned spectrogram it needs. The downloadable
+graph uses standard ONNX operators (opset 17). Silverdaw can run it on
+the CPU or use a compatible GPU through Windows ML or DirectML.
 
 ## Files
 

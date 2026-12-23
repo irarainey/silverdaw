@@ -9,12 +9,12 @@
 - In **Preferences ▸ Stems**, you can free up disk space by removing individual
   stem model downloads, including incomplete ones.
 - Silverdaw can load installed models while you choose which stems to separate.
-- **New Project** shows a spinner while Silverdaw opens the new project.
+- The **New Project** button shows a spinner while the project opens.
 
 ### Changed
 
-- GPU stem separation now uses **Windows ML** for faster processing on
-  supported hardware, with DirectML as a fallback.
+- With GPU acceleration set to **Automatic**, stem separation tries an
+  installed Windows ML provider before DirectML.
 - The **Fast** and **Balanced** presets speed up stem separation by reducing
   the overlap between sections of audio.
 - Stem cleanup can now run on several stems at once and process the left
@@ -26,12 +26,12 @@
   they become ready.
 - If GPU stem separation fails partway through a track, Silverdaw can retry
   just the affected section.
-- **Separate Stems** only asks you to download a model if you need it for
-  the selected stems and it isn't already installed.
-- The **Separating Stems** dialog shows the audio length, elapsed time,
-  progress for each stem and which CPU or GPU provider is in use.
-- The progress bar in **Separating Stems** now includes time spent loading
-  models and cleaning up stems.
+- **Separate Stems** asks you to download only the missing models needed
+  for your selection.
+- **Separating Stems** shows the audio length, elapsed time, progress for
+  each stem and whether the CPU or a named GPU provider is doing the work.
+- The **Separating Stems** progress bar now moves while models load and
+  accounts for stem cleanup.
 - Cancelling stem separation stops processing sooner and keeps finished
   stems in the library.
 - If you close Silverdaw during stem separation, it asks you to confirm
@@ -44,8 +44,8 @@
 
 ### Fixed
 
-- Stem separation no longer crashes or produces silent stems on some
-  graphics cards.
+- Fixed crashes and silent output during stem separation on some graphics
+  cards.
 - If a stem model you chose with **Locate** is missing, Silverdaw uses
   the downloaded copy when available.
 - New stem tracks appear on the timeline in the order shown in

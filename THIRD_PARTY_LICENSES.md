@@ -274,12 +274,10 @@ RoFormer graph in memory, the GPU loader checks its size and SHA-256.
 
 - **Licence**: MIT — © Meta Platforms, Inc. (Demucs). ONNX export ©
   StemSplitio, also MIT.
-- **Use**: the backup 4-stem (vocals/drums/bass/other) separation model — used
-  for vocals, drums or bass when their quality pack is absent or the user
-  enables "Always use the backup model". A partial selection containing
-  `other` uses its backup model; a four-stem run computes `other` as the
-  residual, even in backup mode. The normal first-use flow offers the
-  RoFormer quality packs; the backup is fetched when needed.
+- **Use**: the backup model supplies **Other** when the selection omits
+  vocals, drums or bass. **Always use the backup model** selects htdemucs-ft
+  for the whole job. With all four stems selected, Silverdaw calculates
+  **Other** by subtraction even in backup mode.
 - **Source**: <https://huggingface.co/StemSplitio/htdemucs-ft-onnx>
   (re-hosted byte-identically by Silverdaw at
   <https://huggingface.co/silverdaw/htdemucs-ft-onnx> so every model ships from
@@ -291,8 +289,9 @@ RoFormer graph in memory, the GPU loader checks its size and SHA-256.
   (`SYH99999/MelBandRoformerBigSYHFTV1Fast`); ONNX export © musetric, also MIT.
   Architecture from *Mel-Band RoFormer* (Wang, Lu, Won; arXiv:2310.01809) /
   `lucidrains/BS-RoFormer` (MIT).
-- **Use**: higher-quality vocal model, used automatically for vocals once
-  installed (in place of the htdemucs backup) unless the user forces the backup.
+- **Use**: the default vocal model. When installed, it also helps remove
+  vocals from the rhythm model's input, even if only drums or bass are
+  requested.
 - **Source**: <https://huggingface.co/musetric/vocal-separation-roformer-onnx>
   (re-hosted byte-identically by Silverdaw at
   <https://huggingface.co/silverdaw/mel-band-roformer-vocals-onnx> for a stable

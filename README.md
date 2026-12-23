@@ -142,12 +142,12 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
 - **Metronome.** Toggle an audible click that follows the project tempo from the
   timing display, so you can check by ear whether a loop or beat sits in time
   with the BPM. It is off by default and its state is saved with the project.
-- **Stem separation.** Choose vocals, drums, bass or other parts. Separate a
-  timeline clip to put each part on its own aligned track, or separate a whole
-  file in the Library to keep the parts there for later. **Fast**, **Balanced**
-  and **Best** use increasing overlap between sections to smooth the joins at
-  the cost of more processing. You can also enable GPU acceleration, clean up
-  individual parts or remove reverb and echo from vocals.
+- **Stem separation.** Choose **Transform ▸ Separate Stems** on a timeline
+  clip to put vocals, drums, bass or **Other** on separate tracks in sync
+  with the clip. Start from a source or sample in the Library to separate
+  the whole file without adding tracks. Choose **Fast**, **Balanced** or
+  **Best**, clean up individual stems or reduce reverb and echo on vocals.
+  See [models and GPU settings](#stem-separation-models).
 - **Split stereo channels.** Use **Transform ▸ Split Stereo Channels…** on a
   stereo clip to split its **Left** and/or **Right** channel onto its own new
   track — each channel becomes a stereo clip carrying only that side (copied to
@@ -308,44 +308,46 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
 
 ## Stem separation models
 
-Silverdaw's stem separation is powered by open, machine-learning models. To keep
-the download small, **no models ship inside the app**. Choose the stems you
-want first. Silverdaw then asks to download only the models you need that
-aren't already on your computer.
+This section describes [2.0.0](CHANGELOG.md#200), the upcoming release.
 
-For full transparency about what Silverdaw downloads and from where: the models
-are hosted on Silverdaw's own Hugging Face account and are downloaded directly
-from there:
+Stem separation runs on your computer. **Your audio isn't uploaded.** The
+models aren't bundled with Silverdaw. Choose the stems you want and click
+**Start**. If a required model is missing, Silverdaw asks before downloading
+it from [Silverdaw on Hugging Face](https://huggingface.co/silverdaw).
 
-- **[huggingface.co/silverdaw](https://huggingface.co/silverdaw)**
+The two default models take up about 1 GB together. One separates vocals.
+The other handles both drums and bass. If you select all four stems,
+**Other** is what's left after subtracting vocals, drums and bass. If you
+select **Other** and leave out any of those three, Silverdaw needs the
+backup model (about 1.3 GB). You can also choose **Always use the backup
+model** in **Preferences ▸ Stems**.
 
-The default **RoFormer** models cover vocals and drums/bass (~1 GB together).
-Drums and bass share one model. When you choose all four parts, Silverdaw
-creates **Other** from what's left after subtracting vocals, drums and bass.
-Choosing **Other** without all three needs the backup model. Separation runs
-on your computer; your audio is never uploaded.
+### Managing downloads
 
-In **Preferences ▸ Stems**, use **Locate…** to point Silverdaw at a model
-you already have, or **Remove…** to free up space taken by a download.
-Confirming removal deletes that download immediately, not when you click
-**Save**. Existing stems and manually located copies are untouched. You can
-download a missing model again the next time you need it.
+Open **Preferences ▸ Stems** to download the default models in advance
+or use **Locate…** to select a copy you already have.
 
-By default Silverdaw starts loading installed models while you choose stems.
-Turn off **Preload models when choosing stems** to wait until you click
-**Start**.
+To free up space, click **Remove…** beside a model and confirm in the
+dialog. This deletes the download immediately, even if it's incomplete.
+If you also have a separate copy selected with **Locate…**, the button
+reads **Remove Download…**. Silverdaw keeps that separate copy and any
+stems you've already created.
 
-Silverdaw uses the CPU by default. To use your GPU, turn on **Use GPU
-acceleration for stem separation** under **Preferences ▸ Stems ▸ Hardware
-acceleration**. **Automatic** prefers an installed Windows ML provider for
-your hardware. You can also choose a specific provider or the built-in
-**DirectML** option. Switching doesn't uninstall anything.
+By default, Silverdaw starts loading installed models into memory while you
+choose stems. Turn off **Preload models when choosing stems** to wait until
+you click **Start**. This setting doesn't control downloads.
 
-If Windows offers another compatible provider, click **Install** to download
-it. Select the provider and click **Save**. The separation progress dialog
-shows which provider is running. If a Windows ML provider can't run,
-Silverdaw tries DirectML, then the CPU. On supported GPUs, all three presets
-use the optimised vocal model without another download.
+### Using your GPU
+
+Silverdaw uses the CPU by default. In **Preferences ▸ Stems**, turn on
+**Use GPU acceleration for stem separation** to enable the provider list.
+**Automatic** tries an installed Windows ML provider, then DirectML, then
+the CPU. Choosing **DirectML** skips Windows ML.
+
+If Windows offers a compatible provider, **Install** downloads it immediately.
+Select the provider and click **Save** to use it. Turning acceleration off
+disables the list but keeps your choice. The **Separating Stems** dialog
+shows what Silverdaw actually uses.
 
 ## Documentation
 

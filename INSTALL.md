@@ -1,6 +1,7 @@
 # Installing Silverdaw
 
-Upcoming release: **[2.0.0](CHANGELOG.md#200)**.
+Latest release: **[1.14.0](CHANGELOG.md#1140)**.
+Upcoming changes: **[2.0.0](CHANGELOG.md#200)**.
 
 Silverdaw is a Windows desktop application (Windows 10 version 1809 or later, or
 Windows 11, 64-bit). There are three ways to get it. The **Microsoft Store**
@@ -15,6 +16,9 @@ is the easiest and recommended option.
 \* *Windows integration* = a Start-menu entry, the `.silverdaw` file association
 (double-click a project to open it), and an entry in **Settings ▸ Apps** for a
 clean uninstall.
+
+The [stem separation models](README.md#stem-separation-models) are separate
+downloads. You can also use a local copy.
 
 ---
 

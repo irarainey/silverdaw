@@ -13,16 +13,16 @@ recipe lives here.
 
 ## What it does
 
-ZFTurbo's BS-RoFormer bakes `torch.stft` / `torch.istft` into `forward()`. For a
-portable, contrib-op-free graph that runs on CPU and on DirectX 12 GPUs via the
-DirectML execution provider, those transforms are stripped out: the exported
-ONNX consumes a precomputed STFT (`spec_real`, `spec_imag`) and returns the
-masked per-stem spectrogram, and the **host** (the C++ runner) does the STFT and
-per-stem iSTFT. The model is traced at a fixed 8 s window (`T = 801`) because the
-rotary embedding caches by sequence length, so the time axis cannot flex.
+The exporter moves `torch.stft` and `torch.istft` out of the model's
+`forward()` method. The C++ host supplies the real and imaginary parts of
+the STFT and reconstructs audio from the masked spectrograms. This keeps
+the exported graph portable across ONNX Runtime providers. The rotary
+embedding caches by sequence length, so the export uses a fixed 8-second
+window (`T = 801`).
 
-See `model-card.md` for the exact I/O contract, tensor shapes, and stem order —
-it is the card published alongside the model on Hugging Face.
+See the [model card](model-card.md) for tensor shapes and stem order, and
+the [developer guide](../../../docs/developer-guide.md#gpu-graph-optimisations)
+for the in-memory changes Silverdaw makes for DirectML and OpenVINO.
 
 ## Layout
 
@@ -30,7 +30,7 @@ it is the card published alongside the model on Hugging Face.
 | --- | --- |
 | `export_4stem.py` | Trace the checkpoint to a host-STFT fp32 ONNX and save `reference_t<T>.npz` for parity. |
 | `python/wrapper.py` | The host-STFT `nn.Module` wrapper (STFT/iSTFT removed; complex multiply unrolled for ONNX). Shared by the exporter. |
-| `python/fp16_weights.py` | Store eligible Conv, ConvTranspose, MatMul and Gemm initializers as fp16 with a cast back to fp32 for computation. Produces the shipped `*_fp16.onnx`. |
+| `python/fp16_weights.py` | Store eligible Conv, ConvTranspose, MatMul and Gemm initializers as fp16 with a cast back to fp32 for computation. Produces the downloadable `*_fp16.onnx`. |
 | `python/validate_onnx.py` | Assert ONNX-Runtime (CPU) output matches the PyTorch reference (max abs diff < 1e-3). |
 | `full_track_4stem.py` | End-to-end full-track separation + sum-null check; writes per-stem WAVs for auditioning. |
 | `python/compare_stems.py` | Generic QA: correlation / RMS-diff / SI-SDR between two stem renders. |
@@ -83,10 +83,12 @@ python python\validate_onnx.py `
 python full_track_4stem.py artifacts\bs_roformer_4stem_rhythm_fp16.onnx 352800
 ```
 
-The fp16 file from step 2 is what gets uploaded to Hugging Face (with
-`model-card.md`). The frontend manifest
-(`frontend/src/main/stems/bsRoformerRhythmModel.ts`) pins its size + SHA-256, so
-re-exports must be re-pinned there.
+The published pack contains the fp16 file from step 2 and `model-card.md`.
+When replacing that file, check the new graph against the CPU, DirectML and
+OpenVINO paths before updating its size and SHA-256 in both the
+[download manifest](../../../frontend/src/main/stems/bsRoformerRhythmModel.ts)
+and the [GPU graph loader](../../src/stems/GpuRoformerGraph.cpp).
+Update the size and I/O contract in the model card if they change.
 
 ## Provenance & license
 
