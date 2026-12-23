@@ -1,8 +1,9 @@
 // PixiJS application lifecycle and layer setup for the timeline canvas.
 
-import { onBeforeUnmount, onMounted, ref, shallowRef, type Ref, type ShallowRef } from 'vue'
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref, type ShallowRef } from 'vue'
 import type { Application, Container, Graphics, Mesh, MeshGeometry, Text, Texture } from 'pixi.js'
-import { BG } from './constants'
+import { useUiStore } from '@/stores/uiStore'
+import { TIMELINE_THEME } from './constants'
 import { loadPixi, pixiInitOptions } from './pixiLoader'
 import { log } from '@/lib/log'
 
@@ -43,6 +44,10 @@ export interface PixiAppOptions {
 export function usePixiApp(opts: PixiAppOptions): PixiApp {
   const isReady = ref(false)
   const app = shallowRef<Application | null>(null)
+  const ui = useUiStore()
+  watch([app, () => ui.theme], ([instance, theme]) => {
+    if (instance) instance.renderer.background.color = TIMELINE_THEME[theme].background
+  })
   const rulerLayer = shallowRef<Container | null>(null)
   const rulerTicksLayer = shallowRef<Container | null>(null)
   const tracksLayer = shallowRef<Container | null>(null)
@@ -163,7 +168,7 @@ export function usePixiApp(opts: PixiAppOptions): PixiApp {
       if (destroyed || !opts.host.value) return false
 
       const instance = new pixi.Application()
-      await instance.init(pixiInitOptions(BG, opts.host.value))
+      await instance.init(pixiInitOptions(TIMELINE_THEME[ui.theme].background, opts.host.value))
 
       // And again — host might have unmounted while init was awaiting.
       if (destroyed || !opts.host.value) {

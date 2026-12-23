@@ -1,11 +1,12 @@
 # ADR 0012 — UI/UX design-system conventions
 
-- **Date:** 2026-05-31 · **Status:** Accepted · **Owner:** @irarainey · **Importance:** `IMPORTANT`
+- **Date:** 2026-05-31 (amended 2026-12-23) · **Status:** Accepted · **Owner:** @irarainey · **Importance:** `IMPORTANT`
 
 ## Decision
 
-The renderer is **dark, flat, dense, and keyboard-friendly**, built from a
-tightly-scoped visual language:
+The renderer is **flat, dense and keyboard-friendly**. Dark is the default.
+The optional light theme uses muted grey surfaces rather than white. Both
+themes share the same layout, controls and colour roles:
 
 - **One neutral ramp (`zinc`) + one interactive accent (`sky`) + a small fixed
   severity set (`emerald`/`amber`/`red`).** No other palettes.
@@ -31,8 +32,9 @@ small chrome palette.
 ## Why
 
 A single, small visual language keeps a dense DAW UI coherent and fast to build,
-and prevents palette/component sprawl as features accrete. Deliberate focus
-styling avoids the inconsistent Electron default ring.
+and prevents palette/component sprawl as features accrete. Choosing a theme
+once for the app keeps the workspace consistent across projects. Deliberate
+focus styling avoids the inconsistent Electron default ring.
 
 ## Rejected alternatives
 

@@ -72,21 +72,40 @@ export const LABEL_TICK_INSET_PX = 3
 // `@shared/snapGrid`.
 export const TIME_SIG_NUM = BEATS_PER_BAR
 
-// ─── Theme (matches tailwind zinc palette) ──────────────────────────────────
-export const BG = 0x09090b // zinc-950 (timeline canvas)
-export const TRACK_BG = 0x18181b // zinc-900
-export const TRACK_HEADER_BG = 0x18181b // zinc-900 (matches TransportBar)
-export const RULER_BG = 0x18181b
-export const RULER_TICK = 0x52525b // zinc-600 (ruler baseline + header divider)
-export const RULER_LABEL_HINT = 0xa1a1aa // zinc-400 (bar-number labels)
+// Pixi does not inherit the shell, panel and text colours from style.css.
+export const TIMELINE_THEME = {
+  dark: {
+    background: 0x09090b,
+    panel: 0x18181b,
+    label: 0xa1a1aa,
+    divider: 0x52525b,
+    bar: 0x71717a,
+    beat: 0x52525b,
+    sub: 0x3f3f46,
+    marker: 0x10b981,
+    accent: 0x38bdf8,
+    handle: 0xe0f2fe,
+    selectedHandle: 0x0284c7
+  },
+  light: {
+    background: 0xd2d6dd,
+    panel: 0xe3e5e9,
+    label: 0x384352,
+    divider: 0x798491,
+    bar: 0x76808e,
+    beat: 0x9ca5b1,
+    sub: 0xb7bec8,
+    marker: 0x087756,
+    accent: 0x075883,
+    handle: 0x06324d,
+    selectedHandle: 0x7dd3fc
+  }
+} as const
+export type TimelineTheme = (typeof TIMELINE_THEME)[keyof typeof TIMELINE_THEME]
 
-// Three-tier grid hierarchy: bar, beat, then sub-beat.
-export const GRID_BAR = 0x71717a // zinc-500
-export const GRID_BEAT = 0x52525b // zinc-600
-export const GRID_SUB = 0x3f3f46 // zinc-700
-
+// Clip labels contrast with the clip fill, not the surrounding canvas.
+export const CLIP_INK = 0x09090b
 export const PLAYHEAD = 0xef4444 // red-500
-export const MARKER = 0x10b981 // emerald-500
 
 // ─── Transition (crossfade) overlay ─────────────────────────────────────────
 // X-fade overlay for sanctioned clip overlaps.
@@ -134,8 +153,4 @@ export const BACKSPIN_LINE_ALPHA = 0.95
 // Automation lane: a strip reserved at the bottom of a track row when a
 // parameter's curve is shown. Clips compress into the remaining height above it.
 export const AUTOMATION_LANE_HEIGHT = 80
-export const AUTOMATION_LANE_DIVIDER = 0x52525b // zinc-600
-export const AUTOMATION_LINE = 0x38bdf8 // sky-400
-export const AUTOMATION_HANDLE = 0xe0f2fe // sky-100
-export const AUTOMATION_HANDLE_SELECTED = 0x0284c7 // sky-600
 export const AUTOMATION_HANDLE_RADIUS_PX = 4

@@ -13,6 +13,7 @@
 import type { Graphics, Text } from 'pixi.js'
 import { send as sendBridge } from '@/lib/bridgeService'
 import { useLibraryStore } from '@/stores/libraryStore'
+import { useUiStore } from '@/stores/uiStore'
 import { createRedrawScheduler } from '@/lib/timeline/useRedrawScheduler'
 import { exceedsRebuildThreshold } from '@/lib/timeline/timelineWindow'
 import { createWaveMeshBuilder } from '@/lib/clipEditor/clipEditorWaveMesh'
@@ -23,7 +24,7 @@ import type {
   SceneGeometry
 } from './clipEditorWaveformTypes'
 import { RULER_H } from './clipEditorWaveformGeometry'
-import { COL_PLAYHEAD, RULER_LABEL_STYLE } from './clipEditorWaveformTheme'
+import { EDITOR_THEME } from './clipEditorWaveformTheme'
 import { createClipEditorWaveformPasses } from './clipEditorWaveformPasses'
 
 export type { ClipEditorWaveform, ClipEditorWaveformDeps } from './clipEditorWaveformTypes'
@@ -34,6 +35,8 @@ const EDITOR_HI_RES_ZOOM_THRESHOLD = 4
 
 export function useClipEditorWaveform(deps: ClipEditorWaveformDeps): ClipEditorWaveform {
   const library = useLibraryStore()
+  const ui = useUiStore()
+  let theme = EDITOR_THEME[ui.theme]
   // Horizontal scroll position (world px) the current band was built at; NaN
   // until the first draw, which forces the initial rebuild.
   let lastBuiltScrollPx = Number.NaN
@@ -48,6 +51,7 @@ export function useClipEditorWaveform(deps: ClipEditorWaveformDeps): ClipEditorW
   let textCursor = 0
 
   const scene = useClipEditorScene({
+    get background() { return theme.background },
     onReady: () => {
       deps.canvasCssWidth.value = scene.screenWidth()
       scheduler.schedule()
@@ -73,6 +77,7 @@ export function useClipEditorWaveform(deps: ClipEditorWaveformDeps): ClipEditorW
   const scheduler = createRedrawScheduler(() => redraw())
 
   const passes = createClipEditorWaveformPasses({
+    get theme() { return theme },
     deps,
     acquireGraphics,
     acquireText,
@@ -84,6 +89,8 @@ export function useClipEditorWaveform(deps: ClipEditorWaveformDeps): ClipEditorW
   }
 
   async function mountScene(host: HTMLElement): Promise<void> {
+    // The dialog component outlives its Pixi scene. Re-read on every open.
+    theme = EDITOR_THEME[ui.theme]
     await scene.mount(host)
   }
 
@@ -186,7 +193,7 @@ export function useClipEditorWaveform(deps: ClipEditorWaveformDeps): ClipEditorW
       textCursor++
       return existing
     }
-    const created = new T({ text, style: RULER_LABEL_STYLE })
+    const created = new T({ text, style: theme.labelStyle })
     textPool[textCursor] = created
     textCursor++
     return created
@@ -249,7 +256,7 @@ export function useClipEditorWaveform(deps: ClipEditorWaveformDeps): ClipEditorW
       playheadGfx.destroy()
     }
     const gfx = new G()
-    gfx.moveTo(0, 0).lineTo(0, height).stroke({ color: COL_PLAYHEAD, width: 2 })
+    gfx.moveTo(0, 0).lineTo(0, height).stroke({ color: theme.playhead, width: 2 })
     layer.addChild(gfx)
     playheadGfx = gfx
     playheadGfxHeight = height

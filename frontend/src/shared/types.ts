@@ -67,8 +67,12 @@ export interface AudioMetadata {
   }
 }
 
+export type AppTheme = 'dark' | 'light'
+export const DEFAULT_THEME: AppTheme = 'dark'
+
 // User-visible UI state persisted across runs; main owns window bounds separately.
 export interface UiPreferences {
+  theme: AppTheme
   trackHeaderWidth: number
   libraryPanelHeight: number
 

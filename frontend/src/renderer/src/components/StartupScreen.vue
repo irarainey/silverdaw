@@ -189,7 +189,7 @@ watch(ready, async (now) => {
         <button
           ref="quitButtonEl"
           type="button"
-          class="rounded bg-red-700 px-4 py-1.5 text-sm font-medium text-zinc-100 hover:bg-red-600 focus:ring-2 focus:ring-red-400 focus:outline-none"
+          class="rounded bg-red-700 px-4 py-1.5 text-sm font-medium text-zinc-50 hover:bg-red-600 focus:ring-2 focus:ring-red-400 focus:outline-none"
           @click="quit"
         >
           Quit Silverdaw

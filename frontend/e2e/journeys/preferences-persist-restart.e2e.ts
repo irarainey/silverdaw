@@ -26,7 +26,7 @@ const CHOSEN_INTERVAL = 45
 interface PreferencesDocument {
   autosave?: { intervalSeconds?: number }
   toasts?: { enabled?: boolean }
-  ui?: { waveformDisplayMode?: string; followPlayback?: boolean; rulerShowsTime?: boolean }
+  ui?: { theme?: string; waveformDisplayMode?: string; followPlayback?: boolean; rulerShowsTime?: boolean }
 }
 
 const readPreferences = (userDataDir: string): PreferencesDocument =>
@@ -51,6 +51,10 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
   const dialog = await openPreferences(first)
 
   await dialog.getByRole('tab', { name: 'General' }).click()
+  const darkPanel = await dialog.locator('.dialog-card').evaluate(el => getComputedStyle(el).backgroundColor)
+  await expect(dialog.getByRole('radio', { name: 'Dark' })).toBeChecked()
+  await dialog.getByRole('radio', { name: 'Light' }).check()
+  expect(await first.page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(true)
   // Both defaults are the opposite of what is chosen below, so "still set after
   // the restart" cannot be a default that was never actually changed.
   const monoWaveforms = dialog.getByRole('radio', { name: 'Single waveform' })
@@ -76,6 +80,7 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
 
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(dialog).toBeHidden()
+  await first.page.waitForFunction(() => matchMedia('(prefers-color-scheme: light)').matches)
 
   // The main process owns the write, so wait for the file rather than assuming
   // the dialog closing means it landed.
@@ -92,6 +97,7 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
     .toBe(CHOSEN_INTERVAL)
 
   const saved = readPreferences(first.userDataDir)
+  expect(saved.ui?.theme).toBe('light')
   expect(saved.ui?.waveformDisplayMode).toBe('summary')
   expect(saved.toasts?.enabled).toBe(false)
   expect(saved.ui?.followPlayback).toBe(false)
@@ -103,11 +109,17 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
   // ── Second session: the same profile, a brand-new process ─────────────────
   const second = await launchApp({ userDataDir: profile })
   await waitForStartupReady(second.page)
+  const startup = second.page.getByRole('dialog')
+  await expect(startup).not.toHaveCSS('background-color', darkPanel)
+  const lightPanel = await startup.evaluate(el => getComputedStyle(el).backgroundColor)
   await startNewProject(second.page)
 
   const reopened = await openPreferences(second)
 
   await reopened.getByRole('tab', { name: 'General' }).click()
+  await expect(reopened.locator('.dialog-card')).toHaveCSS('background-color', lightPanel)
+  await expect(reopened.getByRole('radio', { name: 'Light' })).toBeChecked()
+  await reopened.getByRole('radio', { name: 'Dark' }).check()
   await expect(reopened.getByRole('radio', { name: 'Single waveform' })).toBeChecked()
   await expect(
     reopened.getByRole('checkbox', { name: 'Show toast notifications' })
@@ -128,6 +140,15 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
   await reopened.getByRole('button', { name: 'Cancel' }).click()
   await expect(reopened).toBeHidden()
   const afterCancel = readPreferences(profile)
+  expect(afterCancel.ui?.theme).toBe('light')
   expect(afterCancel.ui?.rulerShowsTime).toBe(true)
   expect(afterCancel.autosave?.intervalSeconds).toBe(CHOSEN_INTERVAL)
+
+  const again = await openPreferences(second)
+  await expect(again.getByRole('radio', { name: 'Light' })).toBeChecked()
+  await again.getByRole('radio', { name: 'Dark' }).check()
+  await again.getByRole('button', { name: 'Save' }).click()
+  await expect(again).toBeHidden()
+  await second.page.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches)
+  await expect((await openPreferences(second)).locator('.dialog-card')).toHaveCSS('background-color', darkPanel)
 })

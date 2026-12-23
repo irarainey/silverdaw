@@ -63,7 +63,7 @@ export function useTimelineRepaintWatches(deps: TimelineRepaintWatchesDeps): voi
   watch(() => ui.selectedAutomationPoint, () => redraw())
 
   watch(
-    () => ui.waveformDisplayMode,
+    [() => ui.theme, () => ui.waveformDisplayMode],
     () => redraw()
   )
 

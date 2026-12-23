@@ -21,9 +21,9 @@ const POINT_RADIUS = 5
 const segments = computed(() => classifyPlatterLane(props.platter))
 
 function segmentColor(kind: string): string {
-  if (kind === 'forward') return 'rgb(56 189 248)' // sky-400
-  if (kind === 'reverse') return 'rgb(251 146 60)' // amber-400 (caution)
-  return 'rgb(161 161 170)' // zinc-400 (hold)
+  if (kind === 'forward') return 'var(--color-sky-400)'
+  if (kind === 'reverse') return 'var(--color-amber-400)'
+  return 'var(--color-zinc-400)'
 }
 </script>
 
@@ -60,8 +60,8 @@ function segmentColor(kind: string): string {
       :cx="toX(kf.timeUs)"
       :cy="toY(kf.turns)"
       :r="POINT_RADIUS"
-      fill="rgb(228 228 231)"
-      stroke="rgb(113 113 122)"
+      fill="var(--color-zinc-200)"
+      stroke="var(--color-zinc-500)"
       stroke-width="1.5"
       class="cursor-pointer outline-none"
       role="button"

@@ -7,6 +7,7 @@ vi.mock('electron', () => ({ app: { getPath: () => '/tmp', getName: () => 'silve
 import { buildDefaultPrefs, latencyCalibrationKey, sanitiseKeepAwakeByDevice, sanitiseLatencyCalibrations, sanitiseStemModelDir, sanitiseStemPrefs, sanitiseUiPrefs, MAX_LATENCY_CALIBRATION_MS, type UiPrefs } from '@main/preferences'
 
 const base: UiPrefs = {
+  theme: 'dark',
   trackHeaderWidth: 240,
   libraryPanelHeight: 180,
   followPlayback: true,
@@ -24,6 +25,16 @@ const base: UiPrefs = {
 }
 
 describe('sanitiseUiPrefs', () => {
+  it('opens legacy preferences in dark and preserves a chosen theme across partial writes', () => {
+    const legacy = sanitiseUiPrefs({ followPlayback: false }, buildDefaultPrefs().ui)
+    expect(legacy.theme).toBe('dark')
+    const light = sanitiseUiPrefs({ theme: 'light' }, legacy)
+    expect(light.theme).toBe('light')
+    expect(sanitiseUiPrefs({ theme: 'system' }, light).theme).toBe('light')
+    expect(sanitiseUiPrefs({ trackHeaderWidth: 300 }, light).theme).toBe('light')
+    expect(sanitiseUiPrefs({ theme: 'dark' }, light).theme).toBe('dark')
+  })
+
   it('returns the base unchanged for a non-object partial', () => {
     expect(sanitiseUiPrefs(undefined, base)).toEqual(base)
     expect(sanitiseUiPrefs(null, base)).toEqual(base)

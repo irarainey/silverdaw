@@ -3,7 +3,7 @@
 import { defineStore } from 'pinia'
 import { send as sendBridge } from '@/lib/bridgeService'
 import { log } from '@/lib/log'
-import type { SkipButtonTarget, WaveformDisplayMode } from '@shared/types'
+import { DEFAULT_THEME, type AppTheme, type SkipButtonTarget, type WaveformDisplayMode } from '@shared/types'
 import type { AutomationParamId } from '@shared/bridge-protocol'
 import { DEFAULT_SNAP_GRID, toSnapGrid, type SnapGrid } from '@shared/snapGrid'
 import { clampTrackHeaderWidth, MIN_TRACK_HEADER_WIDTH } from '@shared/trackHeaderWidth'
@@ -42,6 +42,7 @@ export type TimelineRevealTrackRequest = {
 export type { TimelineSelection } from '@/lib/timeline/timelineSelection'
 
 interface UiState {
+  theme: AppTheme
   trackHeaderWidth: number
   libraryPanelHeight: number
   followPlayback: boolean
@@ -173,6 +174,7 @@ function schedulePush(partial: UiPushPayload): void {
 
 export const useUiStore = defineStore('ui', {
   state: (): UiState => ({
+    theme: DEFAULT_THEME,
     trackHeaderWidth: DEFAULTS.trackHeaderWidth,
     libraryPanelHeight: DEFAULTS.libraryPanelHeight,
     followPlayback: DEFAULTS.followPlayback,
@@ -208,6 +210,7 @@ export const useUiStore = defineStore('ui', {
       if (this.hydrated) return
       try {
         const saved = await window.silverdaw.getUiPreferences()
+        this.theme = saved.theme ?? DEFAULT_THEME
         this.trackHeaderWidth = clampTrackHeaderWidth(saved.trackHeaderWidth)
         this.libraryPanelHeight = clampLibraryHeight(saved.libraryPanelHeight)
         this.followPlayback =
@@ -255,6 +258,13 @@ export const useUiStore = defineStore('ui', {
         // backend has the persisted value (the READY handler covers the other ordering).
         this.syncSeedTempoPrefToBackend()
       }
+    },
+
+    setTheme(theme: AppTheme): void {
+      if (this.theme === theme) return
+      this.theme = theme
+      // Native controls and CSS follow Electron's theme, not the resize debounce.
+      window.silverdaw.setUiPreferences({ theme })
     },
 
     setTrackHeaderWidth(value: number): void {

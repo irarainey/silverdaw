@@ -6,7 +6,7 @@ applyTo: "frontend/src/renderer/**/*.vue, frontend/src/renderer/**/*.css"
 # Silverdaw UI/UX Styling Instructions
 
 Conventions that keep the renderer visually and verbally consistent. The app is
-a **dark, flat, dense, keyboard-friendly** desktop DAW built for beginner-first
+a **flat, dense, keyboard-friendly** desktop DAW built for beginner-first
 simplicity (see ADR 0011; this file is the detailed reference behind ADR 0012).
 Match the patterns already in the codebase — do not introduce new colour
 families, component frames, or wording styles without updating this file first.
@@ -14,6 +14,13 @@ families, component frames, or wording styles without updating this file first.
 Tailwind CSS **v4** is used (utility classes in templates; no `tailwind.config`
 — theme tokens are standard Tailwind palette names). Shared primitives live in
 `frontend/src/renderer/src/assets/style.css`.
+
+**Dark is the default.** Preferences ▸ General also offers **Light**, with
+muted grey surfaces, not white. Electron sets `prefers-color-scheme` from
+the app preference. Use the same utility roles in both themes: `style.css`
+remaps the palette for Light. Use `text-white` or `text-zinc-50` on solid
+primary buttons. Use the shared theme palettes for canvas drawing. Check
+contrast, focus, selection, disabled states and warnings in both themes.
 
 ## 0. Golden rule — reuse the shared primitives
 
@@ -89,10 +96,9 @@ Rules:
 | Hover row / subtle raised chip | `zinc-800` |
 | Dividers / hairlines | `border-zinc-800` |
 
-Elevation is done with **shadow + a 1px hairline**, not solid borders. Dialog
-cards use the stacked `box-shadow` defined on `.dialog-card` (soft drop shadow +
-contact shadow + top white-6%-α rim). Do not add a visible 1px solid frame to
-floating surfaces — it fights the panel look.
+Use the **shadow and 1px hairline** on `.dialog-card` rather than a solid
+border. Dark uses a pale rim and deep shadows. Light uses a darker hairline
+and softer shadows.
 
 ## 3. Dialogs
 

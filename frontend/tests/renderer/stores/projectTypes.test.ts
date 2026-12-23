@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { TIMELINE_THEME } from '@/lib/timeline/constants'
 import {
   SILENCED_TRACK_PALETTE,
   TRACK_PALETTE,
@@ -33,7 +34,7 @@ describe('SILENCED_TRACK_PALETTE', () => {
       0.2126 * (rgb >> 16) + 0.7152 * ((rgb >> 8) & 255) + 0.0722 * (rgb & 255)
     for (const [i, entry] of TRACK_PALETTE.entries()) {
       const bright = entry.selected
-      const dim = SILENCED_TRACK_PALETTE[i]!.selected
+      const dim = SILENCED_TRACK_PALETTE.dark[i]!.selected
       for (const state of [bright, dim]) {
         expect(brightness(state.border)).toBeGreaterThan(brightness(state.fill))
         expect(brightness(state.fill)).toBeGreaterThan(brightness(state.wave))
@@ -44,23 +45,22 @@ describe('SILENCED_TRACK_PALETTE', () => {
     }
   })
 
-  it('mirrors the palette entry for entry, keeping ids aligned', () => {
-    expect(SILENCED_TRACK_PALETTE).toHaveLength(TRACK_PALETTE.length)
-    expect(SILENCED_TRACK_PALETTE.map((e) => e.id)).toEqual(TRACK_PALETTE.map((e) => e.id))
+  it.each(['dark', 'light'] as const)('keeps %s palette ids aligned', (theme) => {
+    expect(SILENCED_TRACK_PALETTE[theme].map((e) => e.id)).toEqual(TRACK_PALETTE.map((e) => e.id))
   })
 
-  it('moves every painted colour toward the canvas background', () => {
+  it.each(['dark', 'light'] as const)('moves every painted colour toward the %s canvas', (theme) => {
     const channels = (c: number): readonly number[] => [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff]
-    const bg = channels(0x09090b)
+    const bg = channels(TIMELINE_THEME[theme].background)
     for (let i = 0; i < TRACK_PALETTE.length; i++) {
       const bright = TRACK_PALETTE[i]!
-      const dim = SILENCED_TRACK_PALETTE[i]!
+      const dim = SILENCED_TRACK_PALETTE[theme][i]!
       for (const key of ['fill', 'border', 'wave'] as const) {
         const dimCh = channels(dim[key])
         const brightCh = channels(bright[key])
-        // Overall the colour sinks — every palette entry is lighter than the canvas.
-        const total = (c: readonly number[]): number => c[0]! + c[1]! + c[2]!
-        expect(total(dimCh)).toBeLessThan(total(brightCh))
+        const distance = (c: readonly number[]): number =>
+          c.reduce((sum, value, ch) => sum + Math.abs(value - bg[ch]!), 0)
+        expect(distance(dimCh)).toBeLessThan(distance(brightCh))
         for (let ch = 0; ch < 3; ch++) {
           // Each channel lands between where it started and the background,
           // and never overshoots past it.

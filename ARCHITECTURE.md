@@ -1,6 +1,6 @@
 # Architecture — Silverdaw
 
-_Last reviewed: 2026-12-22 · Owner: @irarainey_
+_Last reviewed: 2026-12-23 · Owner: @irarainey_
 
 Linked from `CONTEXT.md`; read when a task touches structure, boundaries, or
 data flow. Keep this a lean overview — push detail into `docs/developer-guide.md`
@@ -36,6 +36,8 @@ hosted plugin — it still draws no Silverdaw interface of its own.
   port in `[8765, 8784]`, mints the AUTH token, owns OS dialogs, menu-action
   routing, `preferences.json`, autosave storage, recents, stem model downloads
   and removal, and disk-read IPC.
+  It applies the [app theme](docs/developer-guide.md#preferences) (Dark or
+  Light) before creating the window and whenever the user saves a change.
   It also owns the **path allow-list**: a folder becomes readable only when the
   user picks it in a native dialog (or it is restored from prefs main itself
   wrote), which is what confines the library file browser to folders the user
@@ -45,7 +47,7 @@ hosted plugin — it still draws no Silverdaw interface of its own.
   rendering and key detection (Web Audio decode, chroma analysis in a Web
   Worker). Mirrors backend state and owns
   only **ephemeral interaction state** (hover, in-flight drag, transient
-  selection highlight). Persisted view state (zoom, scroll, snap grid, selected
+  selection highlight). Persisted project view state (zoom, scroll, snap grid, selected
   track, open FX panel, timeline range and its Loop Selection flag) is
   backend-authoritative and round-trips via `PROJECT_SET_VIEW` /
   `PROJECT_STATE`; per-track automation lanes persist the same way through

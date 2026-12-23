@@ -2,7 +2,7 @@
 // A single labelled range slider used by every Track FX module (Tone
 // bands, per-track Reverb / Delay amounts, project Reverb / Delay).
 // Presentational only: it owns
-// the slider chrome (the dark track + light thumb, no focus ring) and the
+// the slider chrome (a neutral track and contrasting thumb, no focus ring) and the
 // label / value-readout layout, and re-emits the raw numeric value on
 // `input` / `change` plus a `reset` on double-click. The parent owns the
 // value domain, the formatted `display` string, and the undo-gesture
@@ -93,7 +93,7 @@ function num(target: EventTarget | null): number {
   appearance: none;
   height: 4px;
   border-radius: 9999px;
-  background: #3f3f46;
+  background: var(--color-zinc-700);
   cursor: pointer;
   outline: none;
 }
@@ -114,8 +114,8 @@ function num(target: EventTarget | null): number {
   width: 12px;
   height: 12px;
   border-radius: 9999px;
-  background: #e4e4e7;
-  border: 1px solid #71717a;
+  background: var(--color-zinc-200);
+  border: 1px solid var(--color-zinc-500);
   cursor: pointer;
 }
 
@@ -123,8 +123,8 @@ function num(target: EventTarget | null): number {
   width: 12px;
   height: 12px;
   border-radius: 9999px;
-  background: #e4e4e7;
-  border: 1px solid #71717a;
+  background: var(--color-zinc-200);
+  border: 1px solid var(--color-zinc-500);
   cursor: pointer;
 }
 

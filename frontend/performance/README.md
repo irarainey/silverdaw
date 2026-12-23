@@ -1,8 +1,10 @@
 # Performance benchmarks
 
-[**2.0.0**](../../docs/development-plan.md#release-acceptance-200) is the
-next release. The benchmarks below are historical, not measurements of this
-release. The [1.10.1 release record](../../docs/development-plan.md#release-acceptance-1101)
+**Latest version: [2.0.0](../../docs/development-plan.md#release-acceptance-200)**
+(not yet released).
+
+The benchmarks below are historical, not measurements of 2.0.0.
+The [1.10.1 release record](../../docs/development-plan.md#release-acceptance-1101)
 documents the automated checks and local assets verified on 2026-11-16.
 
 The current implementation includes C1, R1, R2 and S1 below. Their stage-local

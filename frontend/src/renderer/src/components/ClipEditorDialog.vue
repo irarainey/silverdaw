@@ -410,8 +410,8 @@ const gridAligning = computed(() => beatGrid.alignActive.value)
   width: 12px;
   height: 12px;
   border-radius: 9999px;
-  background: #e4e4e7;
-  border: 1px solid #71717a;
+  background: var(--color-zinc-200);
+  border: 1px solid var(--color-zinc-500);
   cursor: pointer;
   margin-top: -5px;
 }
@@ -420,21 +420,21 @@ const gridAligning = computed(() => beatGrid.alignActive.value)
   width: 12px;
   height: 12px;
   border-radius: 9999px;
-  background: #e4e4e7;
-  border: 1px solid #71717a;
+  background: var(--color-zinc-200);
+  border: 1px solid var(--color-zinc-500);
   cursor: pointer;
 }
 
 .pitch-range-input::-webkit-slider-runnable-track {
   height: 3px;
   border-radius: 9999px;
-  background: #3f3f46;
+  background: var(--color-zinc-700);
 }
 
 .pitch-range-input::-moz-range-track {
   height: 3px;
   border-radius: 9999px;
-  background: #3f3f46;
+  background: var(--color-zinc-700);
 }
 </style>
 

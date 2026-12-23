@@ -5,10 +5,7 @@
 import type { Container, Graphics } from 'pixi.js'
 import {
   AUTOMATION_LANE_HEIGHT,
-  AUTOMATION_LANE_DIVIDER,
-  AUTOMATION_LINE,
-  AUTOMATION_HANDLE,
-  AUTOMATION_HANDLE_SELECTED,
+  type TimelineTheme,
   AUTOMATION_HANDLE_RADIUS_PX
 } from './constants'
 import type { AutomationParamId, AutomationPoint } from '@shared/bridge-protocol'
@@ -80,6 +77,7 @@ export function automationHandleAt(
 export function drawAutomationLane(
   layer: Container,
   G: typeof Graphics,
+  theme: TimelineTheme,
   paramId: AutomationParamId,
   points: AutomationPoint[] | undefined,
   worldY: number,
@@ -98,11 +96,11 @@ export function drawAutomationLane(
   chrome
     .moveTo(headerWidth, top)
     .lineTo(rightEdgePx, top)
-    .stroke({ color: AUTOMATION_LANE_DIVIDER, width: 1, alpha: 0.95 })
+    .stroke({ color: theme.divider, width: 1, alpha: 0.95 })
   // Faint guide line at the parameter's resting (static FX) value, so a lane
   // with no curve reflects the live track value rather than a fixed default.
   const restY = valueToLaneY(paramId, baselineValue, top, laneHeight)
-  chrome.moveTo(headerWidth, restY).lineTo(rightEdgePx, restY).stroke({ color: AUTOMATION_LINE, width: 1, alpha: 0.2 })
+  chrome.moveTo(headerWidth, restY).lineTo(rightEdgePx, restY).stroke({ color: theme.accent, width: 1, alpha: 0.2 })
   layer.addChild(chrome)
 
   const xAt = (ms: number): number => headerWidth + (ms / 1000) * pxPerSecond
@@ -117,7 +115,7 @@ export function drawAutomationLane(
       rightEdgePx,
       valueToLaneY(paramId, points[points.length - 1]!.value, top, laneHeight)
     )
-    curve.stroke({ color: AUTOMATION_LINE, width: 2, alpha: 0.95 })
+    curve.stroke({ color: theme.accent, width: 2, alpha: 0.95 })
     for (const [i, p] of points.entries()) {
       if (i === selectedIndex) continue
       const h = new G()
@@ -125,19 +123,19 @@ export function drawAutomationLane(
         xAt(p.timeMs),
         valueToLaneY(paramId, p.value, top, laneHeight),
         AUTOMATION_HANDLE_RADIUS_PX
-      ).fill(AUTOMATION_HANDLE)
+      ).fill(theme.handle)
       layer.addChild(h)
     }
     const selected = selectedIndex === undefined ? undefined : points[selectedIndex]
     if (selected) {
       const h = new G()
       h.circle(xAt(selected.timeMs), valueToLaneY(paramId, selected.value, top, laneHeight),
-        AUTOMATION_HANDLE_RADIUS_PX + 1).fill(AUTOMATION_HANDLE_SELECTED)
-        .stroke({ color: AUTOMATION_HANDLE, width: 1.5 })
+        AUTOMATION_HANDLE_RADIUS_PX + 1).fill(theme.selectedHandle)
+        .stroke({ color: theme.handle, width: 1.5 })
       layer.addChild(h)
     }
   } else {
-    curve.moveTo(headerWidth, restY).lineTo(rightEdgePx, restY).stroke({ color: AUTOMATION_LINE, width: 1.5, alpha: 0.5 })
+    curve.moveTo(headerWidth, restY).lineTo(rightEdgePx, restY).stroke({ color: theme.accent, width: 1.5, alpha: 0.5 })
   }
   void bottom
 }

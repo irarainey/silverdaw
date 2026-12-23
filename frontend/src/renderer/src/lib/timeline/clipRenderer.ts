@@ -24,7 +24,7 @@ import {
   visibleColumnRange,
   createWaveformRunMerger
 } from './waveformColumn'
-import { BG, CLIP_VERTICAL_PADDING } from './constants'
+import { CLIP_INK, CLIP_VERTICAL_PADDING } from './constants'
 import { createClipHeaderRenderer } from './clipHeaderRenderer'
 import { createClipDecorationsRenderer } from './clipDecorationsRenderer'
 import type { ClipHitRegion } from './useDragHandlers'
@@ -583,7 +583,7 @@ export function createClipRenderer(ctx: ClipRendererContext) {
         // Clamp rounding at the cut and use dark ink over the light selected edge.
         const markerX = Math.max(absX, Math.min(Math.round(x), absX + w - markerWidth))
         const onEdge = markerX < absX + borderWidth || markerX + markerWidth > absX + w - borderWidth
-        const colour = onEdge && colours.darkLabel ? BG : 0xffffff
+        const colour = onEdge && colours.darkLabel ? CLIP_INK : 0xffffff
         if (markerColour !== undefined && markerColour !== colour) {
           markers.fill({ color: markerColour, alpha: markerAlpha })
         }

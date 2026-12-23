@@ -12,6 +12,7 @@ import { useScratchInputSettingsStore } from '@/stores/scratchInputSettingsStore
 import { log } from '@/lib/log'
 import { DEFAULT_MIDI_DEVICE_PREFERENCES } from '@shared/types'
 import type {
+  AppTheme,
   BackspinDurationDto,
   BackspinIntensityDto,
   BrakeCurveDto,
@@ -70,6 +71,7 @@ export interface PreferencesForm {
   cleanupProjectFiles: Ref<boolean>
   skipButtonTarget: Ref<SkipButtonTarget>
   rulerShowsTime: Ref<boolean>
+  theme: Ref<AppTheme>
   waveformDisplayMode: Ref<WaveformDisplayMode>
   defaultProjectSampleRate: Ref<number>
   defaultProjectDir: Ref<string>
@@ -279,6 +281,7 @@ export function usePreferencesForm(): PreferencesForm {
   const cleanupProjectFiles = ref(false)
   const skipButtonTarget = ref<SkipButtonTarget>('markers')
   const rulerShowsTime = ref(false)
+  const theme = ref<AppTheme>(ui.theme)
   const waveformDisplayMode = ref<WaveformDisplayMode>('summary')
   const defaultProjectSampleRate = ref<number>(44100)
   const defaultProjectDir = ref('')
@@ -344,6 +347,7 @@ export function usePreferencesForm(): PreferencesForm {
       cleanupProjectFiles.value !== initialCleanupProjectFiles.value ||
       skipButtonTarget.value !== initialSkipButtonTarget.value ||
       rulerShowsTime.value !== initialRulerShowsTime.value ||
+      theme.value !== ui.theme ||
       waveformDisplayMode.value !== initialWaveformDisplayMode.value ||
       defaultProjectSampleRate.value !== initialDefaultProjectSampleRate.value ||
       defaultProjectDir.value !== initialProjectDir.value ||
@@ -376,6 +380,7 @@ export function usePreferencesForm(): PreferencesForm {
   )
 
   async function loadCurrent(): Promise<void> {
+    theme.value = ui.theme
     const stemPrefsLoad = window.silverdaw
       .getStemPrefs()
       .then((stemPrefs) => {
@@ -617,6 +622,7 @@ export function usePreferencesForm(): PreferencesForm {
     if (rulerShowsTime.value !== initialRulerShowsTime.value) {
       ui.setRulerShowsTime(rulerShowsTime.value)
     }
+    ui.setTheme(theme.value)
     if (waveformDisplayMode.value !== initialWaveformDisplayMode.value) {
       ui.setWaveformDisplayMode(waveformDisplayMode.value)
     }
@@ -779,6 +785,7 @@ export function usePreferencesForm(): PreferencesForm {
     cleanupProjectFiles,
     skipButtonTarget,
     rulerShowsTime,
+    theme,
     waveformDisplayMode,
     defaultProjectSampleRate,
     defaultProjectDir,

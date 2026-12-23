@@ -74,6 +74,11 @@ Assertions target what a user can observe — DOM state, files on disk, and the
 saved project document — rather than internal stores. That constraint is what
 keeps the tier honest: it cannot pass by agreeing with the implementation.
 
+`preferences-persist-restart.e2e.ts` switches from the default Dark theme to
+Light, checks the startup screen and Preferences after a restart, then
+checks Cancel and switching back to Dark. The launch fixture sets
+`colorScheme: null` so Playwright doesn't override Electron's theme.
+
 The timeline is a PixiJS canvas with no DOM for individual clips. Check
 persisted clip state through the saved `.silverdaw` file rather than pixels
 (`helpers/projectDocument.ts` addresses nodes by `$type`, since nesting is by

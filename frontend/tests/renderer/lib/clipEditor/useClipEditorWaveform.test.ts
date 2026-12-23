@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { Container } from 'pixi.js'
 import { createClipEditorWaveformPasses } from '@/lib/clipEditor/clipEditorWaveformPasses'
+import { EDITOR_THEME } from '@/lib/clipEditor/clipEditorWaveformTheme'
 import { useClipEditorWaveform, type ClipEditorWaveformDeps } from '@/lib/clipEditor/useClipEditorWaveform'
 import type { EditorHiResPeaks, ItemChannelPeaks, LibraryItem } from '@/stores/libraryStore'
 
@@ -69,6 +70,7 @@ function makeWaveform(h: Harness): ReturnType<typeof useClipEditorWaveform> {
 function drawLane(deps: ClipEditorWaveformDeps, viewIn: number, viewEnd: number, W: number) {
   const pushQuad = vi.fn()
   const passes = createClipEditorWaveformPasses({
+    theme: EDITOR_THEME.dark,
     deps, acquireGraphics: () => null, acquireText: () => null,
     meshBuilder: { beginFrame: vi.fn(), reset: vi.fn(), pushQuad, flush: () => true, dropPool: vi.fn() }
   })

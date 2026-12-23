@@ -14,7 +14,7 @@ built with **electron-vite**.
   build in; Pinia is the official, TypeScript-first store.
 - **PixiJS (WebGL)** is what makes the timeline viable — many clips plus a 60 fps
   playhead without the jank a DOM/SVG canvas would hit.
-- Tailwind builds the consistent dark UI (ADR 0012) quickly; electron-vite gives
+- Tailwind keeps the UI consistent across themes (ADR 0012); electron-vite gives
   Electron + Vite + HMR preconfigured.
 
 ## Rejected alternatives

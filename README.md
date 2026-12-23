@@ -6,6 +6,8 @@
   An open-source Digital Audio Workstation (DAW) for remixing, mashups, and sample-driven music making.
 </div>
 
+**Latest version: [2.0.0](CHANGELOG.md#200)** (not yet released).
+
 ## What is Silverdaw?
 
 Silverdaw is a Windows desktop application for building tracks out of existing
@@ -256,6 +258,10 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
   non-destructively to a clip, or save it as a new library sample for use in
   your mix. **Scratch realism** adds adjustable held-platter softening and
   groove texture, with Off, Medium, and High levels in **Preferences ▸ Effects**.
+- **Dark and light themes.** Open **Edit ▸ Preferences… ▸ General** and
+  choose **Dark** (the default) or
+  **Light** under **Theme**. Light uses soft grey backgrounds instead of white.
+  Click **Save** to apply your choice to all projects without restarting.
 - **Single or stereo waveforms.** Choose whether clips show one combined
   waveform or stacked left / right channels (the default), in Preferences —
   applied everywhere a waveform is drawn: the timeline, the Clip Editor, the
@@ -307,8 +313,6 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
   and exporting never alter the source files.
 
 ## Stem separation models
-
-This section describes [2.0.0](CHANGELOG.md#200), the upcoming release.
 
 Stem separation runs on your computer. **Your audio isn't uploaded.** The
 models aren't bundled with Silverdaw. Choose the stems you want and click

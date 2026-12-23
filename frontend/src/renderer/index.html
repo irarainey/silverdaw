@@ -32,12 +32,16 @@
         is invisible to the user — they see one consistent loading
         screen from `BrowserWindow` open through the bridge handshake.
       */
+      /* Electron sets the application's colour scheme before creating this window. */
+      :root {
+        color-scheme: light dark;
+      }
       html, body {
         margin: 0;
         padding: 0;
         height: 100%;
-        background: #18181b; /* zinc-900 — matches StartupScreen + title-bar overlay */
-        color: #e4e4e7;      /* zinc-200 */
+        background: light-dark(#e3e5e9, #18181b);
+        color: light-dark(#202630, #e4e4e7);
         font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
         -webkit-font-smoothing: antialiased;
       }
@@ -85,12 +89,12 @@
         padding: 0;
         border: 0;
         background: transparent;
-        color: #a1a1aa; /* zinc-400 */
+        color: light-dark(#384352, #a1a1aa);
         cursor: pointer;
       }
       .splash-ctl:hover {
-        background: #27272a; /* zinc-800 */
-        color: #f4f4f5;      /* zinc-100 */
+        background: light-dark(#c5cbd3, #27272a);
+        color: light-dark(#151921, #f4f4f5);
       }
       .splash-ctl:focus {
         outline: none;
@@ -122,8 +126,8 @@
         height: 32px;
         flex-shrink: 0;
         border-radius: 50%;
-        border: 2px solid #3f3f46;     /* zinc-700 */
-        border-top-color: #f4f4f5;     /* zinc-100 */
+        border: 2px solid light-dark(#9ca5b1, #3f3f46);
+        border-top-color: light-dark(#151921, #f4f4f5);
         /* 1s matches the Vue side's Tailwind `animate-spin`, so the spinner
            speed doesn't change when the static splash hands off to the Vue
            StartupScreen. */
@@ -138,7 +142,6 @@
         font-size: 13px;
         line-height: 20px;
         font-weight: 500;
-        color: #e4e4e7;
       }
       @keyframes splash-spin {
         to { transform: rotate(360deg); }

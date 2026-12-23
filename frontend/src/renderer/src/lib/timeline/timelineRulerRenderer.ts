@@ -7,20 +7,13 @@ import { useProjectStore } from '@/stores/projectStore'
 import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
 import {
-  GRID_BAR,
-  GRID_BEAT,
-  GRID_SUB,
   LABEL_TICK_INSET_PX,
-  MARKER,
   MIN_BAR_LABEL_SPACING_PX,
   MIN_BAR_SPACING_PX,
   MIN_TIME_LABEL_SPACING_PX,
-  RULER_BG,
   RULER_HEIGHT,
-  RULER_LABEL_HINT,
-  RULER_TICK,
   SCROLLBAR_WIDTH,
-  TRACK_HEADER_BG
+  TIMELINE_THEME
 } from './constants'
 import type { GridGeometry } from './useGridGeometry'
 import { barThinningStep, formatRulerTime, timeLabelStepSeconds } from './timelineWindow'
@@ -70,11 +63,12 @@ export function createTimelineRulerRenderer(deps: TimelineRulerRendererDeps) {
       .lineTo(startX + 0.5, RULER_HEIGHT)
       .moveTo(endX - 0.5, 0)
       .lineTo(endX - 0.5, RULER_HEIGHT)
-      .stroke({ color: 0x38bdf8, width: 1, alpha: 0.95 })
+      .stroke({ color: TIMELINE_THEME[ui.theme].accent, width: 1, alpha: 0.95 })
     rulerTicks.addChild(range)
   }
 
   function drawMarkers(): void {
+    const { marker: markerColour } = TIMELINE_THEME[ui.theme]
     const rulerTicks = rulerTicksLayer.value
     const G = GraphicsCtor.value
     if (!rulerTicks || !G || project.markers.length === 0) return
@@ -92,12 +86,12 @@ export function createTimelineRulerRenderer(deps: TimelineRulerRendererDeps) {
         markerTop,
         x,
         markerBottom
-      ]).fill({ color: MARKER, alpha: 0.95 })
+      ]).fill({ color: markerColour, alpha: 0.95 })
       markers
         .moveTo(x + 0.5, markerBottom)
         .lineTo(x + 0.5, RULER_HEIGHT - 1)
     }
-    markers.stroke({ color: MARKER, width: 1, alpha: 0.8 })
+    markers.stroke({ color: markerColour, width: 1, alpha: 0.8 })
     rulerTicks.addChild(markers)
   }
 
@@ -112,7 +106,7 @@ export function createTimelineRulerRenderer(deps: TimelineRulerRendererDeps) {
     divider
       .moveTo(headerWidth() - 0.5, 0)
       .lineTo(headerWidth() - 0.5, bottom)
-      .stroke({ color: RULER_TICK, width: 1, alpha: 0.6 })
+      .stroke({ color: TIMELINE_THEME[ui.theme].divider, width: 1, alpha: 0.6 })
     headers.addChild(divider)
   }
 
@@ -125,15 +119,16 @@ export function createTimelineRulerRenderer(deps: TimelineRulerRendererDeps) {
     const rightEdge = width - SCROLLBAR_WIDTH
 
     const bg = new G()
-    bg.rect(0, 0, rightEdge, RULER_HEIGHT).fill(RULER_BG)
+    const theme = TIMELINE_THEME[ui.theme]
+    bg.rect(0, 0, rightEdge, RULER_HEIGHT).fill(theme.panel)
     bg.moveTo(0, RULER_HEIGHT - 0.5)
       .lineTo(rightEdge, RULER_HEIGHT - 0.5)
-      .stroke({ color: RULER_TICK, width: 1, alpha: 0.6 })
+      .stroke({ color: theme.divider, width: 1, alpha: 0.6 })
     ruler.addChild(bg)
 
     // Pinned header corner above the track header column.
     const headerCorner = new G()
-    headerCorner.rect(0, 0, headerWidth(), RULER_HEIGHT).fill(TRACK_HEADER_BG)
+    headerCorner.rect(0, 0, headerWidth(), RULER_HEIGHT).fill(theme.panel)
     ruler.addChild(headerCorner)
   }
 
@@ -147,6 +142,7 @@ export function createTimelineRulerRenderer(deps: TimelineRulerRendererDeps) {
     const T = TextCtor.value
     if (!rulerTicks || !G) return
 
+    const theme = TIMELINE_THEME[ui.theme]
     const ticks = new G()
     for (const { text, x } of labels) {
       ticks.moveTo(x, 0).lineTo(x, RULER_HEIGHT - 1)
@@ -156,14 +152,14 @@ export function createTimelineRulerRenderer(deps: TimelineRulerRendererDeps) {
         style: {
           fontFamily: 'system-ui, -apple-system, sans-serif',
           fontSize: 10,
-          fill: RULER_LABEL_HINT
+          fill: theme.label
         }
       })
       label.x = Math.round(x + LABEL_TICK_INSET_PX)
       label.y = 0
       rulerTicks.addChild(label)
     }
-    ticks.stroke({ color: GRID_BAR, width: 1, alpha: 1.0 })
+    ticks.stroke({ color: theme.bar, width: 1, alpha: 1.0 })
     rulerTicks.addChild(ticks)
   }
 
@@ -227,9 +223,10 @@ export function createTimelineRulerRenderer(deps: TimelineRulerRendererDeps) {
       const x = headerWidth() + s * band.pxPerSub + 0.5
       ticks[tier].moveTo(x, RULER_HEIGHT - tickHeight[tier]).lineTo(x, RULER_HEIGHT - 1)
     }
-    ticks.sub.stroke({ color: GRID_SUB, width: 1, alpha: 0.9 })
-    ticks.beat.stroke({ color: GRID_BEAT, width: 1, alpha: 0.95 })
-    ticks.bar.stroke({ color: GRID_BAR, width: 1, alpha: 1.0 })
+    const theme = TIMELINE_THEME[ui.theme]
+    ticks.sub.stroke({ color: theme.sub, width: 1, alpha: 0.9 })
+    ticks.beat.stroke({ color: theme.beat, width: 1, alpha: 0.95 })
+    ticks.bar.stroke({ color: theme.bar, width: 1, alpha: 1.0 })
     rulerTicks.addChild(ticks.sub)
     rulerTicks.addChild(ticks.beat)
     rulerTicks.addChild(ticks.bar)

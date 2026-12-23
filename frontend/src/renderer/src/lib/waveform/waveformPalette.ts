@@ -1,23 +1,28 @@
-// The one waveform palette.
-//
-// Every waveform in Silverdaw — the Clip Editor, the Record Audio dialog — is the
-// same picture of the same kind of thing, so it is the same blue on the same
-// baseline with the same beat grid over it. The colours live here as CSS strings
-// because the Canvas-2D waveforms take them directly; the Clip Editor's Pixi
-// theme derives its numeric colours from these, so the two cannot drift apart.
-
+// Canvas 2D takes CSS colours directly; the Clip Editor derives Pixi colours
+// from the same palette as Scratch and Record Audio.
 export const WAVEFORM_COLORS = {
-  /** The waveform body. */
-  wave: '#3b82f6',
-  /** The zero line under it. */
-  baseline: '#27272a',
-  /** Beat and bar lines. */
-  beat: '#facc15',
-  /** The playback position. */
-  playhead: '#f97316',
-  /** The area behind the waveform (neutral-950). */
-  background: '#0a0a0a'
+  dark: {
+    wave: '#3b82f6',
+    baseline: '#27272a',
+    beat: '#facc15',
+    playhead: '#f97316',
+    background: '#0a0a0a',
+    ruler: '#18181b',
+    tick: '#3f3f46',
+    label: '#a1a1aa'
+  },
+  light: {
+    wave: '#225caa',
+    baseline: '#9ca5b1',
+    beat: '#815100',
+    playhead: '#c44205',
+    background: '#d2d6dd',
+    ruler: '#e3e5e9',
+    tick: '#76808e',
+    label: '#384352'
+  }
 } as const
+export type WaveformColors = (typeof WAVEFORM_COLORS)[keyof typeof WAVEFORM_COLORS]
 
 /** Beat lines sit under the audio, not over it, so they are drawn faint. */
 export const WAVEFORM_BEAT_ALPHA = 0.55

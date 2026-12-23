@@ -8,7 +8,6 @@
 // and a viewport-space playhead.
 
 import { getCurrentInstance, onBeforeUnmount, shallowRef, type ShallowRef } from 'vue'
-import { COL_EDITOR_BG } from '@/lib/clipEditor/clipEditorWaveformTheme'
 import type {
   Application,
   Container,
@@ -48,6 +47,7 @@ export interface ClipEditorScene {
 }
 
 export interface ClipEditorSceneOptions {
+  readonly background: number
   /** Fires after a resize once viewport dimensions have settled. */
   onResize: (width: number, height: number) => void
   /** Fires once the app is ready for its first paint. */
@@ -111,7 +111,7 @@ export function useClipEditorScene(opts: ClipEditorSceneOptions): ClipEditorScen
       whiteTexture.value = pixi.Texture.WHITE
 
       const instance = new pixi.Application()
-      await instance.init(pixiInitOptions(COL_EDITOR_BG, host))
+      await instance.init(pixiInitOptions(opts.background, host))
 
       // The editor may have been closed (or reopened) while init was awaiting.
       // `{ removeView: true }` and `texture: false` for the same shared-global

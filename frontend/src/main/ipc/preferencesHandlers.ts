@@ -3,7 +3,8 @@
 // selection. All prefs state and save scheduling go through PrefsService.
 // Registered from main/index.ts.
 
-import { ipcMain, dialog, type BrowserWindow } from 'electron'
+import { ipcMain, dialog, nativeTheme, type BrowserWindow } from 'electron'
+import { WINDOW_BACKGROUND } from '../window'
 import { IPC } from '../../shared/ipc-channels'
 import { getDefaultDebugLogDirectory } from '../preferences'
 import type {
@@ -35,7 +36,12 @@ export function registerPreferencesHandlers(ctx: PreferencesHandlersContext): vo
   // partial is validated per-field before merging so it cannot corrupt the layout.
   ipcMain.on(IPC.prefs.setUi, (_evt, partial: unknown) => {
     const p = prefs.get()
+    const previousTheme = p.ui.theme
     p.ui = sanitiseUiPrefs(partial, p.ui)
+    if (p.ui.theme !== previousTheme) {
+      nativeTheme.themeSource = p.ui.theme
+      ctx.getMainWindow()?.setBackgroundColor(WINDOW_BACKGROUND[p.ui.theme])
+    }
     prefs.flushSaveSync()
   })
 

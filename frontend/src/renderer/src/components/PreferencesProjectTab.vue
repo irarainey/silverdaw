@@ -32,7 +32,7 @@ const cleanupProjectFiles = defineModel<boolean>('cleanupProjectFiles', { requir
             >{{ defaultProjectDir || '(home)' }}</code>
             <button
               type="button"
-              class="shrink-0 rounded bg-zinc-700 px-3 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-600 focus:ring-2 focus:ring-sky-500 focus:outline-none"
+              class="shrink-0 rounded bg-zinc-700 px-3 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-600 hover:text-zinc-50 focus:ring-2 focus:ring-sky-500 focus:outline-none"
               @click="chooseProjectDir"
             >
               Change…
@@ -55,7 +55,7 @@ const cleanupProjectFiles = defineModel<boolean>('cleanupProjectFiles', { requir
             >{{ defaultClipDir || '(home)' }}</code>
             <button
               type="button"
-              class="shrink-0 rounded bg-zinc-700 px-3 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-600 focus:ring-2 focus:ring-sky-500 focus:outline-none"
+              class="shrink-0 rounded bg-zinc-700 px-3 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-600 hover:text-zinc-50 focus:ring-2 focus:ring-sky-500 focus:outline-none"
               @click="chooseClipDir"
             >
               Change…

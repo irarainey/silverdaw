@@ -359,7 +359,7 @@ onBeforeUnmount(() => {
         cy="100"
         r="98"
         fill="none"
-        stroke="#38bdf8"
+        stroke="var(--color-sky-400)"
         stroke-width="2"
         opacity="0.6"
       />

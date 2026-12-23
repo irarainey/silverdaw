@@ -66,7 +66,7 @@ vi.mock('@/lib/log', () => ({
 function makeScene(): ReturnType<typeof useClipEditorScene> {
   // No component instance, so the composable skips its onBeforeUnmount hook and
   // the test drives mount/unmount directly — exactly how the dialog uses it.
-  return useClipEditorScene({ onReady: vi.fn(), onResize: vi.fn() })
+  return useClipEditorScene({ background: 0, onReady: vi.fn(), onResize: vi.fn() })
 }
 
 /** Let the mount() microtask chain advance to the next await. */

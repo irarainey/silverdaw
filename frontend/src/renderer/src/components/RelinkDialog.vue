@@ -153,7 +153,7 @@ async function relinkOne(row: MissingFileRow): Promise<void> {
               </div>
               <button
                 type="button"
-                class="shrink-0 rounded bg-sky-600 px-3 py-1 text-xs font-medium text-zinc-100 hover:bg-sky-500 focus:ring-2 focus:ring-sky-400 focus:outline-none"
+                class="shrink-0 rounded bg-sky-600 px-3 py-1 text-xs font-medium text-zinc-50 hover:bg-sky-500 focus:ring-2 focus:ring-sky-400 focus:outline-none"
                 @click="relinkOne(row)"
               >
                 Locate file…

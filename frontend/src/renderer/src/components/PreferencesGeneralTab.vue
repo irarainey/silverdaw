@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import type { WaveformDisplayMode } from '@/stores/uiStore'
+import type { AppTheme, WaveformDisplayMode } from '@shared/types'
 
+const theme = defineModel<AppTheme>('theme', { required: true })
 const waveformDisplayMode = defineModel<WaveformDisplayMode>('waveformDisplayMode', { required: true })
 const showLibraryTileImages = defineModel<boolean>('showLibraryTileImages', { required: true })
 const toastsEnabled = defineModel<boolean>('toastsEnabled', { required: true })
@@ -8,6 +9,41 @@ const toastsEnabled = defineModel<boolean>('toastsEnabled', { required: true })
 
 <template>
   <section>
+    <div class="mb-4">
+      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+        Theme
+      </h2>
+      <div
+        class="radio-group"
+        role="radiogroup"
+        aria-label="Theme"
+      >
+        <label>
+          <input
+            v-model="theme"
+            type="radio"
+            name="theme"
+            value="dark"
+          >
+          <span class="min-w-0 flex-1 truncate leading-tight">
+            <span class="font-medium text-zinc-200">Dark</span>
+            <span class="text-zinc-500"> — Pale text on a charcoal background (default)</span>
+          </span>
+        </label>
+        <label>
+          <input
+            v-model="theme"
+            type="radio"
+            name="theme"
+            value="light"
+          >
+          <span class="min-w-0 flex-1 truncate leading-tight">
+            <span class="font-medium text-zinc-200">Light</span>
+            <span class="text-zinc-500"> — Charcoal text on a soft grey background</span>
+          </span>
+        </label>
+      </div>
+    </div>
     <div>
       <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
         Waveform display

@@ -13,15 +13,11 @@ import { trackStaticAutomationValue } from '@/stores/projectTrackActions'
 import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
 import {
-  GRID_BAR,
-  GRID_BEAT,
-  GRID_SUB,
   MIN_BAR_SPACING_PX,
   RULER_HEIGHT,
-  RULER_TICK,
   SCROLLBAR_WIDTH,
-  TRACK_BG,
-  TRACK_HEADER_BG
+  TIMELINE_THEME,
+  type TimelineTheme
 } from './constants'
 import { buildTrackRowLayout } from './trackLayout'
 import { createTrackClipIndex } from './trackClipIndex'
@@ -66,7 +62,7 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
   const clipsInBand = createTrackClipIndex(() => project.clips, () => transport.bpm)
 
   /** Full-height grid lines in world coordinates for translate-only scroll. */
-  function drawGrid(width: number): void {
+  function drawGrid(width: number, theme: TimelineTheme): void {
     const tracks = tracksLayer.value
     const G = GraphicsCtor.value
     if (!tracks || !G) return
@@ -102,9 +98,9 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
       lines[tier].moveTo(x, gridTop).lineTo(x, gridBottom)
     }
     const { sub: subLines, beat: beatLines, bar: barLines } = lines
-    subLines.stroke({ color: GRID_SUB, width: 1, alpha: 0.5 })
-    beatLines.stroke({ color: GRID_BEAT, width: 1, alpha: 0.7 })
-    barLines.stroke({ color: GRID_BAR, width: 1, alpha: 0.95 })
+    subLines.stroke({ color: theme.sub, width: 1, alpha: 0.5 })
+    beatLines.stroke({ color: theme.beat, width: 1, alpha: 0.7 })
+    barLines.stroke({ color: theme.bar, width: 1, alpha: 0.95 })
 
     tracks.addChild(subLines)
     tracks.addChild(beatLines)
@@ -121,12 +117,14 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
 
     const rightEdge = width - SCROLLBAR_WIDTH
     const visibleBottom = RULER_HEIGHT + trackAreaHeight.value
+    const ui = useUiStore()
+    const theme = TIMELINE_THEME[ui.theme]
 
     // Pinned header-column bg sits under per-track headers.
     const headerColumnBg = new G()
     headerColumnBg
       .rect(0, RULER_HEIGHT, headerWidth(), a.renderer.screen.height - RULER_HEIGHT)
-      .fill(TRACK_HEADER_BG)
+      .fill(theme.panel)
     headers.addChildAt(headerColumnBg, 0)
 
     // Pass 1: visible row backgrounds and pinned per-track headers.
@@ -163,7 +161,7 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
 
       // Header-column bg masks the row's left edge.
       const rowBg = new G()
-      rowBg.rect(0, worldY, worldRowRight, rowHeight).fill(TRACK_BG)
+      rowBg.rect(0, worldY, worldRowRight, rowHeight).fill(theme.panel)
       tracksL.addChild(rowBg)
 
       // Selected-track highlight sits above row bg but below grid and clips.
@@ -178,17 +176,17 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
 
       // Per-track header stays pinned in viewport coordinates.
       const header = new G()
-      header.rect(0, viewportY, headerWidth(), rowHeight).fill(TRACK_HEADER_BG)
+      header.rect(0, viewportY, headerWidth(), rowHeight).fill(theme.panel)
       header
         .moveTo(headerWidth() - 0.5, viewportY)
         .lineTo(headerWidth() - 0.5, viewportY + rowHeight)
-        .stroke({ color: RULER_TICK, width: 1, alpha: 0.6 })
+        .stroke({ color: theme.divider, width: 1, alpha: 0.6 })
       headers.addChild(header)
 
       visibleRows.push({ track, worldY, rowHeight, clipHeight: slot.clipHeight })
     }
 
-    const selection = useUiStore().timelineSelection
+    const selection = ui.timelineSelection
     if (selection) {
       const selectionX = headerWidth() + (selection.startMs / 1000) * pxPerSecond.value
       const selectionWidth =
@@ -205,10 +203,9 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
       tracksL.addChild(selectionOverlay)
     }
 
-    drawGrid(width)
+    drawGrid(width, theme)
 
     let visibleClipCount = 0
-    const ui = useUiStore()
     const anySoloed = project.anySoloed
     const headerW = headerWidth()
     const leftMs = ((worldLeft - headerW) * 1000) / pxPerSecond.value
@@ -218,7 +215,7 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
       // A silenced track's clips are painted from the dimmed table so they read
       // as present-but-not-playing at a glance, matching the track header.
       const paletteTable = isTrackSilenced(track, anySoloed)
-        ? SILENCED_TRACK_PALETTE
+        ? SILENCED_TRACK_PALETTE[ui.theme]
         : TRACK_PALETTE
       const trackPalette = paletteTable[track.colorIndex % paletteTable.length]!
       const { paintOrder, byStart, repeatOwners } = clipsInBand(track, leftMs, rightMs)
@@ -252,6 +249,7 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
             drawAutomationLane(
               tracks,
               G,
+              theme,
               lane.paramId,
               track.automation?.[lane.paramId],
               worldY,
