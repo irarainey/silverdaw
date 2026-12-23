@@ -70,6 +70,12 @@ describe('useTimelineRepaintWatches', () => {
     vi.unstubAllGlobals()
   })
 
+  it('repaints a stationary timeline when the app theme changes', async () => {
+    useUiStore().theme = 'light'
+    await nextTick()
+    expect(deps.redraw).toHaveBeenCalledTimes(1)
+  })
+
   it('rebuilds the timeline and playhead from the scalar timeline revision', async () => {
     const project = useProjectStore()
 

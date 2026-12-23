@@ -1,7 +1,10 @@
 # Installing Silverdaw
 
-Latest release: **[1.14.0](CHANGELOG.md#1140)**.
-Upcoming changes: **[2.0.0](CHANGELOG.md#200)**.
+**Latest version: [2.0.0](CHANGELOG.md#200)** (not yet released).
+The download links below point to the latest published release.
+
+Version 2.0.0 adds a **Light** theme under
+**Edit ▸ Preferences… ▸ General**. **Dark** remains the default.
 
 Silverdaw is a Windows desktop application (Windows 10 version 1809 or later, or
 Windows 11, 64-bit). There are three ways to get it. The **Microsoft Store**

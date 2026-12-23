@@ -9,8 +9,8 @@ import { IPC } from '../shared/ipc-channels'
 import { logMain, logDiag } from './log'
 import type { PrefsService } from './prefsService'
 
-// Kept in sync with the renderer Tailwind palette (zinc-900).
-const COLOUR_BG = '#18181b'
+// Match the splash before Chromium paints the first frame.
+export const WINDOW_BACKGROUND = { dark: '#18181b', light: '#e3e5e9' } as const
 
 export interface CreateWindowContext {
   prefs: PrefsService
@@ -31,7 +31,7 @@ export function createWindow(ctx: CreateWindowContext): BrowserWindow {
     // Set bounds after construction to avoid Windows hidden-titlebar DPI drift.
     minWidth: 900,
     minHeight: 600,
-    backgroundColor: COLOUR_BG,
+    backgroundColor: WINDOW_BACKGROUND[prefs.get().ui.theme],
     icon,
     show: false,
     titleBarStyle: 'hidden',

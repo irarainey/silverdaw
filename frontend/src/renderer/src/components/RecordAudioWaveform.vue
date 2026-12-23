@@ -52,6 +52,7 @@ function fillScale(): number {
 }
 
 function draw(): void {
+  const colors = WAVEFORM_COLORS[ui.theme]
   const canvas = canvasEl.value
   const ctx = canvas?.getContext('2d')
   if (!canvas || !ctx) return
@@ -74,12 +75,12 @@ function draw(): void {
     const laneMid = height * ((laneIndex + 0.5) / drawLanes.length)
     const laneHalfHeight = height / (drawLanes.length * 2)
 
-    ctx.fillStyle = WAVEFORM_COLORS.baseline
+    ctx.fillStyle = colors.baseline
     ctx.fillRect(0, laneMid, width, Math.max(1, ratio))
 
     const pairCount = Math.floor(lanePeaks.length / 2)
     if (pairCount <= 0) return
-    ctx.fillStyle = WAVEFORM_COLORS.wave
+    ctx.fillStyle = colors.wave
     for (let x = 0; x < width; x += 1) {
       const from = Math.floor((x / width) * pairCount)
       const to = Math.max(from + 1, Math.floor(((x + 1) / width) * pairCount))
@@ -97,7 +98,7 @@ function draw(): void {
 
   if (props.durationMs > 0 && props.positionMs > 0) {
     const x = Math.round((props.positionMs / props.durationMs) * width)
-    ctx.fillStyle = WAVEFORM_COLORS.playhead
+    ctx.fillStyle = colors.playhead
     ctx.fillRect(x, 0, Math.max(1, ratio), height)
   }
 }
@@ -125,7 +126,7 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  () => [lanes.value, props.durationMs, props.positionMs] as const,
+  () => [ui.theme, lanes.value, props.durationMs, props.positionMs] as const,
   draw
 )
 </script>

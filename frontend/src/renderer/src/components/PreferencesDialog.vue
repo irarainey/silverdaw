@@ -53,6 +53,7 @@ const {
   cleanupProjectFiles,
   skipButtonTarget,
   rulerShowsTime,
+  theme,
   waveformDisplayMode,
   brakeDuration,
   brakeCurve,
@@ -223,6 +224,7 @@ function onMidiInputEnabled(identifier: string, enabled: boolean): void {
               v-if="activeTab === 'general'"
               v-model:toasts-enabled="toastsEnabled"
               v-model:show-library-tile-images="showLibraryTileImages"
+              v-model:theme="theme"
               v-model:waveform-display-mode="waveformDisplayMode"
             />
             <PreferencesTimelineTab

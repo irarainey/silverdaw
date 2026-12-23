@@ -189,6 +189,8 @@ export async function launchSilverdaw(options: LaunchOptions = {}): Promise<Silv
   }
 
   const electronApp = await electron.launch({
+    // Playwright otherwise emulates Light even when Electron requests Dark.
+    colorScheme: null,
     executablePath: privateDesktop ? join(FRONTEND_ROOT, 'e2e', 'helpers', 'privateElectron.cmd') : undefined,
     // The switch precedes the entry point so Chromium consumes it rather than
     // the app seeing it as an argv entry.

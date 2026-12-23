@@ -3,15 +3,8 @@
 // explicit options bundle (no closures over component state) so it stays
 // testable without mounting a component or touching a real canvas.
 
-import {
-  COL_BEAT,
-  COL_EDITOR_BG,
-  COL_PLAYHEAD,
-  COL_RULER_BG,
-  COL_RULER_BORDER,
-  COL_RULER_TICK,
-  COL_WAVE
-} from '@/lib/clipEditor/clipEditorWaveformTheme'
+import type { AppTheme } from '@shared/types'
+import { WAVEFORM_BEAT_ALPHA, WAVEFORM_COLORS, type WaveformColors } from '@/lib/waveform/waveformPalette'
 import { drawScratchWaveformLane } from '@/lib/scratch/scratchWaveformLane'
 import { formatRulerTime } from '@/lib/musicTime'
 import { firstSourceBeatMsAtOrAfter, type SourceBeatGrid } from '@/lib/clip/sourceBeatGrid'
@@ -19,6 +12,7 @@ import { firstSourceBeatMsAtOrAfter, type SourceBeatGrid } from '@/lib/clip/sour
 const RULER_HEIGHT = 20
 
 export interface ScratchWaveformRenderOptions {
+  theme: AppTheme
   width: number
   height: number
   viewStartMs: number
@@ -38,14 +32,10 @@ export interface ScratchWaveformRenderOptions {
   positionMs: number
 }
 
-function cssHex(color: number): string {
-  return `#${color.toString(16).padStart(6, '0')}`
-}
-
-function drawBaseline(ctx: CanvasRenderingContext2D, width: number, midY: number): void {
+function drawBaseline(ctx: CanvasRenderingContext2D, width: number, midY: number, color: string): void {
   const lineWidth = Math.max(1, Math.round(window.devicePixelRatio || 1))
   const y = Math.round(midY) + (lineWidth % 2 === 1 ? 0.5 : 0)
-  ctx.strokeStyle = cssHex(COL_WAVE)
+  ctx.strokeStyle = color
   ctx.lineWidth = lineWidth
   ctx.beginPath()
   ctx.moveTo(0, y)
@@ -55,11 +45,12 @@ function drawBaseline(ctx: CanvasRenderingContext2D, width: number, midY: number
 
 function drawRuler(
   ctx: CanvasRenderingContext2D,
+  colors: WaveformColors,
   width: number,
   viewStartMs: number,
   viewDurationMs: number
 ): void {
-  ctx.strokeStyle = cssHex(COL_RULER_BORDER)
+  ctx.strokeStyle = colors.baseline
   ctx.lineWidth = 1
   ctx.beginPath()
   ctx.moveTo(0, RULER_HEIGHT - 0.5)
@@ -73,8 +64,8 @@ function drawRuler(
   const minorMs = majorMs / 5
   const viewEndMs = viewStartMs + viewDurationMs
   const firstTickMs = Math.ceil(viewStartMs / minorMs) * minorMs
-  ctx.strokeStyle = cssHex(COL_RULER_TICK)
-  ctx.fillStyle = '#a1a1aa'
+  ctx.strokeStyle = colors.tick
+  ctx.fillStyle = colors.label
   ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace'
   for (let timeMs = firstTickMs; timeMs <= viewEndMs + 0.001; timeMs += minorMs) {
     const x = Math.round(((timeMs - viewStartMs) / viewDurationMs) * width) + 0.5
@@ -103,8 +94,8 @@ function drawBeatMarkers(
   const beatSpacingMs = grid.spacingMs
   const windowEndMs = inMs + sourceDurationMs
   let beatMs = firstSourceBeatMsAtOrAfter(grid, inMs)
-  ctx.strokeStyle = cssHex(COL_BEAT)
-  ctx.globalAlpha = 0.55
+  ctx.strokeStyle = WAVEFORM_COLORS[options.theme].beat
+  ctx.globalAlpha = WAVEFORM_BEAT_ALPHA
   ctx.lineWidth = 1
   let lastX = Number.NEGATIVE_INFINITY
   while (beatMs <= windowEndMs + 0.5) {
@@ -125,6 +116,7 @@ function drawBeatMarkers(
 
 function drawPlayhead(
   ctx: CanvasRenderingContext2D,
+  color: string,
   width: number,
   height: number,
   viewStartMs: number,
@@ -134,13 +126,13 @@ function drawPlayhead(
   if (viewDurationMs <= 0) return
   const phX = Math.round(((positionMs - viewStartMs) / viewDurationMs) * width)
   if (phX < 0 || phX > width) return
-  ctx.strokeStyle = cssHex(COL_PLAYHEAD)
+  ctx.strokeStyle = color
   ctx.lineWidth = 2
   ctx.beginPath()
   ctx.moveTo(phX, 0)
   ctx.lineTo(phX, height)
   ctx.stroke()
-  ctx.fillStyle = cssHex(COL_PLAYHEAD)
+  ctx.fillStyle = color
   ctx.beginPath()
   ctx.moveTo(phX - 5, 0)
   ctx.lineTo(phX + 5, 0)
@@ -157,11 +149,12 @@ export function renderScratchWaveform(
   const { width: W, height: H, viewStartMs, viewDurationMs } = options
   if (W <= 0 || H <= 0) return
 
-  ctx.fillStyle = cssHex(COL_EDITOR_BG)
+  const colors = WAVEFORM_COLORS[options.theme]
+  ctx.fillStyle = colors.background
   ctx.fillRect(0, 0, W, H)
-  ctx.fillStyle = cssHex(COL_RULER_BG)
+  ctx.fillStyle = colors.ruler
   ctx.fillRect(0, 0, W, RULER_HEIGHT)
-  drawRuler(ctx, W, viewStartMs, viewDurationMs)
+  drawRuler(ctx, colors, W, viewStartMs, viewDurationMs)
 
   const waveTop = RULER_HEIGHT
   const waveHeight = H - waveTop
@@ -169,9 +162,9 @@ export function renderScratchWaveform(
 
   const { peaks, peaksPerSecond, sourceDurationMs, preparedDurationMs, inMs, reversed } = options
   if (!peaks || peaks.length < 2 || peaksPerSecond <= 0 || sourceDurationMs <= 0 || preparedDurationMs <= 0) {
-    drawBaseline(ctx, W, mid)
+    drawBaseline(ctx, W, mid, colors.wave)
     drawBeatMarkers(ctx, W, H, viewStartMs, viewDurationMs, options)
-    drawPlayhead(ctx, W, H, viewStartMs, viewDurationMs, options.positionMs)
+    drawPlayhead(ctx, colors.playhead, W, H, viewStartMs, viewDurationMs, options.positionMs)
     return
   }
 
@@ -195,13 +188,13 @@ export function renderScratchWaveform(
       inMs,
       sourceDurationMs,
       reversed,
-      color: cssHex(COL_WAVE)
+      color: colors.wave
     })
   }
 
   for (let channel = 0; channel < lanes.length; channel++) {
-    drawBaseline(ctx, W, waveTop + laneHeight * (channel + 0.5))
+    drawBaseline(ctx, W, waveTop + laneHeight * (channel + 0.5), colors.wave)
   }
   drawBeatMarkers(ctx, W, H, viewStartMs, viewDurationMs, options)
-  drawPlayhead(ctx, W, H, viewStartMs, viewDurationMs, options.positionMs)
+  drawPlayhead(ctx, colors.playhead, W, H, viewStartMs, viewDurationMs, options.positionMs)
 }

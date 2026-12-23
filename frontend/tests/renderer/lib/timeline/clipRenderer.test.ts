@@ -153,7 +153,8 @@ describe('timeline clip selection', () => {
 
     for (const [palette, label] of [
       [TRACK_PALETTE[0]!, 0x09090b],
-      [SILENCED_TRACK_PALETTE[0]!, 0xffffff]
+      [SILENCED_TRACK_PALETTE.dark[0]!, 0xffffff],
+      [SILENCED_TRACK_PALETTE.light[0]!, 0x09090b]
     ] as const) {
       const { fill, wave, border } = palette
       const selected = paint(true, palette)
@@ -166,7 +167,7 @@ describe('timeline clip selection', () => {
         wave,
         border,
         header: border,
-        label: 0xffffff,
+        label: palette.darkLabel ? 0x09090b : 0xffffff,
         width: 1
       })
     }

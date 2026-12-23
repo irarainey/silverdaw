@@ -1,17 +1,18 @@
 # Silverdaw — Technical Design & Implementation Plan
 
-Upcoming release: **[2.0.0](#release-acceptance-200)**.
+**Latest version: [2.0.0](#release-acceptance-200)** (not yet released).
 Release acceptance records describe the named versions, not the current build.
 
 ## Release acceptance (2.0.0)
 
-The [2.0.0 changelog](../CHANGELOG.md#200) covers selective model downloads,
+**Preferences ▸ General** now offers **Dark** (default) and **Light** themes.
+The [2.0.0 changelog](../CHANGELOG.md#200) also covers selective model downloads,
 removal and preloading, stem quality presets, GPU processing and recovery,
 progress reporting, clip alignment and startup fixes.
 
 ## Release acceptance (1.14.0)
 
-The maintainer designated **1.14.0** as the current release on 2026-12-19.
+The maintainer designated **1.14.0** for release on 2026-12-19.
 The [1.14.0 changelog](../CHANGELOG.md#1140) covers clip selection, project
 saving and recovery, warping, waveform rendering, effects, automation and
 export. Track faders now adjust volume after effects in new projects.
@@ -1071,7 +1072,7 @@ The Electron process launches the JUCE backend as a child process on startup and
 | State management   | Pinia                  | Vue's official store; clean API, TypeScript-first                                   |
 | Timeline rendering | PixiJS                 | WebGL-accelerated; handles many clips and 60fps playhead without performance issues |
 | Waveform display   | Custom PixiJS renderer | Draws peaks data supplied by backend; no additional library needed                  |
-| Styling            | TailwindCSS            | Utility-first; fast to build consistent dark UI                                     |
+| Styling            | TailwindCSS            | Shared utilities for the dark and light themes                                      |
 
 ### Backend Stack
 
@@ -1212,6 +1213,7 @@ whether the renderer draws the single summary lane or the stacked L/R lanes.
 | Stem separation                             | JUCE backend (ONNX Runtime / RoFormer + htdemucs backup), model download in Electron main |
 | File reading / writing                      | JUCE backend                                    |
 | Project state (source of truth)             | JUCE backend (ValueTree)                        |
+| App preferences (theme, panel sizes)        | Electron main stores them in `preferences.json` |
 | Persisted view state (zoom, scroll, selected track, timeline range) | JUCE ValueTree; renderer mirrors it through PROJECT_SET_VIEW / PROJECT_STATE |
 | Transient UI state (hover, in-flight gestures) | Electron / Pinia |
 
@@ -2208,7 +2210,7 @@ persists the open lane order and heights.
 
 Projects are persistent on disk as a single `.silverdaw` JSON file. The current
 implementation round-trips the backend-owned project tree plus selected view
-state; user preferences such as panel sizes remain in `preferences.json`.
+state. The theme and panel sizes stay in `preferences.json`, not the project.
 
 - **Format:** versioned JSON serialisation of the backend's `ValueTree`.
   Each node maps to an object such as
@@ -3725,10 +3727,10 @@ playable at every point):
   transport bar clamp to the longest effective clip end (including
   warped clips) and show a toast when the requested length is too
   short.
-- [x] Preferences panel: General (toasts, follow-playback, library
-  tile imagery, previous/next button target, **waveform display** mode —
-  single summary vs. stacked left/right channels), **Timeline** (grid / snap
-  and timeline-interaction defaults), Project (default Save /
+- [x] [Preferences panel](developer-guide.md#preferences): **General** (Dark
+  or Light theme, waveform display, library tile images and notifications),
+  **Timeline** (follow playback, tempo and beat alignment, ruler labels and
+  previous/next button target), **Project** (default Save /
   Open / Import dirs + autosave config + **clean up project files on remove**
   (with a *cannot be undone* warning) — the backend deletes a removed stem/sample's
   generated file and its emptied folder, off by default, and that removal is
@@ -3740,9 +3742,8 @@ playable at every point):
   and crossfader defaults), **Effects** (global
   defaults for the per-clip DJ turntable **Brake** — duration + curve — and
   **Backspin** — duration + intensity), [**Stems**](#77-stem-separation)
-  (models, GPU providers and cleanup), Developer (separate diagnostic logging,
-  log folder and DevTools
-  toggles). Theme selection is deferred to Phase 8.
+  (models, GPU providers and cleanup), **Developer** (diagnostic logging,
+  log folder and DevTools).
 - [x] Undo/redo surfaced in the Edit menu (Ctrl+Z / Ctrl+Y). Each
   bridge envelope that mutates the ValueTree is wrapped in its own
   JUCE `UndoManager` transaction by `dispatchBridgeMessage`; drag

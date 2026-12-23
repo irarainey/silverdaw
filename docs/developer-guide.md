@@ -191,8 +191,10 @@ out of monolithic implementation files.
 
 ## Current status and roadmap
 
-The next release is **[2.0.0](development-plan.md#release-acceptance-200)**.
-The [2.0.0 changelog](../CHANGELOG.md#200) covers stem model management,
+**Latest version: [2.0.0](development-plan.md#release-acceptance-200)**
+(not yet released).
+It adds a choice of [Dark and Light themes](#preferences). The
+[2.0.0 changelog](../CHANGELOG.md#200) also covers stem model management,
 GPU processing, progress reporting and startup fixes.
 See the [1.14.0 changelog](../CHANGELOG.md#1140) for changes to clip selection,
 project recovery, rendering, effects, automation and export.
@@ -2800,7 +2802,7 @@ the item falls back to music.
 ### Beat markers and source-beat snap
 
 The renderer draws beat markers above the waveform and border, inside the clip
-edges. The lines are faint white except over a light selected border, where they
+edges. The lines are faint white except over pale clip borders, where they
 are dark for contrast. The markers are **synthesised on a rigid beat grid** anchored on the
 regression-derived `beatAnchorSec` (older projects fall back to `beats[0]`) and spaced by
 `60 / sourceBPM`, not on each raw detected position. This makes them survive a split /
@@ -4491,9 +4493,9 @@ What that shared scale is *not* is linear — see the waveform gamma below.
 The elapsed time and the count-in are drawn **over** the box rather than below
 it: a readout in the dialog's flow appears and disappears as a take starts and
 stops, which resizes the dialog under a performance in progress.
-Both dialog waveforms take their colours from the shared
-`waveformPalette`, which the Clip Editor's Pixi theme also derives from, so every
-waveform in Silverdaw is drawn the same way.
+Both recording views share the Dark and Light palettes in `waveformPalette`
+with the Clip Editor and Scratch Editor. Timeline waveforms use track or clip
+colours instead.
 
 **Both honour the Waveform display preference.** The live view and the review view
 stack left and right as separate lanes when the preference asks for stereo, matching
@@ -4841,8 +4843,10 @@ live previews such as the MIDI input selection. File operations are separate:
 and [installing a GPU provider](#stem-gpu-providers) take effect immediately.
 The sidebar has eight tabs:
 
-- **General** — appearance: the **waveform display** mode (single vs. left/right
-  channels), library tile imagery, and toast notifications.
+- **General** — choose **Dark** (pale text on charcoal, the default) or
+  **Light** (charcoal text on soft grey) under **Theme**. **Save** applies
+  the theme immediately and remembers it for all projects. This tab also
+  controls waveform display, library tile images and toast notifications.
 - **Timeline** — timeline behaviour: follow-playback auto-scroll, **set project
   tempo from first clip** (seed a new project's BPM from the first clip dropped),
   **auto-warp clips to project tempo** (default on, including variable-tempo
@@ -4994,6 +4998,10 @@ Persisted fields:
   buttons jump: `timelineEnds` seeks the project start / end; `markers` steps
   through the timeline markers, falling back to the start / end past the last
   marker in either direction.
+- **Theme** — `ui.theme` is `dark` or `light`. Older preferences without
+  this field open in Dark. Electron sets `nativeTheme.themeSource` from this
+  preference, not the Windows theme. The renderer uses the same choice for
+  the timeline, waveform editors and meters.
 - **Waveform display** — `ui.waveformDisplayMode`, `summary` or
   `stereo` (default). `summary` draws a single combined waveform per clip; `stereo`
   stacks separate left / right lanes for two-channel sources (mono sources and
@@ -5532,7 +5540,7 @@ stream coalesces into one undo step. Drag or nudge one point onto another to
 make a vertical step. The curve approaches the first value and takes the last
 value at that time. Click either handle at its own height to edit it. If
 handles share both time and value, click repeatedly to select each in turn.
-The keyboard target has a blue fill and light outline; undo and redo clear
+The keyboard target has a blue fill and a contrasting outline; undo and redo clear
 the selection so the next nudge cannot edit a different point.
 The outer endpoints can change value but keep their time. Lane-header controls raise/lower the whole curve, set the
 value at the playhead, copy/paste a curve, and reset to default. Pasting into a different
@@ -5616,8 +5624,8 @@ timeline grid show through.
 
 `timelineTracksRenderer` chooses the palette using `isTrackSilenced` before
 applying any per-clip colour override. `clipRenderer` then picks the selected
-variant from that same palette. The name is dark on a light selected bar and
-white on a dimmed or unselected bar. Badges keep their own colours.
+variant from that same palette. Names use dark text on pale bars and white
+text on dark bars. Badges keep their own colours.
 
 The track header and Scratch Editor backing-track list also use
 `isTrackSilenced`. `useTimelineRepaintWatches` watches mute and solo directly

@@ -1,9 +1,12 @@
 # Changelog
 
+**Latest version: [2.0.0](#200)** (not yet released).
+
 ## 2.0.0
 
 ### Added
 
+- You can switch between **Dark** and **Light** in **Preferences ▸ General ▸ Theme**.
 - In **Preferences ▸ Stems**, you can install and select a GPU provider for
   stem separation.
 - In **Preferences ▸ Stems**, you can free up disk space by removing individual

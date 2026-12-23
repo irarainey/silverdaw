@@ -27,6 +27,7 @@ function makeMockCtx(): CanvasRenderingContext2D {
 
 function baseOptions(overrides: Partial<ScratchWaveformRenderOptions> = {}): ScratchWaveformRenderOptions {
   return {
+    theme: 'dark',
     width: 400,
     height: 195,
     viewStartMs: 0,

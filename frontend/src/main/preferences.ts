@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { isAbsolute, join } from 'node:path'
-import { DEFAULT_MIDI_DEVICE_PREFERENCES } from '../shared/types'
+import { DEFAULT_MIDI_DEVICE_PREFERENCES, DEFAULT_THEME } from '../shared/types'
 import { StemGpuPreferenceSchema, type StemGpuPreference } from '../shared/bridge/stemProviders'
 import { clampTrackHeaderWidth, MIN_TRACK_HEADER_WIDTH } from '../shared/trackHeaderWidth'
 import type {
@@ -10,6 +10,7 @@ import type {
   MidiDeckSelection,
   RecentProject,
   SkipButtonTarget,
+  UiPreferences,
   WaveformDisplayMode
 } from '../shared/types'
 import type { StemQuality, VocalEnhanceStrength, DrumEnhanceStrength, BassEnhanceStrength, OtherEnhanceStrength } from '../shared/bridge/outbound'
@@ -22,31 +23,7 @@ export interface WindowPrefs {
   maximized: boolean
 }
 
-export interface UiPrefs {
-  trackHeaderWidth: number
-  libraryPanelHeight: number
-  followPlayback: boolean
-  showLibraryTileImages: boolean
-  /** Auto-warp library drops to project BPM when source BPM is usable. */
-  matchProjectTempoOnDrop: boolean
-  /** Seed the project tempo from the first clip dropped on a new project. */
-  seedProjectTempoFromFirstClip: boolean
-  /** After analysis, snap a clip so its beats land on the project beat grid;
-   *  clips without a beat grid (e.g. simple samples) are left untouched. */
-  alignClipsToGridOnAnalysis: boolean
-  /** Delete a removed library item's generated project files (stems/samples WAVs
-   *  and orphaned cover/tag media). Off by default — removal only unlinks. */
-  cleanupProjectFiles: boolean
-  /** Default `targetSampleRate` for new projects; only 44 100 and 48 000 are accepted. */
-  defaultProjectSampleRate: number
-  skipButtonTarget: SkipButtonTarget
-  waveformDisplayMode: WaveformDisplayMode
-  libraryPanelCollapsed: boolean
-  /** Ruler shows a clock time scale instead of bar numbers, default false. */
-  rulerShowsTime: boolean
-  /** Absolute folders the user added to the library file browser, in display order. */
-  fileBrowserFolders: string[]
-}
+export type UiPrefs = UiPreferences
 
 export type DebugPrefs = DebugPreferences
 
@@ -319,6 +296,7 @@ export function buildDefaultPrefs(): Preferences {
   return {
     window: { width: 1400, height: 900, maximized: false },
     ui: {
+      theme: DEFAULT_THEME,
       trackHeaderWidth: MIN_TRACK_HEADER_WIDTH,
       libraryPanelHeight: 180,
       followPlayback: true,
@@ -632,6 +610,7 @@ function boolOr(value: unknown, fallback: boolean): boolean {
 export function sanitiseUiPrefs(partial: unknown, base: UiPrefs): UiPrefs {
   const p = (partial && typeof partial === 'object' ? partial : {}) as Partial<Record<keyof UiPrefs, unknown>>
   return {
+    theme: p.theme === 'dark' || p.theme === 'light' ? p.theme : base.theme,
     trackHeaderWidth: clampTrackHeaderWidth(p.trackHeaderWidth, base.trackHeaderWidth),
     libraryPanelHeight: clampInt(
       p.libraryPanelHeight,

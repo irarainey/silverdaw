@@ -442,17 +442,16 @@ const HANDLE_PX = 5
   z-index: 5;
 }
 .track-resize-handle:hover {
-  background: rgba(113, 113, 122, 0.45);
+  background: color-mix(in srgb, var(--color-zinc-500) 45%, transparent);
 }
 .track-resize-handle:active {
-  background: rgba(244, 244, 245, 0.6);
+  background: color-mix(in srgb, var(--color-zinc-100) 60%, transparent);
 }
 .track-header-resize-handle {
   background: linear-gradient(
     to bottom,
     transparent 2px,
-    rgba(82, 82, 91, 0.85) 2px,
-    rgba(82, 82, 91, 0.85) 3px,
+    color-mix(in srgb, var(--color-zinc-600) 85%, transparent) 2px 3px,
     transparent 3px
   );
 }
@@ -460,8 +459,7 @@ const HANDLE_PX = 5
   background: linear-gradient(
     to bottom,
     transparent 1px,
-    rgba(56, 189, 248, 0.75) 1px,
-    rgba(56, 189, 248, 0.75) 4px,
+    color-mix(in srgb, var(--color-sky-400) 75%, transparent) 1px 4px,
     transparent 4px
   );
 }

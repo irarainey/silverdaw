@@ -38,7 +38,7 @@ function clearFilter(): void {
       v-if="query.length > 0"
       type="button"
       data-borderless-button="true"
-      class="absolute right-1 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full bg-zinc-700 text-zinc-300 hover:bg-zinc-600 hover:text-zinc-100 focus:bg-zinc-600 focus:outline-none"
+      class="absolute right-1 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full bg-zinc-700 text-zinc-300 hover:bg-zinc-600 hover:text-zinc-50 focus:bg-zinc-600 focus:text-zinc-50 focus:outline-none"
       :aria-label="props.clearLabel"
       title="Clear filter"
       @click="clearFilter"

@@ -1,5 +1,77 @@
 @import 'tailwindcss';
 
+/* Electron pins prefers-color-scheme to the saved app choice, independent of
+ * Windows. Keep the same utility roles for normal, hover and focus states.
+ * Zinc 50 and white stay pale for labels on solid action colours. */
+@media (prefers-color-scheme: light) {
+  :root {
+    --color-zinc-950: #d2d6dd;
+    --color-zinc-900: #e3e5e9;
+    --color-zinc-800: #c5cbd3;
+    --color-zinc-700: #9ca5b1;
+    --color-zinc-600: #505965;
+    --color-zinc-500: #454f5e;
+    --color-zinc-400: #384352;
+    --color-zinc-300: #2d3541;
+    --color-zinc-200: #202630;
+    --color-zinc-100: #151921;
+
+    --color-sky-100: #06324d;
+    --color-sky-200: #063c5c;
+    --color-sky-300: #064869;
+    --color-sky-400: #075883;
+    --color-sky-500: #04618f;
+    --color-sky-600: #02547c;
+    --color-sky-800: #a0c6dc;
+    --color-sky-900: #a6d3eb;
+
+    --color-emerald-200: #064b36;
+    --color-emerald-300: #045239;
+    --color-emerald-400: #006044;
+    --color-emerald-500: #087756;
+    --color-emerald-600: #056448;
+    --color-emerald-900: #a3d9c2;
+    --color-amber-200: #603300;
+    --color-amber-300: #693800;
+    --color-amber-400: #764100;
+    --color-amber-500: #854900;
+    --color-amber-600: #8c4c03;
+    --color-amber-900: #ebc68e;
+    --color-red-100: #781723;
+    --color-red-200: #811623;
+    --color-red-300: #8d1521;
+    --color-red-400: #a01a29;
+    --color-red-500: #bf2535;
+    --color-red-600: #b21c2d;
+    --color-red-900: #e9adb4;
+
+    --color-blue-200: #103e79;
+    --color-blue-300: #164880;
+    --color-blue-400: #125593;
+    --color-blue-500: #1b62ad;
+    --color-indigo-200: #302c76;
+    --color-indigo-300: #393581;
+    --color-indigo-400: #49449b;
+    --color-indigo-900: #bcbde8;
+    --color-teal-400: #00675f;
+    --color-teal-900: #a5d6d2;
+    --color-fuchsia-400: #852792;
+  }
+
+  .dialog-card {
+    box-shadow:
+      0 0 0 1px rgb(24 24 27 / 18%),
+      0 20px 60px -8px rgb(24 24 27 / 35%),
+      0 6px 16px -4px rgb(24 24 27 / 20%);
+  }
+
+  /* Retain the pitch-class hue and the major/minor distinction on pale tiles. */
+  .key-badge {
+    color: var(--color-zinc-100);
+    background-image: linear-gradient(rgb(227 229 233 / 55%) 0 0);
+  }
+}
+
 @layer base {
   html,
   body,
@@ -84,10 +156,7 @@
 @layer components {
   /* Full-viewport backdrop: dims the timeline and applies a light blur
    * so the user can see they can't interact, without losing visual
-   * context of what's behind. The dim is intentionally light — the
-   * dialog's flat dark surface needs brighter content behind it to
-   * read as a distinct layer, so we lean on the blur and the dialog's
-   * own shadow/hairline for separation rather than a heavy overlay. */
+   * context of what's behind. The blur and shadow separate the card. */
   .dialog-backdrop {
     @apply fixed inset-0 z-1100 flex items-center justify-center bg-black/35 backdrop-blur-[2px];
   }
@@ -168,9 +237,6 @@
   .app-select {
     @apply cursor-pointer appearance-none rounded border border-zinc-700 bg-zinc-900 py-1 pl-2 pr-6 text-xs text-zinc-100 outline-none hover:border-zinc-600 focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-50;
     font-family: inherit;
-    /* Tells the platform to draw the popup list, its scrollbar and its
-     * selection highlight from the dark palette rather than the light default. */
-    color-scheme: dark;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2371717a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.75 6 8l3-3.25'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 0.375rem center;
@@ -188,18 +254,17 @@
    * light surface. Matching the closed field exactly (`zinc-900` on
    * `zinc-100`) keeps a dropdown reading as one surface whether open or shut. */
   .app-select option {
-    background-color: #18181b;
-    color: #f4f4f5;
+    @apply bg-zinc-900 text-zinc-100;
   }
   /* A disabled option stays in the list so the user can see the choice exists
    * and is simply unavailable. The explicit colour above overrides the greying
    * the platform would otherwise apply, so restate it here. */
   .app-select option:disabled {
-    color: #71717a;
+    @apply text-zinc-500;
   }
 }
 
-/* Horizontal slider — the app's one range look: a thin zinc track with a pale
+/* Horizontal slider — the app's one range look: a thin zinc track with a contrasting
  * thumb, no accent fill. A native `accent-*` range is deliberately not used:
  * the platform draws it thick and fills the played portion solid, which reads
  * as a coloured bar rather than the quiet controls the rest of the UI uses.
@@ -212,7 +277,7 @@
     appearance: none;
     height: 4px;
     border-radius: 9999px;
-    background: #3f3f46;
+    background: var(--color-zinc-700);
   }
   .app-range:focus,
   .app-range:focus-visible {
@@ -225,16 +290,16 @@
     width: 12px;
     height: 12px;
     border-radius: 9999px;
-    background: #e4e4e7;
-    border: 1px solid #71717a;
+    background: var(--color-zinc-200);
+    border: 1px solid var(--color-zinc-500);
     cursor: pointer;
   }
   .app-range::-moz-range-thumb {
     width: 12px;
     height: 12px;
     border-radius: 9999px;
-    background: #e4e4e7;
-    border: 1px solid #71717a;
+    background: var(--color-zinc-200);
+    border: 1px solid var(--color-zinc-500);
     cursor: pointer;
   }
   /* Firefox draws a dotted focus ring around the thumb; suppress it. */

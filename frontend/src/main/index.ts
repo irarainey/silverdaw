@@ -198,8 +198,6 @@ function buildCreateWindowContext(): Parameters<typeof createWindow>[0] {
 }
 
 app.whenReady().then(async () => {
-  nativeTheme.themeSource = 'dark'
-
   // AppUserModelID must be set before the first BrowserWindow on Windows.
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.silverdaw.app')
@@ -226,6 +224,7 @@ app.whenReady().then(async () => {
 
   // Preferences must load before startup-only logger and DevTools decisions.
   await prefs.load()
+  nativeTheme.themeSource = prefs.get().ui.theme
   mark('prefs-loaded')
   startupLoggingEnabled = prefs.get().debug.loggingEnabled === true
   startupDevToolsEnabled = prefs.get().debug.devToolsEnabled === true

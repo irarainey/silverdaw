@@ -1,4 +1,6 @@
 import { MAX_TRACK_GAIN_LINEAR } from '@/lib/audio/db'
+import { TIMELINE_THEME } from '@/lib/timeline/constants'
+import type { AppTheme } from '@shared/types'
 import type {
   AutomationParamId,
   AutomationPoint,
@@ -285,8 +287,6 @@ export function isTrackSilenced(
   return track.muted || (anySoloed && !track.soloed)
 }
 
-/** Timeline canvas background (zinc-950); silenced clips are mixed toward it. */
-const TIMELINE_BG = 0x09090b
 /**
  * How far a silenced clip's colours fall back toward the canvas. Tuned by eye:
  * enough that a silent track drops behind the ones still playing at a glance,
@@ -295,23 +295,25 @@ const TIMELINE_BG = 0x09090b
  */
 const SILENCED_MIX = 0.65
 
-function silencedColours(colours: ClipColours): ClipColours {
-  return {
-    fill: mixColour(colours.fill, TIMELINE_BG, SILENCED_MIX),
-    border: mixColour(colours.border, TIMELINE_BG, SILENCED_MIX),
-    wave: mixColour(colours.wave, TIMELINE_BG, SILENCED_MIX),
-    darkLabel: false
-  }
+function silencedPalette(theme: AppTheme): readonly TrackPaletteEntry[] {
+  const { background } = TIMELINE_THEME[theme]
+  const dim = (colours: ClipColours): ClipColours => ({
+    fill: mixColour(colours.fill, background, SILENCED_MIX),
+    border: mixColour(colours.border, background, SILENCED_MIX),
+    wave: mixColour(colours.wave, background, SILENCED_MIX),
+    darkLabel: theme === 'light'
+  })
+  return TRACK_PALETTE.map((entry) => ({
+    ...entry,
+    ...dim(entry),
+    selected: dim(entry.selected)
+  }))
 }
 
-/** Dim both states without reducing opacity or darkening the label on a dim header. */
-export const SILENCED_TRACK_PALETTE: readonly TrackPaletteEntry[] = TRACK_PALETTE.map(
-  (entry) => ({
-    ...entry,
-    ...silencedColours(entry),
-    selected: silencedColours(entry.selected)
-  })
-)
+export const SILENCED_TRACK_PALETTE = {
+  dark: silencedPalette('dark'),
+  light: silencedPalette('light')
+}
 
 /** Snapshot of a clip's reproducible state, used by Cut / Copy / Paste. */
 export interface ClipboardEntry {

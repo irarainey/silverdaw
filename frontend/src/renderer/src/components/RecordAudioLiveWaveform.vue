@@ -101,6 +101,7 @@ const rollingReadout = computed(() => {
 })
 
 function draw(): void {
+  const colors = WAVEFORM_COLORS[ui.theme]
   const canvas = canvasEl.value
   const ctx = canvas?.getContext('2d')
   if (!canvas || !ctx) return
@@ -124,7 +125,7 @@ function draw(): void {
     // Where the left edge sits on the project's timeline, so the grid lines up with the
     // beats the performer is actually hearing rather than with the start of the buffer.
     const viewStartMs = (store.current?.anchorMs ?? 0) - (store.current?.latencyMs ?? 0)
-    ctx.fillStyle = WAVEFORM_COLORS.beat
+    ctx.fillStyle = colors.beat
     for (const line of liveBeatFractions(viewStartMs, spanMs, transport.bpm, DEFAULT_BEATS_PER_BAR)) {
       ctx.globalAlpha = line.bar ? WAVEFORM_BAR_ALPHA : WAVEFORM_BEAT_ALPHA
       ctx.fillRect(Math.round(line.fraction * width), 0, Math.max(1, ratio), height)
@@ -142,7 +143,7 @@ function draw(): void {
   const laneMid = (index: number): number => height * ((index + 0.5) / lanes.length)
   const laneHalfHeight = height / (lanes.length * 2)
 
-  ctx.fillStyle = WAVEFORM_COLORS.baseline
+  ctx.fillStyle = colors.baseline
   // No centre line on an empty view: it would run straight through the "your
   // recording appears here" prompt.
   if (buffer.count > 0) {
@@ -156,7 +157,7 @@ function draw(): void {
   let loudest = 0
   for (const lane of lanes) for (const magnitude of lane) loudest = Math.max(loudest, magnitude)
   const scale = waveformFillScale(loudest)
-  ctx.fillStyle = WAVEFORM_COLORS.wave
+  ctx.fillStyle = colors.wave
   lanes.forEach((columns, laneIndex) => {
     const mid = laneMid(laneIndex)
     for (let index = 0; index < columns.length; index += 1) {
@@ -195,7 +196,7 @@ watch(
 watch(() => props.musical, draw)
 // The preference can be changed, and the input switched between mono and stereo,
 // while the dialog is open and nothing is rolling to repaint it.
-watch(stereoLanes, draw)
+watch([stereoLanes, () => ui.theme], draw)
 
 onMounted(() => {
   draw()

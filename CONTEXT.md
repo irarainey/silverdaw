@@ -15,6 +15,12 @@ audio engine, linked by a per-session-authenticated loopback WebSocket.
 
 ## Current state
 
+**Latest version: [2.0.0](docs/development-plan.md#release-acceptance-200)**
+(not yet released). It adds a [Light theme](docs/developer-guide.md#preferences)
+alongside the default Dark theme. It also adds individual model removal and
+improves downloads, GPU processing and progress reporting for
+[stem separation](docs/developer-guide.md#stem-separation).
+
 Core arrangement, mixing, analysis, stem separation, supported MIDI deck
 control, Scratch Editor, and out-of-process engine recovery are all shipped, as
 are the **1.4.x** additions — multiple automation parameter lanes per track,
@@ -84,9 +90,6 @@ known BPM, or **Simple** with no grid at all (ADR 0030,
 Rubber Band's transient and pitch options are now derived from the shift itself
 rather than from the warp mode alone, which changes how an already-released
 project that uses pitch shift sounds (ADR 0031).
-The **next release is [2.0.0](docs/development-plan.md#release-acceptance-200)**.
-It adds individual model removal and improves downloads, GPU processing and
-progress reporting for [stem separation](docs/developer-guide.md#stem-separation).
 **1.14.0** added a selected clip count and fixed project saving, waveform
 rendering, effects, automation and export issues.
 **1.13.0** added finer timeline zoom and an optional elapsed-time ruler.
@@ -163,7 +166,7 @@ and saved projects must keep working across every update (see ADR 0019).
 - `IMPORTANT` — **Licence is AGPL-3.0-or-later.** New third-party code must be
   licence-compatible. See ADR 0010.
 - `IMPORTANT` — **Beginner-first simplicity is the product tie-breaker;** the
-  renderer follows a single dark, small-palette design system. See ADR 0011,
+  renderer uses one design system with dark (default) and light themes. See ADR 0011,
   ADR 0012 (detailed tokens in `.github/instructions/ui-ux-styling.instructions.md`).
 - `IMPORTANT` — **Audio playback performance is always first-class.** JUCE-level
   optimisation on the audio path is expected, balanced against maintainable code.

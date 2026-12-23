@@ -735,27 +735,27 @@ body.is-busy * {
 
 button {
   appearance: none;
-  border: 1px solid rgb(63 63 70);
+  border: 1px solid var(--color-zinc-700);
   outline: none !important;
   -webkit-tap-highlight-color: transparent;
 }
 
 button:focus {
   --tw-ring-shadow: 0 0 #0000 !important;
-  border-color: rgb(63 63 70);
+  border-color: var(--color-zinc-700);
   box-shadow: none !important;
   outline: none !important;
 }
 
 button:focus-visible {
   --tw-ring-shadow: 0 0 #0000 !important;
-  border-color: rgb(14 165 233);
-  box-shadow: inset 0 0 0 1px rgb(14 165 233 / 0.45) !important;
+  border-color: var(--color-sky-500);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-sky-500) 45%, transparent) !important;
   outline: none !important;
 }
 
 button:disabled {
-  border-color: rgb(63 63 70 / 0.55);
+  border-color: color-mix(in srgb, var(--color-zinc-700) 55%, transparent);
 }
 
 .titlebar button,
@@ -769,7 +769,7 @@ button[data-borderless-button="true"]:focus-visible {
   outline: none !important;
 }
 
-/* Shared dark scrollbar chrome for scrollable panels and dialogs, sized to match
+/* Shared scrollbar chrome for scrollable panels and dialogs, sized to match
    the timeline's own hand-drawn scrollbars (`SCROLLBAR_WIDTH`): a 12px lane with
    an 8px thumb, so a panel and the arrangement above it agree.
 
@@ -785,11 +785,11 @@ button[data-borderless-button="true"]:focus-visible {
 }
 
 .silverdaw-scroll::-webkit-scrollbar-track {
-  background: rgb(24 24 27 / 0.8);
+  background: color-mix(in srgb, var(--color-zinc-900) 80%, transparent);
 }
 
 .silverdaw-scroll::-webkit-scrollbar-thumb {
-  background-color: rgb(113 113 122);
+  background-color: var(--color-zinc-500);
   /* 2px each side of a 12px lane leaves an 8px thumb, the timeline's width.
      Clipping to the padding box keeps the thumb colour out of that inset. */
   border: 2px solid transparent;
@@ -798,7 +798,7 @@ button[data-borderless-button="true"]:focus-visible {
 }
 
 .silverdaw-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: rgb(161 161 170);
+  background-color: var(--color-zinc-400);
 }
 
 /* Scrolls programmatically but hides its native scrollbars — used where a

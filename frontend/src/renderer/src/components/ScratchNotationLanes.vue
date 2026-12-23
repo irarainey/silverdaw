@@ -191,13 +191,13 @@ function onDividerPointerUp(event: PointerEvent): void {
           y1="0"
           :x2="toX(marker.timeUs)"
           :y2="svgHeight"
-          stroke="rgb(39 39 42)"
+          stroke="var(--color-zinc-800)"
           stroke-width="1"
         />
         <text
           :x="toX(marker.timeUs) + 3"
           y="11"
-          fill="rgb(113 113 122)"
+          fill="var(--color-zinc-500)"
           font-size="9"
         >
           {{ marker.label }}
@@ -221,7 +221,7 @@ function onDividerPointerUp(event: PointerEvent): void {
       :y1="platterLaneHeight + 6"
       :x2="svgWidth"
       :y2="platterLaneHeight + 6"
-      :stroke="draggingDivider ? 'rgb(113 113 122)' : 'rgb(63 63 70)'"
+      :stroke="draggingDivider ? 'var(--color-zinc-500)' : 'var(--color-zinc-700)'"
       stroke-width="1"
     />
     <line
@@ -271,12 +271,12 @@ function onDividerPointerUp(event: PointerEvent): void {
         :y1="0"
         :x2="replayPlayheadX"
         :y2="svgHeight"
-        stroke="rgb(74 222 128)"
+        stroke="var(--color-emerald-400)"
         stroke-width="2"
       />
       <polygon
         :points="`${replayPlayheadX - 4},0 ${replayPlayheadX + 4},0 ${replayPlayheadX},7`"
-        fill="rgb(74 222 128)"
+        fill="var(--color-emerald-400)"
       />
     </g>
 
@@ -290,13 +290,13 @@ function onDividerPointerUp(event: PointerEvent): void {
         y="0"
         :width="PADDING_X"
         :height="svgHeight"
-        fill="rgb(9 9 11)"
+        fill="var(--color-zinc-950)"
       />
       <text
         :x="scrollLeftPx + LANE_LABEL_X"
         :y="platterLaneHeight / 2"
         :transform="`rotate(-90 ${scrollLeftPx + LANE_LABEL_X} ${platterLaneHeight / 2})`"
-        fill="rgb(113 113 122)"
+        fill="var(--color-zinc-500)"
         font-size="9"
         letter-spacing="0.8"
         text-anchor="middle"
@@ -308,7 +308,7 @@ function onDividerPointerUp(event: PointerEvent): void {
         :x="scrollLeftPx + LANE_LABEL_X"
         :y="cfLaneTop + cfLaneHeight / 2"
         :transform="`rotate(-90 ${scrollLeftPx + LANE_LABEL_X} ${cfLaneTop + cfLaneHeight / 2})`"
-        fill="rgb(113 113 122)"
+        fill="var(--color-zinc-500)"
         font-size="7"
         letter-spacing="0.2"
         text-anchor="middle"

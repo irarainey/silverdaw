@@ -600,7 +600,7 @@ function isTrackFxShowing(trackId: string): boolean {
 </template>
 
 <style scoped>
-/* Compact range slider fitted to the dark zinc chrome. */
+/* Compact range slider fitted to the zinc chrome. */
 .track-volume {
   outline: none;
 }
@@ -611,8 +611,8 @@ function isTrackFxShowing(trackId: string): boolean {
   width: 12px;
   height: 12px;
   border-radius: 9999px;
-  background: #e4e4e7;
-  border: 1px solid #71717a;
+  background: var(--color-zinc-200);
+  border: 1px solid var(--color-zinc-500);
   cursor: pointer;
   margin-top: -5px;
 }
@@ -621,21 +621,21 @@ function isTrackFxShowing(trackId: string): boolean {
   width: 12px;
   height: 12px;
   border-radius: 9999px;
-  background: #e4e4e7;
-  border: 1px solid #71717a;
+  background: var(--color-zinc-200);
+  border: 1px solid var(--color-zinc-500);
   cursor: pointer;
 }
 
 .track-volume::-webkit-slider-runnable-track {
   height: 3px;
   border-radius: 9999px;
-  background: #3f3f46;
+  background: var(--color-zinc-700);
 }
 
 .track-volume::-moz-range-track {
   height: 3px;
   border-radius: 9999px;
-  background: #3f3f46;
+  background: var(--color-zinc-700);
 }
 
 /* Pan slider: same thumb as the volume fader, with a subtle centre detent on the
@@ -650,8 +650,8 @@ function isTrackFxShowing(trackId: string): boolean {
   width: 12px;
   height: 12px;
   border-radius: 9999px;
-  background: #e4e4e7;
-  border: 1px solid #71717a;
+  background: var(--color-zinc-200);
+  border: 1px solid var(--color-zinc-500);
   cursor: pointer;
   margin-top: -5px;
 }
@@ -660,8 +660,8 @@ function isTrackFxShowing(trackId: string): boolean {
   width: 12px;
   height: 12px;
   border-radius: 9999px;
-  background: #e4e4e7;
-  border: 1px solid #71717a;
+  background: var(--color-zinc-200);
+  border: 1px solid var(--color-zinc-500);
   cursor: pointer;
 }
 
@@ -670,16 +670,16 @@ function isTrackFxShowing(trackId: string): boolean {
   border-radius: 9999px;
   /* Flat zinc track with a 1px centre tick. */
   background:
-    linear-gradient(#71717a, #71717a) 50% / 1px 100% no-repeat,
-    #3f3f46;
+    linear-gradient(var(--color-zinc-500), var(--color-zinc-500)) 50% / 1px 100% no-repeat,
+    var(--color-zinc-700);
 }
 
 .track-pan::-moz-range-track {
   height: 3px;
   border-radius: 9999px;
   background:
-    linear-gradient(#71717a, #71717a) 50% / 1px 100% no-repeat,
-    #3f3f46;
+    linear-gradient(var(--color-zinc-500), var(--color-zinc-500)) 50% / 1px 100% no-repeat,
+    var(--color-zinc-700);
 }
 
 /* Invisible until hover/drag so row chrome stays clean. */
@@ -689,10 +689,10 @@ function isTrackFxShowing(trackId: string): boolean {
   z-index: 5;
 }
 .track-resize-handle:hover {
-  background: rgba(113, 113, 122, 0.45); /* zinc-500 @ 45% */
+  background: color-mix(in srgb, var(--color-zinc-500) 45%, transparent);
 }
 .track-resize-handle:active {
-  background: rgba(244, 244, 245, 0.6); /* zinc-100 while dragging */
+  background: color-mix(in srgb, var(--color-zinc-100) 60%, transparent);
 }
 
 /* Thin persistent divider marks the track-header resize edge. */
@@ -700,8 +700,7 @@ function isTrackFxShowing(trackId: string): boolean {
   background: linear-gradient(
     to bottom,
     transparent 2px,
-    rgba(82, 82, 91, 0.85) 2px,
-    rgba(82, 82, 91, 0.85) 3px,
+    color-mix(in srgb, var(--color-zinc-600) 85%, transparent) 2px 3px,
     transparent 3px
   );
 }
@@ -709,8 +708,7 @@ function isTrackFxShowing(trackId: string): boolean {
   background: linear-gradient(
     to bottom,
     transparent 1px,
-    rgba(56, 189, 248, 0.75) 1px,
-    rgba(56, 189, 248, 0.75) 4px,
+    color-mix(in srgb, var(--color-sky-400) 75%, transparent) 1px 4px,
     transparent 4px
   );
 }
@@ -718,8 +716,8 @@ function isTrackFxShowing(trackId: string): boolean {
 /* Drop indicator for the current reorder slot. */
 .track-drop-indicator {
   height: 2px;
-  background: #10b981; /* emerald-500 */
-  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.35);
+  background: var(--color-emerald-500);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-emerald-500) 35%, transparent);
   z-index: 10;
 }
 </style>

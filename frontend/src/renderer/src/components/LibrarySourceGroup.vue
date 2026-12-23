@@ -64,7 +64,7 @@ const isScratchTile = computed(() => props.source.scratchOrigin === true)
 // background tint + a kind-specific icon so stems, samples, and original tracks read
 // apart at a glance. Samples keep their indigo tint; stems get teal, sources sky.
 const tileFallbackBgClass = computed(() =>
-  isSampleTile.value ? 'bg-indigo-900/40' : isStemTile.value ? 'bg-teal-950/50' : 'bg-sky-950/40'
+  isSampleTile.value ? 'bg-indigo-900/40' : isStemTile.value ? 'bg-teal-900/50 dark:bg-teal-950/50' : 'bg-sky-900/40 dark:bg-sky-950/40'
 )
 const libraryClipChildren = computed(() => props.children.filter((item) => item.kind === 'clip'))
 const childrenExpanded = computed(() => props.forceExpanded || !props.source.collapsed)

@@ -153,7 +153,7 @@ watch(
           </div>
           <p
             v-if="sourcesError"
-            class="mt-3 rounded border border-red-700 bg-red-950/40 px-3 py-2 text-xs leading-relaxed text-red-400"
+            class="mt-3 rounded border border-red-700 bg-red-900/20 px-3 py-2 text-xs leading-relaxed text-red-400 dark:bg-red-950/40"
           >
             {{ sourcesError }}
           </p>
@@ -192,7 +192,7 @@ watch(
 
           <p
             v-if="error"
-            class="mt-3 rounded border border-red-700 bg-red-950/40 px-3 py-2 text-xs leading-relaxed text-red-400"
+            class="mt-3 rounded border border-red-700 bg-red-900/20 px-3 py-2 text-xs leading-relaxed text-red-400 dark:bg-red-950/40"
           >
             {{ error }}
           </p>

@@ -10,11 +10,9 @@ import { horizontalOverscanPx } from '@/lib/timeline/timelineWindow'
 import {
   BACKSPIN_FILL,
   BACKSPIN_FILL_ALPHA,
-  BACKSPIN_LINE,
   BACKSPIN_LINE_ALPHA,
   BRAKE_FILL,
   BRAKE_FILL_ALPHA,
-  BRAKE_LINE,
   BRAKE_LINE_ALPHA
 } from '@/lib/timeline/constants'
 import {
@@ -34,27 +32,11 @@ import {
   formatRulerTime,
   worldX
 } from './clipEditorWaveformGeometry'
-import {
-  COL_BASELINE,
-  COL_BEAT,
-  COL_BEAT_ALPHA,
-  COL_RULER_BG,
-  COL_RULER_BORDER,
-  COL_RULER_TICK,
-  COL_SELECTION,
-  COL_SLICE,
-  COL_SLICE_HANDLE,
-  COL_VOL_DOT_STROKE,
-  COL_VOL_ENDPOINT,
-  COL_VOL_FOCUS,
-  COL_VOL_LINE,
-  COL_VOL_MIDPOINT,
-  COL_VOL_MIDPOINT_DIM,
-  COL_VOL_UNITY,
-  COL_WAVE
-} from './clipEditorWaveformTheme'
+import type { EditorTheme } from './clipEditorWaveformTheme'
+import { WAVEFORM_BEAT_ALPHA } from '@/lib/waveform/waveformPalette'
 
 export interface ClipEditorWaveformPassCtx {
+  readonly theme: EditorTheme
   deps: ClipEditorWaveformDeps
   /** A cleared, reusable Graphics from the composable's pool (or null if not ready). */
   acquireGraphics: () => Graphics | null
@@ -71,13 +53,13 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
   function drawRulerBackground(layer: Container, g: SceneGeometry): void {
     const bg = acquireGraphics()
     if (!bg) return
-    bg.rect(0, 0, g.W, RULER_H).fill(COL_RULER_BG)
-    bg.moveTo(0, RULER_H - 0.5).lineTo(g.W, RULER_H - 0.5).stroke({ color: COL_RULER_BORDER, width: 1 })
+    bg.rect(0, 0, g.W, RULER_H).fill(ctx.theme.ruler)
+    bg.moveTo(0, RULER_H - 0.5).lineTo(g.W, RULER_H - 0.5).stroke({ color: ctx.theme.baseline, width: 1 })
     layer.addChild(bg)
 
     const baseline = acquireGraphics()
     if (!baseline) return
-    baseline.moveTo(0, g.waveMid).lineTo(g.W, g.waveMid).stroke({ color: COL_BASELINE, width: 1 })
+    baseline.moveTo(0, g.waveMid).lineTo(g.W, g.waveMid).stroke({ color: ctx.theme.baseline, width: 1 })
     layer.addChild(baseline)
   }
 
@@ -117,7 +99,7 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
         }
       }
     }
-    ticks.stroke({ color: COL_RULER_TICK, width: 1 })
+    ticks.stroke({ color: ctx.theme.tick, width: 1 })
     layer.addChild(ticks)
     for (const label of labels) layer.addChild(label)
   }
@@ -266,7 +248,7 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
       merger.push(px, yTop, yBot)
     }
     merger.finish(to)
-    meshBuilder.flush(layer, COL_WAVE, 1)
+    meshBuilder.flush(layer, ctx.theme.wave, 1)
   }
 
   // --- Beat grid (world layer) ------------------------------------------------
@@ -287,7 +269,7 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
       lines.moveTo(x, g.waveTop).lineTo(x, g.H)
       lastX = x
     }
-    lines.stroke({ color: COL_BEAT, width: 1, alpha: COL_BEAT_ALPHA })
+    lines.stroke({ color: ctx.theme.beat, width: 1, alpha: WAVEFORM_BEAT_ALPHA })
     layer.addChild(lines)
   }
 
@@ -305,18 +287,19 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
 
     const fill = acquireGraphics()
     if (!fill) return
-    fill.rect(sx, g.waveTop, ex - sx, g.waveH).fill({ color: COL_SELECTION, alpha: 0.18 })
+    const { selection } = ctx.theme
+    fill.rect(sx, g.waveTop, ex - sx, g.waveH).fill({ color: selection, alpha: 0.18 })
     layer.addChild(fill)
 
     const edges = acquireGraphics()
     if (!edges) return
-    edges.rect(sx - 1, 0, 2, g.H).fill(COL_SELECTION)
-    edges.rect(ex - 1, 0, 2, g.H).fill(COL_SELECTION)
+    edges.rect(sx - 1, 0, 2, g.H).fill(selection)
+    edges.rect(ex - 1, 0, 2, g.H).fill(selection)
     // Inward triangles mark grabbable selection edges.
-    edges.poly([sx, 0, sx + handleW, 0, sx, handleH]).fill(COL_SELECTION)
-    edges.poly([sx, g.H, sx + handleW, g.H, sx, g.H - handleH]).fill(COL_SELECTION)
-    edges.poly([ex, 0, ex - handleW, 0, ex, handleH]).fill(COL_SELECTION)
-    edges.poly([ex, g.H, ex - handleW, g.H, ex, g.H - handleH]).fill(COL_SELECTION)
+    edges.poly([sx, 0, sx + handleW, 0, sx, handleH]).fill(selection)
+    edges.poly([sx, g.H, sx + handleW, g.H, sx, g.H - handleH]).fill(selection)
+    edges.poly([ex, 0, ex - handleW, 0, ex, handleH]).fill(selection)
+    edges.poly([ex, g.H, ex - handleW, g.H, ex, g.H - handleH]).fill(selection)
     layer.addChild(edges)
   }
 
@@ -339,7 +322,7 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
       const x = Math.round(worldX(m, g)) + 0.5
       lines.moveTo(x, g.waveTop).lineTo(x, g.H)
     }
-    lines.stroke({ color: COL_SLICE, width: 1, alpha: 0.9 })
+    lines.stroke({ color: ctx.theme.slice, width: 1, alpha: 0.9 })
 
     const handles = acquireGraphics()
     if (!handles) return
@@ -348,7 +331,7 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
       const x = Math.round(worldX(m, g))
       handles.poly([x - handleW, g.waveTop, x + handleW, g.waveTop, x, g.waveTop + handleH])
     }
-    handles.fill(COL_SLICE_HANDLE)
+    handles.fill(ctx.theme.sliceHandle)
     layer.addChild(lines)
     layer.addChild(handles)
   }
@@ -395,7 +378,7 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
       for (let x = drawLeft; x < drawRight; x += 6) {
         unity.moveTo(x, uy).lineTo(Math.min(x + 3, drawRight), uy)
       }
-      unity.stroke({ color: COL_VOL_UNITY, width: 1, alpha: 0.9 })
+      unity.stroke({ color: ctx.theme.tick, width: 1, alpha: 0.9 })
       layer.addChild(unity)
 
       // Linear-in-dB segments curve in linear gain, sampled across the visible span.
@@ -413,7 +396,7 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
         }
         curve.lineTo(envX(t), envY(envelopeGainAtMs(points, t)))
       }
-      curve.stroke({ color: COL_VOL_LINE, width: editing ? 2 : 1.5, alpha: editing ? 0.95 : 0.5 })
+      curve.stroke({ color: ctx.theme.volume, width: editing ? 2 : 1.5, alpha: editing ? 0.95 : 0.5 })
       layer.addChild(curve)
 
       // Breakpoints are brighter and larger when editing (only those in view).
@@ -424,15 +407,11 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
         if (x < drawLeft - 8 || x > drawRight + 8) continue
         const y = envY(p.gain)
         const isEndpoint = i === 0 || i === points.length - 1
-        const colour = editing
-          ? isEndpoint
-            ? COL_VOL_ENDPOINT
-            : COL_VOL_MIDPOINT
-          : COL_VOL_MIDPOINT_DIM
+        const colour = editing && isEndpoint ? ctx.theme.endpoint : ctx.theme.midpoint
         const dot = acquireGraphics()
         if (!dot) return
         dot.circle(x, y, r).fill({ color: colour, alpha: editing ? 1 : 0.6 })
-        if (editing) dot.stroke({ color: COL_VOL_DOT_STROKE, width: 1 })
+        if (editing) dot.stroke({ color: 0x2e1065, width: 1 })
         layer.addChild(dot)
       }
       const selected = deps.selectedEnvelopeIndex()
@@ -440,7 +419,7 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
       if (editing && p && envX(p.timeMs) >= drawLeft - 8 && envX(p.timeMs) <= drawRight + 8) {
         const focus = acquireGraphics()
         if (!focus) return
-        focus.circle(envX(p.timeMs), envY(p.gain), r + 2).stroke({ color: COL_VOL_FOCUS, width: 2 })
+        focus.circle(envX(p.timeMs), envY(p.gain), r + 2).stroke({ color: ctx.theme.focus, width: 2 })
         layer.addChild(focus)
       }
     }
@@ -481,7 +460,7 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
     const yBot = yTop + innerH
     const fillColour = brake ? BRAKE_FILL : BACKSPIN_FILL
     const fillAlpha = brake ? BRAKE_FILL_ALPHA : BACKSPIN_FILL_ALPHA
-    const lineColour = brake ? BRAKE_LINE : BACKSPIN_LINE
+    const lineColour = brake ? ctx.theme.brake : ctx.theme.backspin
     const lineAlpha = brake ? BRAKE_LINE_ALPHA : BACKSPIN_LINE_ALPHA
 
     const overlay = acquireGraphics()

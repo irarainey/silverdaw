@@ -1,37 +1,34 @@
-// Clip Editor waveform theme: colours and fixed text style. Matches the previous
-// Canvas-2D renderer so the look is unchanged. The colours a waveform shares with
-// every other waveform in the app come from the shared palette; the rest are the
-// editor's own (selection, slices, the volume envelope).
+import type { AppTheme } from '@shared/types'
+import { WAVEFORM_COLORS, waveformColorValue } from '@/lib/waveform/waveformPalette'
+import { BACKSPIN_LINE, BRAKE_LINE, TIMELINE_THEME } from '@/lib/timeline/constants'
 
-import {
-  WAVEFORM_BEAT_ALPHA,
-  WAVEFORM_COLORS,
-  waveformColorValue
-} from '@/lib/waveform/waveformPalette'
+function editorTheme(theme: AppTheme) {
+  const colors = WAVEFORM_COLORS[theme]
+  const light = theme === 'light'
+  return {
+    labelStyle: {
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+      fontSize: 10,
+      fill: waveformColorValue(colors.label)
+    },
+    ruler: waveformColorValue(colors.ruler),
+    background: waveformColorValue(colors.background),
+    tick: waveformColorValue(colors.tick),
+    baseline: waveformColorValue(colors.baseline),
+    wave: waveformColorValue(colors.wave),
+    beat: waveformColorValue(colors.beat),
+    playhead: waveformColorValue(colors.playhead),
+    selection: light ? 0x063c5c : 0x3b82f6,
+    volume: light ? 0x6327a9 : 0xa78bfa,
+    endpoint: light ? 0x512098 : 0x8b5cf6,
+    midpoint: light ? 0x9562d1 : 0xc4b5fd,
+    focus: TIMELINE_THEME[theme].accent,
+    slice: light ? 0x006044 : 0x34d399,
+    sliceHandle: light ? 0x087756 : 0x6ee7b7,
+    brake: light ? 0x991b1b : BRAKE_LINE,
+    backspin: light ? 0x6327a9 : BACKSPIN_LINE
+  }
+}
 
-export const RULER_LABEL_STYLE = {
-  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-  fontSize: 10,
-  fill: 0xa1a1aa
-} as const
-
-export const COL_RULER_BG = 0x18181b
-// Waveform-area background (neutral-950); the ruler band paints over the top.
-export const COL_EDITOR_BG = waveformColorValue(WAVEFORM_COLORS.background)
-export const COL_RULER_BORDER = 0x27272a
-export const COL_RULER_TICK = 0x3f3f46
-export const COL_BASELINE = waveformColorValue(WAVEFORM_COLORS.baseline)
-export const COL_WAVE = waveformColorValue(WAVEFORM_COLORS.wave)
-export const COL_BEAT = waveformColorValue(WAVEFORM_COLORS.beat)
-export const COL_BEAT_ALPHA = WAVEFORM_BEAT_ALPHA
-export const COL_SELECTION = 0x3b82f6
-export const COL_PLAYHEAD = waveformColorValue(WAVEFORM_COLORS.playhead)
-export const COL_VOL_UNITY = 0x3f3f46
-export const COL_VOL_LINE = 0xa78bfa
-export const COL_VOL_ENDPOINT = 0x8b5cf6
-export const COL_VOL_MIDPOINT = 0xc4b5fd
-export const COL_VOL_MIDPOINT_DIM = 0xc4b5fd
-export const COL_VOL_DOT_STROKE = 0x2e1065
-export const COL_VOL_FOCUS = 0x38bdf8
-export const COL_SLICE = 0x34d399
-export const COL_SLICE_HANDLE = 0x6ee7b7
+export type EditorTheme = ReturnType<typeof editorTheme>
+export const EDITOR_THEME = { dark: editorTheme('dark'), light: editorTheme('light') }

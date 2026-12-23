@@ -87,7 +87,7 @@ onBeforeUnmount(cancelSubmenuClose)
         :class="
           item.disabled
             ? 'cursor-not-allowed text-zinc-600'
-            : 'cursor-pointer text-zinc-200 hover:bg-zinc-800 hover:text-zinc-50'
+            : 'cursor-pointer text-zinc-200 hover:bg-zinc-800 hover:text-zinc-100'
         "
         :disabled="item.disabled"
         :title="item.title"
@@ -109,7 +109,7 @@ onBeforeUnmount(cancelSubmenuClose)
           :class="
             item.disabled
               ? 'cursor-not-allowed text-zinc-600'
-              : 'cursor-pointer text-zinc-200 hover:bg-zinc-800 hover:text-zinc-50'
+              : 'cursor-pointer text-zinc-200 hover:bg-zinc-800 hover:text-zinc-100'
           "
           :disabled="item.disabled"
           :title="item.title"

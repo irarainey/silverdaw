@@ -221,7 +221,7 @@ function fmt(linear: number): string {
     :viewBox="`0 0 ${width} ${height}`"
     :width="width"
     :height="height"
-    class="shrink-0"
+    class="shrink-0 fill-zinc-800"
     role="img"
     :aria-label="titleText()"
     :title="titleText()"
@@ -237,19 +237,19 @@ function fmt(linear: number): string {
       >
         <stop
           offset="0"
-          stop-color="#22c55e"
+          stop-color="light-dark(var(--color-emerald-500), #22c55e)"
         />
         <stop
           offset="0.65"
-          stop-color="#22c55e"
+          stop-color="light-dark(var(--color-emerald-500), #22c55e)"
         />
         <stop
           offset="0.85"
-          stop-color="#eab308"
+          stop-color="light-dark(var(--color-amber-500), #eab308)"
         />
         <stop
           offset="1"
-          stop-color="#ef4444"
+          stop-color="light-dark(var(--color-red-500), #ef4444)"
         />
       </linearGradient>
     </defs>
@@ -260,7 +260,6 @@ function fmt(linear: number): string {
       :width="troughW()"
       :height="troughH()"
       rx="1"
-      fill="#27272a"
     />
     <rect
       :x="troughX('R')"
@@ -268,7 +267,6 @@ function fmt(linear: number): string {
       :width="troughW()"
       :height="troughH()"
       rx="1"
-      fill="#27272a"
     />
 
     <rect
@@ -295,7 +293,6 @@ function fmt(linear: number): string {
       :y="gapStripeY(offset)"
       :width="gapStripeW()"
       :height="gapStripeH()"
-      fill="#27272a"
     />
 
     <template v-if="showReferenceTicks">
@@ -304,7 +301,7 @@ function fmt(linear: number): string {
         :x2="refLineX2(zeroDbPos)"
         :y1="refLineY1(zeroDbPos)"
         :y2="refLineY2(zeroDbPos)"
-        stroke="#52525b"
+        class="stroke-zinc-600"
         stroke-width="0.5"
       />
       <line
@@ -312,7 +309,7 @@ function fmt(linear: number): string {
         :x2="refLineX2(minus12Pos)"
         :y1="refLineY1(minus12Pos)"
         :y2="refLineY2(minus12Pos)"
-        stroke="#3f3f46"
+        class="stroke-zinc-700"
         stroke-width="0.5"
       />
     </template>
@@ -323,7 +320,7 @@ function fmt(linear: number): string {
       :x2="holdLineX2('L', left.holdPos)"
       :y1="holdLineY1('L', left.holdPos)"
       :y2="holdLineY2('L', left.holdPos)"
-      :stroke="left.clipped ? '#f87171' : '#fafafa'"
+      :class="left.clipped ? 'stroke-red-400' : 'stroke-zinc-100'"
       stroke-width="1"
     />
     <line
@@ -332,7 +329,7 @@ function fmt(linear: number): string {
       :x2="holdLineX2('R', right.holdPos)"
       :y1="holdLineY1('R', right.holdPos)"
       :y2="holdLineY2('R', right.holdPos)"
-      :stroke="right.clipped ? '#f87171' : '#fafafa'"
+      :class="right.clipped ? 'stroke-red-400' : 'stroke-zinc-100'"
       stroke-width="1"
     />
   </svg>

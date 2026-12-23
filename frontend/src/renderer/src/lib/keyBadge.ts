@@ -74,5 +74,5 @@ export function keyBadgeClass(key: string): string {
   if (!colours) return `${KEY_BADGE_BASE_CLASS} ${KEY_BADGE_FALLBACK_CLASS}`
 
   const isMinor = /\bminor\b/i.test(key) || /^\s*[A-Ga-g][#b]?m\b/.test(key)
-  return `${KEY_BADGE_BASE_CLASS} ${isMinor ? colours.minor : colours.major}`
+  return `${KEY_BADGE_BASE_CLASS} key-badge ${isMinor ? colours.minor : colours.major}`
 }

@@ -32,6 +32,7 @@ function draw(): void {
   const ctx = canvasEl.value?.getContext('2d')
   if (!ctx) return
   renderScratchWaveform(ctx, {
+    theme: ui.theme,
     width: ctx.canvas.width,
     height: ctx.canvas.height,
     viewStartMs: view.visibleStartMs.value,
@@ -72,6 +73,7 @@ watch(
     props.reversed,
     props.grid,
     props.positionMs,
+    ui.theme,
     ui.waveformDisplayMode,
     view.visibleStartMs.value,
     view.visibleDurationMs.value

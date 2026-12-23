@@ -11,7 +11,7 @@ import {
 import { libraryItemDisplayName, libraryItemShowsLinkBadge, type LibraryItem } from '@/stores/libraryStore'
 import { useTransportStore } from '@/stores/transportStore'
 import { isWarpPending } from '@/lib/warp'
-import { BG } from './constants'
+import { CLIP_INK } from './constants'
 
 type PooledGraphics = InstanceType<NonNullable<typeof Graphics>>
 
@@ -122,8 +122,8 @@ export function createClipHeaderRenderer(deps: ClipHeaderRendererDeps) {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: FONT_SIZE,
         fontWeight: '600',
-        fill: palette.darkLabel ? BG : 0xffffff,
-        stroke: palette.darkLabel ? undefined : { color: BG, width: 2 }
+        fill: palette.darkLabel ? CLIP_INK : 0xffffff,
+        stroke: palette.darkLabel ? undefined : { color: CLIP_INK, width: 2 }
       }
     })
     if (label.width > maxTextW) {
