@@ -229,7 +229,7 @@ Silverdaw currently supports the core arrangement workflow:
   dropping several files creates one new track per file at the drop position.
 - The library panel's **Files** tab browses folders of audio on disk, showing
   each track's artwork, title, artist, album, type and length. Audition a file
-  through your chosen audio output device before importing it. Added folders are
+  or detect BPM and key for a selection before importing it. Added folders are
   remembered between sessions and are the only paths the browser may read. See
   [File browser (Files tab)](#file-browser-files-tab).
 - **File ▸ Import from Project…** lists saved projects from the configured
@@ -1945,10 +1945,16 @@ WAV, AIFF and FLAC are readable by JUCE; for MP3, the backend prefers the
 bundled LAME decoder (see [Decoding compressed sources](#decoding-compressed-sources)).
 JUCE's Windows Media reader is not an MP4 reader.
 
+**AIFF** needs the engine's decoder for key detection and waveform display.
+Main authorises the source and issues a one-use ID. `FILE_ANALYSE` with
+`decodeAiff` asks an engine worker to write a temporary WAV. Main reads and
+removes it after `FILE_ANALYSED`; no audio crosses the WebSocket.
+
 **M4A** therefore goes through the renderer's Web Audio decoder:
 `AudioContext.decodeAudioData` decodes the file, the resulting PCM is shipped to main via
 `audio:writeTempWav` which writes a 32-bit float WAV into `%TEMP%/silverdaw-transcode-cache/`
-(keyed by a hash of source path + sample rate + channel count + length).
+(keyed by source path, file size, modification time and decoded audio format
+and length).
 `LIBRARY_ADD.filePath` retains the source path and `playbackFilePath` identifies
 the WAV. `CLIP_ADD` references the library item by ID, never by file path.
 
@@ -1974,9 +1980,10 @@ supported import that the backend cannot decode must be transcoded for playback.
 The transcode decision lives in
 [`audioPlaybackPath.ts`](../frontend/src/renderer/src/lib/audioPlaybackPath.ts), which owns
 the natively supported extension list, the cache write, and `ensureBackendPlayablePath()`
-for callers holding a raw on-disk path. Two callers need it:
+for callers holding a raw on-disk path. Three workflows use it:
 
 - **Import**, which already has the decoded PCM in hand and reuses the cache write.
+- **Detect BPM and Key** in Files, which needs a WAV for the tempo detector.
 - **The Files tab audition**, which plays files that were never imported and so has no
   library item or decoded cache to fall back on. It transcodes on first play, caches the
   result for the session, and keeps its row identity on the browsed file — the preview
@@ -2215,13 +2222,15 @@ skips the cache read.
 
 ## Audio analysis
 
-Imported source audio is analysed for musical key, tempo and beat positions.
+Silverdaw detects musical key, tempo and beat positions on import unless it
+already has results for the unchanged file. You can also run detection before
+importing anything in the [Files tab](#file-browser-files-tab).
 Generated stems can inherit their source's grid and metadata; simple one-shots
 have no beat grid. Where available, key and BPM appear on the library tile. A stable-tempo
 file shows a badge such as `124.37 BPM`; a variable-tempo file shows an amber
 `~ 124.37 BPM` badge. Beat analysis drives faint vertical beat markers on the
-clip waveform and — on the first import into a project — seeds the project
-tempo so the timeline grid lines up with the source. When automatic detection is
+clip waveform and can seed the project tempo when you place the first musical
+clip on a track. When automatic detection is
 uncertain the user can set a BPM by hand and slide the beat grid over the
 waveform to align it (see [BPM and beat detection](#bpm-and-beat-detection)).
 
@@ -2260,8 +2269,8 @@ persisted as `LIBRARY > ITEM.key`.
   the BTrack vendor copy. No FFTW dependency.
 
 The detector lives in [`backend/src/dsp/BpmDetector.cpp`](../backend/src/dsp/BpmDetector.cpp) and
-runs on the same `juce::ThreadPool` that produces peaks — kicked off from both the
-`LIBRARY_ADD` and `CLIP_ADD` dispatch handlers (whichever arrives first wins; the
+runs on the same `juce::ThreadPool` that produces peaks. In a project, either
+`LIBRARY_ADD` or `CLIP_ADD` can request detection (whichever arrives first wins; the
 helper `ensureBpmDetection` is idempotent and won't re-analyse a file the library
 already has a BPM for). The library tile context menu can also send
 `LIBRARY_REANALYSE`, which recreates the decoded-WAV cache and reruns detection
@@ -3758,8 +3767,8 @@ their root) drops the folder, its index, cover URLs and read trust.
 process, and everything downstream reads the result: rendering a row, expanding
 a branch and filtering the tree all answer from it, so the tree touches the disk
 only when a folder is added, when the user asks for a refresh, or once at
-startup to reload the cache. (Cover art is the single exception, read per
-visible row — see **Rows** below.) One crawl produces both halves of what the
+startup to reload the cache. Cover art and saved analysis are loaded separately.
+One crawl produces both halves of what the
 tree needs — every folder's listing (`folders`) and every file's tags (`tags`) —
 because the filter matches on tags, so a lazy per-folder listing could never
 answer a search without walking everything anyway.
@@ -3833,12 +3842,53 @@ the cache has been read, so `getFolderIndex` awaits the same shared promise: a
 root asked for mid-read waits for the cache rather than starting a crawl of a
 library that was already indexed last run.
 
+**Detect BPM and Key.** Right-click a folder or selected files and choose
+**Detect BPM and Key**. The number after a folder name counts all audio files
+in that folder and its subfolders. The folder command analyses that whole
+set, even when the list is filtered or a subfolder is closed. To analyse
+only selected files, use `Ctrl`+click to toggle individual files, `Shift`+click
+for a range or `Ctrl+A` for all files in the current list. The folder shows
+progress even when closed. **Unknown** means analysis finished but could not
+identify that value. A blank row has no saved result.
+
+If a scan skips a folder, Files marks it **Unavailable** and shows the
+number of skipped folders on its parents instead of a partial file count.
+Choose **Retry** to scan again. Whole-folder detection is disabled for
+incomplete folders, but you can still analyse individual files and fully
+scanned subfolders.
+
+Failed files retry automatically after one second and then three seconds.
+If a file still fails, choose **Retry Analysis** on its row or right-click
+the folder and choose **Retry Failed Files**. Failed files do not count as
+completed. There is no completion toast. Switching tabs or projects does
+not stop the queue or add anything to the project. Opening or starting a
+project cancels imports still waiting for detection in the previous project.
+
+`FileAnalysisQueue` keeps up to five files active: one read ahead, one decode
+and key estimate, and up to three tempo jobs. AIFF decoding shares those
+three worker slots with tempo detection. This leaves one of the four
+shared engine workers available for other work. During playback or audition,
+the queue drops to one file at a time. It stops starting background work
+during recording, export, stem separation and engine recovery. Work already
+running can finish. A renderer reload preserves pending and failed paths in
+session storage. Imports promote matching jobs and wait for them before
+opening an undo group. Main checks the chosen folder and issues a one-use request
+ID. The engine takes `FILE_ANALYSE` requests by ID and returns `FILE_ANALYSED`
+without changing project state.
+
+`FileAnalysisCache` stores results from Files and source imports under
+`file-analysis` in the app's user data folder, separate from the folder index.
+It checks the path, size, modification time and detector version. Importing
+an unchanged file from Files, Explorer or the file picker reuses the key and
+passes the full grid as `LIBRARY_ADD.cachedTempo`. The engine still prepares
+playback and applies the grid as it would after a fresh detection. Manual BPM
+edits stay in the project. **Reanalyse File** bypasses the saved result.
+
 **Rows.** Each file row shows a cover-art thumbnail (hover it for a larger
 preview, teleported to `body` so the scrolling tree cannot clip it), the track
 name from the file's tags falling back to the file name, artist, album, file
 type, a live playhead while the file is auditioning, and the tagged duration.
-Tags come from the index, so a row costs nothing to display. Cover art is the
-one thing left out of it and read lazily when a row mounts: it is large binary
+Tags come from the index. Cover art is read when a row mounts: it is large binary
 data, and eagerly reading a library of tens of thousands of files would create
 that many Blob URLs and bloat the cache file for artwork almost none of which is
 on screen. Cover bytes stay out of reactive state — only the Blob URL is
@@ -3852,8 +3902,8 @@ of columns it lands, matching how folder rows already behaved. The button
 cluster stops double-clicks so a quick second press on Play or Import cannot
 also toggle row playback.
 
-**Dragging a row onto a track.** A file row is `draggable`, so a browsed file can
-be imported and placed in one gesture. The row is not a library item yet, so the
+**Dragging a row.** Drop a file on the **Library** tab to import it, or on a
+track to import and place it in one gesture. The row is not a library item yet, so the
 drag cannot use `useDropZone`'s library path; it is handled by
 `useTimelineFileDrop`, which already had to import-then-place for an Explorer
 drop and now treats a browsed row as a second source of paths. The row's path
@@ -5260,6 +5310,8 @@ selected — see [File browser (Files tab)](#file-browser-files-tab).
 | Input | Effect |
 |---|---|
 | `↑` / `↓` | Move the selection through the visible rows. Collapsed and filtered-out rows are skipped; both ends stop rather than wrap. |
+| `Shift+↑` / `Shift+↓` | Extend the file selection, skipping folders. |
+| `Ctrl+A` | Select all files in the current list when the tree has focus. |
 | `Enter` | Open or close the selected folder, or play / pause the selected file. |
 | `Delete` | Remove the selected folder from the browser. Only a folder you added can be removed; nested folders leave with their root. |
 | `Escape` (filter field) | Clear the filter and hand keyboard focus back to the tree. |

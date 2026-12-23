@@ -53,7 +53,8 @@ void maybeSeedProjectBpmFor(const juce::String& itemId, ProjectState& projectSta
 
 // Idempotent scheduler: queues analysis only while a matching item lacks BPM.
 void ensureBpmDetection(const juce::String& filePath, AudioEngine& engine, ProjectState& projectState,
-                        BridgeServer& bridge, juce::ThreadPool& peakPool, const DecodedCache& decodedCache);
+                        BridgeServer& bridge, juce::ThreadPool& peakPool, const DecodedCache& decodedCache,
+                        const juce::var& cachedTempo = {});
 
 // Stems share their source's beat grid: copy the source item's analysis onto the
 // stem and broadcast it, instead of re-analysing (slow and inaccurate for sparse stems).

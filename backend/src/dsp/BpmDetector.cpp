@@ -23,10 +23,6 @@ namespace silverdaw
 BpmAnalysis BpmDetector::analyse(const juce::File& audioFile, juce::AudioFormatManager& formatManager)
 {
     BpmAnalysis result;
-    if (!audioFile.existsAsFile())
-    {
-        return result;
-    }
 
     // Wall-clock safety net: detection normally finishes well under this, but a
     // pathological/very long input must not stall the analysis worker forever.
@@ -51,7 +47,11 @@ BpmAnalysis BpmDetector::analyse(const juce::File& audioFile, juce::AudioFormatM
     const auto decoded = decodeMonoForAnalysis(audioFile, formatManager, kMaxAnalysisSeconds,
                                                kAnalysisSampleRate, timedOut);
     if (decoded.status == BpmDecodeStatus::TimedOut) return abortTimedOut("decode");
-    if (!decoded.ok()) return result;
+    if (!decoded.ok())
+    {
+        result.decodeFailed = true;
+        return result;
+    }
 
     const auto audible = [](float sample) { return std::abs(sample) > kPercussiveSilenceFloor; };
     const auto first = std::find_if(decoded.mono.begin(), decoded.mono.end(), audible);

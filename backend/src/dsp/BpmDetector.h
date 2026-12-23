@@ -23,6 +23,7 @@ struct BpmAnalysis
     /** True when analysis was aborted by the wall-clock timeout before producing
         a tempo. The caller surfaces this to the user (who can reanalyse). */
     bool timedOut = false;
+    bool decodeFailed = false;
 };
 
 // Offline BTrack analysis; run only on workers, never the audio or message thread.

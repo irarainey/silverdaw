@@ -213,6 +213,7 @@ export async function buildFolderIndex(
       logMain('WARN ', 'fileBrowser:index', 'root unavailable, not caching:', canonical)
       return index
     }
+    if (!ok) (index.skippedFolders ??= []).push(dir)
     index.folders[dir] = entries
     let found = 0
     for (const entry of entries) {
@@ -391,7 +392,7 @@ export async function getFolderIndex(
   // the user an empty folder for the rest of the session, and caching it would
   // do so after a restart too. Left out of both, so plugging the drive back in
   // and asking again simply works.
-  if (index.unavailable === true) return index
+  if (index.unavailable || index.skippedFolders?.length) return index
   indexes.set(key, index)
   await saveFileBrowserIndexCache()
   return index

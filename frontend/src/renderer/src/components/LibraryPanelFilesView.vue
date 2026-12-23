@@ -3,21 +3,34 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useFileBrowserStore, fileBrowserRowIndentPx } from '@/stores/fileBrowserStore'
 import FileBrowserFileRow from '@/components/FileBrowserFileRow.vue'
+import FileBrowserFolderStatus from '@/components/FileBrowserFolderStatus.vue'
 import FileBrowserAuditionBar from '@/components/FileBrowserAuditionBar.vue'
+import { fileAnalysisQueue } from '@/lib/library/fileAnalysis'
 import ClipContextMenu, { type ClipContextMenuItem } from '@/components/ClipContextMenu.vue'
 
 const browser = useFileBrowserStore()
-const { roots, rows, filterHidesEverything } = storeToRefs(browser)
+const { roots, rows, folderFileCounts, filterHidesEverything } = storeToRefs(browser)
 
-const contextMenu = ref<{ path: string; isRoot: boolean; kind: 'directory' | 'file'; x: number; y: number } | null>(
+const contextMenu = ref<{ path: string; files: string[]; isRoot: boolean; kind: 'directory' | 'file'; x: number; y: number } | null>(
   null
 )
 
 const contextMenuItems = computed<ClipContextMenuItem[]>(() => {
   const menu = contextMenu.value
   if (!menu) return []
+  const count = menu.kind === 'directory' ? folderFileCounts.value[menu.path] ?? 0 : menu.files.length
+  const progress = menu.kind === 'directory' ? fileAnalysisQueue.folderProgress(menu.path) : undefined
+  const detect: ClipContextMenuItem = {
+    command: 'fileBrowser.detect',
+    label: count > 1 ? `Detect BPM and Key (${count.toLocaleString()} files)` : 'Detect BPM and Key',
+    disabled: count === 0 || !!progress?.pending
+  }
   if (menu.kind === 'directory') {
-    const items: ClipContextMenuItem[] = [{ command: 'fileBrowser.refresh', label: 'Refresh' }]
+    const items: ClipContextMenuItem[] = [detect]
+    if (progress?.failed) {
+      items.push({ command: 'fileBrowser.retry', label: `Retry Failed Files (${progress.failed.toLocaleString()})` })
+    }
+    items.push({ command: 'fileBrowser.refresh', label: 'Refresh', separatorAbove: true })
     // Only an added folder can leave the browser; nested folders go with it.
     if (menu.isRoot) items.push({ command: 'fileBrowser.remove', label: 'Remove Folder' })
     return items
@@ -28,12 +41,15 @@ const contextMenuItems = computed<ClipContextMenuItem[]>(() => {
       label: browser.isPlaying(menu.path) ? 'Pause' : 'Play'
     },
     { command: 'fileBrowser.restart', label: 'Back to Start' },
+    { ...detect, separatorAbove: true },
     { command: 'fileBrowser.import', label: 'Import into Library', separatorAbove: true }
   ]
 })
 
 function openContextMenu(event: MouseEvent, path: string, kind: 'directory' | 'file', isRoot: boolean): void {
-  contextMenu.value = { path, kind, isRoot, x: event.clientX, y: event.clientY }
+  if (kind === 'file' && !browser.selection.has(path)) browser.select(path)
+  const files = kind === 'file' ? browser.filesForMenu(path) : []
+  contextMenu.value = { path, files, kind, isRoot, x: event.clientX, y: event.clientY }
 }
 
 function closeContextMenu(): void {
@@ -56,6 +72,13 @@ function onContextMenuCommand(command: string): void {
       break
     case 'fileBrowser.restart':
       browser.restart(menu.path)
+      break
+    case 'fileBrowser.detect':
+      if (menu.kind === 'directory') fileAnalysisQueue.enqueue(browser.filesInFolder(menu.path), menu.path)
+      else fileAnalysisQueue.enqueue(menu.files)
+      break
+    case 'fileBrowser.retry':
+      fileAnalysisQueue.retryFailed(menu.path)
       break
     case 'fileBrowser.import':
       void browser.importFile(menu.path)
@@ -90,7 +113,7 @@ watch(
   () => browser.selectedPath,
   async () => {
     await nextTick()
-    treeEl.value?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+    scrollToActiveRow()
   }
 )
 
@@ -109,18 +132,17 @@ function onTreeScroll(): void {
   if (el) browser.setScrollTop(el.scrollTop)
 }
 
-/**
- * Switching tabs unmounts this view, so returning to it puts the tree back where
- * the user left it, brings the selection into view if the restored offset does
- * not already show it, and takes focus so the keyboard shortcuts work without a
- * click first.
- */
+function scrollToActiveRow(): void {
+  if (activeRowId.value) document.getElementById(activeRowId.value)?.scrollIntoView({ block: 'nearest' })
+}
+
+// Switching tabs unmounts the tree, including its scroll position and keyboard focus.
 async function restoreTreeView(): Promise<void> {
   await nextTick()
   const el = treeEl.value
   if (!el) return
   el.scrollTop = browser.scrollTop
-  el.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+  scrollToActiveRow()
   el.focus()
 }
 
@@ -162,18 +184,37 @@ onMounted(async () => {
 
       <div
         ref="treeEl"
-        class="silverdaw-scroll min-h-0 flex-1 overflow-auto py-1 outline-none"
+        class="silverdaw-scroll min-h-0 flex-1 scroll-pt-6 overflow-auto pb-1 outline-none"
         role="tree"
+        aria-multiselectable="true"
         tabindex="0"
         aria-label="Browsed folders and files"
         :aria-activedescendant="activeRowId"
         data-owns-selection-keys="true"
         @scroll.passive="onTreeScroll"
-        @keydown.down.prevent.stop="browser.selectStep(1)"
-        @keydown.up.prevent.stop="browser.selectStep(-1)"
+        @keydown.ctrl.a.exact.prevent.stop="browser.selectAllFiles()"
+        @keydown.down.prevent.stop="browser.selectStep(1, $event.shiftKey)"
+        @keydown.up.prevent.stop="browser.selectStep(-1, $event.shiftKey)"
         @keydown.enter.prevent.stop="browser.activateSelected()"
         @keydown.delete.prevent.stop="browser.removeSelectedFolder()"
       >
+        <div
+          v-if="roots.length"
+          class="file-browser-columns sticky top-0 z-10 mb-1 h-6 select-none border-b border-zinc-800 bg-zinc-900 pl-2 text-[10px] font-semibold uppercase tracking-wide text-zinc-400"
+          aria-hidden="true"
+        >
+          <span class="min-w-0 flex-1 truncate">Name</span>
+          <span class="file-artist">Artist</span>
+          <span class="file-album">Album</span>
+          <span class="file-analysis">
+            <span>Key</span>
+            <span class="file-bpm">BPM</span>
+          </span>
+          <span class="file-type">Type</span>
+          <span class="file-time">Position</span>
+          <span class="file-time">Length</span>
+          <span class="file-actions text-center">Actions</span>
+        </div>
         <p
           v-if="roots.length === 0"
           class="px-3 py-4 text-xs text-zinc-500"
@@ -236,36 +277,7 @@ onMounted(async () => {
               "
               :title="row.path"
             >{{ row.name }}</span>
-            <!-- Indexing a large folder takes seconds; the tree fills in as it
-                 goes, so the row says what is still happening rather than
-                 leaving a half-populated folder looking finished. -->
-            <template v-if="browser.indexLabel(row.path) !== null">
-              <span
-                class="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-zinc-700 border-t-sky-400"
-                aria-hidden="true"
-              />
-              <span
-                class="truncate text-[11px] tabular-nums text-zinc-500"
-                role="status"
-              >{{ browser.indexLabel(row.path) }}</span>
-            </template>
-            <!-- A folder that cannot be read at all — a disconnected drive, or
-                 one deleted since it was added — would otherwise be indistinguishable
-                 from a folder with no audio in it. -->
-            <template v-else-if="browser.unavailable[row.path] === true">
-              <span
-                class="shrink-0 text-[11px] text-amber-400"
-                role="status"
-              >Unavailable</span>
-              <button
-                type="button"
-                class="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-500"
-                title="Look for this folder again"
-                @click.stop="void browser.refresh(row.path)"
-              >
-                Retry
-              </button>
-            </template>
+            <FileBrowserFolderStatus :path="row.path" />
           </div>
 
           <FileBrowserFileRow

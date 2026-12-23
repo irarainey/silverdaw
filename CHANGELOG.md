@@ -7,6 +7,9 @@
 ### Added
 
 - You can switch between **Dark** and **Light** in **Preferences ▸ General ▸ Theme**.
+- In **Files**, you can detect BPM and key for selected tracks or entire
+  folders without importing them.
+- The Library reuses saved BPM and key results across projects.
 - In **Preferences ▸ Stems**, you can install and select a GPU provider for
   stem separation.
 - In **Preferences ▸ Stems**, you can free up disk space by removing individual
@@ -47,6 +50,10 @@
 
 ### Fixed
 
+- AIFF files can be analysed and imported from **Files**.
+- **Files** shows which folders could not be scanned.
+- Failed BPM or key detection stays available to retry.
+- Pending imports no longer follow you into another project.
 - Fixed crashes and silent output during stem separation on some graphics
   cards.
 - If a stem model you chose with **Locate** is missing, Silverdaw uses

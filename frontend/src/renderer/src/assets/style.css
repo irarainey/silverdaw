@@ -1,5 +1,34 @@
 @import 'tailwindcss';
 
+@layer components {
+  /* The headings and file rows share the same widths, regardless of folder depth. */
+  .file-browser-columns {
+    @apply flex items-center gap-2 pr-2;
+
+    .file-artist {
+      @apply hidden w-32 shrink-0 truncate md:block xl:w-40;
+    }
+    .file-album {
+      @apply hidden w-32 shrink-0 truncate lg:block xl:w-40;
+    }
+    .file-analysis {
+      @apply flex w-37 shrink-0 items-baseline gap-5 pr-4;
+    }
+    .file-bpm {
+      @apply ml-auto w-14 shrink-0 text-right;
+    }
+    .file-type {
+      @apply w-12 shrink-0 truncate;
+    }
+    .file-time {
+      @apply w-14 shrink-0 text-right;
+    }
+    .file-actions {
+      @apply w-26 shrink-0;
+    }
+  }
+}
+
 /* Electron pins prefers-color-scheme to the saved app choice, independent of
  * Windows. Keep the same utility roles for normal, hover and focus states.
  * Zinc 50 and white stay pale for labels on solid action colours. */

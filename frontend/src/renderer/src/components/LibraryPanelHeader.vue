@@ -1,5 +1,17 @@
 <script setup lang="ts">
 import PanelFilterInput from '@/components/PanelFilterInput.vue'
+import { useFileBrowserStore } from '@/stores/fileBrowserStore'
+
+const browser = useFileBrowserStore()
+
+function dropOnLibrary(event: DragEvent): void {
+  const path = browser.draggingPath
+  if (!path) return
+  event.preventDefault()
+  event.stopPropagation()
+  browser.setDragPath(null)
+  void browser.importFile(path)
+}
 
 type LibraryPanelTab = 'files' | 'library' | 'trackfx' | 'projectfx' | 'plugins'
 
@@ -60,6 +72,8 @@ const filesFilterQuery = defineModel<string>('filesFilterQuery', { required: tru
         :class="activeTab === 'library' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'"
         :aria-pressed="activeTab === 'library'"
         @click="activeTab = 'library'"
+        @dragover="browser.draggingPath && $event.preventDefault()"
+        @drop="dropOnLibrary"
       >
         Library
       </button>

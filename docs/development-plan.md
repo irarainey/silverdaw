@@ -6,6 +6,8 @@ Release acceptance records describe the named versions, not the current build.
 ## Release acceptance (2.0.0)
 
 **Preferences ▸ General** now offers **Dark** (default) and **Light** themes.
+The [Files tab](developer-guide.md#file-browser-files-tab) can detect BPM and
+key in the background and reuse the results when you import audio.
 The [2.0.0 changelog](../CHANGELOG.md#200) also covers selective model downloads,
 removal and preloading, stem quality presets, GPU processing and recovery,
 progress reporting, clip alignment and startup fixes.
@@ -2182,9 +2184,9 @@ persists the open lane order and heights.
   through the native directory picker — the pick is the consent step and the
   only way a path becomes readable — persist in `preferences.json`
   (`ui.fileBrowserFolders`), and are re-trusted at startup. Rows show cover art,
-  tagged title / artist / album, file type, live playhead and duration; a file
-  auditions through the shared preview voice (`PREVIEW_LOAD` with an explicit
-  `filePath`) and imports through the ordinary import path. A now-playing bar
+  tagged title / artist / album, detected BPM and key, file type, live playhead
+  and duration. Files play through the shared preview voice (`PREVIEW_LOAD` with an explicit
+  `filePath`) and use the ordinary import path. A now-playing bar
   above the tree keeps the audition visible through scrolling and filtering, the
   filter matches tags as well as names, and the tree is fully keyboard-driven.
   Tag filtering, sorting, and preview-at-project-BPM remain Phase 8.

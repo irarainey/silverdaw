@@ -363,32 +363,7 @@ juce::File DecodedCache::ensureDecoded(const juce::File& sourceFile, juce::Audio
     const auto sizeBefore = sourceFile.getSize();
     const auto modifiedBefore = sourceFile.getLastModificationTime();
 
-    // MP3 goes through LAME first: JUCE's own MP3 reader mis-parses some files
-    // completely (leaving them unplayable and unanalysable) and stops short on many
-    // more. JUCE remains the fallback so a missing or failing LAME can only ever
-    // return us to the previous behaviour, never worse.
-    bool decodedOk = false;
-    juce::String decoder = "juce";
-    if (sourceFile.hasFileExtension("mp3"))
-    {
-        if (decodeMp3WithLame(sourceFile, tmpPath, checkpoint) && decodedWavIsUsable(tmpPath))
-        {
-            decodedOk = true;
-            decoder = "lame";
-        }
-        else
-        {
-            tmpPath.deleteFile();
-            silverdaw::log::info("decodedcache",
-                                 "lame could not decode " + sourceFile.getFileName() + " — trying the built-in reader");
-        }
-    }
-    if (!decodedOk)
-    {
-        if (checkpoint)
-            checkpoint();
-        decodedOk = decodeWithJuceReader(sourceFile, tmpPath, formatManager, checkpoint);
-    }
+    const bool decodedOk = decodeToWav(sourceFile, tmpPath, formatManager, checkpoint);
     if (checkpoint)
         checkpoint();
     if (!decodedOk)
@@ -408,7 +383,7 @@ juce::File DecodedCache::ensureDecoded(const juce::File& sourceFile, juce::Audio
         return {};
     }
     silverdaw::log::info("decodedcache", "wrote " + sourceFile.getFileName() + " -> " + cachePath.getFileName() + " (" +
-                                             juce::String(cachePath.getSize() / 1024) + " KB, via " + decoder + ")");
+                                             juce::String(cachePath.getSize() / 1024) + " KB)");
     // Only once the replacement is committed, so a failed decode never leaves the
     // source with no cached entry at all.
     for (const auto& superseded : supersededCacheFilesFor(sourceFile))
@@ -440,6 +415,21 @@ juce::File DecodedCache::recreateDecoded(const juce::File& sourceFile, juce::Aud
         }
     }
     return ensureDecoded(sourceFile, formatManager);
+}
+
+bool decodeToWav(const juce::File& sourceFile, const juce::File& tmpPath,
+                 juce::AudioFormatManager& formatManager, const std::function<void()>& checkpoint)
+{
+    // Prefer LAME for MP3; JUCE can misread the duration or truncate the tail.
+    if (sourceFile.hasFileExtension("mp3"))
+    {
+        if (decodeMp3WithLame(sourceFile, tmpPath, checkpoint) && decodedWavIsUsable(tmpPath))
+            return true;
+        tmpPath.deleteFile();
+        log::info("decodedcache", "LAME failed, trying JUCE for " + sourceFile.getFileName());
+    }
+    if (checkpoint) checkpoint();
+    return decodeWithJuceReader(sourceFile, tmpPath, formatManager, checkpoint);
 }
 
 } // namespace silverdaw

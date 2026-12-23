@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { importAudioIntoLibrary, importAudioIntoTrack, reanalyseLibraryItem } from '@/lib/importAudio'
+import { fileAnalysisQueue } from '@/lib/library/fileAnalysis'
 import { useProjectStore } from '@/stores/projectStore'
 import { useTransportStore } from '@/stores/transportStore'
 
 const mocks = vi.hoisted(() => ({
+  importController: new AbortController(),
   decodeAudioToPeaks: vi.fn(),
   detectMusicalKey: vi.fn(),
   probeAudioFile: vi.fn(),
@@ -46,6 +48,7 @@ vi.mock('@/lib/library/projectMedia', async (importOriginal) => ({
 }))
 vi.mock('@/stores/libraryStore', () => ({
   useLibraryStore: () => ({
+    importController: mocks.importController,
     items: [],
     imports: [],
     byId: { source: { id: 'source', mediaId: 'media-1' } },
@@ -169,6 +172,7 @@ describe('importAudioIntoLibrary generated audio', () => {
 describe('importAudioIntoTrack undo grouping', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.importController = new AbortController()
     mocks.decodeAudioToPeaks.mockResolvedValue({
       durationMs: 100,
       sampleRate: 48000,
@@ -195,10 +199,54 @@ describe('importAudioIntoTrack undo grouping', () => {
           data: new ArrayBuffer(8)
         })),
         readAudioMetadata: vi.fn(async () => null),
+        lookupFileAnalysis: vi.fn(async () => null),
         writeTempWav: vi.fn()
       }
     })
     vi.stubGlobal('crypto', { randomUUID: vi.fn(() => 'new-media') })
+  })
+
+  it('waits for background detection before opening the global undo group', async () => {
+    let release!: () => void
+    const join = vi.spyOn(fileAnalysisQueue, 'join').mockImplementationOnce(() =>
+      new Promise<void>((resolve) => { release = resolve }))
+    try {
+      const importing = importAudioIntoTrack('track-1')
+      await vi.waitFor(() => expect(join).toHaveBeenCalledWith('C:\\a.wav', mocks.importController.signal))
+      expect(mocks.send).not.toHaveBeenCalled()
+      release()
+      await importing
+      expect(mocks.send).toHaveBeenCalledWith('EDIT_GROUP_BEGIN', { label: 'Import audio' })
+    } finally {
+      join.mockRestore()
+    }
+  })
+
+  it('cancels a waiting import without stopping the folder when the project changes', async () => {
+    const path = 'C:\\a.wav'
+    fileAnalysisQueue.enqueue([path], 'folder')
+    try {
+      const importing = importAudioIntoTrack('track-1')
+      await vi.waitFor(() => expect(mocks.beginImportBatch).toHaveBeenCalledWith(1))
+      mocks.importController.abort()
+      await expect(importing).resolves.toBeNull()
+      expect(mocks.send).not.toHaveBeenCalled()
+      expect(mocks.addItem).not.toHaveBeenCalled()
+      expect(fileAnalysisQueue.folderProgress('folder')?.pending).toBe(1)
+    } finally {
+      fileAnalysisQueue.removeWhere((file) => file === path)
+    }
+  })
+
+  it('uses the cached key and full grid but still builds playback waveforms', async () => {
+    const tempo = { bpm: 121.12345, beatAnchorSec: -0.02, beats: [0.48, 0.98], variableTempo: true }
+    vi.mocked(window.silverdaw.lookupFileAnalysis).mockResolvedValue({ stamp: 'x', key: 'C major', tempo })
+    const worker = vi.fn()
+    vi.stubGlobal('Worker', worker)
+    await importAudioIntoTrack('track-1')
+    expect(worker).not.toHaveBeenCalled()
+    expect(mocks.decodeAudioToPeaks).toHaveBeenCalledWith(expect.any(ArrayBuffer), { includeChannels: false })
+    expect(mocks.addItem).toHaveBeenCalledWith(expect.objectContaining({ cachedTempo: tempo, key: 'C major' }))
   })
 
   it('ends reanalysis without changing the item when the bridge is unavailable', async () => {

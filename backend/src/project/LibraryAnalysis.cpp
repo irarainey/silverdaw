@@ -6,6 +6,7 @@
 #include "BridgeServer.h"
 #include "DecodedCache.h"
 #include "EnginePlaybackPath.h"
+#include "FileAnalysisCommands.h"
 #include "Log.h"
 #include "ProjectState.h"
 
@@ -299,14 +300,7 @@ bool applyAndBroadcastItemAnalysis(const juce::String& itemId, double bpm,
 
     auto* p = new juce::DynamicObject();
     p->setProperty("itemId", itemId);
-    p->setProperty("bpm", bpm);
-    p->setProperty("beatAnchorSec", beatAnchorSec);
-    juce::Array<juce::var> beatArr;
-    beatArr.ensureStorageAllocated(static_cast<int>(beats.size()));
-    for (double t : beats) beatArr.add(juce::var(t));
-    p->setProperty("beats", juce::var(beatArr));
-    p->setProperty("variableTempo", variableTempo);
-    p->setProperty("lowConfidence", lowConfidence);
+    writeDetectedTempo(*p, bpm, beats, beatAnchorSec, variableTempo, lowConfidence);
     // Always sent, including as 0: a manual tempo clears any recorded musical length,
     // and the renderer must drop it too or the two processes would resolve different
     // source BPMs for the same item (ADR 0024).
@@ -346,7 +340,8 @@ bool applyAndBroadcastItemAnalysis(const juce::String& itemId, double bpm,
 void runBpmDetection(const juce::String& itemId, const juce::File& filePath,
                      AudioEngine& engine, ProjectState& projectState,
                      BridgeServer& bridge, const DecodedCache& decodedCache,
-                     std::uint64_t startGeneration, bool recreateDecodedCache = false)
+                     std::uint64_t startGeneration, bool recreateDecodedCache = false,
+                     const juce::var& cachedTempo = {})
 {
     silverdaw::log::info("bpmjob", "start itemId=" + itemId + " file=" + filePath.getFileName());
 
@@ -366,7 +361,17 @@ void runBpmDetection(const juce::String& itemId, const juce::File& filePath,
     silverdaw::BpmAnalysis analysis; // bpm 0 by default → treated as "no tempo"
     if (haveWav)
     {
-        analysis = silverdaw::BpmDetector::analyse(cachedFile, engine.getFormatManager());
+        const auto cached = cachedTempo.isVoid() ? std::nullopt : readDetectedTempo(cachedTempo);
+        if (cached)
+        {
+            analysis = *cached;
+            log::info("bpmjob", "reused file analysis for itemId=" + itemId);
+        }
+        else
+        {
+            if (!cachedTempo.isVoid()) log::warn("bpmjob", "invalid cached tempo for " + itemId);
+            analysis = silverdaw::BpmDetector::analyse(cachedFile, engine.getFormatManager());
+        }
     }
     else
     {
@@ -377,7 +382,9 @@ void runBpmDetection(const juce::String& itemId, const juce::File& filePath,
     if (analysis.bpm <= 0.0)
     {
         const bool didTimeOut = analysis.timedOut;
-        silverdaw::log::info("bpmjob", juce::String(didTimeOut ? "tempo detection timed out" : "no plausible BPM")
+        const bool decodeFailed = !haveWav || analysis.decodeFailed;
+        silverdaw::log::info("bpmjob", juce::String(didTimeOut ? "tempo detection timed out" :
+                                                  decodeFailed ? "decode failed" : "no plausible BPM")
                                            + " for itemId=" + itemId);
         // Always broadcast an empty analysis so the import UI clears its
         // "Analysing tempo…" stage, even when a file has no detectable tempo or
@@ -385,7 +392,7 @@ void runBpmDetection(const juce::String& itemId, const juce::File& filePath,
         // clip adds reuse the WAV. `timedOut` tells the renderer to toast so the
         // user knows they can reanalyse.
         juce::MessageManager::callAsync(
-            [itemId, cachedPath, didTimeOut, startGeneration, &projectState, &bridge]
+            [itemId, cachedPath, didTimeOut, decodeFailed, startGeneration, &projectState, &bridge]
             {
                 // An empty result completes progress without replacing the current grid.
                 if (cachedPath.isNotEmpty())
@@ -404,6 +411,7 @@ void runBpmDetection(const juce::String& itemId, const juce::File& filePath,
                 p->setProperty("variableTempo", false);
                 p->setProperty("playbackFilePath", cachedPath);
                 if (didTimeOut) p->setProperty("timedOut", true);
+                if (decodeFailed) p->setProperty("decodeFailed", true);
                 bridge.broadcast("LIBRARY_ITEM_ANALYSIS", juce::var(p));
             });
         {
@@ -469,7 +477,8 @@ ClipTempoRederiveReport applyManualTempo(const juce::String& itemId, double bpm,
 }
 
 void ensureBpmDetection(const juce::String& filePath, AudioEngine& engine, ProjectState& projectState,
-                        BridgeServer& bridge, juce::ThreadPool& peakPool, const DecodedCache& decodedCache)
+                        BridgeServer& bridge, juce::ThreadPool& peakPool, const DecodedCache& decodedCache,
+                        const juce::var& cachedTempo)
 {
     if (filePath.isEmpty()) return;
     const juce::String itemId = findLibraryItemIdForPath(projectState, filePath);
@@ -519,8 +528,8 @@ void ensureBpmDetection(const juce::String& filePath, AudioEngine& engine, Proje
     const juce::String analysisPath = resolveEnginePlaybackPath(filePath, projectState, decodedCache);
     peakPool.addJob(
         [itemId, file = juce::File(analysisPath), startGeneration, &engine, &projectState, &bridge,
-         &decodedCache]
-        { runBpmDetection(itemId, file, engine, projectState, bridge, decodedCache, startGeneration); });
+         &decodedCache, cachedTempo]
+        { runBpmDetection(itemId, file, engine, projectState, bridge, decodedCache, startGeneration, false, cachedTempo); });
 }
 
 int recordMusicalLength(const juce::String& itemId, double sourceBpm, double windowDurationMs,

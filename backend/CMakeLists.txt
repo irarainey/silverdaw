@@ -431,6 +431,7 @@ add_library(silverdaw_backend_core STATIC
     src/commands/PluginCommands.cpp
     src/commands/ClipCommands.cpp
     src/commands/LibraryCommands.cpp
+    src/commands/FileAnalysisCommands.cpp
     src/commands/MarkerCommands.cpp
     src/commands/MidiDeviceCommands.cpp
     src/commands/MixdownCommands.cpp

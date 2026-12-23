@@ -26,6 +26,7 @@ import { destroyAllWindowsAndExit, handleMenuAction } from './menu'
 import { registerAudioHandlers } from './ipc/audioHandlers'
 import { registerFileBrowserHandlers, restoreFileBrowserRoots } from './ipc/fileBrowserHandlers'
 import { loadFileBrowserIndexCache } from './fileBrowserIndex'
+import { fileAnalysisDirectory } from './fileAnalysisCache'
 import { sweepTranscodeCache } from './transcodeCache'
 import { registerAutosaveHandlers } from './ipc/autosaveHandlers'
 import { registerWindowHandlers } from './ipc/windowHandlers'
@@ -81,6 +82,7 @@ function buildBackendEnv(workspaceId: string): NodeJS.ProcessEnv {
   return {
     ...process.env,
     SILVERDAW_WORKSPACE_ID: workspaceId,
+    SILVERDAW_ANALYSIS_DIR: fileAnalysisDirectory(app.getPath('userData')),
     // Keep AUTH token out of argv; the backend reads it from env.
     SILVERDAW_BRIDGE_TOKEN: bridgeToken,
     // Backend may fall back if the saved device is unavailable.

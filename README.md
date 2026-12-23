@@ -66,13 +66,15 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
   all per-tile and non-destructive.
 - **File browser.** The **Files** tab beside the Library browses folders of
   audio on your own drives, showing each track's cover art, title, artist,
-  album, type and length. Listen to a file through your audio output device
-  before deciding, then import it with one click. Drag a file straight onto a track to
-  import it and place it in one go, or drop it below the last track to get a new
-  track for it. Add folders with the button on the
-  left — that pick is the only thing that lets Silverdaw read them — and they
-  are remembered the next time you open the app. Filter by track name or artist,
-  and drive the whole list from the keyboard.
+  album, type and length. Right-click a folder or selected files and choose
+  **Detect BPM and Key**. A folder includes its subfolders. Results appear
+  in the list as you work. Silverdaw
+  remembers them across projects and reuses them when you import the files.
+  Listen before deciding, then drag a file to **Library** to import it or
+  onto a track to place it too. Drop it below the last track to create a new
+  one. Use the button on the left to add folders. The browser remembers your
+  choices and reads only those folders. Filter by track name or artist and
+  navigate the list with the keyboard.
 - **Record audio.** Press record in the transport to capture a vocal, an
   instrument, or anything else through your microphone or line input while the
   arrangement plays under you. Record from the start of the project, from the

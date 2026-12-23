@@ -1,5 +1,6 @@
 // Least-privilege preload API exposed through context isolation.
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import type { FileAnalysis } from '../shared/bridge/fileAnalysis'
 import type {
   AudioMetadata,
   MediaGeometryOrigin,
@@ -63,6 +64,14 @@ const api = {
     ipcRenderer.invoke(IPC.audio.readMetadata, filePath),
   /** Folders the user added to the library file browser, in display order. */
   listFileBrowserFolders: (): Promise<string[]> => ipcRenderer.invoke(IPC.fileBrowser.listFolders),
+  lookupFileAnalysis: (path: string, mode: 'display' | 'detect' | 'import'): Promise<FileAnalysis | null> =>
+    ipcRenderer.invoke(IPC.fileBrowser.lookupAnalysis, path, mode),
+  prepareFileAnalysis: (path: string, playable: string, stamp: string): Promise<string> =>
+    ipcRenderer.invoke(IPC.fileBrowser.prepareAnalysis, path, playable, stamp),
+  prepareAiff: (path: string): Promise<string> => ipcRenderer.invoke(IPC.fileBrowser.prepareAiff, path),
+  takeAiff: (requestId: string): Promise<ArrayBuffer> => ipcRenderer.invoke(IPC.fileBrowser.takeAiff, requestId),
+  saveFileAnalysis: (path: string, result: FileAnalysis, browserOnly: boolean): Promise<boolean> =>
+    ipcRenderer.invoke(IPC.fileBrowser.saveAnalysis, path, result, browserOnly),
   /** Opens the native directory picker; the pick is the consent to browse it. */
   addFileBrowserFolder: (): Promise<string[]> => ipcRenderer.invoke(IPC.fileBrowser.addFolder),
   removeFileBrowserFolder: (folder: string): Promise<string[]> =>

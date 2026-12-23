@@ -25,6 +25,8 @@ import StartupScreen from '@/components/StartupScreen.vue'
 import EngineRecoveryOverlay from '@/components/EngineRecoveryOverlay.vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useTransportStore } from '@/stores/transportStore'
+import { fileAnalysisQueue } from '@/lib/library/fileAnalysis'
+import { useFileAnalysisSession } from '@/lib/library/fileAnalysisSession'
 import { useUiStore } from '@/stores/uiStore'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { usePreviewStore } from '@/stores/previewStore'
@@ -104,6 +106,16 @@ const mixdownState = useMixdownState()
 const stemSelection = useStemSelection()
 const stemModelFlow = useStemModelFlow()
 const stemSeparationState = useStemSeparationState()
+useFileAnalysisSession()
+watch(
+  () => {
+    if (!transport.connected || !transport.bridgeReady || transport.engineRecovery !== 'ok') return 'offline'
+    if (recording.isSetupLocked || mixdownState.value || stemSeparationState.value) return 'paused'
+    return transport.isPlaying || preview.isPlaying || preview.pendingPlay ? 'playing' : 'idle'
+  },
+  (load) => fileAnalysisQueue.setLoad(load),
+  { immediate: true, flush: 'sync' }
+)
 const channelSplitSelection = useChannelSplitSelection()
 // Recovery blocks startup until each autosave entry is resolved.
 const recoveryEntries = ref<RecoverableEntry[]>([])

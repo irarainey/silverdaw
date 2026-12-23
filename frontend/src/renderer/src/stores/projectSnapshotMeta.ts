@@ -190,7 +190,7 @@ export function applyProjectStructureReset(
     }
     target.duplicateTailBySource = {}
     target.timelineRevision++
-    library.clear()
+    library.clear(isSoftReplace)
   }
 
   target.markers = Array.isArray(snapshot.markers)

@@ -152,6 +152,8 @@ export interface FileBrowserFolderIndex {
    * listing would be cached as though it were the truth.
    */
   unavailable?: boolean
+  /** Unreadable subfolders; a partial listing cannot establish deletion. */
+  skippedFolders?: string[]
 }
 
 /**

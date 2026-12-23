@@ -5,6 +5,7 @@ import { ipcMain, dialog, app, type BrowserWindow } from 'electron'
 import { readFile, writeFile, mkdir, unlink, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
+import { scheduler } from 'node:timers/promises'
 import { parseFile } from 'music-metadata'
 import { IPC } from '../../shared/ipc-channels'
 import { normalizeMetadata } from '../audioMetadata'
@@ -29,8 +30,8 @@ export interface AudioHandlersContext {
   setCurrentClipDir(dir: string): void
 }
 
-// Renderer-side transcodes are cached by source path and decoded geometry; the
-// directory and its eviction live in `main/transcodeCache.ts`.
+// Let the main process service UI and engine messages during long M4A transcodes.
+const TRANSCODE_BATCH_FRAMES = 65536
 
 // Media sidecar: a generated WAV (a separated stem, or a music sample saved from
 // a clip) carries no embedded tags, so we copy the source file's metadata + cover
@@ -533,9 +534,11 @@ export function registerAudioHandlers(ctx: AudioHandlersContext): void {
       return null
     }
 
-    // Include decoded geometry so incompatible re-decodes do not collide.
+    // A replacement can have identical geometry but different audio and beats.
+    const source = await stat(p.sourcePath, { bigint: true })
     const hash = createHash('sha1')
       .update(canonicalisePath(p.sourcePath))
+      .update(`|size=${source.size}|mtime=${source.mtimeNs}`)
       .update(`|sr=${p.sampleRate}|ch=${chans.length}|n=${frameCount}`)
       .digest('hex')
       .slice(0, 16)
@@ -592,6 +595,7 @@ export function registerAudioHandlers(ctx: AudioHandlersContext): void {
     buf.writeUInt32LE(dataSize, off)
     off += 4
     for (let f = 0; f < frameCount; f++) {
+      if (f > 0 && f % TRANSCODE_BATCH_FRAMES === 0) await scheduler.yield()
       for (let c = 0; c < numChannels; c++) {
         buf.writeFloatLE(chans[c]![f]!, off)
         off += 4

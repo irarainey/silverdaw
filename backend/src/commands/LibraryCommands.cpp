@@ -130,7 +130,9 @@ void handleLibraryAdd(const juce::var& payload, AudioEngine& engine, ProjectStat
     }
     else
     {
-        ensureBpmDetection(filePath, engine, projectState, bridge, peakPool, decodedCache);
+        const auto cached = isNewItem && kind == "source" && sourceItemId.isEmpty()
+                                ? payload.getProperty("cachedTempo", juce::var{}) : juce::var{};
+        ensureBpmDetection(filePath, engine, projectState, bridge, peakPool, decodedCache, cached);
     }
 }
 

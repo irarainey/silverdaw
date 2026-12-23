@@ -12,16 +12,20 @@ import {
   describeTempoCorrectionCaveats
 } from '@/lib/library/tempoCorrectionReport'
 import type { BridgeInboundHandlers } from '@/lib/bridge/handlerTypes'
+import { finishFileTempo } from '@/lib/library/fileTempoRequests'
+import { finishImportAnalysis } from '@/lib/library/fileAnalysis'
 
 export const libraryBridgeHandlers: BridgeInboundHandlers<
   | 'WAVEFORM_READY'
   | 'WAVEFORM_FAILED'
   | 'CLIP_EDITOR_PEAKS_READY'
   | 'LIBRARY_ITEM_ANALYSIS'
+  | 'FILE_ANALYSED'
   | 'LIBRARY_ITEM_ATTRIBUTION'
   | 'TEMPO_CORRECTION_APPLIED'
   | 'SAMPLE_SAVED'
 > = {
+  FILE_ANALYSED: (payload) => finishFileTempo(payload),
   LIBRARY_ITEM_ATTRIBUTION: ({ itemId, attribution }) => {
     const item = useLibraryStore().byId[itemId]
     if (item) item.attribution = attribution
@@ -44,6 +48,16 @@ export const libraryBridgeHandlers: BridgeInboundHandlers<
 
   LIBRARY_ITEM_ANALYSIS: (payload) => {
     const library = useLibraryStore()
+    void finishImportAnalysis(library.byId[payload.itemId], payload)
+    if (payload.decodeFailed) {
+      const entry = library.imports.find((item) => item.libraryItemId === payload.itemId && item.stage === 'detectingTempo')
+      if (entry) library.finishImport(entry.id, 'failed')
+      const item = library.getItem(payload.itemId)
+      if (item) useNotificationsStore().pushError(
+        `Could not read "${libraryItemDisplayName(item)}" for tempo detection. Check the file and reanalyse it.`
+      )
+      return
+    }
     // Applied before the analysis so the item's source BPM resolves from its musical
     // length the moment the grid lands. Sent as 0 when there is none — a hand-set tempo
     // clears it, and leaving a stale count would keep overriding the typed value.

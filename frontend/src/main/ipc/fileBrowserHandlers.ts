@@ -5,7 +5,8 @@
 // once per folder and is cached to disk; everything the tree shows is answered
 // from that index rather than from the filesystem. Registered from main/index.ts.
 
-import { ipcMain, dialog, type BrowserWindow } from 'electron'
+import { app, ipcMain, dialog, type BrowserWindow } from 'electron'
+import { FileAnalysisCache, fileAnalysisDirectory } from '../fileAnalysisCache'
 import { IPC } from '../../shared/ipc-channels'
 import type { FileBrowserFolderIndex, FileBrowserIndexProgress } from '../../shared/types'
 import {
@@ -32,6 +33,31 @@ export function restoreFileBrowserRoots(folders: readonly string[]): void {
 
 export function registerFileBrowserHandlers(ctx: FileBrowserHandlersContext): void {
   const { prefs } = ctx
+  const analysis = new FileAnalysisCache(fileAnalysisDirectory(app.getPath('userData')))
+  ipcMain.handle(IPC.fileBrowser.prepareAiff, (_evt, path: unknown) => {
+    if (typeof path !== 'string') throw new Error('Invalid AIFF source')
+    return analysis.prepareAiff(path)
+  })
+  ipcMain.handle(IPC.fileBrowser.takeAiff, (_evt, requestId: unknown) => {
+    if (typeof requestId !== 'string') throw new Error('Invalid AIFF request')
+    return analysis.takeAiff(requestId)
+  })
+  ipcMain.handle(IPC.fileBrowser.prepareAnalysis, (_evt, path: unknown, playable: unknown, stamp: unknown) => {
+    if (typeof path !== 'string' || typeof playable !== 'string' || typeof stamp !== 'string') {
+      throw new Error('Invalid file analysis request')
+    }
+    return analysis.prepare(path, playable, stamp)
+  })
+  ipcMain.handle(IPC.fileBrowser.lookupAnalysis, (_evt, path: unknown, mode: unknown) => {
+    if (typeof path !== 'string' || (mode !== 'display' && mode !== 'detect' && mode !== 'import')) {
+      throw new Error('Invalid file analysis request')
+    }
+    return analysis.lookup(path, mode)
+  })
+  ipcMain.handle(IPC.fileBrowser.saveAnalysis, (_evt, path: unknown, input: unknown, browserOnly: unknown) => {
+    if (typeof path !== 'string' || typeof browserOnly !== 'boolean') throw new Error('Invalid analysis result')
+    return analysis.save(path, input, browserOnly)
+  })
 
   function savedFolders(): string[] {
     return [...prefs.get().ui.fileBrowserFolders]

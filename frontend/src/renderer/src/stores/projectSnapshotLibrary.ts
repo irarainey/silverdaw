@@ -2,6 +2,7 @@
 // persisted analysis, and backfill cover art / peaks for standalone sources.
 
 import { decodeAudioToPeaks } from '@/lib/audioDecode'
+import { webAudioData } from '@/lib/library/fileTempoRequests'
 import { log } from '@/lib/log'
 import { useLibraryStore } from '@/stores/libraryStore'
 import { useProjectStore } from '@/stores/projectStore'
@@ -57,11 +58,10 @@ export async function refreshLibraryItemMedia(
   if (!needsDetails && (!needsPeaks || peakSource === 'backend')) return
 
   try {
-    const opened = await window.silverdaw.readAudioFile(filePath)
-    if (!opened) return
+    const data = await webAudioData(filePath)
     // Peaks + geometry only: this path never reads `decoded.channels`, and the
     // PCM copy would duplicate the whole decoded file for nothing.
-    const decoded = await decodeAudioToPeaks(opened.data, { includeChannels: false })
+    const decoded = await decodeAudioToPeaks(data, { includeChannels: false })
     if (needsDetails) {
       library.setItemAudioDetails(itemId, decoded.durationMs, decoded.sampleRate, decoded.channelCount)
     }

@@ -67,6 +67,17 @@ describe('file browser index cache', () => {
     setFileBrowserIndexCachePath(CACHE)
   })
 
+  it('does not replace a complete index when a subfolder cannot be read on refresh', async () => {
+    registerFileBrowserRoot(ROOT)
+    const directory = { name: 'album', isDirectory: () => true, isFile: () => false }
+    readdirMock.mockResolvedValueOnce([directory]).mockResolvedValueOnce([file('song.mp3')])
+    const complete = await getFolderIndex(ROOT)
+    readdirMock.mockResolvedValueOnce([directory]).mockRejectedValueOnce(new Error('offline'))
+    const partial = await getFolderIndex(ROOT, { refresh: true })
+    expect(partial.skippedFolders).toEqual([complete.folders[ROOT]![0]!.path])
+    expect(await getFolderIndex(ROOT)).toEqual(complete)
+  })
+
   it('restores a crawled index after a restart without touching the disk again', async () => {
     registerFileBrowserRoot(ROOT)
     readdirMock.mockImplementation(async (dir: string) =>

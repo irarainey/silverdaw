@@ -16,6 +16,16 @@ import { useUiStore } from '@/stores/uiStore'
 import { promptSampleRateMismatch, type RateBucket } from '@/lib/sampleRatePrompt'
 import { saveProjectMedia, getProjectMedia, itemGeometryOrigin } from '@/lib/library/projectMedia'
 import { runInUndoGroupAsync } from '@/lib/undo/undoGroup'
+import { fileAnalysisQueue, lookupImportAnalysis, trackImportAnalysis } from '@/lib/library/fileAnalysis'
+
+async function runImportGroup<T>(signal: AbortSignal, paths: readonly string[], body: () => Promise<T>): Promise<T | null> {
+  if (signal.aborted) return null
+  useLibraryStore().beginImportBatch(paths.length)
+  // The engine's undo group is global. Don't capture unrelated edits while waiting for detection.
+  await Promise.all(paths.map((path) => fileAnalysisQueue.join(path, signal)))
+  if (signal.aborted) return null
+  return runInUndoGroupAsync('Import audio', body)
+}
 
 function withDetectedKey(metadata: AudioMetadata | null, detectedKey: string | undefined): AudioMetadata | null {
   if (!detectedKey) return metadata
@@ -64,18 +74,20 @@ export async function importDroppedAudioFiles(files: readonly File[]): Promise<L
  *  drop has to go on to create the clips. */
 export async function importDroppedAudioPaths(paths: readonly string[]): Promise<LibraryItem[]> {
   const library = useLibraryStore()
+  const { signal } = library.importController
   if (paths.length === 0) return []
   if (await preflightSampleRates(paths) === 'cancel') {
     log.info('import', 'drag/drop import cancelled at sample-rate prompt')
     return []
   }
 
-  library.beginImportBatch(paths.length)
   const imported = new Map<string, LibraryItem>()
   // One drop is one user action, however many files it carried.
-  await runInUndoGroupAsync('Import audio', async () => {
+  await runImportGroup(signal, paths, async () => {
     for (const path of paths) {
+      if (signal.aborted) return
       const opened = await window.silverdaw.readAudioFile(path)
+      if (signal.aborted) return
       if (!opened) {
         library.noteImportFinished()
         continue
@@ -86,12 +98,13 @@ export async function importDroppedAudioPaths(paths: readonly string[]): Promise
     }
   })
 
-  return Array.from(imported.values())
+  return signal.aborted ? [] : Array.from(imported.values())
 }
 
 /** Probe true sample rates before batched import; prompt only when buckets mismatch. */
 export async function preflightSampleRates(filePaths: readonly string[]): Promise<'proceed' | 'cancel'> {
   if (filePaths.length === 0) return 'proceed'
+  const { signal } = useLibraryStore().importController
   const project = useProjectStore()
   const ui = useUiStore()
   const effectiveProjectRate = project.targetSampleRate ?? ui.defaultProjectSampleRate
@@ -102,6 +115,7 @@ export async function preflightSampleRates(filePaths: readonly string[]): Promis
 
   // Failed probes don't contribute to the mismatch summary.
   const probes = await Promise.all(filePaths.map((p) => probeAudioFile(p)))
+  if (signal.aborted) return 'cancel'
   const byRate = new Map<number, number>()
   for (const p of probes) {
     if (!p.ok) continue
@@ -122,7 +136,7 @@ export async function preflightSampleRates(filePaths: readonly string[]): Promis
   )
   try {
     const choice = await promptSampleRateMismatch(buckets, effectiveProjectRate)
-    if (choice === 'cancel') return 'cancel'
+    if (signal.aborted || choice === 'cancel') return 'cancel'
     if (choice === 'switch-project') {
       // Pin to a supported project rate, capped at 48 kHz.
       const MAX_SUPPORTED = 48000
@@ -144,27 +158,27 @@ export async function preflightSampleRates(filePaths: readonly string[]): Promis
  *  sample-rate preflight (which can cancel), then per-file import with status-bar progress.
  *  Shared by the Library panel's Import button and the File ▸ Import to Library menu / Ctrl+I. */
 export async function openAndImportAudioFilesIntoLibrary(): Promise<void> {
-  const library = useLibraryStore()
+  const { signal } = useLibraryStore().importController
   const opened = await window.silverdaw.openAudioFiles().catch((err) => {
     log.error('library', `openAudioFiles failed: ${String(err)}`)
     return [] as Awaited<ReturnType<typeof window.silverdaw.openAudioFiles>>
   })
-  if (opened.length === 0) {
+  if (signal.aborted || opened.length === 0) {
     log.info('library', 'import dialog cancelled')
     return
   }
-  // Sample-rate preflight can cancel the whole batch before import starts.
-  const decision = await preflightSampleRates(opened.map((f) => f.filePath))
-  if (decision === 'cancel') {
+  await importOpenedFiles(signal, opened)
+}
+
+async function importOpenedFiles(signal: AbortSignal, opened: readonly AudioImportFile[]): Promise<void> {
+  const paths = opened.map((file) => file.filePath)
+  if (await preflightSampleRates(paths) === 'cancel') {
     log.info('library', 'import cancelled at sample-rate prompt')
     return
   }
-  // Track batch progress as one status-bar operation.
-  library.beginImportBatch(opened.length)
-  // Choosing several files is one user action, so the whole batch is one undo
-  // step. Opened after the dialog and the sample-rate prompt have both closed.
-  await runInUndoGroupAsync('Import audio', async () => {
+  await runImportGroup(signal, paths, async () => {
     for (const file of opened) {
+      if (signal.aborted) return
       await importAudioIntoLibrary(file)
     }
   })
@@ -175,28 +189,18 @@ export async function openAndImportAudioFilesIntoLibrary(): Promise<void> {
  *  single undo step as the file-picker import. */
 export async function importAudioPathsIntoLibrary(paths: readonly string[]): Promise<void> {
   if (paths.length === 0) return
-  const library = useLibraryStore()
+  const { signal } = useLibraryStore().importController
   const opened: { filePath: string; fileName: string; data: ArrayBuffer }[] = []
   for (const filePath of paths) {
     const file = await window.silverdaw.readAudioFile(filePath).catch((err) => {
       log.error('library', `readAudioFile failed for ${filePath}: ${String(err)}`)
       return null
     })
+    if (signal.aborted) return
     if (file) opened.push(file)
     else log.warn('library', `skipping unreadable file: ${filePath}`)
   }
-  if (opened.length === 0) return
-  const decision = await preflightSampleRates(opened.map((f) => f.filePath))
-  if (decision === 'cancel') {
-    log.info('library', 'file browser import cancelled at sample-rate prompt')
-    return
-  }
-  library.beginImportBatch(opened.length)
-  await runInUndoGroupAsync('Import audio', async () => {
-    for (const file of opened) {
-      await importAudioIntoLibrary(file)
-    }
-  })
+  if (opened.length) await importOpenedFiles(signal, opened)
 }
 
 /** Map a library item to the placement payload `addClipFromLibrary` expects, so
@@ -266,6 +270,7 @@ export async function importAudioIntoTrack(
   const project = useProjectStore()
   const transport = useTransportStore()
   const library = useLibraryStore()
+  const { signal } = library.importController
 
   log.info('import', `importAudioIntoTrack trackId=${trackId} startMs=${startMs ?? 'playhead'}`)
   const opened = await window.silverdaw.openAudioFile().catch((err) => {
@@ -280,16 +285,13 @@ export async function importAudioIntoTrack(
   // Default to the current playhead position.
   const resolvedStartMs = typeof startMs === 'number' ? startMs : transport.positionMs
 
-  // Self-batch so per-track imports still show progress.
-  library.beginImportBatch(1)
-
   // Adding the library item and placing its clip are two undoable sends, but one
   // user action, so they fold into a single transaction. The group opens only
   // once the file dialog has closed — never around the dialog itself.
-  return runInUndoGroupAsync('Import audio', async () => {
+  return runImportGroup(signal, [opened.filePath], async () => {
     // Reuse the library import path so decode, peaks, metadata, temp WAV, and warp stay aligned.
     const itemId = await importAudioIntoLibrary(opened)
-    if (!itemId) return null
+    if (!itemId || signal.aborted) return null
     const audio = library.getItem(itemId)
     if (!audio) return null
 
@@ -309,6 +311,7 @@ export async function importAudioIntoLibrary(
   options?: AudioImportOptions
 ): Promise<string | null> {
   const library = useLibraryStore()
+  const { signal: projectSignal } = library.importController
   const importEntryId = library.beginImport(opened.fileName)
 
   try {
@@ -319,8 +322,12 @@ export async function importAudioIntoLibrary(
     }
 
     const generatedAudio = options?.generatedAudio
-    const { decoded, metadata, detectedKey, trueSampleRate, playbackFilePath } =
-      await prepareAudioImport(opened, generatedAudio)
+    const cached = !generatedAudio && !options?.derivedFrom && !('waveform' in opened)
+      && (options?.kind ?? 'source') === 'source' ? await lookupImportAnalysis(opened.filePath) : null
+    projectSignal.throwIfAborted()
+    const { decoded, metadata, detectedKey, keyFailed, trueSampleRate, playbackFilePath } =
+      await prepareAudioImport(opened, generatedAudio, cached?.key)
+    projectSignal.throwIfAborted()
     options?.signal?.throwIfAborted()
     const enrichedMetadata = withDetectedKey(metadata, detectedKey)
     // Media GUID: a root import mints a new one and saves the file's tags + cover into
@@ -339,6 +346,7 @@ export async function importAudioIntoLibrary(
     const media = sourceMediaId
       ? options && 'inheritedMetadata' in options ? options.inheritedMetadata : await getProjectMedia(mediaId)
       : stored ? { ...enrichedMetadata, ...stored } : enrichedMetadata
+    projectSignal.throwIfAborted()
     options?.signal?.throwIfAborted()
     const tags = stored ?? media
     const sourceTags = tags
@@ -346,6 +354,7 @@ export async function importAudioIntoLibrary(
           composer: tags.composer, label: tags.label, copyright: tags.copyright }
       : undefined
     const itemId = library.addItem({
+      cachedTempo: cached?.tempo,
       attribution: options?.attribution,
       sourceTags,
       filePath: opened.filePath,
@@ -362,6 +371,7 @@ export async function importAudioIntoLibrary(
       derivedFrom: options?.derivedFrom,
       mediaId
     })
+    if (cached) trackImportAnalysis(library.getItem(itemId), cached, detectedKey, keyFailed)
     if (decoded.channelPeaks.length > 0) {
       library.setItemChannelPeaks(itemId, decoded.channelPeaks, decoded.peaksPerSecond)
     }
@@ -369,6 +379,7 @@ export async function importAudioIntoLibrary(
     library.markImportAnalyzing(importEntryId, itemId)
     return itemId
   } catch (err) {
+    if (projectSignal.aborted) return null
     if (options?.signal?.aborted) {
       library.finishImport(importEntryId, 'cancelled')
       return null
@@ -377,13 +388,14 @@ export async function importAudioIntoLibrary(
     library.finishImport(importEntryId, 'failed')
     return null
   } finally {
-    library.noteImportFinished()
+    if (!projectSignal.aborted) library.noteImportFinished()
   }
 }
 
 /** Refresh derived analysis while preserving the source file identity. */
 export async function reanalyseLibraryItem(itemId: string): Promise<void> {
   const library = useLibraryStore()
+  const { signal } = library.importController
   const notifications = useNotificationsStore()
   const item = library.getItem(itemId)
   if (!item) return
@@ -394,19 +406,25 @@ export async function reanalyseLibraryItem(itemId: string): Promise<void> {
 
   try {
     const opened = await window.silverdaw.readAudioFile(item.filePath)
+    if (signal.aborted) return
     if (!opened) {
       library.finishImport(importEntryId, 'failed')
       notifications.pushError(`Can't reanalyse "${item.fileName}" — source file could not be opened.`)
       return
     }
 
-    const { decoded, metadata, detectedKey, trueSampleRate, playbackFilePath } =
+    const source = itemGeometryOrigin(item) !== 'output' && !item.derivedFrom
+    if (source) await fileAnalysisQueue.join(item.filePath, signal)
+    if (signal.aborted) return
+    const fresh = source ? await lookupImportAnalysis(item.filePath, true) : null
+    const { decoded, metadata, detectedKey, keyFailed, trueSampleRate, playbackFilePath } =
       await prepareAudioImport(opened)
     const identity = itemGeometryOrigin(item) === 'output'
       ? await getProjectMedia(item.mediaId) ?? item.metadata
       : null
     const enrichedMetadata = withRedetectedKey(identity ? { ...metadata, ...identity } : metadata, detectedKey)
 
+    if (signal.aborted) return
     const sent = sendBridge('LIBRARY_REANALYSE', {
       itemId: item.id,
       filePath: item.filePath,
@@ -418,6 +436,7 @@ export async function reanalyseLibraryItem(itemId: string): Promise<void> {
       key: enrichedMetadata?.key ?? ''
     })
     if (!sent) throw new Error('The audio engine did not accept the reanalysis request.')
+    trackImportAnalysis(item, fresh, detectedKey, keyFailed)
 
     library.markImportAnalyzing(importEntryId, item.id)
     library.setItemAudioDetails(item.id, decoded.durationMs, trueSampleRate, decoded.channelCount)
@@ -426,10 +445,11 @@ export async function reanalyseLibraryItem(itemId: string): Promise<void> {
     library.setItemKey(item.id, enrichedMetadata?.key)
     library.setItemMetadata(item.id, enrichedMetadata)
   } catch (err) {
+    if (signal.aborted) return
     log.error('import', `reanalyse failed for ${item.filePath}: ${String(err)}`)
     library.finishImport(importEntryId, 'failed')
     notifications.pushError(`Reanalysis failed for "${item.fileName}".`)
   } finally {
-    library.noteImportFinished()
+    if (!signal.aborted) library.noteImportFinished()
   }
 }

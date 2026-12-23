@@ -1541,6 +1541,21 @@ describe('libraryStore', () => {
     expect(library.editorHiResPeaks).toBeNull()
   })
 
+  it('only cancels pending imports and resets batch progress for a project replacement', () => {
+    const library = useLibraryStore()
+    const { signal } = library.importController
+    library.beginImportBatch(2)
+    library.noteImportFinished()
+    library.clear(true)
+    expect(signal.aborted).toBe(false)
+    expect(library.isImporting).toBe(true)
+    library.clear()
+    expect(signal.aborted).toBe(true)
+    expect(library.importController.signal.aborted).toBe(false)
+    expect(library.isImporting).toBe(false)
+    expect(library.importDone).toBe(0)
+  })
+
   it('keeps the last grid and finishes progress when reanalysis returns no tempo', () => {
     const library = useLibraryStore()
     const id = library.addItem({
