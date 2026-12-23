@@ -230,7 +230,7 @@ onMounted(refresh)
 
     <div>
       <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
-        Hardware acceleration (experimental)
+        Hardware acceleration
       </h2>
       <label
         class="flex items-start gap-3"
@@ -248,14 +248,9 @@ onMounted(refresh)
             <template v-if="gpu.available">
               Detected graphics:
               <span class="text-zinc-400">{{ gpu.name ?? 'compatible adapter' }}</span>.
-              Off uses only the CPU. When enabled, Silverdaw tries your installed
-              Windows ML GPU provider first, then DirectML, then the CPU.
-              All three use the same models.
-              <span class="mt-1 block text-amber-400/90">
-                Experimental. Best on dedicated graphics cards; integrated GPUs
-                may be slower. If separation fails or the display resets, turn
-                this off and use the CPU.
-              </span>
+              When enabled, Silverdaw tries your installed Windows ML GPU provider
+              first, then DirectML, then the CPU. All three use the same models.
+              If separation fails or the display resets, turn this off to use only the CPU.
             </template>
             <template v-else>
               No compatible GPU was detected, so separation runs on the CPU.

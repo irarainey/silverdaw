@@ -333,8 +333,12 @@ download a missing model again the next time you need it.
 
 By default Silverdaw starts loading installed models while you choose stems.
 Turn off **Preload models when choosing stems** to wait until you click
-**Start**. GPU acceleration is optional. With it enabled, all three presets
-use the optimised vocal model on supported GPUs without another download.
+**Start**.
+
+Silverdaw uses the CPU by default. To use your GPU, turn on **Use GPU
+acceleration for stem separation** under **Preferences ▸ Stems ▸ Hardware
+acceleration**. On supported GPUs, all three presets use the optimised vocal
+model without another download.
 
 ## Documentation
 
