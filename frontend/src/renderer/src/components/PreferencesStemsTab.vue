@@ -28,20 +28,6 @@ const otherEnhanceStrength = defineModel<StemEnhanceStrength>('otherEnhanceStren
   required: true
 })
 
-interface StrengthOption {
-  readonly value: StemEnhanceStrength
-  readonly label: string
-  readonly hint: string
-}
-
-// One shared intensity scale for all four stems; each section's intro already
-// explains what its cleanup does, so the options only convey how strong it is.
-const STRENGTH_OPTIONS: ReadonlyArray<StrengthOption> = [
-  { value: 'light', label: 'Light', hint: 'Gentlest cleanup' },
-  { value: 'medium', label: 'Medium', hint: 'Balanced cleanup' },
-  { value: 'strong', label: 'Strong', hint: 'Strongest cleanup' }
-]
-
 const {
   gpu,
   gpuError,
@@ -212,7 +198,6 @@ onMounted(refresh)
         checkbox-label="Vocals"
         description="Reduce rumble and background sound between phrases."
         radio-name="vocal-enhance-strength"
-        :options="STRENGTH_OPTIONS"
       />
 
       <StemCleanupSection
@@ -221,7 +206,6 @@ onMounted(refresh)
         checkbox-label="Drums"
         description="Sharpen each hit and reduce noise between hits."
         radio-name="drum-enhance-strength"
-        :options="STRENGTH_OPTIONS"
       />
 
       <StemCleanupSection
@@ -230,7 +214,6 @@ onMounted(refresh)
         checkbox-label="Bass"
         description="Reduce rumble and help bass stand out on small speakers."
         radio-name="bass-enhance-strength"
-        :options="STRENGTH_OPTIONS"
       />
 
       <StemCleanupSection
@@ -239,7 +222,6 @@ onMounted(refresh)
         checkbox-label="Other"
         description="Reduce background noise and gently widen the stereo image."
         radio-name="other-enhance-strength"
-        :options="STRENGTH_OPTIONS"
       />
     </div>
   </section>

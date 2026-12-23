@@ -69,37 +69,37 @@ function onKeydown(e: KeyboardEvent): void {
           </h1>
         </div>
 
-        <div class="dialog-body flex flex-col gap-2 text-xs">
-          <label
-            class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
+        <div class="dialog-body text-xs">
+          <div
+            class="radio-group"
+            role="radiogroup"
+            aria-label="Sample type"
           >
-            <input
-              v-model="choice"
-              type="radio"
-              name="sample-type"
-              value="music"
-              class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
-            >
-            <span class="min-w-0 flex-1 truncate leading-tight">
-              <span class="font-medium text-zinc-200">Music</span>
-              <span class="text-zinc-500"> — Keeps tempo, beats &amp; key; warps on drop</span>
-            </span>
-          </label>
-          <label
-            class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
-          >
-            <input
-              v-model="choice"
-              type="radio"
-              name="sample-type"
-              value="simple"
-              class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
-            >
-            <span class="min-w-0 flex-1 truncate leading-tight">
-              <span class="font-medium text-zinc-200">Simple</span>
-              <span class="text-zinc-500"> — One-shot; no metadata, never warps</span>
-            </span>
-          </label>
+            <label>
+              <input
+                v-model="choice"
+                type="radio"
+                name="sample-type"
+                value="music"
+              >
+              <span class="min-w-0 flex-1 truncate leading-tight">
+                <span class="font-medium text-zinc-200">Music</span>
+                <span class="text-zinc-500"> — Keeps tempo, beats &amp; key; warps on drop</span>
+              </span>
+            </label>
+            <label>
+              <input
+                v-model="choice"
+                type="radio"
+                name="sample-type"
+                value="simple"
+              >
+              <span class="min-w-0 flex-1 truncate leading-tight">
+                <span class="font-medium text-zinc-200">Simple</span>
+                <span class="text-zinc-500"> — One-shot; no metadata, never warps</span>
+              </span>
+            </label>
+          </div>
         </div>
 
         <div class="dialog-footer">

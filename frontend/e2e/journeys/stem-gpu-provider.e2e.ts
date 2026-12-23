@@ -44,8 +44,24 @@ test('Stems can install another provider and save a choice without changing the 
   const gpu = dialog.getByRole('group', { name: 'GPU provider' })
   const install = gpu.getByRole('button', { name: 'Install NVIDIA TensorRT RTX' })
   const nvidia = gpu.getByRole('radio', { name: 'NVIDIA TensorRT RTX' })
-  await expect(gpu.getByRole('radio', { name: 'Automatic' })).toBeChecked()
+  const automatic = gpu.getByRole('radio', { name: 'Automatic' })
+  await expect(automatic).toBeChecked()
   await expect(gpu).toContainText('Prefers Intel OpenVINO')
+  const options = gpu.locator('.radio-group')
+  await expect(options.getByRole('radio')).toHaveCount(3)
+  const layout = await options.evaluate(box => {
+    const rows = Array.from(box.querySelectorAll('label'))
+    return {
+      height: box.getBoundingClientRect().height,
+      border: parseFloat(getComputedStyle(box).borderTopWidth),
+      rowsBorderless: rows.every(row => getComputedStyle(row).borderTopWidth === '0px')
+    }
+  })
+  expect(layout.height).toBeLessThan(100)
+  expect(layout.border).toBeGreaterThan(0)
+  expect(layout.rowsBorderless).toBe(true)
+  await automatic.press('ArrowDown')
+  await expect(gpu.getByRole('radio', { name: 'Intel OpenVINO' })).toBeChecked()
   await expect(nvidia).toHaveCount(0)
   await install.click()
   await expect(gpu.getByRole('button', { name: 'Install AMD GPU' })).toBeDisabled()

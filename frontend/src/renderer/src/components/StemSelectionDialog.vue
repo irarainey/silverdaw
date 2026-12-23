@@ -1,10 +1,6 @@
 <script setup lang="ts">
-// Modal stem picker shown first when a separation is requested. Lets the user
-// choose which of the four stems to extract (all ticked by default); only the
-// ticked stems are separated. Driven by the singleton `stemSelection` ref —
-// confirming proceeds to the model gate, cancelling dismisses without starting.
-
 import { computed } from 'vue'
+import StemCleanupSection from '@/components/StemCleanupSection.vue'
 import {
   useStemSelection,
   toggleStemSelection,
@@ -14,7 +10,7 @@ import {
   confirmStemSelection,
   cancelStemSelection
 } from '@/lib/stems/stemSeparationFlow'
-import type { StemName, StemQuality, DereverbStrength } from '@shared/bridge-protocol'
+import type { StemName, StemQuality } from '@shared/bridge-protocol'
 
 const selection = useStemSelection()
 
@@ -26,68 +22,33 @@ const STEM_ROWS: ReadonlyArray<{ stem: StemName; label: string }> = [
 ]
 
 const QUALITY_OPTIONS: ReadonlyArray<{ value: StemQuality; label: string; hint: string }> = [
-  { value: 'fast', label: 'Fast', hint: 'Fastest, with slightly rougher separation.' },
-  { value: 'balanced', label: 'Balanced', hint: 'A good balance of quality and speed.' },
-  { value: 'best', label: 'Best', hint: 'Cleanest separation, but noticeably slower.' }
+  { value: 'fast', label: 'Fast', hint: 'Quicker, with slightly rougher results' },
+  { value: 'balanced', label: 'Balanced', hint: 'A mix of speed and quality' },
+  { value: 'best', label: 'Best', hint: 'Cleanest results, but takes longer' }
 ]
 
-const visible = computed(() => selection.value !== null)
-const sourceName = computed(() => selection.value?.target.sourceName ?? '')
 const canStart = computed(() =>
   STEM_ROWS.some((row) => selection.value?.selected[row.stem])
 )
-// Dereverb only affects the vocals stem, so the option is only offered when vocals
-// are being extracted.
-const vocalsSelected = computed(() => selection.value?.selected.vocals ?? false)
-// The strength buttons stay visible but inert until reverb removal is actually on.
-const dereverbEnabled = computed(() => vocalsSelected.value && (selection.value?.dereverb ?? false))
-const qualityHint = computed(
-  () => QUALITY_OPTIONS.find((o) => o.value === selection.value?.quality)?.hint ?? ''
-)
-
-function onToggle(stem: StemName): void {
-  toggleStemSelection(stem)
-}
-
-function onQuality(quality: StemQuality): void {
-  setStemQuality(quality)
-}
-
-function onToggleDereverb(): void {
-  toggleStemDereverb()
-}
-
-const DEREVERB_STRENGTHS: ReadonlyArray<{ value: DereverbStrength; label: string }> = [
-  { value: 'light', label: 'Light' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'strong', label: 'Strong' }
-]
-
-function onDereverbStrength(strength: DereverbStrength): void {
-  setStemDereverbStrength(strength)
-}
 
 function onStart(): void {
   void confirmStemSelection()
-}
-
-function onCancel(): void {
-  cancelStemSelection()
 }
 </script>
 
 <template>
   <Teleport to="body">
     <div
-      v-if="visible"
+      v-if="selection"
       class="dialog-backdrop z-1200"
       role="dialog"
       aria-modal="true"
       aria-labelledby="stem-selection-title"
+      aria-describedby="stem-selection-source"
     >
       <div
         tabindex="-1"
-        class="dialog-card w-[min(420px,88vw)]"
+        class="dialog-card w-[min(440px,88vw)]"
       >
         <div class="dialog-header">
           <h1
@@ -96,104 +57,82 @@ function onCancel(): void {
           >
             Separate Stems
           </h1>
+          <p
+            id="stem-selection-source"
+            class="mt-1 truncate text-xs text-zinc-400"
+            :title="selection.target.sourceName"
+          >
+            {{ selection.target.sourceName }}
+          </p>
         </div>
 
-        <div class="dialog-body flex flex-col gap-3">
-          <p class="text-sm text-zinc-300">
-            Choose which stems to extract from
-            <span class="font-medium text-zinc-100">{{ sourceName }}</span>.
-          </p>
-          <ul class="flex flex-col gap-1">
-            <li
-              v-for="row in STEM_ROWS"
-              :key="row.stem"
-            >
+        <div class="dialog-body space-y-4 text-xs">
+          <fieldset>
+            <legend class="mb-1.5 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
+              Stems to extract
+            </legend>
+            <div class="radio-group radio-group-inline">
               <label
-                class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800"
+                v-for="row in STEM_ROWS"
+                :key="row.stem"
               >
                 <input
                   type="checkbox"
-                  class="accent-sky-500"
-                  :checked="selection?.selected[row.stem] ?? false"
-                  @change="onToggle(row.stem)"
+                  class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
+                  :checked="selection.selected[row.stem]"
+                  @change="toggleStemSelection(row.stem)"
                 >
                 {{ row.label }}
               </label>
-              <label
-                v-if="row.stem === 'vocals'"
-                class="ml-7 flex items-center gap-2 rounded px-2 py-1 text-sm"
-                :class="vocalsSelected
-                  ? 'cursor-pointer text-zinc-300 hover:bg-zinc-800'
-                  : 'cursor-not-allowed text-zinc-500 opacity-60'"
-                title="Reduce room reverb and slap-back echo on the vocals stem. Chosen per run — not saved."
-              >
-                <input
-                  type="checkbox"
-                  class="accent-sky-500"
-                  :checked="selection?.dereverb ?? false"
-                  :disabled="!vocalsSelected"
-                  @change="onToggleDereverb"
-                >
-                Remove Reverb &amp; Echo
-              </label>
-              <div
-                v-if="row.stem === 'vocals'"
-                class="ml-7 flex gap-1 pb-1"
-                role="radiogroup"
-                aria-label="Reverb removal strength"
-              >
-                <button
-                  v-for="opt in DEREVERB_STRENGTHS"
-                  :key="opt.value"
-                  type="button"
-                  role="radio"
-                  :aria-checked="selection?.dereverbStrength === opt.value"
-                  :disabled="!dereverbEnabled"
-                  class="flex-1 rounded border px-2 py-1 text-xs outline-none transition-colors"
-                  :class="[
-                    dereverbEnabled ? '' : 'cursor-not-allowed opacity-50',
-                    selection?.dereverbStrength === opt.value
-                      ? 'border-sky-500 bg-sky-500/15 text-sky-200'
-                      : 'border-zinc-700 bg-zinc-950 text-zinc-300'
-                        + (dereverbEnabled ? ' hover:bg-zinc-800' : '')
-                  ]"
-                  @click="onDereverbStrength(opt.value)"
-                >
-                  {{ opt.label }}
-                </button>
-              </div>
-            </li>
-          </ul>
+            </div>
+          </fieldset>
 
-          <div class="flex flex-col gap-1.5">
-            <span class="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+          <div>
+            <h2 class="mb-1.5 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
               Quality
-            </span>
+            </h2>
             <div
-              class="flex gap-1"
+              class="radio-group"
               role="radiogroup"
               aria-label="Separation quality"
             >
-              <button
+              <label
                 v-for="opt in QUALITY_OPTIONS"
                 :key="opt.value"
-                type="button"
-                role="radio"
-                :aria-checked="selection?.quality === opt.value"
-                class="flex-1 rounded border px-2 py-1.5 text-xs outline-none transition-colors"
-                :class="
-                  selection?.quality === opt.value
-                    ? 'border-sky-500 bg-sky-500/15 text-sky-200'
-                    : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:bg-zinc-800'
-                "
-                @click="onQuality(opt.value)"
               >
-                {{ opt.label }}
-              </button>
+                <input
+                  type="radio"
+                  name="stem-quality"
+                  :aria-label="opt.label"
+                  :aria-describedby="`stem-quality-${opt.value}`"
+                  :value="opt.value"
+                  :checked="selection.quality === opt.value"
+                  @change="setStemQuality(opt.value)"
+                >
+                <span class="w-16 shrink-0 font-medium">{{ opt.label }}</span>
+                <span
+                  :id="`stem-quality-${opt.value}`"
+                  class="text-zinc-400"
+                >{{ opt.hint }}</span>
+              </label>
             </div>
-            <p class="text-xs text-zinc-400">
-              {{ qualityHint }}
-            </p>
+          </div>
+
+          <div>
+            <h2 class="mb-1.5 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
+              Vocal cleanup
+            </h2>
+            <StemCleanupSection
+              checkbox-label="Remove Reverb &amp; Echo"
+              :description="selection.selected.vocals ? 'For this separation only' : 'Select Vocals first'"
+              radio-name="stem-dereverb-strength"
+              strength-label="Reverb removal strength"
+              :disabled="!selection.selected.vocals"
+              :enabled="selection.selected.vocals && selection.dereverb"
+              :strength="selection.dereverbStrength"
+              @update:enabled="toggleStemDereverb"
+              @update:strength="setStemDereverbStrength"
+            />
           </div>
         </div>
 
@@ -201,7 +140,7 @@ function onCancel(): void {
           <button
             type="button"
             class="dialog-btn-cancel"
-            @click="onCancel"
+            @click="cancelStemSelection"
           >
             Cancel
           </button>

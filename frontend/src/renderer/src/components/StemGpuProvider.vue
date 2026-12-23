@@ -98,23 +98,22 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
         <BusySpinner /> Checking for Windows ML providers…
       </p>
       <template v-else>
-        <label
-          v-for="choice in choices"
-          :key="choice.name"
-          class="flex cursor-pointer items-center gap-3 rounded-md border bg-zinc-950/40 px-3 py-2.5"
-          :class="provider === choice.name ? 'border-sky-500/50' : 'border-zinc-800 hover:border-zinc-700'"
-        >
-          <input
-            v-model="provider"
-            type="radio"
-            name="stem-gpu-provider"
-            :value="choice.name"
-            :aria-label="labels[choice.name]"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
+        <div class="radio-group">
+          <label
+            v-for="choice in choices"
+            :key="choice.name"
           >
-          <span class="shrink-0 font-medium text-zinc-200">{{ labels[choice.name] }}</span>
-          <span class="ml-auto truncate text-[11px]">{{ choice.hint }}</span>
-        </label>
+            <input
+              v-model="provider"
+              type="radio"
+              name="stem-gpu-provider"
+              :value="choice.name"
+              :aria-label="labels[choice.name]"
+            >
+            <span class="shrink-0 font-medium text-zinc-200">{{ labels[choice.name] }}</span>
+            <span class="ml-auto truncate text-[11px]">{{ choice.hint }}</span>
+          </label>
+        </div>
         <div
           v-if="available.length"
           class="space-y-2 border-t border-zinc-800 pt-2"

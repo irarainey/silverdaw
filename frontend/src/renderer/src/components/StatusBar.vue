@@ -18,8 +18,7 @@ import {
 const project = useProjectStore()
 const ui = useUiStore()
 
-// Snap grid. A dense native select suits the status bar; the radio-card pattern
-// is for preference panels, not a 24px-tall strip.
+// A dense native select fits the 24px-tall status bar better than a radio group.
 //
 // The select is driven by :value/@change rather than v-model so it can hand
 // focus straight back to the timeline. A select keeps focus after a choice is

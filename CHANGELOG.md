@@ -14,6 +14,7 @@
 
 - GPU stem separation now uses **Windows ML** for faster processing on
   supported hardware, with DirectML as a fallback.
+- Radio buttons take up less space by sharing one box per group.
 - Silverdaw asks you to download only the missing models for your selected stems.
 - Stem separation uses less memory on long recordings and when you select
   just drums or bass.

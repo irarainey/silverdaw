@@ -49,18 +49,20 @@ function onInputDriverChange(event: Event): void {
         Applied to projects you create from now on. Existing projects keep their own stored rate. Change a project's rate from
         <strong class="text-zinc-300">File ▸ Project Properties…</strong>.
       </p>
-      <div class="space-y-2">
+      <div
+        class="radio-group"
+        role="radiogroup"
+        aria-label="Default project sample rate"
+      >
         <label
           v-for="rate in [44100, 48000]"
           :key="rate"
-          class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
         >
           <input
             v-model="defaultProjectSampleRate"
             type="radio"
             name="default-project-sample-rate"
             :value="rate"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">{{ rate.toLocaleString() }} Hz</span>
@@ -93,25 +95,26 @@ function onInputDriverChange(event: Event): void {
       </div>
       <div
         v-else
-        class="space-y-2"
+        class="radio-group"
+        role="group"
+        aria-label="Output device"
       >
         <div
           v-if="uniqueDevices.length === 0"
-          class="rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5 text-zinc-600"
+          class="px-3 py-1.5 text-zinc-600"
         >
           No output devices detected.
         </div>
         <div
           v-for="device in uniqueDevices"
           :key="device.name"
-          class="flex items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5"
+          class="radio-row"
         >
-          <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+          <label>
             <input
               type="radio"
               name="audio-output"
               :checked="isAudioOutputSelectedDevice(device.name)"
-              class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
               @change="pickDevice(device)"
             >
             <span class="min-w-0 flex-1 truncate text-zinc-200">{{ device.name }}</span>
@@ -184,29 +187,33 @@ function onInputDriverChange(event: Event): void {
       </button>
       <div
         v-if="showAdvancedBackend"
-        class="mt-2 space-y-2 rounded border border-zinc-800 bg-zinc-950/40 p-2"
+        class="mt-2"
       >
-        <p class="text-zinc-500">
+        <p class="mb-2 text-zinc-500">
           Windows offers several drivers for the same physical output device.
           Stick with the recommended one unless you have a reason to change.
         </p>
-        <label
-          v-for="backend in backendsForSelectedDevice"
-          :key="backend"
-          class="flex cursor-pointer items-center gap-3 rounded px-2 py-1.5 hover:bg-zinc-900/60"
+        <div
+          class="radio-group"
+          role="radiogroup"
+          aria-label="Audio output driver"
         >
-          <input
-            type="radio"
-            name="audio-backend"
-            :checked="audioOutputTypeName === backend"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
-            @change="pickBackend(backend)"
+          <label
+            v-for="backend in backendsForSelectedDevice"
+            :key="backend"
           >
-          <span class="min-w-0 flex-1 truncate leading-tight">
-            <span class="font-medium text-zinc-200">{{ backend }}</span>
-            <span class="text-zinc-500"> — {{ describeBackend(backend) }}</span>
-          </span>
-        </label>
+            <input
+              type="radio"
+              name="audio-backend"
+              :checked="audioOutputTypeName === backend"
+              @change="pickBackend(backend)"
+            >
+            <span class="min-w-0 flex-1 truncate leading-tight">
+              <span class="font-medium text-zinc-200">{{ backend }}</span>
+              <span class="text-zinc-500"> — {{ describeBackend(backend) }}</span>
+            </span>
+          </label>
+        </div>
       </div>
     </div>
 

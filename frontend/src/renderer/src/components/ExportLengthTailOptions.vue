@@ -62,33 +62,36 @@ defineProps<Readonly<{
     </section>
   </div>
 
-  <section class="mb-5">
-    <label class="mb-1 block text-[11px] uppercase tracking-wide text-zinc-500">
+  <fieldset class="mb-5 min-w-0">
+    <legend class="mb-1 block text-[11px] uppercase tracking-wide text-zinc-500">
       Length
-    </label>
-    <div class="space-y-2">
-      <label class="flex cursor-pointer items-center gap-1.5">
-        <input
-          v-model="lengthMode"
-          type="radio"
-          value="fixed-duration"
-          class="accent-sky-500"
-        >
-        <span>Clip at duration</span>
+    </legend>
+    <div class="radio-group radio-group-dense">
+      <div class="radio-row">
+        <label>
+          <input
+            v-model="lengthMode"
+            type="radio"
+            name="mixdown-length"
+            value="fixed-duration"
+          >
+          <span>Clip at duration</span>
+        </label>
         <input
           v-model="durationText"
+          aria-label="Clip duration"
           type="text"
           spellcheck="false"
           :disabled="lengthMode !== 'fixed-duration'"
           class="ml-2 w-24 rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
-      </label>
-      <label class="flex cursor-pointer items-center gap-1.5">
+      </div>
+      <label>
         <input
           v-model="lengthMode"
           type="radio"
+          name="mixdown-length"
           value="trim-to-last-clip"
-          class="accent-sky-500"
         >
         <span>Trim to end of last clip</span>
         <span
@@ -97,7 +100,7 @@ defineProps<Readonly<{
         >({{ formatTime(lastClipEndMs) }})</span>
       </label>
     </div>
-  </section>
+  </fieldset>
 </template>
 
 <style scoped>

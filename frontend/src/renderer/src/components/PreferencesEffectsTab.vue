@@ -36,40 +36,41 @@ const scratchCrossfaderCutKey = defineModel<ScratchCrossfaderCutKeyDto>('scratch
       <p class="mb-2 font-medium text-zinc-300">
         Duration
       </p>
-      <div class="space-y-2">
-        <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+      <div
+        class="radio-group"
+        role="radiogroup"
+        aria-label="Turntable brake duration"
+      >
+        <label>
           <input
             v-model="brakeDuration"
             type="radio"
             name="brake-duration"
             value="short"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Short</span>
             <span class="text-zinc-500"> — Snappy (~0.4 s)</span>
           </span>
         </label>
-        <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+        <label>
           <input
             v-model="brakeDuration"
             type="radio"
             name="brake-duration"
             value="medium"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Medium</span>
             <span class="text-zinc-500"> — Balanced (~0.6 s)</span>
           </span>
         </label>
-        <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+        <label>
           <input
             v-model="brakeDuration"
             type="radio"
             name="brake-duration"
             value="long"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Long</span>
@@ -81,40 +82,41 @@ const scratchCrossfaderCutKey = defineModel<ScratchCrossfaderCutKeyDto>('scratch
       <p class="mt-3 mb-2 font-medium text-zinc-300">
         Curve
       </p>
-      <div class="space-y-2">
-        <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+      <div
+        class="radio-group"
+        role="radiogroup"
+        aria-label="Turntable brake curve"
+      >
+        <label>
           <input
             v-model="brakeCurve"
             type="radio"
             name="brake-curve"
             value="linear"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Linear</span>
             <span class="text-zinc-500"> — Constant slowdown</span>
           </span>
         </label>
-        <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+        <label>
           <input
             v-model="brakeCurve"
             type="radio"
             name="brake-curve"
             value="curved"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Curved</span>
             <span class="text-zinc-500"> — Fast, then eases</span>
           </span>
         </label>
-        <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+        <label>
           <input
             v-model="brakeCurve"
             type="radio"
             name="brake-curve"
             value="steep"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Steep</span>
@@ -137,40 +139,41 @@ const scratchCrossfaderCutKey = defineModel<ScratchCrossfaderCutKeyDto>('scratch
       <p class="mb-2 font-medium text-zinc-300">
         Duration
       </p>
-      <div class="space-y-2">
-        <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+      <div
+        class="radio-group"
+        role="radiogroup"
+        aria-label="Turntable backspin duration"
+      >
+        <label>
           <input
             v-model="backspinDuration"
             type="radio"
             name="backspin-duration"
             value="short"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Short</span>
             <span class="text-zinc-500"> — Snappy (~0.4 s)</span>
           </span>
         </label>
-        <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+        <label>
           <input
             v-model="backspinDuration"
             type="radio"
             name="backspin-duration"
             value="medium"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Medium</span>
             <span class="text-zinc-500"> — Balanced (~0.6 s)</span>
           </span>
         </label>
-        <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+        <label>
           <input
             v-model="backspinDuration"
             type="radio"
             name="backspin-duration"
             value="long"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Long</span>
@@ -182,40 +185,41 @@ const scratchCrossfaderCutKey = defineModel<ScratchCrossfaderCutKeyDto>('scratch
       <p class="mt-3 mb-2 font-medium text-zinc-300">
         Intensity
       </p>
-      <div class="space-y-2">
-        <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+      <div
+        class="radio-group"
+        role="radiogroup"
+        aria-label="Turntable backspin intensity"
+      >
+        <label>
           <input
             v-model="backspinIntensity"
             type="radio"
             name="backspin-intensity"
             value="gentle"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Gentle</span>
             <span class="text-zinc-500"> — Soft pull (4×)</span>
           </span>
         </label>
-        <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+        <label>
           <input
             v-model="backspinIntensity"
             type="radio"
             name="backspin-intensity"
             value="medium"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Medium</span>
             <span class="text-zinc-500"> — Firm pull (6×)</span>
           </span>
         </label>
-        <label class="flex cursor-pointer items-center gap-3 rounded-md border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
+        <label>
           <input
             v-model="backspinIntensity"
             type="radio"
             name="backspin-intensity"
             value="wild"
-            class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
             <span class="font-medium text-zinc-200">Wild</span>
