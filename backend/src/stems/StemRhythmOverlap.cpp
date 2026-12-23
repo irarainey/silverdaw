@@ -53,13 +53,19 @@ bool PendingStemVocalCleanup::hasPending() const noexcept
     return future.has_value();
 }
 
-void PendingStemVocalCleanup::publishIfReady(bool wait)
+void PendingStemVocalCleanup::publishIfReady(bool wait, const std::function<void()>& drainProgress)
 {
     if (! future) return;
     if (! wait &&
         future->wait_for(std::chrono::milliseconds(0)) != std::future_status::ready)
         return;
 
+    if (drainProgress)
+    {
+        while (future->wait_for(std::chrono::milliseconds(100)) != std::future_status::ready)
+            drainProgress();
+        drainProgress();
+    }
     auto resultFile = future->get();
     future.reset();
     publish(resultFile);
@@ -142,7 +148,7 @@ BsRoformerRhythmStems runStemRhythmWithVocalOverlap(
         }
         drainProgress();
         auto result = rhythmFuture.get();
-        vocalCleanup.publishIfReady(true);
+        vocalCleanup.publishIfReady(true, callbacks.drainVocalProgress);
         return result;
     }
     catch (...)

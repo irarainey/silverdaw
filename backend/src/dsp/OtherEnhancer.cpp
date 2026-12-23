@@ -83,7 +83,7 @@ double softGate(double ratio, double floorGain) noexcept
 // untouched beyond the high-pass already applied) when the stem is silent or the
 // predicted change is inaudible.
 bool applySpectralCleanup(juce::AudioBuffer<float>& buffer, double sampleRate,
-                          const StrengthParams& params, const std::function<void()>& checkpoint)
+                          const StrengthParams& params, const std::function<void(double)>& checkpoint)
 {
     const int numCh = buffer.getNumChannels();
     const int numSamples = buffer.getNumSamples();
@@ -118,6 +118,13 @@ bool applySpectralCleanup(juce::AudioBuffer<float>& buffer, double sampleRate,
     const int numFrames = static_cast<int>(frameStarts.size());
     if (numFrames == 0) return false;
 
+    // Analysis and reconstruction transform every channel; the mask passes are shared.
+    const double totalWork = numCh + 5.0 + 2.0 * numCh;
+    const auto report = [&](double work)
+    {
+        if (checkpoint) checkpoint(work / totalWork);
+    };
+
     juce::dsp::FFT fft(order);
     std::vector<float> fftBuf(static_cast<size_t>(2 * fftSize));
 
@@ -127,7 +134,7 @@ bool applySpectralCleanup(juce::AudioBuffer<float>& buffer, double sampleRate,
     std::vector<double> frameEnergy(static_cast<size_t>(numFrames), 0.0);
     for (int f = 0; f < numFrames; ++f)
     {
-        if (checkpoint) checkpoint();
+        report(static_cast<double>(numCh) * f / numFrames);
         const int start = frameStarts[static_cast<size_t>(f)];
         for (int ch = 0; ch < numCh; ++ch)
         {
@@ -168,7 +175,7 @@ bool applySpectralCleanup(juce::AudioBuffer<float>& buffer, double sampleRate,
         column.reserve(activeFrames.size());
         for (int k = 0; k < numBins; ++k)
         {
-            if (checkpoint) checkpoint();
+            report(numCh + static_cast<double>(k) / numBins);
             column.clear();
             for (int f : activeFrames)
                 column.push_back(mag[static_cast<size_t>(f) * static_cast<size_t>(numBins)
@@ -202,7 +209,7 @@ bool applySpectralCleanup(juce::AudioBuffer<float>& buffer, double sampleRate,
     std::vector<float> gain(static_cast<size_t>(numFrames) * static_cast<size_t>(numBins), 1.0F);
     for (int f = 0; f < numFrames; ++f)
     {
-        if (checkpoint) checkpoint();
+        report(numCh + 1.0 + static_cast<double>(f) / numFrames);
         const float* m = &mag[static_cast<size_t>(f) * static_cast<size_t>(numBins)];
         float* g = &gain[static_cast<size_t>(f) * static_cast<size_t>(numBins)];
         for (int k = 0; k < numBins; ++k)
@@ -219,7 +226,7 @@ bool applySpectralCleanup(juce::AudioBuffer<float>& buffer, double sampleRate,
     const double closeCoef = std::exp(-static_cast<double>(hop) / (0.120 * fs));
     for (int k = 0; k < numBins; ++k)
     {
-        if (checkpoint) checkpoint();
+        report(numCh + 2.0 + static_cast<double>(k) / numBins);
         double prev = gain[static_cast<size_t>(k)];
         for (int f = 1; f < numFrames; ++f)
         {
@@ -236,7 +243,7 @@ bool applySpectralCleanup(juce::AudioBuffer<float>& buffer, double sampleRate,
     std::vector<float> rowCopy(static_cast<size_t>(numBins));
     for (int f = 0; f < numFrames; ++f)
     {
-        if (checkpoint) checkpoint();
+        report(numCh + 3.0 + static_cast<double>(f) / numFrames);
         float* g = &gain[static_cast<size_t>(f) * static_cast<size_t>(numBins)];
         std::copy(g, g + numBins, rowCopy.begin());
         for (int k = 1; k < numBins - 1; ++k)
@@ -249,7 +256,7 @@ bool applySpectralCleanup(juce::AudioBuffer<float>& buffer, double sampleRate,
     double sumMag = 0.0, sumMagGain = 0.0;
     for (int f : activeFrames)
     {
-        if (checkpoint) checkpoint();
+        report(numCh + 4.0 + static_cast<double>(f) / numFrames);
         const float* m = &mag[static_cast<size_t>(f) * static_cast<size_t>(numBins)];
         const float* g = &gain[static_cast<size_t>(f) * static_cast<size_t>(numBins)];
         for (int k = 0; k < numBins; ++k)
@@ -272,7 +279,7 @@ bool applySpectralCleanup(juce::AudioBuffer<float>& buffer, double sampleRate,
     {
         for (int f = 0; f < numFrames; ++f)
         {
-            if (checkpoint) checkpoint();
+            report(numCh + 5.0 + 2.0 * (ch + static_cast<double>(f) / numFrames));
             const int start = frameStarts[static_cast<size_t>(f)];
             std::fill(fftBuf.begin(), fftBuf.end(), 0.0F);
             const float* src = padded[static_cast<size_t>(ch)].data() + start;
@@ -385,7 +392,7 @@ const char* otherEnhanceStrengthToString(OtherEnhanceStrength strength) noexcept
 }
 
 void OtherEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate,
-                            const OtherEnhanceOptions& options, const std::function<void()>& checkpoint)
+                            const OtherEnhanceOptions& options, const std::function<void(double)>& checkpoint)
 {
     if (! options.enabled) return;
     if (buffer.getNumChannels() <= 0 || buffer.getNumSamples() <= 0) return;
@@ -403,13 +410,13 @@ void OtherEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate,
         stereoWidth *= 0.5;
     }
 
-    if (checkpoint) checkpoint();
+    if (checkpoint) checkpoint(0.0);
     sanitiseInPlace(buffer);
     if (buffer.getMagnitude(0, buffer.getNumSamples()) <= kSilenceFloor) return;
 
     applyHighPass(buffer, sampleRate, params.highPassHz);
     applySpectralCleanup(buffer, sampleRate, params, checkpoint);
-    if (checkpoint) checkpoint();
+    if (checkpoint) checkpoint(1.0);
 
     // Enhancement: open up the stereo image (mid preserved, so it stays
     // mono-compatible), with a soft limiter so the widened side can never

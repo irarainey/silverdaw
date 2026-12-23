@@ -314,7 +314,7 @@ double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Va
         retry = startedOnWindowsML;
         runWithStemRetry(provider.usesGpu, pass.shouldCancel, attempt, reconfigure);
     }
-    if (pass.roformer && !retry) timings.record(provider.usesGpu, pass.model, inferenceMs);
+    passRetried = retry || (chunk > 1 && passRetried);
     if (singleGpuModel() && chunk == pass.totalChunks)
     {
         const auto started = Clock::now();
@@ -323,6 +323,15 @@ double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Va
                       " chunks=" + juce::String(chunk) + " durationMs=" + juce::String(elapsedMs(started), 1));
     }
     return inferenceMs;
+}
+
+void StemOnnxSessions::finishPass(const StemModelPass& pass, const RoformerPerformance& performance)
+{
+    logRoformerPerformance(pass.jobId, pass.model, performance);
+    if (passRetried) return;
+    const double workMs = performance.hostPrepareMs + performance.inferenceMs +
+                          performance.synthesisMs + performance.overlapAddMs;
+    timings.record(provider.usesGpu, pass.model, workMs, performance.chunks);
 }
 
 } // namespace silverdaw

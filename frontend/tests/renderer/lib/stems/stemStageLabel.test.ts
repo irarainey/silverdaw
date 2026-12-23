@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { stemChunkLabel, stemDurationLabel, stemStageLabel } from '@/lib/stems/stemStageLabel'
+import { stemChunkLabel, stemDurationLabel, stemProgressRow, stemStageLabel } from '@/lib/stems/stemStageLabel'
+import type { StemSeparationActiveState } from '@/lib/stemSeparationState'
 
 describe('stemDurationLabel', () => {
   it('rounds to the nearest second before splitting into minutes and seconds', () => {
@@ -23,11 +24,13 @@ describe('stemChunkLabel', () => {
       completed: 1, total: 3, sharedRhythm: true,
       byStem: { vocals: 1, drums: 2, bass: 2, other: 0 }
     }
-    expect(stemChunkLabel('vocals', chunks)).toBe('1 chunk')
-    expect(stemChunkLabel('drums', chunks)).toBe('2 shared chunks')
-    expect(stemChunkLabel('bass', chunks)).toBe('2 shared chunks')
+    expect(stemChunkLabel('vocals', chunks)).toBe('1/1 chunk')
+    expect(stemChunkLabel('drums', chunks)).toBe('0/2 shared chunks')
+    expect(stemChunkLabel('bass', { ...chunks, completed: 2 })).toBe('1/2 shared chunks')
     expect(stemChunkLabel('other', chunks)).toBe('No extra chunks')
-    expect(stemChunkLabel('bass', { ...chunks, total: 5, sharedRhythm: false })).toBe('2 chunks')
+    const backup = { ...chunks, completed: 4, total: 5, sharedRhythm: false }
+    expect(stemChunkLabel('drums', backup)).toBe('2/2 chunks')
+    expect(stemChunkLabel('bass', backup)).toBe('1/2 chunks')
   })
 
   it('does not guess counts before the plan arrives or with older progress messages', () => {
@@ -37,11 +40,36 @@ describe('stemChunkLabel', () => {
 })
 
 describe('stemStageLabel', () => {
-  it('shows the chunk in progress rather than the number already finished', () => {
-    expect(stemStageLabel('separate', { completed: 0, total: 3 })).toEqual({ current: 1, total: 3 })
-    expect(stemStageLabel('separate', { completed: 2, total: 3 })).toEqual({ current: 3, total: 3 })
+  it('shows only confirmed completions and never invents a next chunk during cleanup', () => {
+    expect(stemStageLabel('separate', { completed: 0, total: 3 })).toBe('Chunks processed: 0/3')
+    expect(stemStageLabel('separate', { completed: 2, total: 3 })).toBe('Chunks processed: 2/3')
     expect(stemStageLabel('separate', { completed: 3, total: 3 })).toBe('Finishing stems…')
     expect(stemStageLabel('load-model', { completed: 0, total: 1 })).toBe('Loading models…')
+  })
+
+  it('shows the slower vocal worker after all 73 model chunks but before publication', () => {
+    const active: StemSeparationActiveState = {
+      jobId: 'job', startedAt: 0, target: { sourceItemId: 'source', sourceName: 'Track' },
+      stems: ['vocals', 'drums', 'bass', 'other'], stage: 'cleanup', detail: 'vocals',
+      percent: 75, vocalCleanupPercent: 74,
+      status: { vocals: 'finishing', drums: 'finishing', bass: 'finishing' },
+      chunks: {
+        completed: 73, total: 73, sharedRhythm: true,
+        byStem: { vocals: 31, drums: 42, bass: 42, other: 0 }
+      }
+    }
+    expect(stemStageLabel(active.stage, active.chunks, active.detail)).toBe('Finishing vocals…')
+    expect(stemProgressRow('vocals', active)).toMatchObject({ busy: true, cleanup: 74, added: false })
+    for (const stem of ['drums', 'bass'] as const) {
+      expect(stemProgressRow(stem, active)).toMatchObject({
+        chunks: '42/42 shared chunks', message: 'Separated', busy: false, added: false
+      })
+    }
+    expect(stemProgressRow('other', active).message).toBe('Waiting')
+    active.detail = 'other'
+    active.status.other = 'finishing'
+    expect(stemStageLabel(active.stage, active.chunks, active.detail)).toBe('Finishing the Other stem…')
+    expect(stemProgressRow('other', active)).toMatchObject({ busy: true, added: false })
   })
 
   it('describes the overall job while individual stems can overlap', () => {

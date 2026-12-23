@@ -121,7 +121,7 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
             out[i] = (out[i] / std::max(counter[static_cast<size_t>(i)], 1.0e-10f)) * inv;
     }
     performance.finaliseMs = elapsedMs(finaliseStarted);
-    logRoformerPerformance(performanceJobId, "vocals", performance);
+    sessions.finishPass(pass, performance);
     if (onProgress) onProgress(1.0);
     return vocals;
 }

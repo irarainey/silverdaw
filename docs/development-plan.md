@@ -1359,9 +1359,9 @@ or switching to a download prompt releases speculative work via
 
 Separation runs outside the audio callback. The modal progress dialog keeps
 the timeline from being edited while the job runs. `STEM_PROGRESS` reports
-the active provider, stage and chunk counts. The progress estimate weights
-the two models by observed inference times for that provider. Cancellation
-interrupts inference and stops further imports.
+the active provider, stage and completed chunk counts. Progress uses measured
+model and cleanup times and follows the slower worker when cleanup overlaps
+separation. Cancellation interrupts inference and stops further imports.
 
 **Publication:** The backend validates each finished WAV before sending
 `STEM_PARTIAL`. On `STEM_READY` the renderer waits for in-flight imports

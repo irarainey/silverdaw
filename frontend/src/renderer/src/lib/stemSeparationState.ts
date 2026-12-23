@@ -125,6 +125,10 @@ export function beginStemSeparation(
   logStemAction(state.value, 'prepare')
 }
 
+export function isStemProgressFor(stem: StemName, detail?: string): boolean {
+  return detail === stem || (detail === 'drums+bass' && (stem === 'drums' || stem === 'bass'))
+}
+
 /**
  * Apply a STEM_PROGRESS envelope. No-op if no job is tracked, or if the envelope
  * belongs to a different (stale) job — guards against late ticks after cancel.
@@ -149,10 +153,12 @@ export function applyStemProgress(payload: StemProgressPayload): void {
     const previous = status[stem]
     // Once a WAV is handed off, only import/placement can change its status.
     if (previous && previous !== 'processing' && previous !== 'finishing') continue
-    const current = payload.detail === stem ||
-      (payload.detail === 'drums+bass' && (stem === 'drums' || stem === 'bass'))
-    if (current && payload.stage === 'separate') status[stem] = 'processing'
-    else if ((current && payload.stage === 'cleanup') ||
+    const current = isStemProgressFor(stem, payload.detail)
+    if (current && payload.stage === 'separate') {
+      status[stem] = payload.chunks && payload.chunks.completed === payload.chunks.total
+        ? 'finishing'
+        : 'processing'
+    } else if ((current && payload.stage === 'cleanup') ||
       (previous === 'processing' && !current && payload.stage !== 'load-model')) {
       status[stem] = 'finishing'
     }

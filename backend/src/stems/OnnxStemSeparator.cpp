@@ -244,7 +244,8 @@ class OnnxStemSeparator : public StemSeparator
         const int stride = std::max(1, static_cast<int>(kSegmentSamples * (1.0 - overlap)));
 
         const auto plan = makeStemProgressPlan(request, numSamples, stride, overlap, haveVocalPack, haveRhythmPack,
-                                               sessions.vocalChunkWeight());
+                                               sessions.progressTimings(), usingGpu);
+        std::array<double, kStemNames.size()> cleanupMs{};
         StemProgress progress{"prepare", plan.bands.front().base, "", 0, plan.chunks};
         const auto onProgress = [&](const char* stage, double percent, const char* detail)
         {
@@ -336,7 +337,10 @@ class OnnxStemSeparator : public StemSeparator
             const auto chunkProgress = [&](int done)
             {
                 progress.completedChunks = before + done;
-                onProgress("separate", band.percentAtChunk(done), sepDetail);
+                const double percent = band.percentAtChunk(done, progress.vocalCleanupPercent);
+                const bool finished = done == band.chunks;
+                const bool waitingForVocals = finished && band.overlapsVocals && progress.vocalCleanupPercent < 100;
+                onProgress(finished ? "cleanup" : "separate", percent, waitingForVocals ? "vocals" : sepDetail);
             };
             const auto modelState = [&](StemModelState state)
             {
@@ -438,6 +442,7 @@ class OnnxStemSeparator : public StemSeparator
                                     const int percent = vocalPercent.load();
                                     if (percent == progress.vocalCleanupPercent) return;
                                     progress.vocalCleanupPercent = percent;
+                                    progress.percent = band.percentAtChunk(progress.completedChunks - before, percent);
                                     report(progress);
                                 }
                             });
@@ -497,7 +502,7 @@ class OnnxStemSeparator : public StemSeparator
                 // Inference leaves two processors free, so this single cleanup
                 // worker uses reserved capacity instead of oversubscribing ORT.
                 vocalCleanup.start(
-                    [vocal = std::move(vocal), &mixture, &vocalPercent, requestSnapshot, resultFile, tempFile, padding, stemCounts,
+                    [vocal = std::move(vocal), &mixture, &vocalPercent, &cleanupMs, requestSnapshot, resultFile, tempFile, padding, stemCounts,
                      mixtureMean = norm.mean, mixtureStd = norm.std](const StemCancelFn& cancel) mutable
                     {
                         const StemStepTimer cleanup(requestSnapshot.jobId, "cleanup", stemCounts);
@@ -505,7 +510,7 @@ class OnnxStemSeparator : public StemSeparator
                             vocal, mixture, mixtureMean, mixtureStd, requestSnapshot, true,
                             [&](double fraction) { vocalPercent.store(static_cast<int>(100 * fraction)); },
                             cancel);
-                        cleanup.finish();
+                        cleanupMs[0] = cleanup.finish();
                         const StemStepTimer write(requestSnapshot.jobId, "write-wav", stemCounts);
                         padding.clearFrom(vocal);
                         writeStemWav(tempFile, vocal, cancel);
@@ -579,11 +584,19 @@ class OnnxStemSeparator : public StemSeparator
                                          + otherEnhanceStrengthToString(request.otherEnhance.strength)
                                          + (otherOpts.cleanModel ? " (clean-model)" : ""));
                 onProgress("cleanup", cleanupBase, stem);
-                OtherEnhancer::process(stemBuffer, kModelSampleRate, otherOpts,
-                                       [&] { throwIfStemCancelled(shouldCancel); });
+                int lastPercent = 0;
+                OtherEnhancer::process(stemBuffer, kModelSampleRate, otherOpts, [&](double fraction)
+                {
+                    throwIfStemCancelled(shouldCancel);
+                    const int percent = static_cast<int>(100 * fraction);
+                    if (percent <= lastPercent) return;
+                    lastPercent = percent;
+                    onProgress("cleanup", cleanupBase + cleanupSpan * fraction, stem);
+                });
                 onProgress("cleanup", stemBase + stemSpan, stem);
             }
-            cleanup.finish();
+            const auto elapsedMs = cleanup.finish();
+            if (band.cleanup > 0) cleanupMs[s] = elapsedMs;
             const StemStepTimer write(request.jobId, "write-wav", stemCounts);
             padding.clearFrom(stemBuffer);
             writeStemWav(tempFile, stemBuffer, shouldCancel);
@@ -592,6 +605,7 @@ class OnnxStemSeparator : public StemSeparator
         }
 
         vocalCleanup.publishIfReady(true);
+        sessions.progressTimings().recordCleanup(usingGpu, request, numSamples, cleanupMs);
         onProgress("write", 100.0, "");
         completed = true;
         return result;

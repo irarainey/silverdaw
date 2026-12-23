@@ -12,10 +12,8 @@ import { cancelActiveStemSeparation } from '@/lib/stems/stemSeparationFlow'
 import { GPU_PROVIDER_LABELS } from '@/lib/stems/stemProviderStatus'
 import {
   PROVIDER_NOTICES,
-  STEM_LABELS,
-  STEM_STATUS_LABELS,
-  stemChunkLabel,
   stemDurationLabel,
+  stemProgressRow,
   stemStageLabel
 } from '@/lib/stems/stemStageLabel'
 import { useSmoothProgress } from '@/lib/stems/useSmoothProgress'
@@ -29,22 +27,7 @@ const visible = computed(() => state.value !== null || failure.value !== null)
 const { displayPercent, elapsedSeconds } = useSmoothProgress(state, useAppStore().loggingEnabled)
 const rows = computed(() => {
   const active = state.value
-  if (!active) return []
-  return active.stems.map((stem) => {
-    const status = active.status[stem]
-    const cleanup = stem === 'vocals' && status === 'finishing' && active.vocalCleanupPercent !== 100
-      ? active.vocalCleanupPercent
-      : undefined
-    const message = status ? STEM_STATUS_LABELS[status] : 'Waiting'
-    return {
-      label: STEM_LABELS[stem],
-      chunks: stemChunkLabel(stem, active.chunks),
-      separating: status === 'processing' && active.stage === 'separate' && !active.cancelling,
-      message: cleanup !== undefined ? 'Cleaning up…' : message,
-      cleanup,
-      added: status === 'placed' || (status === 'library' && !active.target.clipId)
-    }
-  })
+  return active?.stems.map((stem) => stemProgressRow(stem, active)) ?? []
 })
 const percent = computed(() => Math.min(
   rows.value.every((row) => row.added) ? 100 : 99,
@@ -56,10 +39,7 @@ const canCancel = computed(() => state.value?.stage !== 'write')
 const stageLabel = computed(() => {
   const active = state.value
   if (active?.cancelling) return 'Cancelling…'
-  if (active?.stage === 'cleanup' && active.chunks && active.chunks.completed < active.chunks.total) {
-    return stemStageLabel('separate')
-  }
-  return stemStageLabel(active?.stage, active?.chunks)
+  return stemStageLabel(active?.stage, active?.chunks, active?.detail)
 })
 const sourceName = computed(() => state.value?.target.sourceName ?? '')
 const sourceDuration = computed(() => {
@@ -152,19 +132,14 @@ function onCancel(): void {
           class="dialog-body flex flex-col gap-3"
         >
           <div class="flex items-baseline justify-between gap-3 text-xs text-zinc-300">
-            <span role="status">
-              <span
-                v-if="typeof stageLabel === 'string'"
-                class="inline-flex items-center gap-1.5"
-              >
-                {{ stageLabel }}
-                <BusySpinner v-if="!cancelling && (state?.stage === 'prepare' || state?.stage === 'load-model')" />
-              </span>
-              <template v-else>
-                Processing chunk <span class="mr-0.5 font-mono tabular-nums">{{ stageLabel.current }}</span>
-                of <span class="ml-0.5 font-mono tabular-nums">{{ stageLabel.total }}</span>…
-              </template>
+            <span
+              role="status"
+              class="mr-auto inline-flex items-center gap-1.5 tabular-nums"
+            >
+              {{ stageLabel }}
+              <BusySpinner v-if="!cancelling && (state?.stage === 'prepare' || state?.stage === 'load-model')" />
             </span>
+            <span class="font-mono tabular-nums">{{ Math.round(percent) }}%</span>
             <span
               class="shrink-0 font-mono tabular-nums"
               role="timer"
@@ -195,13 +170,16 @@ function onCancel(): void {
               class="flex items-center gap-3"
             >
               <span class="w-12 text-zinc-200">{{ row.label }}</span>
-              <span class="font-mono tabular-nums text-zinc-400">{{ row.chunks }}</span>
+              <span
+                class="font-mono tabular-nums text-zinc-400"
+                aria-live="off"
+              >{{ row.chunks }}</span>
               <span
                 class="ml-auto inline-flex items-center gap-1.5"
                 :class="row.added ? 'text-emerald-400' : 'text-zinc-400'"
               >
                 {{ row.message }}
-                <BusySpinner v-if="row.separating" />
+                <BusySpinner v-if="row.busy" />
                 <span
                   v-if="row.cleanup !== undefined"
                   class="font-mono tabular-nums"

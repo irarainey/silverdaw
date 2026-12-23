@@ -11,8 +11,12 @@ namespace silverdaw
 class StemChunkTimings
 {
 public:
-    void record(bool gpu, const juce::String& model, double durationMs);
+    void record(bool gpu, const juce::String& model, double durationMs, int chunks = 1);
+    void recordCleanup(bool gpu, const StemSeparationRequest& request, int samples,
+                       const std::array<double, kStemNames.size()>& durationsMs);
     double vocalWeight(bool gpu) const;
+    double cleanupWeight(bool gpu, const StemSeparationRequest& request, size_t index,
+                         int samples, bool rhythm) const;
 
 private:
     struct Average
@@ -23,6 +27,9 @@ private:
     struct Provider
     {
         Average vocals, rhythm;
+        std::array<double, kStemNames.size()> cleanupMsPerSample{};
+        bool enhancedVocals = false;
+        bool dereverb = false;
     };
     Provider cpuTimes, gpuTimes;
 };
@@ -35,8 +42,9 @@ struct StemProgressBand
     double separation = 0;
     double vocalLeadSpan = 0;
     double cleanup = 0;
+    bool overlapsVocals = false;
 
-    double percentAtChunk(int completed) const;
+    double percentAtChunk(int completed, int vocalCleanupPercent = -1) const;
 };
 
 struct StemProgressPlan
@@ -47,6 +55,6 @@ struct StemProgressPlan
 
 StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int samples,
                                       int stride, double overlap, bool vocalPack, bool rhythmPack,
-                                      double vocalWeight = 1.0);
+                                      const StemChunkTimings& timings = {}, bool gpu = false);
 
 } // namespace silverdaw

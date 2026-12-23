@@ -140,7 +140,7 @@ struct BsRoformerRhythm::Impl
         if (selection.drums) finalise(out.drums);
         if (selection.bass) finalise(out.bass);
         performance.finaliseMs = elapsedMs(finaliseStarted);
-        logRoformerPerformance(performanceJobId, "rhythm", performance);
+        sessions.finishPass(pass, performance);
         if (onProgress) onProgress(1.0);
         return out;
     }

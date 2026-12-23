@@ -496,10 +496,10 @@ void testSharedPasses()
             "count real windows, not output stems");
     require(all.chunks.sharedRhythm && all.chunks.byStem == std::array<int, 4>{3, 4, 4, 0},
             "both rhythm rows show the shared windows and the residual has no extra chunks");
-    require(vocals.cleanup == 0 && bass.chunks == 0 && other.chunks == 0,
+    require(vocals.cleanup == 0 && drums.overlapsVocals && bass.chunks == 0 && other.chunks == 0,
             "overlapped cleanup, cached bass and residual add no inference work");
-    require(drums.base + drums.separation > 97 && other.base + other.cleanup < 100,
-            "leave only a small tail after inference and finish on write");
+    require(drums.base + drums.separation < other.base && other.cleanup > 0,
+            "reserve separate cleanup time after the shared pass");
     request.stems = {"bass"};
     const auto bassOnly = plan();
     require(bassOnly.chunks.total == 7 && bassOnly.bands[2].vocalLead == 3 &&
@@ -516,7 +516,7 @@ void testModelWeightedProgress()
     StemChunkTimings timings;
     StemSeparationRequest request;
     constexpr int fullTrackSamples = 12'589'679;
-    const auto cold = makeStemProgressPlan(request, fullTrackSamples, 300000, 0.1, true, true, timings.vocalWeight(true));
+    const auto cold = makeStemProgressPlan(request, fullTrackSamples, 300000, 0.1, true, true, timings, true);
     const auto vocalEnd = cold.bands[0].percentAtChunk(cold.bands[0].chunks);
     require(cold.chunks.total == 69 && vocalEnd > 43.0 && vocalEnd < 50.0,
             "the optimised GPU vocal pass should take just under half the first job");
@@ -528,8 +528,7 @@ void testModelWeightedProgress()
     timings.record(false, "rhythm", 20000);
     const auto plan = [&](bool gpu)
     {
-        return makeStemProgressPlan(request, 26 * kModelSampleRate, 300000, 0.1, true, true,
-                                    timings.vocalWeight(gpu));
+        return makeStemProgressPlan(request, 26 * kModelSampleRate, 300000, 0.1, true, true, timings, gpu);
     };
     const auto gpu = plan(true);
     const auto cpu = plan(false);
@@ -548,6 +547,35 @@ void testModelWeightedProgress()
                 "the first rhythm window advances at the rhythm rate");
     requireNear(bass.percentAtChunk(7), bass.base + bass.separation, 1e-6,
                 "the last chunk reaches the cleanup boundary");
+}
+
+void testOverlappingCleanupProgress()
+{
+    StemSeparationRequest request;
+    request.vocalEnhance.enabled = request.otherEnhance.enabled = true;
+    request.drumEnhance.enabled = request.bassEnhance.enabled = true;
+    constexpr int samples = 12'589'679;
+    StemChunkTimings timings;
+    timings.record(true, "vocals", 71'600, 28);
+    timings.record(true, "rhythm", 121'500, 38);
+    timings.recordCleanup(true, request, samples, {176'000, 1'900, 1'800, 19'600});
+    const auto plan = makeStemProgressPlan(request, samples, 300000, request.overlap, true, true, timings, true);
+    const auto& [vocals, rhythm, bass, other] = plan.bands;
+    require(plan.chunks.total == 73 && vocals.chunks == 31 && rhythm.chunks == 42,
+            "cleanup cannot add model chunks to a balanced job");
+    const auto lastChunk = rhythm.percentAtChunk(42, 75);
+    require(lastChunk > 72 && lastChunk < 80 && other.cleanup > 6,
+            "when vocals outlast rhythm, the last chunk leaves time for both cleanup steps");
+    require(rhythm.percentAtChunk(42, 90) > lastChunk, "cleanup alone advances the bar");
+    requireNear(rhythm.percentAtChunk(42, 100), rhythm.base + rhythm.separation, 1e-6,
+                "the shared interval ends only when both workers finish");
+    requireNear(rhythm.percentAtChunk(21, 100), rhythm.base + rhythm.separation / 2, 1e-6,
+                "faster cleanup cannot get ahead of a slow model");
+    requireNear(other.base + other.cleanup, 99.0, 1e-6, "reserve completion for publication");
+    request.vocalEnhance.enabled = false;
+    const auto dry = makeStemProgressPlan(request, samples, 300000, request.overlap, true, true, timings, true);
+    require(!dry.bands[1].overlapsVocals && dry.bands[1].percentAtChunk(42) > lastChunk,
+            "disabled cleanup never holds the bar back");
 }
 
 void testBackupWindows()
@@ -588,6 +616,7 @@ void addStemChunkTests(std::vector<TestCase>& tests)
 #endif
     tests.push_back({"stem progress counts shared passes once", testSharedPasses});
     tests.push_back({"stem progress weights chunks by model and provider", testModelWeightedProgress});
+    tests.push_back({"stem progress follows the slower overlapping worker", testOverlappingCleanupProgress});
     tests.push_back({"stem progress accounts for shifted backup windows", testBackupWindows});
 }
 } // namespace silverdaw::tests

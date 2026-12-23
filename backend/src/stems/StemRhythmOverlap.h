@@ -27,7 +27,7 @@ public:
 
     void start(std::function<StemResultFile(const StemCancelFn&)> task);
     bool hasPending() const noexcept;
-    void publishIfReady(bool wait);
+    void publishIfReady(bool wait, const std::function<void()>& drainProgress = {});
     StemCancelFn cancellation() const;
     void abort() noexcept;
 

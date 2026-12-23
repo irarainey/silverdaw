@@ -26,7 +26,7 @@
 - Silverdaw can retry a failed section without restarting the whole separation.
 - The progress dialog shows the CPU or GPU provider in use, the clip length,
   elapsed time and progress for each stem.
-- The progress bar better reflects how long each model takes.
+- The progress bar accounts for cleanup after the last chunk is processed.
 - Stem separation errors stay on screen until you dismiss them.
 - Diagnostic logs show how long each step takes and each model's input and
   output levels.

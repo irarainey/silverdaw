@@ -30,7 +30,8 @@ void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
 
     const double dereverbBand =
         request.dereverb.enabled ? (request.vocalEnhance.enabled ? 0.45 : 0.90) : 0.0;
-    const double denoiseBand = request.vocalEnhance.enabled ? (0.90 - dereverbBand) : 0.0;
+    // Without restoration the final enhancer is only a short pass after denoising.
+    const double denoiseBand = request.dereverb.enabled ? 0.90 - dereverbBand : 0.99;
 
     if (request.vocalEnhance.enabled && ! vocalFromRoformer)
     {

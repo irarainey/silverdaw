@@ -12,13 +12,46 @@
 namespace silverdaw
 {
 
-void StemChunkTimings::record(bool gpu, const juce::String& model, double durationMs)
+void StemChunkTimings::record(bool gpu, const juce::String& model, double durationMs, int chunks)
 {
-    if (!std::isfinite(durationMs) || durationMs <= 0.0) return;
+    if (!std::isfinite(durationMs) || durationMs <= 0.0 || chunks <= 0) return;
     if (model != "vocals" && model != "rhythm") return;
     auto& provider = gpu ? gpuTimes : cpuTimes;
     auto& average = model == "vocals" ? provider.vocals : provider.rhythm;
-    average.ms += (durationMs - average.ms) / ++average.count;
+    average.count += chunks;
+    average.ms += (durationMs - average.ms * chunks) / average.count;
+}
+
+void StemChunkTimings::recordCleanup(bool gpu, const StemSeparationRequest& request, int samples,
+                                    const std::array<double, kStemNames.size()>& durationsMs)
+{
+    if (samples <= 0) return;
+    auto& provider = gpu ? gpuTimes : cpuTimes;
+    for (size_t i = 0; i < durationsMs.size(); ++i)
+    {
+        if (durationsMs[i] <= 0 || !std::isfinite(durationsMs[i])) continue;
+        provider.cleanupMsPerSample[i] = durationsMs[i] / samples;
+        if (i == 0)
+        {
+            provider.enhancedVocals = request.vocalEnhance.enabled;
+            provider.dereverb = request.dereverb.enabled;
+        }
+    }
+}
+
+double StemChunkTimings::cleanupWeight(bool gpu, const StemSeparationRequest& request, size_t index,
+                                      int samples, bool rhythm) const
+{
+    const auto& provider = gpu ? gpuTimes : cpuTimes;
+    const double chunkMs = rhythm ? provider.rhythm.ms : provider.vocals.ms;
+    const double rate = provider.cleanupMsPerSample[index];
+    if (chunkMs > 0 && rate > 0 && (index != 0 || (provider.enhancedVocals == request.vocalEnhance.enabled &&
+                                                  provider.dereverb == request.dereverb.enabled)))
+        return rate * samples / chunkMs;
+
+    // Cold estimates in model windows per vocal-length section of audio.
+    constexpr std::array<double, kStemNames.size()> cold{0.5, 0.02, 0.02, 0.15};
+    return cold[index] * samples / MelRoformerSpectral::kChunkSamples;
 }
 
 double StemChunkTimings::vocalWeight(bool gpu) const
@@ -30,9 +63,15 @@ double StemChunkTimings::vocalWeight(bool gpu) const
     return gpu ? 1.2 : 1.0;
 }
 
-double StemProgressBand::percentAtChunk(int completed) const
+double StemProgressBand::percentAtChunk(int completed, int vocalCleanupPercent) const
 {
     if (completed <= 0) return base;
+    if (overlapsVocals)
+    {
+        // Both workers must finish. Count their common interval once, at the slower pace.
+        const double rhythm = static_cast<double>(completed) / chunks;
+        return base + separation * std::min(rhythm, std::clamp(vocalCleanupPercent, 0, 100) / 100.0);
+    }
     if (completed >= chunks) return base + separation;
     if (completed <= vocalLead) return base + vocalLeadSpan * completed / vocalLead;
     return base + vocalLeadSpan + (separation - vocalLeadSpan) * (completed - vocalLead) / (chunks - vocalLead);
@@ -40,7 +79,7 @@ double StemProgressBand::percentAtChunk(int completed) const
 
 StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int samples,
                                       int stride, double overlap, bool vocalPack, bool rhythmPack,
-                                      double vocalWeight)
+                                      const StemChunkTimings& timings, bool gpu)
 {
     const auto chunks = [&](int length)
     {
@@ -75,21 +114,19 @@ StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int 
     }
     if (request.selects("other") && !residual) otherBand.chunks = backupChunks();
 
-    // Release profiles put almost all time in the model windows. Vocal cleanup
-    // overlaps rhythm inference; only charge it when it runs on its own.
-    const double trackWork = static_cast<double>(samples) / MelRoformerSpectral::kChunkSamples;
-    if (vocals && !(vocalPack && rhythm) && (request.vocalEnhance.enabled || request.dereverb.enabled))
-        vocalBand.cleanup = trackWork * 0.10;
-    if (drums && request.drumEnhance.enabled) drumBand.cleanup = trackWork * 0.002;
-    if (bass && request.bassEnhance.enabled) bassBand.cleanup = trackWork * 0.002;
-    if (request.selects("other") && request.otherEnhance.enabled) otherBand.cleanup = trackWork * 0.01;
+    const std::array<bool, kStemNames.size()> cleanup{
+        request.vocalEnhance.enabled || request.dereverb.enabled, request.drumEnhance.enabled,
+        request.bassEnhance.enabled, request.otherEnhance.enabled};
+    for (size_t i = 0; i < cleanup.size(); ++i)
+        if (cleanup[i] && request.selects(kStemNames[i]))
+            plan.bands[i].cleanup = timings.cleanupWeight(gpu, request, i, samples, rhythm);
 
     // Both rhythm rows describe the same pass, but it only runs once.
     plan.chunks.sharedRhythm = rhythm && drums && bass;
     plan.chunks.byStem = {vocalBand.chunks, drumBand.chunks,
                           plan.chunks.sharedRhythm ? drumBand.chunks : bassBand.chunks, otherBand.chunks};
     // An internal vocal pass counts towards the rhythm row but takes vocal-model time.
-    const double vocalUnits = vocalPack && rhythm ? vocalWeight : 1.0;
+    const double vocalUnits = vocalPack && rhythm ? timings.vocalWeight(gpu) : 1.0;
     for (auto& band : plan.bands)
     {
         plan.chunks.total += band.chunks;
@@ -97,6 +134,13 @@ StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int 
         band.separation = band.vocalLeadSpan + (band.chunks - band.vocalLead);
     }
     vocalBand.separation *= vocalUnits;
+    if (vocalPack && rhythm && vocalBand.cleanup > 0)
+    {
+        auto& shared = drums ? drumBand : bassBand;
+        shared.overlapsVocals = true;
+        shared.separation = std::max(shared.separation, vocalBand.cleanup);
+        vocalBand.cleanup = 0;
+    }
     double total = 0.0;
     for (const auto& band : plan.bands) total += band.separation + band.cleanup;
     // Leave one percent each for preparation and committing the results.

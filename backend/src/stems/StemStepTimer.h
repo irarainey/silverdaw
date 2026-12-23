@@ -17,11 +17,12 @@ class StemStepTimer
         log::info("stem-perf", "step-start" + fields);
     }
 
-    void finish(const juce::String& extra = {}) const
+    double finish(const juce::String& extra = {}) const
     {
         const std::chrono::duration<double, std::milli> elapsed = Clock::now() - started;
         log::info("stem-perf", "step" + fields + " durationMs=" + juce::String(elapsed.count(), 1) +
                       (extra.isEmpty() ? juce::String{} : " " + extra));
+        return elapsed.count();
     }
 
   private:

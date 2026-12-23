@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "StemGpuFallback.h"
+#include "RoformerPerformance.h"
 #include "StemOnnxProvider.h"
 #include "StemProgressPlan.h"
 #include "StemRunCancellation.h"
@@ -35,7 +36,8 @@ public:
     bool configure(const StemSeparationRequest& request);
     juce::String gpuProvider() const { return provider.usesGpu ? provider.name() : juce::String{}; }
     void clear() noexcept;
-    double vocalChunkWeight() const { return timings.vocalWeight(provider.usesGpu); }
+    StemChunkTimings& progressTimings() noexcept { return timings; }
+    void finishPass(const StemModelPass& pass, const RoformerPerformance& performance);
     bool singleGpuModel() const noexcept { return provider.usesGpu && (provider.unifiedMemory || lowMemoryRetry); }
     void preload(const StemModelPass& pass, size_t tensorCount);
     void releasePreloaded(const juce::File& vocal = {}, const juce::File& rhythm = {}) noexcept;
@@ -62,6 +64,7 @@ private:
     Ort::SessionOptions options;
     StemGpuFallbackState fallback;
     StemChunkTimings timings;
+    bool passRetried = false;
     bool configured = false;
     StemOnnxProvider provider;
 #ifdef SILVERDAW_WINDOWS_ML

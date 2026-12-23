@@ -1,5 +1,5 @@
 import type { StemName, StemProgressPayload } from '@shared/bridge-protocol'
-import type { StemSeparationActiveState, StemStage, StemStatus } from '@/lib/stemSeparationState'
+import { isStemProgressFor, type StemSeparationActiveState, type StemStage, type StemStatus } from '@/lib/stemSeparationState'
 
 export const PROVIDER_NOTICES: Record<NonNullable<StemSeparationActiveState['providerNotice']>, string> = {
   initial: 'GPU unavailable. Using the CPU.',
@@ -46,21 +46,56 @@ export function stemDurationLabel(durationMs: number | undefined): string {
 }
 
 export function stemChunkLabel(stem: StemName, chunks: StemProgressPayload['chunks']): string {
-  const count = chunks?.byStem?.[stem]
-  if (count === undefined) return ''
+  if (!chunks?.byStem) return ''
+  const { byStem, sharedRhythm, completed, total } = chunks
+  const count = byStem[stem]
   if (count === 0) return 'No extra chunks'
-  const shared = chunks?.sharedRhythm && (stem === 'drums' || stem === 'bass')
-  return `${count} ${shared ? 'shared ' : ''}${count === 1 ? 'chunk' : 'chunks'}`
+  const start = {
+    vocals: 0,
+    drums: byStem.vocals,
+    bass: byStem.vocals + (sharedRhythm ? 0 : byStem.drums),
+    other: total - byStem.other
+  }[stem]
+  const done = Math.min(count, Math.max(0, completed - start))
+  const shared = sharedRhythm && (stem === 'drums' || stem === 'bass')
+  return `${done}/${count} ${shared ? 'shared ' : ''}${count === 1 ? 'chunk' : 'chunks'}`
 }
 
 export function stemStageLabel(
   stage: StemStage | undefined,
-  chunks?: StemProgressPayload['chunks']
-): string | { current: number; total: number } {
+  chunks?: StemProgressPayload['chunks'],
+  detail?: string
+): string {
   if (!stage) return ''
   if (stage === 'separate' && chunks) {
     if (chunks.completed >= chunks.total) return STAGE_LABELS.cleanup
-    return { current: chunks.completed + 1, total: chunks.total }
+    return `Chunks processed: ${chunks.completed}/${chunks.total}`
+  }
+  if (stage === 'cleanup' && detail) {
+    if (detail === 'drums+bass') return 'Finishing drums and bass…'
+    if (detail === 'other') return 'Finishing the Other stem…'
+    if (detail === 'vocals' || detail === 'drums' || detail === 'bass') return `Finishing ${detail}…`
   }
   return STAGE_LABELS[stage]
+}
+
+export function stemProgressRow(stem: StemName, active: StemSeparationActiveState) {
+  const status = active.status[stem]
+  const cleanup = stem === 'vocals' && status === 'finishing' && active.vocalCleanupPercent !== 100
+    ? active.vocalCleanupPercent
+    : undefined
+  const finishing = active.stage === 'cleanup' && isStemProgressFor(stem, active.detail)
+  const separating = status === 'processing' && active.stage === 'separate'
+  let message = status ? STEM_STATUS_LABELS[status] : 'Waiting'
+  if (cleanup !== undefined) message = 'Cleaning up…'
+  else if (status === 'finishing' && !finishing) message = 'Separated'
+  else if (status === 'processing' && active.stage === 'load-model') message = 'Loading…'
+  return {
+    label: STEM_LABELS[stem],
+    chunks: stemChunkLabel(stem, active.chunks),
+    busy: !active.cancelling && (separating || cleanup !== undefined || (status === 'finishing' && finishing)),
+    message,
+    cleanup,
+    added: status === 'placed' || (status === 'library' && !active.target.clipId)
+  }
 }

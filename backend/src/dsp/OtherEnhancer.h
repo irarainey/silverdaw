@@ -72,10 +72,10 @@ struct OtherEnhanceOptions
 class OtherEnhancer
 {
 public:
-    // The offline caller may throw from a checkpoint to abandon the working buffer.
+    // Checkpoints report fractional work and allow the offline caller to cancel.
     static void process(juce::AudioBuffer<float>& buffer, double sampleRate,
                         const OtherEnhanceOptions& options,
-                        const std::function<void()>& checkpoint = {});
+                        const std::function<void(double)>& checkpoint = {});
 };
 
 } // namespace silverdaw

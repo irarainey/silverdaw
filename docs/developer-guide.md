@@ -3033,13 +3033,14 @@ and total model chunks across all passes, including internal vocal removal.
 `chunks.byStem` shows each stem's total. When `chunks.sharedRhythm` is true,
 drums and bass show the same chunks, counted once in the job total. A residual
 `other` needs no extra chunks.
-The engine weights vocal and rhythm chunks by their average inference times
-in this process, separately for CPU and GPU. Until both models have run,
-it estimates equal times on CPU and 1.2 rhythm chunks per vocal chunk on
-GPU. Weights stay fixed within each job; retries don't train the estimate.
-The overall percentage estimates cleanup separately and does not double-count
-vocal cleanup that overlaps rhythm inference. `vocalCleanupPercent` tracks that
-work independently. The dialog marks a track as added only after confirmation.
+The engine learns average vocal and rhythm chunk times in this process,
+separately for CPU and GPU. This includes input preparation, inference and
+reconstruction, but excludes model loading and retried passes. Cleanup
+estimates scale with the length of the audio. When vocal cleanup overlaps
+rhythm separation, the bar follows the slower worker and counts that time
+only once. `vocalCleanupPercent` keeps updating even if the rhythm model
+finishes first. The Other stem reports progress through its spectral cleanup
+without adding model chunks. A track is added only after confirmation.
 The dialog updates elapsed time and progress on a 100 ms timer. CSS
 interpolates the bar using a transform. This keeps the values current when
 Chromium delays animation callbacks, but cannot force a screen refresh.
@@ -3332,10 +3333,11 @@ boundary and the resulting `Ort::Exception` is translated to a normal
 operator. The renderer stops pending imports when cancellation is requested.
 
 The modal progress dialog shows **Loading models…** for an uncached ONNX
-session and **Processing chunk 3 of 3…** while the last of three chunks runs.
-The counter uses actual completions, not the animated bar. The bar estimates
-the next chunk from measured chunk durations in this attempt, excluding model
-loads and cleanup. The header shows the clip's trimmed source duration or the
+session. **Chunks processed** and the per-stem counters show completed
+chunks, not the animated bar's estimate. Drums and bass identify shared
+chunks. Once a pass ends, the dialog names the stem being finished and
+distinguishes separated audio from stems already added to the project.
+The header shows the clip's trimmed source duration or the
 library item's full length, rounded to the nearest second (`<1 sec` if a
 positive duration rounds to zero). Its CPU/GPU badge follows the engine's `prepare`
 detail (`cpu` or `gpu`), not the requested preference, and switches to CPU

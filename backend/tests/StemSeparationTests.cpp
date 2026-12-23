@@ -528,7 +528,7 @@ void testOtherCleanupHonoursCancellation()
     try
     {
         OtherEnhancer::process(buffer, 44100, {true, OtherEnhanceStrength::Strong},
-                               [&] { throwIfStemCancelled(cancel); });
+                               [&](double) { throwIfStemCancelled(cancel); });
     }
     catch (const StemSeparationError& error)
     {
@@ -536,6 +536,22 @@ void testOtherCleanupHonoursCancellation()
         return;
     }
     require(false, "residual cleanup must poll during spectral processing");
+}
+
+void testOtherCleanupProgress()
+{
+    juce::AudioBuffer<float> buffer(2, 8192);
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        juce::FloatVectorOperations::fill(buffer.getWritePointer(ch), 0.25f, buffer.getNumSamples());
+    double previous = 0;
+    int steps = 0;
+    OtherEnhancer::process(buffer, 44100, {true, OtherEnhanceStrength::Strong}, [&](double fraction)
+    {
+        require(fraction >= previous && fraction <= 1, "spectral cleanup cannot go backwards");
+        if (fraction > previous && fraction < 1) ++steps;
+        previous = fraction;
+    });
+    require(steps > 1 && previous == 1, "report intermediate work and completion even on self-bypass");
 }
 
 void testStemMixtureDenormalisation()
@@ -581,6 +597,7 @@ void testVocalCleanupHonoursCancellation()
 void testPendingVocalCleanupPublishesOnCaller()
 {
     int published = 0;
+    juce::WaitableEvent progressDrained;
     silverdaw::PendingStemVocalCleanup cleanup(
         [] { return false; },
         [&](const silverdaw::StemResultFile& stem)
@@ -589,14 +606,15 @@ void testPendingVocalCleanupPublishesOnCaller()
             ++published;
         });
     cleanup.start(
-        [](const silverdaw::StemCancelFn&)
+        [&](const silverdaw::StemCancelFn&)
         {
+            require(progressDrained.wait(5000), "waiting for cleanup must still drain progress");
             return silverdaw::StemResultFile{
                 "vocals", juce::File("vocals.wav"), 44100.0, 1000.0, 2};
         });
 
     require(published == 0, "worker completion does not publish from the worker thread");
-    cleanup.publishIfReady(true);
+    cleanup.publishIfReady(true, [&] { progressDrained.signal(); });
     require(published == 1, "caller explicitly publishes the completed vocal");
     require(! cleanup.hasPending(), "published cleanup no longer remains pending");
 }
@@ -834,6 +852,7 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem cancellation preserves only published files", testCancelledStemPublication});
     tests.push_back({"stem waveform cache preserves stereo geometry", testStemWaveformCache});
     tests.push_back({"stem other cleanup honours cancellation", testOtherCleanupHonoursCancellation});
+    tests.push_back({"stem other cleanup reports progress", testOtherCleanupProgress});
     tests.push_back({"stem raw mixture denormalisation preserves samples", testStemMixtureDenormalisation});
     tests.push_back({"stem raw mixture follows the selected execution plan", testRawStemMixturePlanning});
     tests.push_back({"stem vocal cleanup honours cancellation", testVocalCleanupHonoursCancellation});
