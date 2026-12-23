@@ -6,6 +6,8 @@
 export interface DownloadSource {
   readonly totalBytes: number
   readonly presentBytes: number
+  /** Claim shared work without starting a transfer until a worker is free. */
+  reserve?(): void
   ensure(): Promise<{ ok: true } | { ok: false; error: string }>
   onProgress(handler: (progress: { receivedBytes: number; fileName: string }) => void): () => void
   cancel(): void
@@ -69,8 +71,9 @@ export function startDownloadRun(
     // Seed clamped to [0, totalBytes]
     received: Math.max(0, Math.min(s.presentBytes, Math.max(0, s.totalBytes))),
     unsubscribe: null,
-    cancelDownload: null
+    cancelDownload: s.reserve ? () => s.cancel() : null
   }))
+  for (const source of sources) source.reserve?.()
 
   let latestFileName = ''
 

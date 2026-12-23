@@ -187,6 +187,26 @@ describe('createTracksFromStems (timeline target)', () => {
     expect(pushInfo).toHaveBeenCalledWith('Added 2 stem tracks from Song')
   })
 
+  it('reads partials concurrently but appends tracks in selection order', async () => {
+    let finish!: () => void
+    readAudioFile.mockReturnValueOnce(new Promise((resolve) => {
+      finish = () => resolve({ filePath: 'v.wav', fileName: 'v.wav', data: new ArrayBuffer(0) })
+    }))
+    addClipFromLibrary.mockImplementationOnce(() => {
+      queueMicrotask(() => trackClipBridgeHandlers.CLIP_ADDED({
+        trackId: 'track-new', clipId: 'first', libraryItemId: 'item-1', ok: true
+      }))
+      return 'first'
+    })
+    const vocals = createTrackFromStem(partial('vocals'))
+    await createTrackFromStem(partial('drums'))
+    expect(readAudioFile).toHaveBeenCalledTimes(2)
+    expect(addTrack).not.toHaveBeenCalled()
+    finish()
+    await Promise.all([vocals, createTracksFromStems(payload())])
+    expect(setTrackName.mock.calls.map((call) => call[1])).toEqual(['Vocals — Song', 'Drums — Song'])
+  })
+
   it('imports each stem as a nested stem item derived from the source', async () => {
     await createTracksFromStems(payload())
 
@@ -431,7 +451,10 @@ describe('createTracksFromStems (timeline target)', () => {
     expect(pushInfo).not.toHaveBeenCalled()
     expect(pushError).not.toHaveBeenCalled()
     await createTrackFromStem(partial('drums'))
+    expect(addTrack).not.toHaveBeenCalled()
+    await createTracksFromStems({ ...payload(), stems: [payload().stems[1]!] })
     expect(addTrack).toHaveBeenCalledOnce()
+    expect(setTrackName).toHaveBeenCalledWith('track-new', 'Drums — Song')
   })
 
   it('awaits an in-flight partial import before reporting completion', async () => {

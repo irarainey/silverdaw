@@ -3006,8 +3006,9 @@ CMake bundles ONNX Runtime, not the MIT-licensed weights. Electron main's
 download's SHA-256 and size, and commits it atomically. Locating existing
 files checks names and sizes, not hashes. The two quality packs total about
 1 GB; the backup is about 1.2 GiB. Preferences and the separation dialog
-share each active download and its progress. Cancelling one stops the
-transfer only if the other is not using it.
+share each active download and its progress. Queued models also count as
+in use. Only the last owner can cancel a transfer, and a retry waits for
+the previous transfer to close its files.
 
 **Preferences ▸ Stems ▸ Preload models when choosing stems** is on by default
 (`stems.preloadModels`). Opening the picker sends `STEM_PRELOAD` for installed
@@ -3018,7 +3019,12 @@ models and reuses matching sessions. It asks ONNX Runtime to cancel an
 unneeded load, but keeps the vocal pass needed to remove bleed from rhythm
 stems. Load cancellation is best effort. Closing the picker or opening a download
 prompt sends `STEM_PRELOAD_CANCEL` to release speculative sessions. Turning
-the preference off defers model loading until Start.
+the preference off defers model loading until Start. Removing or locating
+a model sends `STEM_MODEL_INVALIDATE` for that pack. The worker also checks
+file identity, size and modification time at preload and first use, including
+the vocal pack's external weights. During GPU preparation the worker checks
+for cancellation while reading, verifying and rewriting the graph. The
+`gpu-graph` timing excludes ONNX session creation.
 
 **Fast / Balanced / Best** set 5% / 15% / 25% overlap on both engines.
 Balanced is the initial default; the picker remembers the last choice.
@@ -3062,8 +3068,11 @@ gaps. These measurements do not establish when Windows displayed a frame.
 
 Before publishing a stem
 (`STEM_PARTIAL`), the engine reopens the closed WAV and checks its format,
-frame count and audio data length. `STEM_READY` waits for in-flight imports before
-backfilling the rest and reporting completion. The renderer opens the preparing
+frame count and audio data length. It scans the staged WAV before the final
+rename. Cancellation before handoff discards the unpublished WAV and peaks,
+not earlier stems. Partial imports can overlap, but tracks are added in picker
+order. `STEM_READY` waits for in-flight imports before backfilling the rest
+and reporting completion. The renderer opens the preparing
 state before resolving request settings, reads the stem preferences once for
 dispatch, and resolves independent model paths and GPU status concurrently.
 Generated stems include sample rate, duration, channel count and, when
@@ -3075,7 +3084,8 @@ reported geometry and source media rather than analysing the stem again.
 
 Separation uses the current decoded cache entry, not an older WAV saved with
 the project. On an MP3 cache miss the worker decodes through `DecodedCache`
-before extracting the window (ADR 0029). A stem inherits the source tempo;
+before extracting the window (ADR 0029). A stem inherits the source tempo
+and grid phase, but only beat positions within its own duration;
 only a whole number of beats within half an output frame is recorded as its
 musical length, so an off-grid trim follows the same warp as the source.
 

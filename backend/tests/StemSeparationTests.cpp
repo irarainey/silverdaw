@@ -475,8 +475,9 @@ void testStemWaveformCache()
     buffer.clear();
     buffer.setSample(0, 0, 0.75f);
     buffer.setSample(1, 0, -0.5f);
-    writeStemWav(stem.file, buffer, {});
-    cacheStemWaveform(stem, cache);
+    StemWavOutputs outputs;
+    writeStemWav(outputs.stage(stem.file), buffer, {});
+    outputs.publish(stem, {}, [&](const StemResultFile& ready) { stem = ready; }, &cache);
     const auto peaks = cache.tryLoad(stem.file, waveform::kDefaultPeaksPerSecond);
     require(stem.peaksFile.existsAsFile() && peaks.laneCount == 3 && peaks.bucketsPerLane() == 6,
             "cache the summary, both channels and the partial final bucket");
@@ -509,7 +510,8 @@ void testCancelledStemPublication()
         outputs.publish(vocals, {}, ready);
         pending = outputs.stage(other.file);
         writeStemWav(pending, buffer, {});
-        outputs.publish(other, [] { return true; }, ready);
+        const PeaksCache cache(dir.getChildFile("peaks"));
+        outputs.publish(other, [&] { return other.file.existsAsFile(); }, ready, &cache);
     }
     catch (const StemSeparationError& error)
     {
@@ -518,6 +520,28 @@ void testCancelledStemPublication()
     require(cancelled && published == 1, "cancellation stops publication after the first stem");
     require(vocals.file.existsAsFile(), "already delivered stems survive cancellation");
     require(! pending.exists() && ! other.file.exists(), "unpublished temporary and final files are absent");
+    require(dir.getChildFile("peaks").getNumberOfChildFiles(juce::File::findFiles) == 0,
+            "a cancellation during cache publication removes the unpublished waveform");
+
+    int polls = 0;
+    try
+    {
+        StemWavOutputs outputs;
+        const PeaksCache cache(dir.getChildFile("peaks"));
+        juce::AudioBuffer<float> longer(2, kModelSampleRate * 3);
+        longer.clear();
+        const StemResultFile drums{"drums", dir.getChildFile("drums.wav"), kModelSampleRate, 3000.0, kModelChannels};
+        pending = outputs.stage(drums.file);
+        writeStemWav(pending, longer, {});
+        outputs.publish(drums, [&] { return ++polls >= 3 && !drums.file.exists(); }, ready, &cache);
+    }
+    catch (const StemSeparationError& error)
+    {
+        require(error.code == StemFailureCode::Cancelled && published == 1 && !pending.exists(),
+                "cancel a staged waveform scan without publishing it");
+        return;
+    }
+    require(false, "the waveform scan must poll for cancellation before rename");
 }
 
 void testOtherCleanupHonoursCancellation()

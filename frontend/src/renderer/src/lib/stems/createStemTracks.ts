@@ -20,7 +20,7 @@ import type { AudioImportFile } from '@/lib/audioImportPreparation'
 import { parsePeaksCacheBuffer } from '@/lib/bridge/peaksCache'
 import { basename } from '@/lib/project/projectPath'
 import { placeStemClip, type StemPlacement } from './stemClipPlacement'
-import { resolveLibraryItemMediaId, useLibraryStore } from '@/stores/libraryStore'
+import { resolveLibraryItemMediaId, useLibraryStore, type LibraryItem } from '@/stores/libraryStore'
 import { STEM_NAME_SEPARATOR } from '@/stores/libraryItemHelpers'
 import { inheritSourceAnalysis } from '@/lib/library/inheritSourceAnalysis'
 import { getProjectMedia } from '@/lib/library/projectMedia'
@@ -43,6 +43,7 @@ interface StemJob {
   requested: readonly StemName[]
   imported: Set<StemName>
   placements: Map<StemName, StemPlacement>
+  pendingPlacements: Map<StemName, { audio: LibraryItem; name: string }>
   imports: Map<StemName, Promise<boolean>>
   sourceMetadata?: Promise<AudioMetadata | null>
 }
@@ -62,6 +63,7 @@ export function registerStemJob(jobId: string, target: StemSeparationTarget, req
     requested,
     imported: new Set<StemName>(),
     placements: new Map<StemName, StemPlacement>(),
+    pendingPlacements: new Map(),
     imports: new Map<StemName, Promise<boolean>>()
   })
 }
@@ -96,8 +98,44 @@ async function openStemFile(stem: StemFile): Promise<AudioImportFile | null> {
   return window.silverdaw.readAudioFile(filePath)
 }
 
-/** Import a single stem into the library (and, for timeline jobs, place it on a
- *  new track). Returns true when the stem was imported. */
+async function placeImportedStem(job: StemJob, stem: StemName, audio: LibraryItem, name: string): Promise<void> {
+  const { jobId, target, controller: { signal } } = job
+  const fields = `job=${jobId} stem=${stem} requested=${job.requested.length}`
+  const started = performance.now()
+  try {
+    const result = await placeStemClip(target, audio, STEM_LABELS[stem], name, signal)
+    job.placements.set(stem, result)
+    if (signal.aborted) return
+    if (result.status === 'unconfirmed') {
+      result.onConfirmed = (ok) => {
+        log.info('stem-perf', `late-placement ${fields} placed=${ok} durationMs=${(performance.now() - started).toFixed(1)}`)
+        setStemImportStatus(jobId, stem, ok ? 'placed' : 'library')
+      }
+    }
+    if (result.status === 'failed') log.error('stems', `Could not place ${stem} on the timeline`)
+    setStemImportStatus(jobId, stem, result.status === 'failed' ? 'library' : result.status)
+  } catch (error) {
+    log.error('stems', `Could not place ${stem}: ${String(error)}`)
+    if (!signal.aborted) setStemImportStatus(jobId, stem, 'library')
+  } finally {
+    log.info('stem-perf', `placement ${fields} durationMs=${(performance.now() - started).toFixed(1)}`)
+  }
+}
+
+// Only track creation is ordered. File reads, library imports and engine acknowledgements can overlap.
+async function flushPlacements(job: StemJob, final = false): Promise<void> {
+  const started: Promise<void>[] = []
+  for (const stem of job.requested) {
+    if (job.controller.signal.aborted || (!final && !job.imported.has(stem))) break
+    const pending = job.pendingPlacements.get(stem)
+    if (!pending) continue
+    job.pendingPlacements.delete(stem)
+    started.push(placeImportedStem(job, stem, pending.audio, pending.name))
+  }
+  await Promise.all(started)
+}
+
+/** Import a stem and queue its timeline placement, if requested. */
 async function performStemImport(
   job: StemJob,
   stemFile: StemFile
@@ -137,26 +175,18 @@ async function performStemImport(
       log.error('stems', `could not read stem file ${filePath}`)
       return false
     }
-    const label = STEM_LABELS[stem]
-    const name = `${label} ${STEM_NAME_SEPARATOR} ${target.sourceName}`
+    const name = `${STEM_LABELS[stem]} ${STEM_NAME_SEPARATOR} ${target.sourceName}`
     finishStep('library-import')
     delegatedImport = true
     const itemId = await importAudioIntoLibrary(opened, {
       signal,
       attribution: stemFile.attribution,
       kind: 'stem',
-      // Name mirrors the stem's track name ("<part> — <source>") so the library
-      // item reads as a distinct, source-tagged file. The leading part (before
-      // the first " — ") is what the info dialog extracts as the stem type.
       name,
       derivedFrom: {
         sourceItemId: target.sourceItemId,
         sourceClipId: target.clipId,
-        // The separation extracted [inMs, …) of the source, so the stem WAV begins
-        // at source-time `inMs`. Recording it here (a) lets the backend shift the
-        // inherited beat grid onto the stem's timeline and (b) keeps provenance
-        // accurate. Stem clip placement still uses inMs 0 (only library-clips read
-        // this for placement), so the stem plays from its own start.
+        // WAV sample zero corresponds to this offset in the source beat grid.
         inMs: target.sourceInMs ?? 0,
         durationMs: 0
       },
@@ -183,20 +213,7 @@ async function performStemImport(
     job.imported.add(stem)
     inheritSourceAnalysis(library, itemId, sourceItem, (target.sourceInMs ?? 0) / 1000)
 
-    if (target.clipId !== undefined) {
-      finishStep('placement')
-      const placementStarted = started
-      const result = await placeStemClip(target, audio, label, name, signal)
-      job.placements.set(stem, result)
-      if (result.status === 'unconfirmed') {
-        const { jobId } = job
-        result.onConfirmed = (ok) => {
-          log.info('stem-perf', `late-placement ${fields} placed=${ok} durationMs=${(performance.now() - placementStarted).toFixed(1)}`)
-          setStemImportStatus(jobId, stem, ok ? 'placed' : 'library')
-        }
-      }
-      if (result.status === 'failed' && !signal.aborted) log.error('stems', `Could not place ${stem} on the timeline`)
-    }
+    if (target.clipId !== undefined) job.pendingPlacements.set(stem, { audio, name })
     return true
   } catch (err) {
     log.error('stems', `failed to import stem ${stem}: ${err instanceof Error ? err.message : String(err)}`)
@@ -216,7 +233,8 @@ function startStemImport(job: StemJob, stemFile: StemFile, source: 'partial' | '
   const fields = `job=${job.jobId} stem=${stemFile.stem} source=${source} requested=${job.requested.length}`
   log.info('stem-perf', `import-start ${fields} inFlight=${job.imports.size + 1}`)
   setStemImportStatus(job.jobId, stemFile.stem, 'adding')
-  const tracked = performStemImport(job, stemFile).then((imported) => {
+  const tracked = performStemImport(job, stemFile).then(async (imported) => {
+    if (imported && job.target.clipId !== undefined) await flushPlacements(job)
     job.imports.delete(stemFile.stem)
     const placement = job.placements.get(stemFile.stem)?.status
     log.info(
@@ -224,9 +242,8 @@ function startStemImport(job: StemJob, stemFile: StemFile, source: 'partial' | '
       `import ${fields} imported=${imported} placement=${placement ?? 'none'} aborted=${job.controller.signal.aborted} ` +
         `count=${job.imported.size} durationMs=${(performance.now() - started).toFixed(1)}`
     )
-    if (!job.controller.signal.aborted) {
-      const status = placement === 'placed' || placement === 'unconfirmed' ? placement : 'library'
-      setStemImportStatus(job.jobId, stemFile.stem, imported ? status : 'retry')
+    if (!job.controller.signal.aborted && (!imported || job.target.clipId === undefined)) {
+      setStemImportStatus(job.jobId, stemFile.stem, imported ? 'library' : 'retry')
     }
     return imported
   })
@@ -264,6 +281,8 @@ export async function createTracksFromStems(payload: StemReadyPayload): Promise<
   for (const stemFile of pending) {
     await startStemImport(job, stemFile, 'ready')
   }
+  // A missing or twice-failed earlier stem must not block the remaining tracks.
+  await flushPlacements(job, true)
   if (job.controller.signal.aborted) return
 
   const onTimeline = job.target.clipId !== undefined

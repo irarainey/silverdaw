@@ -154,6 +154,29 @@ describe('quality model downloads', () => {
     expect(models.qualityInstalled.value).toBe(true)
   })
 
+  it('keeps a queued rhythm transfer when separation cancels before vocals finish', async () => {
+    const vocal = deferred<EnsureStemModelResult>()
+    const rhythm = deferred<EnsureStemModelResult>()
+    api.ensureVocalPack.mockReturnValueOnce(vocal.promise)
+    api.ensureRhythmPack.mockReturnValueOnce(rhythm.promise)
+    const { useStemQualityModels } = await import('@/lib/stems/useStemQualityModels')
+    const { MODEL_SOURCES } = await import('@/lib/stems/stemModelSources')
+    const models = useStemQualityModels()
+    const preferences = models.downloadQualityModels()
+    await vi.waitFor(() => expect(api.ensureVocalPack).toHaveBeenCalledOnce())
+    expect(api.ensureRhythmPack).not.toHaveBeenCalled()
+    const other = MODEL_SOURCES.rhythmPack.download(missing)
+    const result = other.ensure()
+    other.cancel()
+    expect(api.cancelRhythmPackDownload).not.toHaveBeenCalled()
+    expect(await result).toMatchObject({ ok: false })
+    rhythm.resolve({ ok: true })
+    vocal.resolve({ ok: true })
+    await preferences
+    expect(models.qualityError.value).toBeNull()
+    expect(api.ensureRhythmPack).toHaveBeenCalledOnce()
+  })
+
   it('shares an active download with other model-source consumers', async () => {
     const pending = deferred<EnsureStemModelResult>()
     api.ensureVocalPack.mockReturnValueOnce(pending.promise)

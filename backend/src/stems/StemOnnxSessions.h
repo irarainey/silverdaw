@@ -2,6 +2,7 @@
 
 #include <map>
 #include <memory>
+#include <tuple>
 #include <vector>
 
 #include "StemGpuFallback.h"
@@ -41,15 +42,19 @@ public:
     bool singleGpuModel() const noexcept { return provider.singleGpuModel(lowMemoryRetry); }
     void preload(const StemModelPass& pass, size_t tensorCount);
     void releasePreloaded(const juce::File& vocal = {}, const juce::File& rhythm = {}) noexcept;
+    void invalidate(const juce::String& kind) noexcept;
 
     // Returns inference time in milliseconds, excluding model loading.
     double run(const StemModelPass& pass, int chunk, const Ort::Value* inputs,
                Ort::Value* outputs, size_t tensorCount);
 
 private:
+    using FileStamp = std::tuple<juce::uint64, juce::int64, juce::int64>;
     struct Model
     {
         juce::File file;
+        FileStamp graph, weights;
+        bool matches(const StemModelPass& pass) const;
         bool speculative = false;
         std::unique_ptr<Ort::Session> session;
         std::vector<Ort::AllocatedStringPtr> names;

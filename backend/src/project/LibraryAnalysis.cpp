@@ -11,8 +11,10 @@
 
 #include <juce_events/juce_events.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -591,28 +593,31 @@ void inheritAnalysisFromSource(const juce::String& itemId, const juce::String& s
     const bool variableTempo = static_cast<bool>(grid.getProperty(juce::Identifier{"variableTempo"}, false));
     const juce::String key = source.getProperty(juce::Identifier{"key"}, juce::String{}).toString();
 
+    const double durationMs = projectState.getLibraryItemDurationMs(itemId);
+    const double durationSec = durationMs / 1000.0;
+    const auto inWindow = [durationSec](double beat)
+    {
+        return beat >= 0.0 && (durationSec <= 0.0 || beat <= durationSec);
+    };
     std::vector<double> beats;
     if (const auto beatsVar = grid.getProperty(juce::Identifier{"beats"}); beatsVar.isArray())
     {
         if (auto* arr = beatsVar.getArray())
         {
-            beats.reserve(static_cast<size_t>(arr->size()));
             for (const auto& b : *arr)
             {
                 const double shifted = static_cast<double>(b) - windowStartSec;
-                if (shifted >= 0.0) beats.push_back(shifted);
+                if (inWindow(shifted)) beats.push_back(shifted);
             }
         }
     }
 
-    // A window that begins after the source's last detected beat drops every
-    // shifted beat, leaving `beats` empty even though the inherited (bpm, anchor)
-    // fully describe the grid. Without any beats the renderer's marker gate hides
-    // the grid entirely, so synthesise a rigid grid across the stem's own window
-    // from the same (bpm, anchor) the markers are drawn from. In-window beats are
-    // preserved as-is so a variable-tempo source keeps its detected phrasing.
+    // Extrapolate past the last detection, but never include a fallback beat outside the window.
     if (beats.empty() && bpm > 0.0)
-        beats = buildRigidBeatGrid(bpm, beatAnchorSec, projectState.getLibraryItemDurationMs(itemId));
+    {
+        beats = buildRigidBeatGrid(bpm, beatAnchorSec, durationMs);
+        beats.erase(std::remove_if(beats.begin(), beats.end(), std::not_fn(inWindow)), beats.end());
+    }
 
     if (key.isNotEmpty()) projectState.setLibraryItemKey(itemId, key);
     // Record the window's musical length while the source's grid is in hand. Every
@@ -631,8 +636,7 @@ void inheritAnalysisFromSource(const juce::String& itemId, const juce::String& s
     // derived item spans the whole source and the two are the same number.
     const double recordedWindowMs =
         static_cast<double>(stem.getProperty(juce::Identifier{"sourceDurationMs"}, 0.0));
-    const double windowMs = recordedWindowMs > 0.0 ? recordedWindowMs
-                                                   : projectState.getLibraryItemDurationMs(itemId);
+    const double windowMs = recordedWindowMs > 0.0 ? recordedWindowMs : durationMs;
     const bool isStem = stem.getProperty("kind").toString() == "stem";
     const int stemRate = isStem ? static_cast<int>(stem.getProperty("sampleRate", 0)) : 0;
     if (!isStem || stemRate > 0)

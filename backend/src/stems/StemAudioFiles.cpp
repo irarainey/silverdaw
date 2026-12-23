@@ -151,12 +151,10 @@ juce::String stemFileName(const StemSeparationRequest& request, const juce::Stri
     return title + suffix;
 }
 
-void cacheStemWaveform(StemResultFile& stem, const PeaksCache& cache)
+namespace
 {
-    // Read the final 24-bit samples on the worker, not a full PCM copy in Electron.
-    juce::AudioFormatManager formats;
-    formats.registerFormat(new juce::WavAudioFormat(), true);
-    const auto peaks = waveform::computePeaks(stem.file, formats);
+void cacheStemWaveform(StemResultFile& stem, const PeaksCache& cache, const waveform::PeaksResult& peaks)
+{
     if (peaks.peaks.empty()) return;
     cache.store(stem.file, peaks);
     const auto file = cache.getCacheFilePath(stem.file, peaks.peaksPerSecond);
@@ -169,6 +167,7 @@ void cacheStemWaveform(StemResultFile& stem, const PeaksCache& cache)
     stem.peakCount = peaks.bucketsPerLane();
     stem.peaksPerSecond = effectivePeaksPerSecond(peaks);
 }
+} // namespace
 
 juce::File StemWavOutputs::stage(const juce::File& outputFile)
 {
@@ -202,20 +201,39 @@ void writeStemWav(const juce::File& tempFile, const juce::AudioBuffer<float>& bu
         throw StemSeparationError(StemFailureCode::Io, "Failed writing stem: " + tempFile.getFullPathName());
 }
 
-void StemWavOutputs::publish(const StemResultFile& stem, const StemCancelFn& shouldCancel,
-                            const StemReadyFn& onReady)
+void StemWavOutputs::publish(StemResultFile stem, const StemCancelFn& shouldCancel,
+                            const StemReadyFn& onReady, const PeaksCache* cache)
 {
     const auto& tempFile = pending.at(stem.file).getFile();
     throwIfStemCancelled(shouldCancel);
     // JUCE finalises the header and flushes buffered writes during destruction.
     verifyStemWav(tempFile, stem);
+    waveform::PeaksResult peaks;
+    if (cache != nullptr)
+    {
+        juce::AudioFormatManager formats;
+        formats.registerFormat(new juce::WavAudioFormat(), true);
+        peaks = waveform::computePeaks(tempFile, formats, waveform::kDefaultPeaksPerSecond, shouldCancel);
+    }
     const auto& tempPath = tempFile.getFullPathName();
     const auto& outputPath = stem.file.getFullPathName();
     throwIfStemCancelled(shouldCancel);
     // Same-directory rename, without replacing an existing stem on a name collision.
     if (! ::MoveFileExW(tempPath.toWideCharPointer(), outputPath.toWideCharPointer(), MOVEFILE_WRITE_THROUGH))
         throw StemSeparationError(StemFailureCode::Io, "Could not finalise stem output: " + outputPath);
+    // Cache keys require the final path. Keep ownership until the handoff.
+    bool delivered = false;
+    const juce::ScopeGuard rollback{[&]
+    {
+        if (delivered) return;
+        if (stem.peaksFile != juce::File() && !stem.peaksFile.deleteFile())
+            log::warn("stems", "Could not remove unpublished waveform for " + outputPath);
+        if (!stem.file.deleteFile()) log::warn("stems", "Could not remove unpublished stem " + outputPath);
+    }};
+    if (cache != nullptr) cacheStemWaveform(stem, *cache, peaks);
+    throwIfStemCancelled(shouldCancel);
     onReady(stem);
+    delivered = true;
 }
 
 } // namespace silverdaw

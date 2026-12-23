@@ -36,8 +36,12 @@
 
 - Fixed crashes and silent stems on some graphics cards.
 - Switching GPU providers works after a DirectML failure.
-- Cancelling a model download in Preferences no longer interrupts a shared
-  download in the stem dialog.
+- Cancelling a model download no longer interrupts another request for it.
+- Stem tracks appear in the order shown in the stem dialog.
+- Short stems no longer include beat markers past the end of the audio.
+- Cancelling separation discards unpublished stem files.
+- Removing or replacing a stem model releases its cached session.
+- Cancelling GPU model loading responds sooner.
 - Stems stay in sync with trimmed clips and keep their pitch, warp and reverse
   settings.
 - Stem separation no longer cuts off audio at the start or end of a clip.

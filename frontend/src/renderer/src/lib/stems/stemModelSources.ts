@@ -72,17 +72,25 @@ function shareModelDownload(source: ModelIpc): StemModelSource {
     download({ totalBytes, presentBytes }) {
       let notify: ((progress: StemModelDownloadProgress) => void) | undefined
       const listener = (progress: StemModelDownloadProgress): void => notify?.(progress)
-      let detach: () => void
+      let owned: Transfer | undefined
+      let detach: (() => void) | undefined
+      function reserve(): Transfer {
+        if (owned) return owned
+        pending ??= { listeners: new Set() }
+        owned = pending
+        owned.listeners.add(listener)
+        return owned
+      }
       return {
         totalBytes,
         presentBytes,
+        reserve,
         onProgress(handler) {
           notify = handler
           return () => { notify = undefined }
         },
         ensure() {
-          const transfer: Transfer = pending ??= { listeners: new Set() }
-          transfer.listeners.add(listener)
+          const transfer = reserve()
           const detached = new Promise<EnsureStemModelResult>((resolve) => {
             detach = () => resolve({ ok: false, error: 'Cancelled' })
           })
@@ -91,14 +99,13 @@ function shareModelDownload(source: ModelIpc): StemModelSource {
           return Promise.race([transfer.result, detached])
         },
         cancel() {
-          if (!pending?.listeners.delete(listener)) return
-          if (pending.listeners.size) {
-            detach()
+          if (!owned || !owned.listeners.delete(listener)) return
+          if (owned.listeners.size || pending !== owned) {
+            detach?.()
             return
           }
-          // The final owner waits for main to acknowledge cancellation before retrying.
-          dispose(pending)
-          source.cancel()
+          dispose(owned)
+          if (owned.result) source.cancel()
         }
       }
     }

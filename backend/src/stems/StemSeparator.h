@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <juce_core/juce_core.h>
@@ -212,9 +213,10 @@ class StemSeparator
   public:
     virtual ~StemSeparator() = default;
 
-    // Message thread: only while the actual separation slot is idle.
+    // Message thread: speculative loads are scheduled only while separation is idle.
     void preloadAsync(StemSeparationRequest request, juce::ThreadPool& pool);
     void cancelPreload(const juce::String& jobId, juce::ThreadPool& pool);
+    void invalidateModelAsync(const juce::String& kind, juce::ThreadPool& pool);
     void claimPreload(const StemSeparationRequest& request, const std::atomic<bool>& cancelFlag);
 
     // Worker only: hand over the session cache, including on an early decode failure.
@@ -226,7 +228,8 @@ class StemSeparator
             if (report) report({"load-model", 0.0, "preload"});
             lock.lock();
         }
-        return juce::ScopeGuard{[this] { releasePreloadedModels(); }};
+        // A queued model removal must not destroy sessions during inference.
+        return juce::ScopeGuard{[this, held = std::move(lock)] { releasePreloadedModels(); }};
     }
 
     // Runs synchronously on the caller's worker thread. Returns the written
@@ -241,6 +244,7 @@ class StemSeparator
   protected:
     virtual int preloadModels(const StemSeparationRequest& /*request*/, const StemPreloadStopFn& /*stop*/) { return 0; }
     virtual void releasePreloadedModels() noexcept {}
+    virtual void invalidateModel(const juce::String& /*kind*/) noexcept {}
 
   private:
     juce::String pickerJobId;

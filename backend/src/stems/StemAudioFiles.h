@@ -26,7 +26,6 @@ juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double
 juce::String stemFileName(const StemSeparationRequest& request, const juce::String& stem);
 void writeStemWav(const juce::File& tempFile, const juce::AudioBuffer<float>& buffer,
                   const StemCancelFn& shouldCancel);
-void cacheStemWaveform(StemResultFile& stem, const PeaksCache& cache);
 
 // One separation attempt owns the temporary WAVs until their partial notifications.
 // Unwinding a cancelled or failed job discards only unpublished files.
@@ -34,7 +33,8 @@ class StemWavOutputs
 {
   public:
     juce::File stage(const juce::File& outputFile);
-    void publish(const StemResultFile& stem, const StemCancelFn& shouldCancel, const StemReadyFn& onReady);
+    void publish(StemResultFile stem, const StemCancelFn& shouldCancel, const StemReadyFn& onReady,
+                 const PeaksCache* cache = nullptr);
 
   private:
     std::map<juce::File, juce::TemporaryFile> pending;

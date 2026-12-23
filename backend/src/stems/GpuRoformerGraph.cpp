@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "StemGpuFallback.h"
 #include "StemRunCancellation.h"
+#include "StemStepTimer.h"
 
 #include <algorithm>
 #include <onnxruntime_session_options_config_keys.h>
@@ -267,7 +268,8 @@ void addOpenVinoGelu(Writer& target, Reader op)
     attr.add_int32(attributeType, 3); // AttributeProto::STRING
 }
 
-void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu gpu)
+void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu gpu,
+                   const StemCancelFn& shouldCancel)
 {
     Writer target(model, graph);
     const bool openVino = gpu == RoformerGpu::OpenVINO;
@@ -275,6 +277,7 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
     int vocalAttentionIndex = 0;
     while (source.next())
     {
+        throwIfStemCancelled(shouldCancel);
         // All GraphProto fields in these exports are strings or messages.
         const auto tag = source.tag();
         const auto bytes = source.get_view();
@@ -332,8 +335,10 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
 }
 } // namespace
 
-std::string detail::optimiseRoformerGraph(std::string_view model, RoformerPack pack, RoformerGpu gpu)
+std::string detail::optimiseRoformerGraph(std::string_view model, RoformerPack pack, RoformerGpu gpu,
+                                          const StemCancelFn& shouldCancel)
 {
+    throwIfStemCancelled(shouldCancel);
     Reader source(model.data(), model.size());
     std::string bytes;
     // Leave space for the extra nodes without reallocating the embedded rhythm weights.
@@ -346,7 +351,7 @@ std::string detail::optimiseRoformerGraph(std::string_view model, RoformerPack p
         source.next();
         if (source.tag() == graph)
         {
-            optimiseGraph(target, source.get_message(), pack, gpu);
+            optimiseGraph(target, source.get_message(), pack, gpu, shouldCancel);
             continue;
         }
         if (pack == RoformerPack::Vocals && source.tag() == opsetImport)
@@ -368,32 +373,53 @@ std::string detail::optimiseRoformerGraph(std::string_view model, RoformerPack p
 
 namespace
 {
-std::string readVerifiedGraph(const juce::File& file, const Export& spec, RoformerPack pack, RoformerGpu gpu)
+std::string readVerifiedGraph(const juce::File& file, const Export& spec, const StemCancelFn& shouldCancel)
 {
+    throwIfStemCancelled(shouldCancel);
     juce::FileInputStream stream(file);
     if (!stream.openedOk() || stream.getTotalLength() != spec.bytes)
         return {};
 
-    std::string source(static_cast<size_t>(spec.bytes), '\0');
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &hash, nullptr, 0, nullptr, 0, 0) != 0) return {};
+    const juce::ScopeGuard release{[&] { BCryptDestroyHash(hash); }};
+    constexpr int blockBytes = 4 * 1024 * 1024;
+    std::string source;
+    source.reserve(static_cast<size_t>(spec.bytes));
+    for (int offset = 0; offset < spec.bytes; offset += blockBytes)
+    {
+        throwIfStemCancelled(shouldCancel);
+        const int count = std::min(blockBytes, spec.bytes - offset);
+        source.resize(static_cast<size_t>(offset + count));
+        auto* block = source.data() + offset;
+        if (stream.read(block, count) != count) return {};
+        throwIfStemCancelled(shouldCancel);
+        if (BCryptHashData(hash, reinterpret_cast<PUCHAR>(block), static_cast<ULONG>(count), 0) != 0) return {};
+    }
     std::array<UCHAR, 32> digest{};
-    if (stream.read(source.data(), spec.bytes) != spec.bytes ||
-        BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(source.data()),
-                   static_cast<ULONG>(spec.bytes), digest.data(), static_cast<ULONG>(digest.size())) != 0 ||
+    if (BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) != 0 ||
         juce::String::toHexString(digest.data(), static_cast<int>(digest.size()), 0) != spec.sha256)
         return {};
-
-    return detail::optimiseRoformerGraph(source, pack, gpu);
+    return source;
 }
 } // namespace
 
 std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::SessionOptions& options,
                                                    const juce::File& file, RoformerPack pack, RoformerGpu gpu,
-                                                   const std::function<bool()>& shouldCancel)
+                                                   const std::function<bool()>& shouldCancel,
+                                                   const juce::String& jobId)
 {
     const auto& spec = pack == RoformerPack::Vocals ? vocalExport : rhythmExport;
     const bool openVino = gpu == RoformerGpu::OpenVINO;
     const auto label = (openVino ? "OpenVINO " : "DirectML ") + juce::String(spec.name) + " graph";
-    const auto model = readVerifiedGraph(file, spec, pack, gpu);
+    const auto model = [&]
+    {
+        const StemStepTimer timer(jobId, "gpu-graph",
+                                  "model=" + juce::String(spec.name) + " bytes=" + juce::String(spec.bytes));
+        const juce::ScopeGuard finish{[&] { timer.finish(); }};
+        const auto source = readVerifiedGraph(file, spec, shouldCancel);
+        return source.empty() ? std::string{} : detail::optimiseRoformerGraph(source, pack, gpu, shouldCancel);
+    }();
     throwIfStemCancelled(shouldCancel);
     if (model.empty())
     {

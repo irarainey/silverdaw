@@ -17,6 +17,16 @@ namespace
 {
 using Clock = std::chrono::steady_clock;
 
+auto fileStamp(const juce::File& file)
+{
+    return std::make_tuple(file.getFileIdentifier(), file.getSize(), file.getLastModificationTime().toMilliseconds());
+}
+
+juce::File vocalWeights(const juce::File& graph)
+{
+    return graph.getSiblingFile(graph.getFileName() + ".data");
+}
+
 double elapsedMs(Clock::time_point start)
 {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -31,7 +41,7 @@ std::unique_ptr<Ort::Session> createStemSession(Ort::Env& env, const Ort::Sessio
     {
         const auto pack = pass.model == "vocals" ? stems::RoformerPack::Vocals : stems::RoformerPack::Rhythm;
         const auto gpu = provider.isOpenVino() ? stems::RoformerGpu::OpenVINO : stems::RoformerGpu::DirectML;
-        if (auto session = stems::tryGpuRoformerSession(env, options, pass.file, pack, gpu, pass.shouldCancel))
+        if (auto session = stems::tryGpuRoformerSession(env, options, pass.file, pack, gpu, pass.shouldCancel, pass.jobId))
             return session;
     }
 #endif
@@ -184,10 +194,29 @@ bool StemOnnxSessions::configure(bool requestGpu)
     return usesGpu;
 }
 
+bool StemOnnxSessions::Model::matches(const StemModelPass& pass) const
+{
+    return session && file == pass.file && graph == fileStamp(file) &&
+           (pass.model != "vocals" || weights == fileStamp(vocalWeights(file)));
+}
+
+void StemOnnxSessions::invalidate(const juce::String& kind) noexcept
+{
+    for (auto it = models.begin(); it != models.end();)
+    {
+        const auto& name = it->first;
+        if ((kind == "vocalPack" && name == "vocals") || (kind == "rhythmPack" && name == "rhythm") ||
+            (kind == "htdemucs" && name.startsWith("htdemucs-")))
+            it = models.erase(it);
+        else
+            ++it;
+    }
+}
+
 void StemOnnxSessions::preload(const StemModelPass& pass, size_t tensorCount)
 {
     const auto it = models.find(pass.model);
-    if (it != models.end() && it->second.session && it->second.file == pass.file) return;
+    if (it != models.end() && it->second.matches(pass)) return;
     const auto warm = [&] { load(pass, 0, tensorCount, false).speculative = true; };
     if (!tryWindowsML(pass, warm)) warm();
 }
@@ -244,13 +273,16 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
 {
     const auto started = Clock::now();
     auto& model = models[pass.model];
-    const bool cached = model.session && model.file == pass.file;
+    // Pin the same weights across a pass; only probe files at handoff or first use.
+    const bool cached = chunk > 1 ? model.session && model.file == pass.file : model.matches(pass);
     if (!cached)
     {
         if (!retry && pass.onModelState) pass.onModelState(StemModelState::Loading, gpuProvider());
         model = {};
         Model loaded;
         loaded.file = pass.file;
+        loaded.graph = fileStamp(pass.file);
+        if (pass.model == "vocals") loaded.weights = fileStamp(vocalWeights(pass.file));
         loaded.session = createStemSession(env, options, pass, provider);
 #ifdef SILVERDAW_WINDOWS_ML
         if (provider.windowsML.isNotEmpty())

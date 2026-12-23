@@ -108,7 +108,7 @@ function registerModel(
   const managed = new ModelStore({ manifest, modelDir: join(root, manifest.id) })
   const override = (): string | undefined => sanitiseStemModelDir(prefs.get().paths[pathKey])
   const effectiveDir = (): string => override() ?? managed.directory
-  let download: AbortController | null = null
+  let download: { controller: AbortController; settled: Promise<void> } | null = null
   let removing = false
 
   const getState = timedModelAction(manifest, 'check', async (): Promise<StemModelState> => {
@@ -147,18 +147,27 @@ function registerModel(
   ipcMain.handle(channels.locate, (_evt, dir: unknown) => locate(dir))
 
   const ensure = timedModelAction(manifest, 'download', async (trace): Promise<EnsureStemModelResult> => {
-    if (download) return { ok: false, error: 'A model download is already in progress.' }
+    if (download && !download.controller.signal.aborted) {
+      return { ok: false, error: 'A model download is already in progress.' }
+    }
     if (removing) return { ok: false, error: 'The model is being removed.' }
-    download = new AbortController()
-    const transfer = { receivedBytes: 0, files: new Set<number>(), signal: download.signal }
+    const previous = download
+    const controller = new AbortController()
+    let finish!: () => void
+    download = { controller, settled: new Promise<void>((resolve) => { finish = resolve }) }
+    const transfer = { receivedBytes: 0, files: new Set<number>(), signal: controller.signal }
     trace.transfer = transfer
     try {
+      // Reserve the retry now, but don't touch the previous transfer's partial files.
+      if (previous) await previous.settled
+      if (controller.signal.aborted) return { ok: false, error: 'Cancelled' }
       await managed.ensureDownloaded((progress) => {
+        if (controller.signal.aborted) return
         transfer.receivedBytes = progress.receivedBytes
         transfer.files.add(progress.fileIndex)
         const win = ctx.getMainWindow()
         if (win && !win.isDestroyed()) win.webContents.send(channels.progress, progress)
-      }, download.signal)
+      }, controller.signal)
       if (prefs.get().paths[pathKey] !== undefined) {
         prefs.get().paths[pathKey] = undefined
         prefs.flushSaveSync()
@@ -170,11 +179,12 @@ function registerModel(
       }
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     } finally {
-      download = null
+      if (download.controller === controller) download = null
+      finish()
     }
   })
   ipcMain.handle(channels.ensure, ensure)
-  ipcMain.on(channels.cancel, () => download?.abort())
+  ipcMain.on(channels.cancel, () => download?.controller.abort())
 
   const remove = timedModelAction(manifest, 'remove', async (): Promise<RemoveStemModelResult> => {
     if (override()) return { ok: false, error: 'Silverdaw cannot remove a model you located.' }

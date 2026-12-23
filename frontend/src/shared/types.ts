@@ -220,7 +220,7 @@ export const DEFAULT_MIDI_DEVICE_PREFERENCES: Readonly<MidiDevicePreferences> = 
 
 // ─── Stem-separation model store (download-on-first-use) ──────────────────────
 
-export type StemModelKind = 'vocalPack' | 'rhythmPack' | 'htdemucs'
+export type { StemModelKind } from './bridge/outbound'
 export type RemoveStemModelResult = { ok: true } | { ok: false; error: string }
 
 /** Fast presence summary for the stem-separation model, returned to the renderer. */

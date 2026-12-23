@@ -15,7 +15,8 @@ namespace
 constexpr int kChunkSamples = 1 << 15; // 32 768 samples per disk read
 }
 
-PeaksResult computePeaks(const juce::File& file, juce::AudioFormatManager& formatManager, int peaksPerSecond)
+PeaksResult computePeaks(const juce::File& file, juce::AudioFormatManager& formatManager, int peaksPerSecond,
+                         const std::function<bool()>& shouldCancel)
 {
     const auto startMs = juce::Time::getMillisecondCounterHiRes();
     silverdaw::log::info("waveform", "compute start " + file.getFileName() + " ppS=" + juce::String(peaksPerSecond));
@@ -88,6 +89,7 @@ PeaksResult computePeaks(const juce::File& file, juce::AudioFormatManager& forma
 
     while (readPos < totalSamples)
     {
+        if (shouldCancel && shouldCancel()) return {};
         const int toRead = static_cast<int>(juce::jmin(static_cast<juce::int64>(kChunkSamples), totalSamples - readPos));
         if (!reader->read(&buffer, 0, toRead, readPos, true, true))
         {

@@ -158,6 +158,7 @@ class OnnxStemSeparator : public StemSeparator
     }
 
     void releasePreloadedModels() noexcept override { sessions.releasePreloaded(); }
+    void invalidateModel(const juce::String& kind) noexcept override { sessions.invalidate(kind); }
 
     StemSeparationResult separate(const StemSeparationRequest& request,
                                   const StemProgressFn& report,
@@ -318,10 +319,8 @@ class OnnxStemSeparator : public StemSeparator
             const StemStepTimer timer(request.jobId, "publish", "stem=" + file.stem + " files=1");
             outputs.publish(file, shouldCancel, [&](const StemResultFile& published)
             {
-                auto& ready = result.stems.emplace_back(published);
-                cacheStemWaveform(ready, peaks);
-                onStemReady(ready);
-            });
+                onStemReady(result.stems.emplace_back(published));
+            }, &peaks);
             timer.finish();
         };
         // Only the job thread reports progress and publishes files.

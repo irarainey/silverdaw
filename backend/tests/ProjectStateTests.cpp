@@ -2322,7 +2322,12 @@ void testStemFollowsOffGridTrim()
                 && state.setLibraryItemBpm("src", 120.0), "source has a trusted tempo");
     require(state.addLibraryItem("stem", "C:\\audio\\stem.wav", "stem.wav", 12020, 44100, 2,
                                  "", "", "stem", "Drums", "src", "clip", 0.0, 0.0), "trimmed stem adds");
+    require(state.setLibraryItemBeats("src", {0.0, 0.51, 12.0, 12.5, 29.5}), "source has detected beats");
     silverdaw::inheritAnalysisFromSource("stem", "src", engine, state, bridge);
+    const auto stem = state.getTree().getChildWithName("LIBRARY").getChildWithProperty("id", "stem");
+    const auto beats = stem.getProperty("beats");
+    require(beats.isArray() && beats.size() == 3, "only beats within the stem survive");
+    requireNear(static_cast<double>(beats[1]), 0.51, 1e-6, "keep detected phrasing");
     require(state.getLibraryItemMusicalBeats("stem") == 0, "24.04 beats must not round to 24");
     for (const auto* id : {"src", "stem"})
     {

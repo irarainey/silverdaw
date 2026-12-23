@@ -16,7 +16,7 @@ vi.mock('electron', () => ({
   app: { getPath: () => home, getName: () => 'silverdaw' },
   ipcMain: {
     handle: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn),
-    on: vi.fn()
+    on: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn)
   }
 }))
 vi.mock('@main/log', () => ({ logMain: vi.fn() }))
@@ -96,6 +96,22 @@ describe('stem model removal IPC', () => {
       expect(await readFile(join(target, vocal.files[0].fileName), 'utf8')).toBe('x')
     }
   )
+
+  it('waits for aborted file cleanup before starting a retry', async () => {
+    let finish!: () => void
+    const ensure = vi.spyOn(ModelStore.prototype, 'ensureDownloaded')
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+      .mockResolvedValue(undefined)
+    const first = invoke(channels.ensureVocalPack)
+    invoke(channels.cancelVocalPackDownload)
+    const retry = invoke(channels.ensureVocalPack)
+    expect(await invoke(channels.ensureVocalPack)).toMatchObject({ ok: false })
+    expect(ensure).toHaveBeenCalledOnce()
+    finish()
+    await first
+    expect(await retry).toEqual({ ok: true })
+    expect(ensure).toHaveBeenCalledTimes(2)
+  })
 
   it('does not remove files while a download is in flight', async () => {
     await seedVocal(dir)

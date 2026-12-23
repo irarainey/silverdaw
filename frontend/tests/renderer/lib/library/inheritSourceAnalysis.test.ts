@@ -42,6 +42,24 @@ describe('inheritSourceAnalysis', () => {
     expect(args[3]).toEqual([0.3, 0.8, 1.3])
   })
 
+  it('trims both ends of a short stem without moving its beat phase', () => {
+    const { library, setItemAnalysis } = makeLibrary(8000)
+    const source = { bpm: 120, beats: [9, 10, 10.51, 18, 18.5, 299], beatAnchorSec: 0.25 }
+    inheritSourceAnalysis(library, 'stem-1', source as never, 10)
+    const [, , anchor, beats] = setItemAnalysis.mock.calls[0] as SetItemAnalysisArgs
+    expect(anchor).toBe(-9.75)
+    expect(beats).toEqual([0, 10.51 - 10, 8])
+  })
+
+  it('keeps the phase without inventing a beat beyond a sub-beat window', () => {
+    const { library, setItemAnalysis } = makeLibrary(100)
+    const source = { bpm: 120, beats: [1, 1.5], beatAnchorSec: 1 }
+    inheritSourceAnalysis(library, 'stem-1', source as never, 1.25)
+    const [, , anchor, beats] = setItemAnalysis.mock.calls[0] as SetItemAnalysisArgs
+    expect(anchor).toBe(-0.25)
+    expect(beats).toEqual([])
+  })
+
   it('synthesises a phase-aligned grid when the window starts past the last beat', () => {
     // Source beats end at 59.6 s but the stem window starts at 77.9 s, so every
     // shifted beat is negative and dropped — the regression that hid the markers.

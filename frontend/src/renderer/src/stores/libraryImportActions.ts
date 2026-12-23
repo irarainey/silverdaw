@@ -81,8 +81,10 @@ export const importActions = {
       }
       // Keep full-precision BPM; display rounding would drift in beat math.
       item.bpm = bpm
-      item.beatAnchorSec = beats.length > 0 ? beatAnchorSec : undefined
-      item.beats = beats.length > 0 ? beats.slice() : undefined
+      // A derived window can lie entirely between two beats and still have a known phase.
+      const hasGrid = beats.length > 0 || (!align && item.derivedFrom != null)
+      item.beatAnchorSec = hasGrid ? beatAnchorSec : undefined
+      item.beats = hasGrid ? beats.slice() : undefined
       item.variableTempo = variableTempo || undefined
       // Backend hint refreshes on reanalysis; explicit `audioType` still wins.
       item.lowConfidence = lowConfidence === true ? true : undefined

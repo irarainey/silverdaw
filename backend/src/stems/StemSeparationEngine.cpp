@@ -230,6 +230,15 @@ void StemSeparator::cancelPreload(const juce::String& jobId, juce::ThreadPool& p
     });
 }
 
+void StemSeparator::invalidateModelAsync(const juce::String& kind, juce::ThreadPool& pool)
+{
+    pool.addJob([this, kind]
+    {
+        const std::scoped_lock lock(preloadMutex);
+        invalidateModel(kind);
+    });
+}
+
 void StemSeparator::claimPreload(const StemSeparationRequest& request, const std::atomic<bool>& cancelFlag)
 {
     pickerJobId.clear();

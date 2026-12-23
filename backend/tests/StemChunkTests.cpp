@@ -373,7 +373,7 @@ void testWindowsMLProviderSelection()
 #endif
 
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
-void testVocalGraphConversion()
+std::string vocalGraphFixture()
 {
     // A 2x2 FP32 opset-23 RMSNormalization with scale [2, -1] and the pack's epsilon.
     juce::MemoryOutputStream graph;
@@ -383,9 +383,56 @@ void testVocalGraphConversion()
                 "c2lsb24VzLyMK6ABARIHZml4dHVyZSoVCAIQASIIAAAAQAAAgL9CBXNjYWxlWhMKAXgSDgoMCAESCAoCCAIKAggCYhMKAXkS"
                 "DgoMCAESCAoCCAIKAggCQgQKABAXQhEKDWNvbS5taWNyb3NvZnQQAQ=="),
             "decode vocal graph fixture");
-    const auto model = stems::detail::optimiseRoformerGraph(
-        {static_cast<const char*>(graph.getData()), graph.getDataSize()}, stems::RoformerPack::Vocals,
-        stems::RoformerGpu::DirectML);
+    return {static_cast<const char*>(graph.getData()), graph.getDataSize()};
+}
+
+void testStemGraphCancellation()
+{
+    int checks = 0;
+    try
+    {
+        stems::detail::optimiseRoformerGraph(vocalGraphFixture(), stems::RoformerPack::Vocals,
+                                             stems::RoformerGpu::DirectML, [&] { return ++checks == 3; });
+    }
+    catch (const StemSeparationError& error)
+    {
+        require(error.code == StemFailureCode::Cancelled, "graph rewrite propagates cancellation");
+        return;
+    }
+    require(false, "cancel during the graph rewrite, before ONNX session creation");
+}
+
+void testStemSessionInvalidation()
+{
+    const auto model = stems::detail::optimiseRoformerGraph(vocalGraphFixture(), stems::RoformerPack::Vocals,
+                                                            stems::RoformerGpu::DirectML);
+    const auto file = makeTempDir("stem-session").getChildFile("test.onnx");
+    const auto data = file.getSiblingFile("test.onnx.data");
+    require(file.replaceWithData(model.data(), model.size()) && data.replaceWithText("v1"), "seed session files");
+    StemOnnxSessions sessions;
+    sessions.configure(StemSeparationRequest{});
+    int loads = 0;
+    const StemModelStateFn count = [&](StemModelState state, const juce::String&)
+    {
+        if (state == StemModelState::Ready) ++loads;
+    };
+    const auto warm = [&] { sessions.preload({"picker", "vocals", file, 0, {}, count, true}, 1); };
+    warm();
+    sessions.invalidate("rhythmPack");
+    warm();
+    require(loads == 1, "unrelated removal preserves a warmed session");
+    require(data.replaceWithText("changed"), "replace external weights");
+    warm();
+    require(loads == 2, "changed external weights invalidate a same-path session");
+    sessions.invalidate("vocalPack");
+    warm();
+    require(loads == 3, "explicit removal evicts matching sessions even at the same path");
+}
+
+void testVocalGraphConversion()
+{
+    const auto model = stems::detail::optimiseRoformerGraph(vocalGraphFixture(), stems::RoformerPack::Vocals,
+                                                            stems::RoformerGpu::DirectML);
     require(model.find("RMSNormalization") == std::string::npos, "the unsupported operator must be removed");
     Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "vocal-graph");
     Ort::SessionOptions options;
@@ -671,6 +718,8 @@ void addStemChunkTests(std::vector<TestCase>& tests)
     tests.push_back({"stem Windows ML selects an installed GPU provider before offering downloads", testWindowsMLProviderSelection});
 #endif
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
+    tests.push_back({"stem graph rewrite honours cancellation", testStemGraphCancellation});
+    tests.push_back({"stem warmed sessions follow model replacement and removal", testStemSessionInvalidation});
     tests.push_back({"stem DirectML vocal graph preserves scaled normalisation", testVocalGraphConversion});
     tests.push_back({"stem OpenVINO rhythm normalisation protects quiet bands", testOpenVinoRhythmFloor});
     tests.push_back({"stem OpenVINO vocal attention preserves heads and scale", testOpenVinoVocalAttention});

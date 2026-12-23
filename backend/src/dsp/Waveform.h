@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_core/juce_core.h>
 #include <vector>
@@ -27,6 +28,7 @@ struct PeaksResult
 
 // Worker-thread decode; disk-bound scans must not freeze the UI.
 PeaksResult computePeaks(const juce::File& file, juce::AudioFormatManager& formatManager,
-                         int peaksPerSecond = kDefaultPeaksPerSecond);
+                         int peaksPerSecond = kDefaultPeaksPerSecond,
+                         const std::function<bool()>& shouldCancel = {});
 
 } // namespace silverdaw::waveform

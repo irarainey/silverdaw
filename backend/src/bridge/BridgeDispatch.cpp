@@ -989,6 +989,14 @@ bool dispatchStem(const DispatchContext& ctx)
         const auto jobId = tryGetRequiredString(payload, "jobId");
         if (jobId && !g_stemBusy.load()) stemSeparator().cancelPreload(*jobId, peakPool);
     }
+    else if (type == "STEM_MODEL_INVALIDATE")
+    {
+        const auto kind = tryGetRequiredString(payload, "kind");
+        if (kind && (*kind == "vocalPack" || *kind == "rhythmPack" || *kind == "htdemucs"))
+            stemSeparator().invalidateModelAsync(*kind, peakPool);
+        else
+            silverdaw::log::warn("stems", "STEM_MODEL_INVALIDATE rejected unknown model");
+    }
     else if (type == "STEM_SEPARATE")
     {
         silverdaw::handleStemSeparate(payload, projectState, bridge, peakPool, decodedCache,
