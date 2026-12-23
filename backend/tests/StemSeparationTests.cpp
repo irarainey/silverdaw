@@ -3,14 +3,6 @@
 // default separator's fail-fast contract. The real ONNX inference is exercised
 // elsewhere (it needs the model + audio); here we prove the plumbing.
 
-#include "TestRegistry.h"
-
-#include <atomic>
-#include <chrono>
-#include <cmath>
-#include <vector>
-#include <windows.h>
-
 #include "BridgeServer.h"
 #include "BsRoformerSpectral.h"
 #include "ChannelSplitDsp.h"
@@ -23,16 +15,24 @@
 #include "PeaksCache.h"
 #include "ProjectSession.h"
 #include "ProjectState.h"
+#include "StemAudioFiles.h"
+#include "StemAudioPreparation.h"
+#include "StemGpuFallback.h"
+#include "StemMetrics.h"
+#include "StemProgressCoalescer.h"
 #include "StemSeparationCommands.h"
 #include "StemSeparationEngine.h"
 #include "StemSeparator.h"
 #include "StemShifts.h"
-#include "StemMetrics.h"
-#include "StemAudioFiles.h"
-#include "StemAudioPreparation.h"
-#include "StemGpuFallback.h"
-#include "StemProgressCoalescer.h"
 #include "StemVocalCleanup.h"
+#include "TestRegistry.h"
+#include "VocalDebleeder.h"
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <vector>
+#include <windows.h>
 #if defined(SILVERDAW_STEM_SEPARATION)
 #include "StemRhythmOverlap.h"
 #endif
@@ -165,6 +165,19 @@ void testStemMp3Decode()
                                        cancel).wasOk(), "replace the source at the same path");
     const auto current = cache.getCacheFilePath(source);
     juce::ScopeGuard clearCurrent{[&] { current.deleteFile(); }};
+    juce::AudioFormatManager formats;
+    int checks = 0;
+    try
+    {
+        cache.ensureDecoded(source, formats, [&] { throwIfStemCancelled([&] { return ++checks == 2; }); });
+        require(false, "the MP3 worker should honour cancellation after launching the decoder");
+    }
+    catch (const StemSeparationError& error)
+    {
+        require(error.code == StemFailureCode::Cancelled && !current.exists() &&
+                    !current.withFileExtension(".wav.tmp").exists(),
+                "cancelled decode leaves no cache or staging file");
+    }
     auto request = makeRequest(dir);
     request.sourceFile = juce::File(resolveEnginePlaybackPath(source.getFullPathName(), project, cache));
     require(request.sourceFile == source, "a stale playback WAV must not mask a cache miss");
@@ -175,6 +188,47 @@ void testStemMp3Decode()
             "the worker must supply the current decoded WAV, never the raw MP3");
     requireEqual(resolveEnginePlaybackPath(source.getFullPathName(), project, cache), current.getFullPathName(),
                  "playback and separation share the new decode");
+}
+
+void testStemCleanupCancellation()
+{
+    const auto interrupted = [](const auto& process, int stopAfter = 4)
+    {
+        juce::AudioBuffer<float> audio(1, kModelSampleRate);
+        audio.clear();
+        audio.setSample(0, 0, 0.25f);
+        int checks = 0;
+        const StemCancelFn cancel = [&] { return ++checks > stopAfter; };
+        try
+        {
+            process(audio, [&] { throwIfStemCancelled(cancel); });
+        }
+        catch (const StemSeparationError& error)
+        {
+            return error.code == StemFailureCode::Cancelled;
+        }
+        return false;
+    };
+    require(interrupted([](auto& audio, const auto& check)
+                        { DrumEnhancer::process(audio, kModelSampleRate, {true}, check); }),
+            "drum cleanup stops mid-pass");
+    require(interrupted([](auto& audio, const auto& check)
+                        { BassEnhancer::process(audio, kModelSampleRate, {true}, check); }),
+            "bass cleanup stops mid-pass");
+    require(interrupted(
+                [](auto& audio, const auto& check)
+                { VocalDebleeder::process(audio, audio, kModelSampleRate, VocalEnhanceStrength::Medium, check); }, 8),
+            "de-bleed stops mid-pass");
+    require(interrupted([](auto& audio, const auto& check)
+                        { Dereverberator::process(audio, kModelSampleRate, DereverbStrength::Medium, {}, check); }),
+            "de-reverb stops mid-pass");
+    require(interrupted(
+                [](auto& audio, const auto& check)
+                {
+                    VocalDenoiser::process(
+                        audio, kModelSampleRate, 1.0f, [](double) { require(false, "reached RNNoise"); }, check);
+                }),
+            "resampling stops before the first denoising frame");
 }
 
 void testStemShutdownCancelsWorker()
@@ -948,6 +1002,7 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem job propagates cancel", testJobPropagatesCancel});
     tests.push_back({"stem MP3 separation decodes the current source revision", testStemMp3Decode});
     tests.push_back({"stem job observes pool shutdown", testStemShutdownCancelsWorker});
+    tests.push_back({"stem cleanup honours cancellation during DSP", testStemCleanupCancellation});
     tests.push_back({"stem progress coalesces without hiding transitions", testProgressCoalescing});
     tests.push_back({"stem GPU fallback targets the affected driver only", testUnsafeStemGpuDriver});
     tests.push_back({"stem GPU fallback quarantine persists", testGpuFallbackQuarantine});

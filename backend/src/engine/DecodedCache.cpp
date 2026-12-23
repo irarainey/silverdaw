@@ -4,6 +4,7 @@
 #include "Log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -21,16 +22,15 @@ namespace
 // serialisation the losers hit "file in use" on the tmp open, return no WAV, and
 // (for BPM) report no tempo. Serialising per cache path makes the first caller
 // decode while the rest wait, then reuse the finished cache.
-std::mutex& decodeLockFor(const juce::String& cachePath)
+constexpr int kDecodeWaitMs = 50;
+
+std::timed_mutex& decodeLockFor(const juce::String& cachePath)
 {
     static std::mutex mapMutex;
-    static std::map<std::string, std::unique_ptr<std::mutex>> locks;
+    static std::map<std::string, std::timed_mutex> locks;
     const auto key = cachePath.toStdString();
     std::scoped_lock guard(mapMutex);
-    auto& slot = locks[key];
-    if (!slot)
-        slot = std::make_unique<std::mutex>();
-    return *slot;
+    return locks[key];
 }
 
 // Bump when a decoding change could invalidate every entry written before it — a new or
@@ -74,7 +74,7 @@ juce::File cacheFileForKey(const juce::File& cacheDir, const juce::String& key)
 // Preferred over JUCE's MP3 reader for every MP3: JUCE mis-parses some files so badly
 // that they cannot be played at all, and stops short on most others. LAME is already
 // shipped for MP3 export, so this adds no new dependency.
-bool decodeMp3WithLame(const juce::File& sourceFile, const juce::File& destWav)
+bool decodeMp3WithLame(const juce::File& sourceFile, const juce::File& destWav, const std::function<void()>& checkpoint)
 {
     const auto lameExe = findLameExecutable();
     if (!lameExe.existsAsFile())
@@ -101,13 +101,26 @@ bool decodeMp3WithLame(const juce::File& sourceFile, const juce::File& destWav)
     }
 
     const auto timeoutMs = lameTimeoutMsFor(sourceFile);
-    if (!process.waitForProcessToFinish(timeoutMs))
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    const juce::ScopeGuard stopDecoder{
+        [&]
+        {
+            if (process.isRunning() && (!process.kill() || !process.waitForProcessToFinish(1000)))
+                log::warn("decodedcache", "Could not stop the MP3 decoder for " + sourceFile.getFileName());
+        }};
+    do
     {
-        process.kill();
-        silverdaw::log::warn("decodedcache", "lame timed out after " + juce::String(timeoutMs / 1000) + "s decoding " +
-                                                 sourceFile.getFileName());
-        return false;
-    }
+        if (checkpoint)
+            checkpoint();
+        if (process.waitForProcessToFinish(checkpoint ? kDecodeWaitMs : timeoutMs))
+            break;
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            log::warn("decodedcache", "lame timed out after " + juce::String(timeoutMs / 1000) + "s decoding " +
+                                          sourceFile.getFileName());
+            return false;
+        }
+    } while (process.isRunning());
 
     const auto exitCode = process.getExitCode();
     if (exitCode != 0)
@@ -142,7 +155,7 @@ namespace
 // Retained as the path for non-MP3 compressed formats, and as a safety net if the
 // bundled LAME is missing or fails on an MP3, so this can only ever add coverage.
 bool decodeWithJuceReader(const juce::File& sourceFile, const juce::File& tmpPath,
-                          juce::AudioFormatManager& formatManager)
+                          juce::AudioFormatManager& formatManager, const std::function<void()>& checkpoint)
 {
     std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(sourceFile));
     if (reader == nullptr)
@@ -189,7 +202,7 @@ bool decodeWithJuceReader(const juce::File& sourceFile, const juce::File& tmpPat
     // padded frames, so the final read fails and an otherwise perfect decode is binned —
     // leaving the file with no decoded WAV, no tempo, and stems that inherit no tempo
     // either. Decode block by block so a short tail costs only the tail.
-    const auto decoded = writeDecodedBlocks(*reader, *writer);
+    const auto decoded = writeDecodedBlocks(*reader, *writer, checkpoint);
     writer.reset(); // flushes + closes the stream
 
     const auto expectedSamples = reader->lengthInSamples;
@@ -214,7 +227,8 @@ bool decodeWithJuceReader(const juce::File& sourceFile, const juce::File& tmpPat
 }
 } // namespace
 
-DecodeResult writeDecodedBlocks(juce::AudioFormatReader& reader, juce::AudioFormatWriter& writer)
+DecodeResult writeDecodedBlocks(juce::AudioFormatReader& reader, juce::AudioFormatWriter& writer,
+                                const std::function<void()>& checkpoint)
 {
     constexpr int kBlockSize = 16384;
     const int numChannels = static_cast<int>(reader.numChannels);
@@ -224,6 +238,8 @@ DecodeResult writeDecodedBlocks(juce::AudioFormatReader& reader, juce::AudioForm
     DecodeResult result;
     while (result.samplesWritten < reader.lengthInSamples)
     {
+        if (checkpoint)
+            checkpoint();
         const auto remaining = reader.lengthInSamples - result.samplesWritten;
         const int numToDo = static_cast<int>(std::min<juce::int64>(kBlockSize, remaining));
         // JUCE's readers deliver float data through int pointers into the same storage.
@@ -288,7 +304,8 @@ juce::Array<juce::File> DecodedCache::supersededCacheFilesFor(const juce::File& 
     return files;
 }
 
-juce::File DecodedCache::ensureDecoded(const juce::File& sourceFile, juce::AudioFormatManager& formatManager) const
+juce::File DecodedCache::ensureDecoded(const juce::File& sourceFile, juce::AudioFormatManager& formatManager,
+                                       const std::function<void()>& checkpoint) const
 {
     // A source that is already a readable WAV needs no decoded duplicate: JUCE reads
     // any PCM/float WAV directly into float buffers, so playback, warping and peak
@@ -310,7 +327,15 @@ juce::File DecodedCache::ensureDecoded(const juce::File& sourceFile, juce::Audio
     // Serialise writers for this cache file (see decodeLockFor). A concurrent
     // caller blocks here, then falls through to the cache-hit check below and
     // reuses the WAV the first caller just wrote.
-    std::scoped_lock decodeLock(decodeLockFor(cachePath.getFullPathName()));
+    std::unique_lock decodeLock(decodeLockFor(cachePath.getFullPathName()), std::defer_lock);
+    if (checkpoint)
+    {
+        while (!decodeLock.try_lock_for(std::chrono::milliseconds(kDecodeWaitMs)))
+            checkpoint();
+        checkpoint();
+    }
+    else
+        decodeLock.lock();
     if (cachePath.existsAsFile())
     {
         silverdaw::log::debug("decodedcache", "hit " + sourceFile.getFileName());
@@ -325,6 +350,12 @@ juce::File DecodedCache::ensureDecoded(const juce::File& sourceFile, juce::Audio
     // Write caches to a sibling temp file so partial entries are never visible.
     const auto tmpPath = cachePath.withFileExtension(".wav.tmp");
     tmpPath.deleteFile();
+    const juce::ScopeGuard discardTemp{[&]
+                                       {
+                                           if (!tmpPath.deleteFile())
+                                               log::warn("decodedcache",
+                                                         "Could not discard " + tmpPath.getFullPathName());
+                                       }};
 
     // The cache key is built from the source's size and modification time. A file
     // replaced in place while a decode is running would otherwise commit the new
@@ -340,7 +371,7 @@ juce::File DecodedCache::ensureDecoded(const juce::File& sourceFile, juce::Audio
     juce::String decoder = "juce";
     if (sourceFile.hasFileExtension("mp3"))
     {
-        if (decodeMp3WithLame(sourceFile, tmpPath) && decodedWavIsUsable(tmpPath))
+        if (decodeMp3WithLame(sourceFile, tmpPath, checkpoint) && decodedWavIsUsable(tmpPath))
         {
             decodedOk = true;
             decoder = "lame";
@@ -354,19 +385,19 @@ juce::File DecodedCache::ensureDecoded(const juce::File& sourceFile, juce::Audio
     }
     if (!decodedOk)
     {
-        decodedOk = decodeWithJuceReader(sourceFile, tmpPath, formatManager);
+        if (checkpoint)
+            checkpoint();
+        decodedOk = decodeWithJuceReader(sourceFile, tmpPath, formatManager, checkpoint);
     }
+    if (checkpoint)
+        checkpoint();
     if (!decodedOk)
-    {
-        tmpPath.deleteFile();
         return {};
-    }
 
     if (sourceFile.getSize() != sizeBefore || sourceFile.getLastModificationTime() != modifiedBefore)
     {
         silverdaw::log::warn("decodedcache",
                              "source changed while decoding " + sourceFile.getFileName() + " — discarding this decode");
-        tmpPath.deleteFile();
         return {};
     }
 
@@ -374,7 +405,6 @@ juce::File DecodedCache::ensureDecoded(const juce::File& sourceFile, juce::Audio
     {
         silverdaw::log::warn("decodedcache",
                              "rename failed " + tmpPath.getFullPathName() + " -> " + cachePath.getFullPathName());
-        tmpPath.deleteFile();
         return {};
     }
     silverdaw::log::info("decodedcache", "wrote " + sourceFile.getFileName() + " -> " + cachePath.getFileName() + " (" +

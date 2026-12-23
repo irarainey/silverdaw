@@ -16,7 +16,7 @@ const status = computed(() => {
   const model = props.model
   if (!model) return 'Checking…'
   if (model.installed) return model.located ? 'Located' : 'Installed'
-  return model.presentBytes > 0 ? 'Incomplete' : 'Not installed'
+  return model.presentBytes > 0 || model.removableBytes > 0 ? 'Incomplete' : 'Not installed'
 })
 
 async function showConfirmation(): Promise<void> {

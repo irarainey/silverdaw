@@ -99,6 +99,55 @@ describe('stem model removal IPC', () => {
     })
   })
 
+  it('falls back to a managed copy without forgetting a temporarily missing located model', async () => {
+    const external = join(home, 'external')
+    await seedVocal(external)
+    await invoke(channels.locateVocalPack, external)
+    await seedVocal(dir)
+    await rm(join(external, vocal.files[1].fileName))
+
+    expect(await invoke(channels.getVocalPackPath)).toBe(join(dir, vocal.files[0].fileName))
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({
+      installed: true, located: false, presentBytes: vocal.totalBytes
+    })
+    await seedVocal(external)
+    expect(await invoke(channels.getVocalPackPath)).toBe(join(external, vocal.files[0].fileName))
+  })
+
+  it('counts only reusable managed files towards an incomplete download', async () => {
+    const external = join(home, 'external')
+    await seedVocal(external)
+    await invoke(channels.locateVocalPack, external)
+    await rm(join(external, vocal.files[1].fileName))
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({
+      installed: false, presentBytes: 0, totalBytes: vocal.totalBytes
+    })
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, vocal.files[1].fileName), 'x')
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({
+      installed: false, presentBytes: 1, removableBytes: 1
+    })
+    expect(await invoke(channels.getVocalPackPath)).toBe('')
+  })
+
+  it.each([false, true])('removes wrong-sized and partial files with a located copy: %s', async (located) => {
+    const external = join(home, 'external')
+    if (located) {
+      await seedVocal(external)
+      await invoke(channels.locateVocalPack, external)
+    }
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, vocal.files[0].fileName), 'wrong')
+    await writeFile(join(dir, `${vocal.files[1].fileName}.part`), 'part')
+    await writeFile(join(dir, 'keep.part'), 'unrelated')
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({
+      installed: located, presentBytes: located ? vocal.totalBytes : 0, removableBytes: 9
+    })
+    expect(await invoke(channels.removeModel, 'vocalPack')).toEqual({ ok: true })
+    expect(await readdir(dir)).toEqual(['keep.part'])
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({ installed: located, removableBytes: 0 })
+  })
+
   it('protects a located alias of the managed folder', async () => {
     await seedVocal(dir)
     const alias = join(home, 'alias')

@@ -31,9 +31,8 @@ namespace silverdaw
 class VocalDebleeder
 {
 public:
-    static void process(juce::AudioBuffer<float>& vocal,
-                        const juce::AudioBuffer<float>& instrumental, double sampleRate,
-                        VocalEnhanceStrength strength);
+  static void process(juce::AudioBuffer<float>& vocal, const juce::AudioBuffer<float>& instrumental, double sampleRate,
+                      VocalEnhanceStrength strength, const enhancer_dsp::Checkpoint& checkpoint = {});
 };
 
 } // namespace silverdaw

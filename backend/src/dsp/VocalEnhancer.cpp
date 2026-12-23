@@ -63,20 +63,12 @@ StrengthParams cleanModelParamsFor(VocalEnhanceStrength strength) noexcept
 constexpr double kAttackMs = 5.0;
 constexpr double kReleaseMs = 150.0;
 
-float bufferPeak(const juce::AudioBuffer<float>& buffer) noexcept
-{
-    float peak = 0.0F;
-    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-        peak = std::max(peak, buffer.getMagnitude(ch, 0, buffer.getNumSamples()));
-    return peak;
-}
-
 // Wide-band downward expander. A single shared detector (max across channels)
 // drives one gain applied identically to every channel, so the stereo image is
 // untouched. The static curve is continuous at the threshold (0 dB there) and
 // clamped to `rangeDb`, so there are no value jumps and tails are never gated.
-void applyExpander(juce::AudioBuffer<float>& buffer, double sampleRate,
-                   float peak, const StrengthParams& params) noexcept
+void applyExpander(juce::AudioBuffer<float>& buffer, double sampleRate, float peak, const StrengthParams& params,
+                   const enhancer_dsp::Checkpoint& checkpoint)
 {
     const double fs = (sampleRate > 0.0 && std::isfinite(sampleRate)) ? sampleRate : 44100.0;
     const double peakDb = 20.0 * std::log10(std::max(peak, kSilenceFloor));
@@ -92,6 +84,8 @@ void applyExpander(juce::AudioBuffer<float>& buffer, double sampleRate,
 
     for (int i = 0; i < numSamples; ++i)
     {
+        if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+            checkpoint();
         double detector = 0.0;
         for (int ch = 0; ch < numCh; ++ch)
             detector = std::max(detector, std::abs(static_cast<double>(buffer.getSample(ch, i))));
@@ -157,8 +151,8 @@ float vocalDenoiseWetFor(VocalEnhanceStrength strength, bool cleanModel) noexcep
     }
 }
 
-void VocalEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate,
-                            const VocalEnhanceOptions& options)
+void VocalEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate, const VocalEnhanceOptions& options,
+                            const enhancer_dsp::Checkpoint& checkpoint)
 {
     if (! options.enabled) return;
     if (buffer.getNumChannels() <= 0 || buffer.getNumSamples() <= 0) return;
@@ -168,12 +162,12 @@ void VocalEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate,
     const StrengthParams params = options.cleanModel ? cleanModelParamsFor(options.strength)
                                                      : paramsFor(options.strength);
 
-    sanitiseInPlace(buffer);
-    applyHighPass(buffer, sampleRate, params.highPassHz);
+    sanitiseInPlace(buffer, checkpoint);
+    applyHighPass(buffer, sampleRate, params.highPassHz, checkpoint);
 
-    const float peak = bufferPeak(buffer);
+    const float peak = enhancer_dsp::bufferPeak(buffer, checkpoint);
     if (peak <= kSilenceFloor) return; // silent after the high-pass; nothing to expand
-    applyExpander(buffer, sampleRate, peak, params);
+    applyExpander(buffer, sampleRate, peak, params, checkpoint);
 }
 
 } // namespace silverdaw

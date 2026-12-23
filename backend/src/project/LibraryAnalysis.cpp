@@ -588,8 +588,11 @@ void inheritAnalysisFromSource(const juce::String& itemId, const juce::String& s
     const auto grid = owner.reason == ProjectState::TempoReason::inheritedBpm
                           ? library.getChildWithProperty(juce::Identifier{"id"}, owner.ownerItemId)
                           : source;
+    const auto beatsVar = grid.getProperty(juce::Identifier{"beats"});
+    // Older projects stored only the detected beats. Take the phase before trimming.
+    const double legacyAnchor = beatsVar.isArray() && beatsVar.size() > 0 ? static_cast<double>(beatsVar[0]) : 0.0;
     const double beatAnchorSec =
-        static_cast<double>(grid.getProperty(juce::Identifier{"beatAnchorSec"}, 0.0)) - windowStartSec;
+        static_cast<double>(grid.getProperty(juce::Identifier{"beatAnchorSec"}, legacyAnchor)) - windowStartSec;
     const bool variableTempo = static_cast<bool>(grid.getProperty(juce::Identifier{"variableTempo"}, false));
     const juce::String key = source.getProperty(juce::Identifier{"key"}, juce::String{}).toString();
 
@@ -600,15 +603,13 @@ void inheritAnalysisFromSource(const juce::String& itemId, const juce::String& s
         return beat >= 0.0 && (durationSec <= 0.0 || beat <= durationSec);
     };
     std::vector<double> beats;
-    if (const auto beatsVar = grid.getProperty(juce::Identifier{"beats"}); beatsVar.isArray())
+    if (const auto* arr = beatsVar.getArray())
     {
-        if (auto* arr = beatsVar.getArray())
+        for (const auto& b : *arr)
         {
-            for (const auto& b : *arr)
-            {
-                const double shifted = static_cast<double>(b) - windowStartSec;
-                if (inWindow(shifted)) beats.push_back(shifted);
-            }
+            const double shifted = static_cast<double>(b) - windowStartSec;
+            if (inWindow(shifted))
+                beats.push_back(shifted);
         }
     }
 

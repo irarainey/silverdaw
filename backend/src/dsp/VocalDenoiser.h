@@ -13,7 +13,7 @@
 // It complements (does not replace) VocalEnhancer's high-pass + expander stage,
 // which still runs afterwards to push down residual inter-phrase bleed.
 
-#include <juce_audio_basics/juce_audio_basics.h>
+#include "EnhancerDsp.h"
 
 #include <functional>
 
@@ -33,8 +33,9 @@ namespace silverdaw
 class VocalDenoiser
 {
 public:
-    static void process(juce::AudioBuffer<float>& buffer, double sampleRate, float wetAmount,
-                        const std::function<void(double)>& onProgress = {});
+  static void process(juce::AudioBuffer<float>& buffer, double sampleRate, float wetAmount,
+                      const std::function<void(double)>& onProgress = {},
+                      const enhancer_dsp::Checkpoint& checkpoint = {});
 };
 
 } // namespace silverdaw

@@ -30,7 +30,7 @@
 // the relative balance the stems recombine to. The exciter only adds upper
 // harmonics in parallel — it does not raise the fundamental's level.
 
-#include <juce_audio_basics/juce_audio_basics.h>
+#include "EnhancerDsp.h"
 
 #include <juce_core/juce_core.h>
 
@@ -72,8 +72,8 @@ struct BassEnhanceOptions
 class BassEnhancer
 {
 public:
-    static void process(juce::AudioBuffer<float>& buffer, double sampleRate,
-                        const BassEnhanceOptions& options);
+  static void process(juce::AudioBuffer<float>& buffer, double sampleRate, const BassEnhanceOptions& options,
+                      const enhancer_dsp::Checkpoint& checkpoint = {});
 };
 
 } // namespace silverdaw

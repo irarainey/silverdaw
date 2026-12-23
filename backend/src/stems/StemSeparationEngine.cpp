@@ -307,7 +307,8 @@ void runStemSeparationJob(StemSeparationRequest request, StemSeparator& separato
             const StemStepTimer decode(request.jobId, "mp3-cache", "files=1");
             juce::AudioFormatManager formats;
             formats.registerBasicFormats();
-            const auto decoded = decodedCache.ensureDecoded(request.sourceFile, formats);
+            const auto decoded =
+                decodedCache.ensureDecoded(request.sourceFile, formats, [&] { throwIfStemCancelled(shouldCancel); });
             decode.finish();
             throwIfStemCancelled(shouldCancel);
             if (!decoded.existsAsFile())

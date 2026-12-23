@@ -36,29 +36,19 @@ DebleedParams paramsFor(VocalEnhanceStrength strength) noexcept
     }
 }
 
-bool finiteBuffer(const juce::AudioBuffer<float>& b) noexcept
-{
-    for (int ch = 0; ch < b.getNumChannels(); ++ch)
-    {
-        const float* d = b.getReadPointer(ch);
-        for (int i = 0; i < b.getNumSamples(); ++i)
-            if (!std::isfinite(d[i])) return false;
-    }
-    return true;
-}
-
 } // namespace
 
-void VocalDebleeder::process(juce::AudioBuffer<float>& vocal,
-                             const juce::AudioBuffer<float>& instrumental, double sampleRate,
-                             VocalEnhanceStrength strength)
+void VocalDebleeder::process(juce::AudioBuffer<float>& vocal, const juce::AudioBuffer<float>& instrumental,
+                             double sampleRate, VocalEnhanceStrength strength,
+                             const enhancer_dsp::Checkpoint& checkpoint)
 {
     juce::ignoreUnused(sampleRate);
     const int channels = vocal.getNumChannels();
     const int frames = vocal.getNumSamples();
     if (channels <= 0 || frames < kFftSize) return; // too short to STFT meaningfully
     if (instrumental.getNumChannels() < channels || instrumental.getNumSamples() < frames) return;
-    if (!finiteBuffer(vocal) || !finiteBuffer(instrumental)) return;
+    if (!enhancer_dsp::finiteBuffer(vocal, checkpoint) || !enhancer_dsp::finiteBuffer(instrumental, checkpoint))
+        return;
 
     const auto params = paramsFor(strength);
 
@@ -89,6 +79,8 @@ void VocalDebleeder::process(juce::AudioBuffer<float>& vocal,
 
         for (int start = 0; start + kFftSize <= frames; start += kHop)
         {
+            if (checkpoint)
+                checkpoint();
             // Windowed analysis frames (real in the first N, zero-padded complex).
             std::fill(vbuf.begin(), vbuf.end(), 0.0f);
             std::fill(ibuf.begin(), ibuf.end(), 0.0f);
@@ -135,6 +127,8 @@ void VocalDebleeder::process(juce::AudioBuffer<float>& vocal,
         float* vOut = vocal.getWritePointer(ch);
         for (int i = 0; i < frames; ++i)
         {
+            if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+                checkpoint();
             const float norm = normAccum[static_cast<size_t>(i)];
             if (norm > kEps) vOut[i] = outAccum[static_cast<size_t>(i)] / norm;
         }

@@ -9,6 +9,7 @@ import type {
   EnsureStemModelResult,
   LocateStemModelResult,
   RemoveStemModelResult,
+  StemModelInfo,
   StemModelKind,
   StemGpuStatus,
   StemModelState
@@ -107,29 +108,41 @@ function registerModel(
   const { prefs } = ctx
   const managed = new ModelStore({ manifest, modelDir: join(root, manifest.id) })
   const override = (): string | undefined => sanitiseStemModelDir(prefs.get().paths[pathKey])
-  const effectiveDir = (): string => override() ?? managed.directory
   let download: { controller: AbortController; settled: Promise<void> } | null = null
   let changing = false
 
-  const getState = timedModelAction(manifest, 'check', async (): Promise<StemModelState> => {
+  // Downloads always target the managed folder. An incomplete override cannot
+  // contribute files to that download, nor should it hide a usable local copy.
+  async function resolveModel(dir = override()) {
+    if (dir) {
+      const located = new ModelStore({ manifest, modelDir: dir })
+      const state = await located.reconcileInstallState()
+      if (state.installed) return { store: located, state }
+    }
+    return { store: managed, state: await managed.reconcileInstallState() }
+  }
+
+  const getInfo = timedModelAction(manifest, 'check', async (): Promise<StemModelInfo> => {
     const dir = override()
-    const store = dir ? new ModelStore({ manifest, modelDir: dir }) : managed
-    const state = await store.reconcileInstallState()
+    const { store, state } = await resolveModel(dir)
     return {
+      directory: store.directory,
       installed: state.installed,
-      located: dir !== undefined,
+      located: store !== managed,
       presentBytes: state.presentBytes,
-      removableBytes: dir ? await managed.removableBytesBeside(dir) : state.presentBytes,
+      removableBytes: await managed.removableBytesBeside(dir),
       totalBytes: state.totalBytes,
       fileCount: state.files.length
     }
   })
-  ipcMain.handle(channels.state, getState)
+  ipcMain.handle(channels.state, async (): Promise<StemModelState> => {
+    const { directory: _directory, ...state } = await getInfo()
+    return state
+  })
 
   const corePath = timedModelAction(manifest, 'resolve', async (_trace, filename: string): Promise<string> => {
-    const dir = effectiveDir()
-    const store = new ModelStore({ manifest, modelDir: dir })
-    return (await store.isInstalled()) ? join(dir, filename) : ''
+    const { store, state } = await resolveModel()
+    return state.installed ? join(store.directory, filename) : ''
   })
 
   const locate = timedModelAction(manifest, 'locate', async (_trace, dir: unknown): Promise<LocateStemModelResult> => {
@@ -208,7 +221,8 @@ function registerModel(
     }
   })
 
-  return { getState, effectiveDir, corePath, remove }
+  const effectiveDir = async (): Promise<string> => (await resolveModel()).store.directory
+  return { getInfo, effectiveDir, corePath, remove }
 }
 
 export function registerStemHandlers(ctx: StemHandlersContext): void {
@@ -249,10 +263,7 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
     return models[kind].remove()
   })
   ipcMain.handle(channels.getModelDir, models.htdemucs.effectiveDir)
-  ipcMain.handle(channels.getModelInfo, async () => ({
-    directory: models.htdemucs.effectiveDir(),
-    ...(await models.htdemucs.getState())
-  }))
+  ipcMain.handle(channels.getModelInfo, models.htdemucs.getInfo)
   ipcMain.handle(channels.getVocalPackPath, () => models.vocalPack.corePath(ROFORMER_CORE_FILENAME))
   ipcMain.handle(channels.getRhythmPackPath, () => models.rhythmPack.corePath(RHYTHM_CORE_FILENAME))
 

@@ -25,6 +25,7 @@
 // limiter prevents the shelves/make-up from ever clipping the stem.
 
 #include "Dereverberator.h" // DereverbStrength
+#include "EnhancerDsp.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -58,15 +59,16 @@ public:
         bool clamped = false;
     };
 
-    static Result process(juce::AudioBuffer<float>& buffer, double sampleRate,
-                          DereverbStrength strength, float referenceLevel);
+    static Result process(juce::AudioBuffer<float>& buffer, double sampleRate, DereverbStrength strength,
+                          float referenceLevel, const enhancer_dsp::Checkpoint& checkpoint = {});
 
     // Active (loud-frame) loudness of `buffer`: the RMS taken over only the short
     // blocks whose energy is within a gate of the loudest block, so silence, gaps and
     // decaying reverb tails don't drag the figure down. Used to capture the reference
     // level before de-reverb and to measure the restored stem, so the two match on the
     // parts that carry the voice. Returns 0 for an empty/silent/non-finite buffer.
-    static float activeLoudness(const juce::AudioBuffer<float>& buffer, double sampleRate) noexcept;
+    static float activeLoudness(const juce::AudioBuffer<float>& buffer, double sampleRate,
+                                const enhancer_dsp::Checkpoint& checkpoint = {});
 };
 
 } // namespace silverdaw

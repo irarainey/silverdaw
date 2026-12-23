@@ -3184,7 +3184,10 @@ or reopening the dialog. The backup has
 no manual download button (it is fetched on demand when a run needs it); an
 **Always use the backup model** toggle sits below the locator group. Each
 pack/model persists its located directory override (`vocalPackDir` /
-`rhythmPackDir` / `stemModelDir`).
+`rhythmPackDir` / `stemModelDir`). If the located copy is missing or incomplete,
+preloading and separation use the managed folder instead. Only complete files
+in that folder count towards download progress. The removal dialog also counts
+wrong-sized files and leftover `.part` files for that model.
 The backend can use a backup specialist when a pack path is absent. A runtime
 failure does not switch models. GPU recovery changes the execution provider
 or its memory settings, not the selected model.

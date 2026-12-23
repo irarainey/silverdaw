@@ -330,6 +330,7 @@ class OnnxStemSeparator : public StemSeparator
         };
         // Only the job thread reports progress and publishes files.
         PendingStemVocalCleanup vocalCleanup(shouldCancel, finishStem);
+        const auto checkCancellation = [&] { throwIfStemCancelled(shouldCancel); };
         const auto finishRhythm = [&]
         {
             vocalCleanup.publishIfReady(true, [&]
@@ -575,7 +576,7 @@ class OnnxStemSeparator : public StemSeparator
                                          + drumEnhanceStrengthToString(request.drumEnhance.strength)
                                          + (drumOpts.cleanModel ? " (clean-model)" : ""));
                 onProgress("cleanup", cleanupBase, stem);
-                DrumEnhancer::process(stemBuffer, kModelSampleRate, drumOpts);
+                DrumEnhancer::process(stemBuffer, kModelSampleRate, drumOpts, checkCancellation);
                 onProgress("cleanup", stemBase + stemSpan, stem);
             }
             // Optional bass cleanup. Same contract: bass only, applied after the
@@ -590,7 +591,7 @@ class OnnxStemSeparator : public StemSeparator
                                          + bassEnhanceStrengthToString(request.bassEnhance.strength)
                                          + (bassOpts.cleanModel ? " (clean-model)" : ""));
                 onProgress("cleanup", cleanupBase, stem);
-                BassEnhancer::process(stemBuffer, kModelSampleRate, bassOpts);
+                BassEnhancer::process(stemBuffer, kModelSampleRate, bassOpts, checkCancellation);
                 onProgress("cleanup", stemBase + stemSpan, stem);
             }
             // Optional residual cleanup. Applied to the synthesised `other` stem

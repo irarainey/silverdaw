@@ -89,17 +89,6 @@ DereverbParams paramsFor(DereverbStrength strength) noexcept
     }
 }
 
-bool finiteBuffer(const juce::AudioBuffer<float>& b) noexcept
-{
-    for (int ch = 0; ch < b.getNumChannels(); ++ch)
-    {
-        const float* d = b.getReadPointer(ch);
-        for (int i = 0; i < b.getNumSamples(); ++i)
-            if (!std::isfinite(d[i])) return false;
-    }
-    return true;
-}
-
 } // namespace
 
 DereverbStrength dereverbStrengthFromString(const juce::String& text) noexcept
@@ -121,14 +110,15 @@ const char* dereverbStrengthToString(DereverbStrength strength) noexcept
     }
 }
 
-void Dereverberator::process(juce::AudioBuffer<float>& buffer, double sampleRate,
-                             DereverbStrength strength, const std::function<void(double)>& onProgress)
+void Dereverberator::process(juce::AudioBuffer<float>& buffer, double sampleRate, DereverbStrength strength,
+                             const std::function<void(double)>& onProgress, const enhancer_dsp::Checkpoint& checkpoint)
 {
     const int channels = buffer.getNumChannels();
     const int frames = buffer.getNumSamples();
     // Guaranteed no-op on anything we can't safely STFT, so the stem is never harmed.
     if (channels <= 0 || frames < kFftSize || sampleRate <= 0.0) return;
-    if (!finiteBuffer(buffer)) return;
+    if (!enhancer_dsp::finiteBuffer(buffer, checkpoint))
+        return;
 
     const auto p = paramsFor(strength);
     const int numBins = kFftSize / 2 + 1;
@@ -180,6 +170,8 @@ void Dereverberator::process(juce::AudioBuffer<float>& buffer, double sampleRate
     int frameIdx = 0;
     for (int start = 0; start + kFftSize <= frames; start += kHop, ++frameIdx)
     {
+        if (checkpoint)
+            checkpoint();
         for (int ch = 0; ch < channels; ++ch)
         {
             auto& s = spec[static_cast<size_t>(ch)];
@@ -310,6 +302,8 @@ void Dereverberator::process(juce::AudioBuffer<float>& buffer, double sampleRate
         auto& acc = outAccum[static_cast<size_t>(ch)];
         for (int i = 0; i < frames; ++i)
         {
+            if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+                checkpoint();
             const float norm = normAccum[static_cast<size_t>(i)];
             const float v = norm > kNormFloor ? acc[static_cast<size_t>(i)] / norm : dry[i];
             if (!std::isfinite(v)) return;
@@ -318,9 +312,8 @@ void Dereverberator::process(juce::AudioBuffer<float>& buffer, double sampleRate
     }
     for (int ch = 0; ch < channels; ++ch)
     {
-        float* out = buffer.getWritePointer(ch);
         const auto& acc = outAccum[static_cast<size_t>(ch)];
-        for (int i = 0; i < frames; ++i) out[i] = acc[static_cast<size_t>(i)];
+        buffer.copyFrom(ch, 0, acc.data(), frames);
     }
     if (onProgress) onProgress(1.0);
 }

@@ -20,10 +20,12 @@ void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
                              const StemVocalCleanupProgressFn& onProgress,
                              const StemCancelFn& shouldCancel)
 {
+    const enhancer_dsp::Checkpoint checkpoint = [&] { throwIfStemCancelled(shouldCancel); };
     const auto report = [&](double fraction)
     {
-        throwIfStemCancelled(shouldCancel);
-        if (onProgress) onProgress(fraction);
+        checkpoint();
+        if (onProgress)
+            onProgress(fraction);
     };
     report(0.0);
     const auto counts = "stem=vocals samples=" + juce::String(vocal.getNumSamples());
@@ -43,11 +45,14 @@ void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
             const float* vocalSamples = vocal.getReadPointer(channel);
             float* output = instrumental.getWritePointer(channel);
             for (int sample = 0; sample < vocal.getNumSamples(); ++sample)
+            {
+                if (sample % enhancer_dsp::kCheckpointFrames == 0)
+                    checkpoint();
                 output[sample] =
                     (mix[sample] * mixtureStandardDeviation + mixtureMean) - vocalSamples[sample];
+            }
         }
-        VocalDebleeder::process(
-            vocal, instrumental, kStemSampleRate, request.vocalEnhance.strength);
+        VocalDebleeder::process(vocal, instrumental, kStemSampleRate, request.vocalEnhance.strength, checkpoint);
         debleed.finish();
         throwIfStemCancelled(shouldCancel);
     }
@@ -56,12 +61,13 @@ void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
     if (request.dereverb.enabled)
     {
         const StemStepTimer dereverb(request.jobId, "dereverb", counts);
-        vocalReferenceLevel = VocalRestorer::activeLoudness(vocal, kStemSampleRate);
+        vocalReferenceLevel = VocalRestorer::activeLoudness(vocal, kStemSampleRate, checkpoint);
         silverdaw::log::info("stems",
                              juce::String("applied vocal dereverb strength=")
                                  + dereverbStrengthToString(request.dereverb.strength));
-        Dereverberator::process(vocal, kStemSampleRate, request.dereverb.strength,
-                                [&](double fraction) { report(dereverbBand * fraction); });
+        Dereverberator::process(
+            vocal, kStemSampleRate, request.dereverb.strength,
+            [&](double fraction) { report(dereverbBand * fraction); }, checkpoint);
         dereverb.finish();
     }
 
@@ -79,11 +85,11 @@ void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
                 + " denoiseWet=" + juce::String(wet, 2));
         const StemStepTimer denoise(request.jobId, "denoise", counts);
         VocalDenoiser::process(
-            vocal, kStemSampleRate, wet,
-            [&](double fraction) { report(dereverbBand + denoiseBand * fraction); });
+            vocal, kStemSampleRate, wet, [&](double fraction) { report(dereverbBand + denoiseBand * fraction); },
+            checkpoint);
         denoise.finish();
         const StemStepTimer enhance(request.jobId, "enhance", counts);
-        VocalEnhancer::process(vocal, kStemSampleRate, vocalOptions);
+        VocalEnhancer::process(vocal, kStemSampleRate, vocalOptions, checkpoint);
         enhance.finish();
         throwIfStemCancelled(shouldCancel);
     }
@@ -91,8 +97,8 @@ void processStemVocalCleanup(juce::AudioBuffer<float>& vocal,
     if (request.dereverb.enabled)
     {
         const StemStepTimer restoreTimer(request.jobId, "restore", counts);
-        const auto restore = VocalRestorer::process(
-            vocal, kStemSampleRate, request.dereverb.strength, vocalReferenceLevel);
+        const auto restore =
+            VocalRestorer::process(vocal, kStemSampleRate, request.dereverb.strength, vocalReferenceLevel, checkpoint);
         restoreTimer.finish();
         silverdaw::log::info(
             "stems",

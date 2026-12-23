@@ -322,6 +322,8 @@ bool applySpectralCleanup(juce::AudioBuffer<float>& buffer, double sampleRate,
         const float* nrm = normAcc.data() + pad;
         for (int i = 0; i < numSamples; ++i)
         {
+            if (i % enhancer_dsp::kCheckpointFrames == 0)
+                report(totalWork);
             const float w = nrm[i];
             float v = w > 1.0e-8F ? acc[i] / w : acc[i];
             if (! std::isfinite(v)) v = 0.0F;
@@ -337,7 +339,8 @@ bool applySpectralCleanup(juce::AudioBuffer<float>& buffer, double sampleRate,
 // untouched, the result stays mono-compatible when the stems are recombined. A
 // no-op on mono buffers and naturally a no-op where the channels are already
 // identical (the side is zero). `widthAmount` is the extra side gain (0 = dry).
-void applyStereoWidener(juce::AudioBuffer<float>& buffer, double widthAmount) noexcept
+void applyStereoWidener(juce::AudioBuffer<float>& buffer, double widthAmount,
+                        const enhancer_dsp::Checkpoint& checkpoint)
 {
     if (! (widthAmount > 0.0)) return;
     if (buffer.getNumChannels() < 2) return;
@@ -348,6 +351,8 @@ void applyStereoWidener(juce::AudioBuffer<float>& buffer, double widthAmount) no
     float* right = buffer.getWritePointer(1);
     for (int i = 0; i < numSamples; ++i)
     {
+        if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+            checkpoint();
         const float mid = 0.5F * (left[i] + right[i]);
         const float side = 0.5F * (left[i] - right[i]) * sideGain;
         left[i] = mid + side;
@@ -410,19 +415,28 @@ void OtherEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate,
         stereoWidth *= 0.5;
     }
 
-    if (checkpoint) checkpoint(0.0);
-    sanitiseInPlace(buffer);
-    if (buffer.getMagnitude(0, buffer.getNumSamples()) <= kSilenceFloor) return;
+    const enhancer_dsp::Checkpoint beforeSpectral = [&]
+    {
+        if (checkpoint)
+            checkpoint(0.0);
+    };
+    sanitiseInPlace(buffer, beforeSpectral);
+    if (enhancer_dsp::bufferPeak(buffer, beforeSpectral) <= kSilenceFloor)
+        return;
 
-    applyHighPass(buffer, sampleRate, params.highPassHz);
+    applyHighPass(buffer, sampleRate, params.highPassHz, beforeSpectral);
     applySpectralCleanup(buffer, sampleRate, params, checkpoint);
-    if (checkpoint) checkpoint(1.0);
+    const enhancer_dsp::Checkpoint afterSpectral = [&]
+    {
+        if (checkpoint)
+            checkpoint(1.0);
+    };
 
     // Enhancement: open up the stereo image (mid preserved, so it stays
     // mono-compatible), with a soft limiter so the widened side can never
     // hard-clip. No-op on mono and on silence.
-    applyStereoWidener(buffer, stereoWidth);
-    softLimitInPlace(buffer);
+    applyStereoWidener(buffer, stereoWidth, afterSpectral);
+    softLimitInPlace(buffer, afterSpectral);
 }
 
 } // namespace silverdaw

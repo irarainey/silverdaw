@@ -17,6 +17,7 @@ export const MODEL_LABELS: Record<StemModelKind, string> = {
 
 export function formatModelSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`
   const mb = bytes / (1024 * 1024)
   if (mb < 1024) return `${mb.toFixed(0)} MB`
   return `${(mb / 1024).toFixed(2)} GB`

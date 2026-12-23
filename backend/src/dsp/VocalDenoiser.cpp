@@ -21,11 +21,9 @@ constexpr double kRnnoiseRate = 48000.0;
 // divided by it on the way out.
 constexpr float kPcmScale = 32768.0F;
 
-// One-shot mono resample via libsamplerate. Returns false (leaving `out` empty)
-// on any error so the caller can fall back to the dry signal. Best-quality SINC
-// is used because this is offline and the wet path makes two passes (up + down).
-bool resampleMono(const float* in, int inLen, double inRate, double outRate,
-                  std::vector<float>& out)
+// Keep one SINC filter across checkpoints and flush its tail only on the last block.
+bool resampleMono(const float* in, int inLen, double inRate, double outRate, std::vector<float>& out,
+                  const enhancer_dsp::Checkpoint& checkpoint)
 {
     if (in == nullptr || inLen <= 0)
     {
@@ -42,20 +40,29 @@ bool resampleMono(const float* in, int inLen, double inRate, double outRate,
     const auto outCap = static_cast<long>(std::ceil(static_cast<double>(inLen) * ratio)) + 16L;
     out.assign(static_cast<size_t>(outCap), 0.0F);
 
-    SRC_DATA data{};
-    data.data_in = in;
-    data.input_frames = inLen;
-    data.data_out = out.data();
-    data.output_frames = outCap;
-    data.src_ratio = ratio;
-    data.end_of_input = 1;
-
-    if (src_simple(&data, SRC_SINC_BEST_QUALITY, 1) != 0)
-    {
-        out.clear();
+    int error = 0;
+    const std::unique_ptr<SRC_STATE, decltype(&src_delete)> state(src_new(SRC_SINC_BEST_QUALITY, 1, &error),
+                                                                  src_delete);
+    if (!state)
         return false;
+    long written = 0;
+    for (long used = 0; used < inLen;)
+    {
+        if (checkpoint)
+            checkpoint();
+        SRC_DATA data{};
+        data.data_in = in + used;
+        data.input_frames = std::min<long>(inLen - used, enhancer_dsp::kCheckpointFrames);
+        data.data_out = out.data() + written;
+        data.output_frames = outCap - written;
+        data.src_ratio = ratio;
+        data.end_of_input = used + data.input_frames == inLen;
+        if (src_process(state.get(), &data) != 0 || data.input_frames_used == 0)
+            return false;
+        used += data.input_frames_used;
+        written += data.output_frames_gen;
     }
-    out.resize(static_cast<size_t>(std::max<long>(0L, data.output_frames_gen)));
+    out.resize(static_cast<size_t>(written));
     return ! out.empty();
 }
 
@@ -65,7 +72,7 @@ bool resampleMono(const float* in, int inLen, double inRate, double outRate,
 // frame of zeros to flush the tail and then dropping the leading frame, so
 // `dst[k]` is time-aligned with `src[k]`. Returns false on allocation failure.
 bool denoiseMono48k(const std::vector<float>& src, std::vector<float>& dst,
-                    const std::function<void(double)>& onFrameProgress)
+                    const std::function<void(double)>& onFrameProgress, const enhancer_dsp::Checkpoint& checkpoint)
 {
     const std::unique_ptr<DenoiseState, decltype(&rnnoise_destroy)> state(rnnoise_create(nullptr), rnnoise_destroy);
     if (!state) return false;
@@ -91,6 +98,8 @@ bool denoiseMono48k(const std::vector<float>& src, std::vector<float>& dst,
     const size_t reportEvery = std::max<size_t>(1, totalFrames / 100);
     for (size_t pos = 0; pos < padded; pos += frameSz)
     {
+        if (checkpoint)
+            checkpoint();
         for (size_t i = 0; i < frameSz; ++i)
         {
             const size_t idx = pos + i;
@@ -106,14 +115,18 @@ bool denoiseMono48k(const std::vector<float>& src, std::vector<float>& dst,
 
     dst.assign(n, 0.0F);
     for (size_t i = 0; i < n; ++i)
+    {
+        if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+            checkpoint();
         dst[i] = delayed[i + frameSz]; // discard the one-frame leading delay
+    }
     return true;
 }
 
 } // namespace
 
 void VocalDenoiser::process(juce::AudioBuffer<float>& buffer, double sampleRate, float wetAmount,
-                            const std::function<void(double)>& onProgress)
+                            const std::function<void(double)>& onProgress, const enhancer_dsp::Checkpoint& checkpoint)
 {
     const float wet = std::clamp(wetAmount, 0.0F, 1.0F);
     if (wet <= 0.0F) return;
@@ -123,15 +136,7 @@ void VocalDenoiser::process(juce::AudioBuffer<float>& buffer, double sampleRate,
     if (numCh <= 0 || numSamples <= 0) return;
     if (! (sampleRate > 0.0) || ! std::isfinite(sampleRate)) return;
 
-    // A stray NaN/Inf would poison the resampler and the network, so clear it
-    // before anything reads the samples.
-    for (int ch = 0; ch < numCh; ++ch)
-    {
-        float* d = buffer.getWritePointer(ch);
-        for (int i = 0; i < numSamples; ++i)
-            if (! std::isfinite(d[i]))
-                d[i] = 0.0F;
-    }
+    enhancer_dsp::sanitiseInPlace(buffer, checkpoint);
 
     // Produce the processed channels into a scratch buffer first and only commit
     // once every channel succeeds, so a mid-way failure never leaves the stem
@@ -145,7 +150,7 @@ void VocalDenoiser::process(juce::AudioBuffer<float>& buffer, double sampleRate,
         const double chSpan = 1.0 / static_cast<double>(numCh);
 
         std::vector<float> up;
-        if (! resampleMono(buffer.getReadPointer(ch), numSamples, sampleRate, kRnnoiseRate, up))
+        if (!resampleMono(buffer.getReadPointer(ch), numSamples, sampleRate, kRnnoiseRate, up, checkpoint))
             return;
 
         std::vector<float> denoised;
@@ -153,23 +158,27 @@ void VocalDenoiser::process(juce::AudioBuffer<float>& buffer, double sampleRate,
             ? std::function<void(double)>(
                   [&](double f) { onProgress(chBase + chSpan * (0.05 + 0.90 * f)); })
             : std::function<void(double)>{};
-        if (! denoiseMono48k(up, denoised, frameProgress))
+        if (!denoiseMono48k(up, denoised, frameProgress, checkpoint))
             return;
 
         // Blend wet/dry at 48 kHz, before the single down-resample, so the dry
         // and wet components share one identical filter path and cannot comb.
         for (size_t i = 0; i < up.size(); ++i)
+        {
+            if (i % enhancer_dsp::kCheckpointFrames == 0 && checkpoint)
+                checkpoint();
             up[i] += wet * (denoised[i] - up[i]);
+        }
 
         std::vector<float> down;
-        if (! resampleMono(up.data(), static_cast<int>(up.size()), kRnnoiseRate, sampleRate, down))
+        if (!resampleMono(up.data(), static_cast<int>(up.size()), kRnnoiseRate, sampleRate, down, checkpoint))
             return;
 
         // Round-trip resampling can land a sample or two short/long; copy what we
         // have and zero-pad the remainder to keep the stem length exact.
         float* dst = result.getWritePointer(ch);
         const int avail = std::min(numSamples, static_cast<int>(down.size()));
-        for (int i = 0; i < avail; ++i) dst[i] = down[static_cast<size_t>(i)];
+        std::copy_n(down.data(), avail, dst);
         for (int i = avail; i < numSamples; ++i) dst[i] = 0.0F;
 
         if (onProgress) onProgress(chBase + chSpan);

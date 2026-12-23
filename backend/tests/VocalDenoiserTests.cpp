@@ -3,15 +3,14 @@
 // stage preserves buffer shape and is deterministic.
 
 #include "TestRegistry.h"
-
 #include "VocalDenoiser.h"
 
 #include <cmath>
 #include <cstdint>
-#include <limits>
-#include <vector>
-
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <limits>
+#include <samplerate.h>
+#include <vector>
 
 namespace silverdaw::tests
 {
@@ -94,6 +93,34 @@ void testCancellationDuringDenoising()
     }
 }
 
+void testDenoiseAcrossResamplingBoundaries()
+{
+    const auto oneShot = [](const juce::AudioBuffer<float>& audio, double ratio)
+    {
+        const auto capacity = static_cast<int>(std::ceil(audio.getNumSamples() * ratio)) + 16;
+        juce::AudioBuffer<float> result(1, capacity);
+        SRC_DATA data{};
+        data.data_in = audio.getReadPointer(0);
+        data.input_frames = audio.getNumSamples();
+        data.data_out = result.getWritePointer(0);
+        data.output_frames = capacity;
+        data.src_ratio = ratio;
+        require(src_simple(&data, SRC_SINC_BEST_QUALITY, 1) == 0, "one-shot reference resample");
+        result.setSize(1, static_cast<int>(data.output_frames_gen), true);
+        return result;
+    };
+    constexpr int length = 2 * enhancer_dsp::kCheckpointFrames + 1;
+    auto audio = makeNoise(0.2, length, 1, 42);
+    auto reference = oneShot(audio, 48000.0 / kSr);
+    VocalDenoiser::process(reference, 48000.0, 0.5f);
+    const auto expected = oneShot(reference, kSr / 48000.0);
+    VocalDenoiser::process(audio, kSr, 0.5f);
+    require(audio.getNumSamples() == length, "preserve a one-sample final block");
+    for (int i = 0; i < length; ++i)
+        requireNear(audio.getSample(0, i), i < expected.getNumSamples() ? expected.getSample(0, i) : 0.0f, 1e-6,
+                    "cancellable resampling must match the one-shot signal including the tail");
+}
+
 void testReducesBroadbandNoise()
 {
     const int n = static_cast<int>(kSr); // 1 s
@@ -153,6 +180,7 @@ void addVocalDenoiserTests(std::vector<TestCase>& tests)
     tests.push_back({"VocalDenoiser wet=0 is a bit-identical passthrough",
                      testWetZeroIsBitIdenticalPassthrough});
     tests.push_back({"VocalDenoiser reduces broadband noise", testReducesBroadbandNoise});
+    tests.push_back({"VocalDenoiser matches one-shot resampling across blocks", testDenoiseAcrossResamplingBoundaries});
     tests.push_back({"VocalDenoiser can cancel mid-frame processing", testCancellationDuringDenoising});
     tests.push_back({"VocalDenoiser keeps silence silent", testSilenceStaysSilent});
     tests.push_back({"VocalDenoiser sanitises non-finite input", testNonFiniteInputSanitised});

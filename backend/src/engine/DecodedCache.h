@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_core/juce_core.h>
 
@@ -19,7 +20,8 @@ struct DecodeResult
 inline constexpr double kMinDecodedFraction = 0.98;
 
 // Copy reader -> writer a block at a time, stopping cleanly when the reader runs dry.
-DecodeResult writeDecodedBlocks(juce::AudioFormatReader& reader, juce::AudioFormatWriter& writer);
+DecodeResult writeDecodedBlocks(juce::AudioFormatReader& reader, juce::AudioFormatWriter& writer,
+                                const std::function<void()>& checkpoint = {});
 
 // True if `wav` reads back as real audio.
 //
@@ -35,7 +37,9 @@ class DecodedCache
   public:
     DecodedCache();
 
-    juce::File ensureDecoded(const juce::File& sourceFile, juce::AudioFormatManager& formatManager) const;
+    // A worker may throw from checkpoint to abandon its own decode or wait, never another writer's.
+    juce::File ensureDecoded(const juce::File& sourceFile, juce::AudioFormatManager& formatManager,
+                             const std::function<void()>& checkpoint = {}) const;
 
     juce::File recreateDecoded(const juce::File& sourceFile, juce::AudioFormatManager& formatManager) const;
 

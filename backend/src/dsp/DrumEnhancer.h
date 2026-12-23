@@ -27,7 +27,7 @@
 //
 // Loudness normalisation and multiband/spectral processing remain out of scope.
 
-#include <juce_audio_basics/juce_audio_basics.h>
+#include "EnhancerDsp.h"
 
 #include <juce_core/juce_core.h>
 
@@ -69,8 +69,8 @@ struct DrumEnhanceOptions
 class DrumEnhancer
 {
 public:
-    static void process(juce::AudioBuffer<float>& buffer, double sampleRate,
-                        const DrumEnhanceOptions& options);
+  static void process(juce::AudioBuffer<float>& buffer, double sampleRate, const DrumEnhanceOptions& options,
+                      const enhancer_dsp::Checkpoint& checkpoint = {});
 };
 
 } // namespace silverdaw

@@ -2339,6 +2339,24 @@ void testStemFollowsOffGridTrim()
                 1e-6, "stem and source end together");
 }
 
+void testStemInheritsLegacyPhase()
+{
+    ProjectState state;
+    AudioEngine engine;
+    auto bridge = makeSilentBridge();
+    require(state.addLibraryItem("src", "C:\\audio\\song.wav", "song.wav", 30000, 44100, 2) &&
+                state.setLibraryItemBpm("src", 120.0) && state.setLibraryItemBeats("src", {0.25, 0.76}),
+            "legacy source without an explicit anchor");
+    require(state.addLibraryItem("stem", "C:\\audio\\stem.wav", "stem.wav", 100, 44100, 2, "", "", "stem", "Bass",
+                                 "src", "clip", 1000.0, 100.0),
+            "short stem adds");
+    inheritAnalysisFromSource("stem", "src", engine, state, bridge);
+    requireNear(state.getLibraryItemBeatAnchorSec("stem"), -0.75, 1e-9, "use the first beat before trimming");
+    require(state.setLibraryItemBeatAnchor("src", 0.0), "explicit zero anchor");
+    inheritAnalysisFromSource("stem", "src", engine, state, bridge);
+    requireNear(state.getLibraryItemBeatAnchorSec("stem"), -1.0, 1e-9, "explicit zero outranks a detected beat");
+}
+
 void testStemInheritsSynthesisedGridPastLastBeat()
 {
     // Regression: a clip-scoped stem whose window begins after the source's last
@@ -2732,6 +2750,7 @@ void addProjectStateTests(std::vector<TestCase>& tests)
     tests.push_back({"Stem follows a warped off-grid trim", testStemFollowsOffGridTrim});
     tests.push_back({"Stem inherits a synthesised grid past the last source beat",
                      testStemInheritsSynthesisedGridPastLastBeat});
+    tests.push_back({"stem inherits first beat from a legacy grid", testStemInheritsLegacyPhase});
     tests.push_back({"Variable-tempo analysis applies pending auto-warp",
                      testVariableTempoAnalysisAppliesPendingAutoWarp});
     tests.push_back({"CLIP_SET_WARP rejects a malformed tempoRatio",

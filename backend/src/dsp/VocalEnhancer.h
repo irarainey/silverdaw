@@ -11,7 +11,7 @@
 // normalisation and de-essing are intentionally out of scope here (per-stem
 // loudness changes would wreck the relative balance the stems recombine to).
 
-#include <juce_audio_basics/juce_audio_basics.h>
+#include "EnhancerDsp.h"
 
 #include <juce_core/juce_core.h>
 
@@ -58,8 +58,8 @@ struct VocalEnhanceOptions
 class VocalEnhancer
 {
 public:
-    static void process(juce::AudioBuffer<float>& buffer, double sampleRate,
-                        const VocalEnhanceOptions& options);
+  static void process(juce::AudioBuffer<float>& buffer, double sampleRate, const VocalEnhanceOptions& options,
+                      const enhancer_dsp::Checkpoint& checkpoint = {});
 };
 
 } // namespace silverdaw

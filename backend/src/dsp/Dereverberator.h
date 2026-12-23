@@ -22,10 +22,11 @@
 // can't catch. It targets room reverb and slap-back echo, not broadband hiss
 // (VocalDenoiser's job) or pitched instrument bleed (VocalDebleeder's).
 
-#include <juce_audio_basics/juce_audio_basics.h>
-#include <juce_core/juce_core.h>
+#include "EnhancerDsp.h"
 
 #include <functional>
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_core/juce_core.h>
 
 namespace silverdaw
 {
@@ -68,9 +69,9 @@ struct DereverbOptions
 class Dereverberator
 {
 public:
-    static void process(juce::AudioBuffer<float>& buffer, double sampleRate,
-                        DereverbStrength strength,
-                        const std::function<void(double)>& onProgress = {});
+  static void process(juce::AudioBuffer<float>& buffer, double sampleRate, DereverbStrength strength,
+                      const std::function<void(double)>& onProgress = {},
+                      const enhancer_dsp::Checkpoint& checkpoint = {});
 };
 
 } // namespace silverdaw
