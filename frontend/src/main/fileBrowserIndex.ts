@@ -110,7 +110,7 @@ async function readTags(filePath: string): Promise<FileBrowserFileTags> {
 }
 
 /** Run `worker` over `items`, at most `limit` at a time. */
-async function forEachLimited<T>(
+export async function forEachLimited<T>(
   items: readonly T[],
   limit: number,
   worker: (item: T) => Promise<void>

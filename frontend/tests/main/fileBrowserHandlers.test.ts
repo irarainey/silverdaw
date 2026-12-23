@@ -30,6 +30,8 @@ vi.mock('node:fs/promises', () => ({
 vi.mock('music-metadata', () => ({ parseFile: parseFileMock }))
 
 import { registerFileBrowserHandlers, restoreFileBrowserRoots } from '@main/ipc/fileBrowserHandlers'
+import { FileAnalysisCache } from '@main/fileAnalysisCache'
+import { FILE_ANALYSIS_BATCH_SIZE } from '@shared/bridge/fileAnalysis'
 import { resetFileBrowserIndexes, setFileBrowserIndexCachePath } from '@main/fileBrowserIndex'
 import { isAllowedAudioPath } from '@main/audioPaths'
 import { buildDefaultPrefs, type Preferences } from '@main/preferences'
@@ -96,6 +98,28 @@ describe('file browser IPC', () => {
     showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [folder] })
     return await call('fileBrowser:addFolder')
   }
+
+  it('bounds saved analysis reads and returns only completed summaries without grids', async () => {
+    const channel = 'fileBrowser:analysisSummaries'
+    const song = abs('song.wav')
+    const tempo = { bpm: 115, beats: [0, 0.52], beatAnchorSec: 0, variableTempo: false }
+    const lookup = vi.spyOn(FileAnalysisCache.prototype, 'lookup')
+      .mockResolvedValueOnce({ stamp: 's', key: null, tempo })
+      .mockResolvedValueOnce({ stamp: 's', tempo })
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error('File unavailable'))
+    try {
+      await expect(call(channel, [42])).rejects.toThrow('Invalid file analysis batch')
+      await expect(call(channel, Array(FILE_ANALYSIS_BATCH_SIZE + 1).fill(song))).rejects.toThrow()
+      expect(lookup).not.toHaveBeenCalled()
+      expect(await call(channel, [song, abs('partial.wav'), abs('new.wav'), abs('gone.wav')])).toEqual({
+        summaries: { [song]: { bpm: 115, key: null, variableTempo: false } }, incomplete: true
+      })
+      expect(lookup).toHaveBeenCalledWith(song, 'display')
+    } finally {
+      lookup.mockRestore()
+    }
+  })
 
   it('persists an added folder and grants audio reads inside it', async () => {
     const folder = abs('Added')

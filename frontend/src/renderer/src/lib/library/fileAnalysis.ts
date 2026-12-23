@@ -1,5 +1,5 @@
 import { shallowReactive } from 'vue'
-import { isAiffSource, type FileAnalysis, type LibraryItemAnalysisPayload } from '@shared/bridge-protocol'
+import { isAiffSource, summariseFileAnalysis, type FileAnalysis, type LibraryItemAnalysisPayload } from '@shared/bridge-protocol'
 import type { LibraryItem } from '@/stores/libraryTypes'
 import { decodeForAnalysis } from '@/lib/audioDecode'
 import { detectImportKey } from '@/lib/audioImportPreparation'
@@ -21,16 +21,12 @@ export const analysisRows = shallowReactive(new Map<string, AnalysisRow>())
 const imports = new WeakMap<LibraryItem, FileAnalysis>()
 
 function show(path: string, result: FileAnalysis): void {
-  if (!result.tempo || result.key === undefined) {
+  const summary = summariseFileAnalysis(result)
+  if (!summary) {
     analysisRows.set(path.toLowerCase(), { state: 'failed', error: 'Analysis did not finish. Try again.' })
     return
   }
-  analysisRows.set(path.toLowerCase(), {
-    state: 'done',
-    key: result.key,
-    bpm: result.tempo.bpm,
-    variableTempo: result.tempo.variableTempo
-  })
+  analysisRows.set(path.toLowerCase(), { state: 'done', ...summary })
 }
 
 export async function loadAnalysisRow(path: string): Promise<void> {

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { fileSelectionActions, type FileSelection } from './fileBrowserSelection'
-import { fileAnalysisQueue } from '@/lib/library/fileAnalysis'
+import { analysisRows, fileAnalysisQueue } from '@/lib/library/fileAnalysis'
+import { createFileFilter, fileBrowserActiveFilter, type FileFilterTag } from '@/lib/library/fileBrowserFilter'
 import { log } from '@/lib/log'
 import { ensureBackendPlayablePath, isBackendNativeAudioPath } from '@/lib/audioPlaybackPath'
 import { importAudioPathsIntoLibrary } from '@/lib/importAudio'
@@ -9,6 +10,8 @@ import { useProjectStore } from '@/stores/projectStore'
 import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
 import { toggleTransportPlayback } from '@/lib/transport/useTransportSkip'
+
+export { fileBrowserActiveFilter, fileBrowserFileMatchesFilter, FILE_BROWSER_FILTER_MIN_LENGTH } from '@/lib/library/fileBrowserFilter'
 
 /** Tag data for one browsed file, plus its cover Blob URL. */
 export interface FileBrowserFileInfo {
@@ -103,45 +106,13 @@ interface FileBrowserState extends FileSelection {
   playbackPaths: Record<string, string>
   /** Free-text filter applied to files; folders with no match are hidden too. */
   filter: string
+  filterTags: FileFilterTag[]
+  filterEditorOpen: boolean
   /** Bumped to ask the tree to take keyboard focus back from the filter box. */
   treeFocusRequest: number
   /** Tree scroll offset, kept here so switching tabs and back restores the view. */
   scrollTop: number
   hydrated: boolean
-}
-
-/**
- * Shortest query that actually filters. One or two characters match almost
- * every track, so filtering on them narrows nothing while making the whole tree
- * jump about as the user types the first letters of a word.
- */
-export const FILE_BROWSER_FILTER_MIN_LENGTH = 3
-
-/**
- * The query actually being applied, which is empty while the box holds too
- * little to search with. Everything that hides rows goes through this rather
- * than the raw text, so a half-typed word leaves the tree exactly as it was.
- */
-export function fileBrowserActiveFilter(filter: string): string {
-  const query = filter.trim()
-  return query.length >= FILE_BROWSER_FILTER_MIN_LENGTH ? query : ''
-}
-
-/**
- * Match a browsed file by the track name shown in its row or its artist. The
- * file name is included because an untagged file displays it as the track name,
- * so filtering matches what the user can actually read on screen.
- */
-export function fileBrowserFileMatchesFilter(
-  query: string,
-  name: string,
-  info: FileBrowserFileInfo | undefined
-): boolean {
-  const needle = query.trim().toLocaleLowerCase()
-  if (needle.length === 0) return true
-
-  const fields = [info?.title ?? '', name, info?.artist ?? '']
-  return fields.some((field) => field.toLocaleLowerCase().includes(needle))
 }
 
 /**
@@ -213,12 +184,19 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
     preparingPath: null,
     playbackPaths: {},
     filter: '',
+    filterTags: [],
+    filterEditorOpen: false,
     treeFocusRequest: 0,
     scrollTop: 0,
     hydrated: false
   }),
 
   getters: {
+    needsAnalysisFilter: (state) => state.filterTags.some((tag) => tag.field === 'bpm' || tag.field === 'key'),
+    activeFilter(state) {
+      const query = fileBrowserActiveFilter(state.filter)
+      return query || state.filterTags.length ? createFileFilter(query, state.filterTags) : null
+    },
     /**
      * Depth-first flattening of the expanded tree. Rendering a flat list keeps the
      * row markup non-recursive and makes the disclosure logic directly testable.
@@ -233,36 +211,23 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
      */
     rows(state): FileBrowserRow[] {
       const out: FileBrowserRow[] = []
-      const query = fileBrowserActiveFilter(state.filter)
-      const filtering = query.length > 0
-
-      /**
-       * A folder whose contents are not indexed yet cannot be proven empty of
-       * matches, so it stays visible rather than hiding files that are still
-       * being crawled.
-       */
-      const hasMatchBeneath = (dir: string): boolean => {
-        const entries = state.children[dir]
-        if (entries === undefined || state.skippedFolders[dir]) return true
-        return entries.some((entry) =>
-          entry.kind === 'directory'
-            ? hasMatchBeneath(entry.path)
-            : fileBrowserFileMatchesFilter(query, entry.name, state.info[entry.path])
-        )
-      }
+      const matches = this.activeFilter
+      const needsAnalysis = this.needsAnalysisFilter
+      // Cover reads replace info objects; musical filters don't depend on them.
+      const needsInfo = !!fileBrowserActiveFilter(state.filter) ||
+        state.filterTags.some((tag) => tag.field === 'title' || tag.field === 'artist')
 
       const walk = (dir: string, depth: number, isRoot: boolean, name: string): void => {
-        if (filtering && !hasMatchBeneath(dir)) return
-        const expanded = filtering || state.expanded[dir] === true
+        const expanded = !!matches || state.expanded[dir] === true
+        const index = out.length
         out.push({ path: dir, name, kind: 'directory', depth, isRoot, expanded })
         if (!expanded) return
         for (const entry of state.children[dir] ?? []) {
           if (entry.kind === 'directory') {
             walk(entry.path, depth + 1, false, entry.name)
           } else {
-            if (!fileBrowserFileMatchesFilter(query, entry.name, state.info[entry.path])) {
-              continue
-            }
+            const analysis = needsAnalysis ? analysisRows.get(entry.path.toLowerCase()) : undefined
+            if (matches && !matches(entry.name, needsInfo ? state.info[entry.path] : undefined, analysis)) continue
             out.push({
               path: entry.path,
               name: entry.name,
@@ -273,6 +238,9 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
             })
           }
         }
+        // Prune empty branches in a single pass, keeping incomplete listings visible.
+        if (matches && out.length === index + 1 && state.children[dir] &&
+          !state.skippedFolders[dir] && !state.unavailable[dir] && !state.indexing[dir]) out.pop()
       }
       for (const root of state.roots) walk(root, 0, true, folderDisplayName(root))
       return out
@@ -319,8 +287,8 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
     },
 
     /** True when a filter is hiding every file the tree would otherwise show. */
-    filterHidesEverything(state): boolean {
-      if (fileBrowserActiveFilter(state.filter).length === 0) return false
+    filterHidesEverything(): boolean {
+      if (!this.activeFilter) return false
       return !this.rows.some((row) => row.kind === 'file')
     },
 
@@ -615,20 +583,18 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
      *  added is removable — nested folders leave only with their root. */
     async removeSelectedFolder(): Promise<void> {
       const selected = this.selectedPath
-      if (selected === null || !this.roots.includes(selected)) return
+      if (selected === null || !this.roots.includes(selected) || !this.rows.some((row) => row.path === selected)) return
       await this.removeFolder(selected)
     },
 
-    /**
-     * Apply a filter. Everything it needs is already in the index, so this is a
-     * plain state write: no crawl, nothing to await, and no debounce to hide a
-     * cost that is no longer there. Matching folders are opened by the `rows`
-     * getter rather than here, so the user's own disclosure state is untouched
-     * and clearing the filter puts the tree back exactly as it was.
-     */
     setFilter(query: string): void {
       this.filter = query
-      if (fileBrowserActiveFilter(query).length === 0) this.revealAudition()
+      if (!this.activeFilter) this.revealAudition()
+    },
+
+    setFilterTags(tags: FileFilterTag[]): void {
+      this.filterTags = tags
+      if (!this.activeFilter) this.revealAudition()
     },
 
     /**

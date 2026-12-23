@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { analysisRows, fileAnalysisQueue, loadAnalysisRow } from '@/lib/library/fileAnalysis'
+import { useFileBrowserStore } from '@/stores/fileBrowserStore'
 import BusySpinner from './BusySpinner.vue'
 
 const props = defineProps<{ path: string; epoch: number }>()
+const browser = useFileBrowserStore()
 const cells = ref<HTMLElement | null>(null)
 const visible = ref(false)
 const row = computed(() => analysisRows.get(props.path.toLowerCase()))
@@ -15,8 +17,9 @@ onMounted(() => {
   if (cells.value) observer.observe(cells.value)
 })
 onBeforeUnmount(() => observer?.disconnect())
-watch([visible, () => props.path, () => props.epoch], () => {
-  if (visible.value) void loadAnalysisRow(props.path)
+watch([visible, () => props.path, () => props.epoch, () => browser.needsAnalysisFilter], () => {
+  // A musical filter already reads every indexed file, including off-screen rows.
+  if (visible.value && !browser.needsAnalysisFilter) void loadAnalysisRow(props.path)
 })
 </script>
 

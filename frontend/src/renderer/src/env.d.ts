@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import type { FileAnalysis } from '@shared/bridge-protocol'
+import type { FileAnalysis, FileAnalysisBatch } from '@shared/bridge-protocol'
 
 import type {
   AudioMetadata as SharedAudioMetadata,
@@ -64,6 +64,7 @@ declare global {
       readAudioFile(filePath: string): Promise<OpenedAudioFile | null>
       readAudioMetadata(filePath: string): Promise<AudioMetadata | null>
       listFileBrowserFolders(): Promise<string[]>
+      fileAnalysisSummaries(paths: string[]): Promise<FileAnalysisBatch>
       lookupFileAnalysis(path: string, mode: 'display' | 'detect' | 'import'): Promise<FileAnalysis | null>
       prepareFileAnalysis(path: string, playable: string, stamp: string): Promise<string>
       prepareAiff(path: string): Promise<string>

@@ -1,6 +1,6 @@
 // Least-privilege preload API exposed through context isolation.
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import type { FileAnalysis } from '../shared/bridge/fileAnalysis'
+import type { FileAnalysis, FileAnalysisBatch } from '../shared/bridge/fileAnalysis'
 import type {
   AudioMetadata,
   MediaGeometryOrigin,
@@ -64,6 +64,8 @@ const api = {
     ipcRenderer.invoke(IPC.audio.readMetadata, filePath),
   /** Folders the user added to the library file browser, in display order. */
   listFileBrowserFolders: (): Promise<string[]> => ipcRenderer.invoke(IPC.fileBrowser.listFolders),
+  fileAnalysisSummaries: (paths: string[]): Promise<FileAnalysisBatch> =>
+    ipcRenderer.invoke(IPC.fileBrowser.analysisSummaries, paths),
   lookupFileAnalysis: (path: string, mode: 'display' | 'detect' | 'import'): Promise<FileAnalysis | null> =>
     ipcRenderer.invoke(IPC.fileBrowser.lookupAnalysis, path, mode),
   prepareFileAnalysis: (path: string, playable: string, stamp: string): Promise<string> =>

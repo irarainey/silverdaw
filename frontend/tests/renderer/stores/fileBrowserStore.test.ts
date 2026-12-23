@@ -485,6 +485,18 @@ describe('useFileBrowserStore keyboard navigation', () => {  it('walks the visib
 })
 
 describe('useFileBrowserStore filter', () => {
+  it('keeps skipped branches accessible but does not remove a root hidden by tags', async () => {
+    const browser = useFileBrowserStore()
+    await browser.hydrate()
+    browser.select(ROOT)
+    browser.setFilterTags([{ field: 'artist', op: 'equals', value: 'DJ' }])
+    expect(browser.rows).toEqual([])
+    await browser.removeSelectedFolder()
+    expect(removeFolder).not.toHaveBeenCalled()
+    browser.skippedFolders[NESTED] = [NESTED]
+    expect(browser.rows.map((row) => row.path)).toEqual([ROOT, NESTED])
+  })
+
   it('matches on track name and artist, ignoring case, but never the album', () => {
     const info = { title: 'Night Drive', artist: 'The Band', album: 'Neon Roads' }
 

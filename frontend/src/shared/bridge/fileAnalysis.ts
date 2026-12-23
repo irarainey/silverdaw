@@ -43,3 +43,16 @@ export const FileAnalysisSchema = z.object({
   tempo: DetectedTempoSchema.optional()
 })
 export type FileAnalysis = z.infer<typeof FileAnalysisSchema>
+
+export const FILE_ANALYSIS_BATCH_SIZE = 256
+export type FileAnalysisSummary = { key: string | null } & Pick<DetectedTempo, 'bpm' | 'variableTempo'>
+export interface FileAnalysisBatch {
+  summaries: Record<string, FileAnalysisSummary>
+  incomplete: boolean
+}
+
+export function summariseFileAnalysis(result: FileAnalysis | null): FileAnalysisSummary | null {
+  if (!result?.tempo || result.key === undefined) return null
+  const { bpm, variableTempo } = result.tempo
+  return { bpm, variableTempo, key: result.key }
+}

@@ -1,5 +1,7 @@
 // Renderer-side audio decoding and fixed-rate peak generation for waveform drawing.
 
+import { DETECTED_KEY_NOTES } from './pitchKey'
+
 export const PEAKS_PER_SECOND = 500
 
 export function effectivePeaksPerSecond(sampleRate: number, requestedPeaksPerSecond: number): number {
@@ -8,7 +10,6 @@ export function effectivePeaksPerSecond(sampleRate: number, requestedPeaksPerSec
   return sampleRate / samplesPerPeak
 }
 
-const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] as const
 const MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88] as const
 const MINOR_PROFILE = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17] as const
 const KEY_MIN_CONFIDENCE_GAP = 0.002
@@ -105,11 +106,11 @@ export function detectMusicalKey(channels: readonly Float32Array[], sampleRate: 
   const candidates: { key: string; score: number }[] = []
   for (let root = 0; root < 12; root++) {
     candidates.push({
-      key: `${NOTE_NAMES[root]} major`,
+      key: `${DETECTED_KEY_NOTES[root]} major`,
       score: correlation(normalised, rotatedProfile(MAJOR_PROFILE, root))
     })
     candidates.push({
-      key: `${NOTE_NAMES[root]} minor`,
+      key: `${DETECTED_KEY_NOTES[root]} minor`,
       score: correlation(normalised, rotatedProfile(MINOR_PROFILE, root))
     })
   }

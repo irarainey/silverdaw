@@ -9,6 +9,8 @@
 - You can switch between **Dark** and **Light** in **Preferences ▸ General ▸ Theme**.
 - In **Files**, you can detect BPM and key for selected tracks or entire
   folders without importing them.
+- In **Files**, you can combine filters for BPM, key, track name, artist and
+  file name.
 - The Library reuses saved BPM and key results across projects.
 - In **Preferences ▸ Stems**, you can install and select a GPU provider for
   stem separation.

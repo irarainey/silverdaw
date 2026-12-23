@@ -7,6 +7,7 @@
 
 import { app, ipcMain, dialog, type BrowserWindow } from 'electron'
 import { FileAnalysisCache, fileAnalysisDirectory } from '../fileAnalysisCache'
+import { FILE_ANALYSIS_BATCH_SIZE, summariseFileAnalysis, type FileAnalysisBatch } from '../../shared/bridge/fileAnalysis'
 import { IPC } from '../../shared/ipc-channels'
 import type { FileBrowserFolderIndex, FileBrowserIndexProgress } from '../../shared/types'
 import {
@@ -14,7 +15,7 @@ import {
   registerFileBrowserRoot,
   unregisterFileBrowserRoot
 } from '../audioPaths'
-import { forgetFolderIndex, getFolderIndex } from '../fileBrowserIndex'
+import { forEachLimited, forgetFolderIndex, getFolderIndex, INDEX_READ_CONCURRENCY } from '../fileBrowserIndex'
 import { logMain } from '../log'
 import type { PrefsService } from '../prefsService'
 
@@ -34,6 +35,22 @@ export function restoreFileBrowserRoots(folders: readonly string[]): void {
 export function registerFileBrowserHandlers(ctx: FileBrowserHandlersContext): void {
   const { prefs } = ctx
   const analysis = new FileAnalysisCache(fileAnalysisDirectory(app.getPath('userData')))
+  ipcMain.handle(IPC.fileBrowser.analysisSummaries, async (_evt, paths: unknown) => {
+    if (!Array.isArray(paths) || paths.length > FILE_ANALYSIS_BATCH_SIZE || !paths.every((p) => typeof p === 'string')) {
+      throw new Error('Invalid file analysis batch')
+    }
+    const batch: FileAnalysisBatch = { summaries: {}, incomplete: false }
+    await forEachLimited(paths, INDEX_READ_CONCURRENCY, async (path: string) => {
+      try {
+        const result = summariseFileAnalysis(await analysis.lookup(path, 'display'))
+        if (result) batch.summaries[path] = result
+      } catch (err) {
+        batch.incomplete = true
+        logMain('WARN ', 'fileAnalysis', `Could not read saved analysis for ${path}:`, err)
+      }
+    })
+    return batch
+  })
   ipcMain.handle(IPC.fileBrowser.prepareAiff, (_evt, path: unknown) => {
     if (typeof path !== 'string') throw new Error('Invalid AIFF source')
     return analysis.prepareAiff(path)

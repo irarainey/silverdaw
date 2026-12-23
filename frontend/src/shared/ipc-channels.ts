@@ -39,6 +39,7 @@ export const IPC = {
   },
   fileBrowser: {
     lookupAnalysis: 'fileBrowser:lookupAnalysis',
+    analysisSummaries: 'fileBrowser:analysisSummaries',
     prepareAnalysis: 'fileBrowser:prepareAnalysis',
     prepareAiff: 'fileBrowser:prepareAiff',
     takeAiff: 'fileBrowser:takeAiff',

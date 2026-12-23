@@ -3976,23 +3976,22 @@ path shown in the tree. Two consequences shape the store:
   the time the WAV is ready the audition is abandoned, so a slow decode cannot
   seize a voice something else has since taken.
 
-**Filtering.** The field in the panel header matches a file's tagged title, its
-displayed name, or its artist. Because the index already holds every folder and
-every file's tags, filtering is a **synchronous read of in-memory state** — no
-crawl, no IPC, no disk access — and files in folders the user has never opened
-are still found. Matching folders are force-expanded by the `rows` getter for as
-long as the filter is set, rather than by writing to `expanded`, so the user's
-own disclosure state is never touched and simply reappears when the filter is
-cleared. Clearing it also reopens the audition's folders and reselects it, so
-the view scrolls back to what is playing.
+**Filtering.** The header searches the indexed track name, file name and artist
+from three characters onwards. **+ Filter** adds a removable tag. Files must
+match the search and every tag. Text tags can match all or part of a field,
+including its start or end, or exclude a phrase. Track Name falls back to the
+file name when there is no tagged title.
 
-`fileBrowserActiveFilter` treats anything shorter than
-`FILE_BROWSER_FILTER_MIN_LENGTH` (3) as no filter at all, since one or two
-characters match almost every track and so narrow nothing. Everything that hides
-rows reads the active filter rather than the raw text, so a half-typed word
-leaves the tree exactly as it was. No debounce is needed — with the index in
-place a keystroke costs a re-render and nothing more, exactly as the Library
-tab's filter does over its in-memory array.
+BPM tags compare the displayed two-decimal value. **Between** includes both
+ends. Key tags match major keys, minor keys or a specific note and mode.
+`useFileFilterAnalysis` reads saved summaries in bounded batches across the
+index, including closed folders. A missing or unknown value cannot match that
+field. Filtering never starts detection; use **Detect BPM and Key** to analyse
+files first. Results update as analysis finishes.
+
+The `rows` getter opens matching branches without changing `expanded`.
+**Clear All** clears the search and tags, restores the previous folder layout
+and reveals the current audition.
 
 **Keyboard.** The tree is a single tab stop rather than one per row (list rows
 carry no focus ring — see the UI styling instructions). Switching to another tab

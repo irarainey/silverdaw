@@ -5,10 +5,14 @@ import { useFileBrowserStore, fileBrowserRowIndentPx } from '@/stores/fileBrowse
 import FileBrowserFileRow from '@/components/FileBrowserFileRow.vue'
 import FileBrowserFolderStatus from '@/components/FileBrowserFolderStatus.vue'
 import FileBrowserAuditionBar from '@/components/FileBrowserAuditionBar.vue'
+import FileBrowserFilters from '@/components/FileBrowserFilters.vue'
+import BusySpinner from '@/components/BusySpinner.vue'
 import { fileAnalysisQueue } from '@/lib/library/fileAnalysis'
+import { useFileFilterAnalysis } from '@/lib/library/useFileFilterAnalysis'
 import ClipContextMenu, { type ClipContextMenuItem } from '@/components/ClipContextMenu.vue'
 
 const browser = useFileBrowserStore()
+const { status: filterStatus, retry: retryFilter } = useFileFilterAnalysis()
 const { roots, rows, folderFileCounts, filterHidesEverything } = storeToRefs(browser)
 
 const contextMenu = ref<{ path: string; files: string[]; isRoot: boolean; kind: 'directory' | 'file'; x: number; y: number } | null>(
@@ -178,6 +182,7 @@ onMounted(async () => {
     </div>
 
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <FileBrowserFilters />
       <FileBrowserAuditionBar
         @context-menu="openContextMenu($event.event, $event.path, 'file', false)"
       />
@@ -222,10 +227,32 @@ onMounted(async () => {
           No folders added yet. Use the folder button to add one.
         </p>
         <p
+          v-else-if="filterStatus === 'loading'"
+          class="flex items-center gap-2 px-3 py-2 text-xs text-zinc-400"
+          role="status"
+        >
+          <BusySpinner /> Loading saved BPM and key…
+        </p>
+        <p
+          v-else-if="filterStatus === 'failed'"
+          class="px-3 py-2 text-xs text-amber-300"
+          role="alert"
+        >
+          Some saved BPM and key results could not be loaded.
+          <button
+            type="button"
+            class="rounded border border-transparent px-1 text-zinc-200 outline-none hover:bg-zinc-800 focus:border-sky-500"
+            @click="retryFilter"
+          >
+            Retry
+          </button>
+        </p>
+        <p
           v-else-if="filterHidesEverything"
           class="px-3 py-4 text-xs text-zinc-500"
         >
           No files match this filter.
+          <span v-if="browser.needsAnalysisFilter">Only detected values are included. To analyse more files, clear the filters and right-click a folder.</span>
         </p>
 
         <template
