@@ -67,14 +67,14 @@ void testStemPreloadHandoff()
     handleStemPreload(payload, probe, pool);
     require(probe.started.wait(5000), "a CPU preload must reach the worker");
     probe.claimPreload();
-    bool loading = false;
+    bool waitingForPreload = false;
     {
         const auto preload = probe.acquirePreload([&](StemProgress progress)
         {
-            loading = juce::String(progress.stage) == "load-model";
+            waitingForPreload = juce::String(progress.stage) == "load-model" && juce::String(progress.detail) == "preload";
             probe.resume.signal();
         });
-        require(loading, "Start reports model loading before waiting for the picker");
+        require(waitingForPreload, "Start distinguishes an in-flight picker preload from a fresh load");
         require(probe.stopped && probe.loaded == model, "Start stops further loads but keeps the in-flight model");
     }
     require(probe.released.wait(0), "unused sessions are released on job exit");

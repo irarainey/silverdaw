@@ -40,11 +40,15 @@ describe('stemChunkLabel', () => {
 })
 
 describe('stemStageLabel', () => {
+  it('distinguishes an unfinished picker preload from loading a model on demand', () => {
+    expect(stemStageLabel('load-model', undefined, 'preload')).toBe('Finishing model preload…')
+    expect(stemStageLabel('load-model', { completed: 0, total: 1 }, 'vocals')).toBe('Loading models…')
+  })
+
   it('shows only confirmed completions and never invents a next chunk during cleanup', () => {
     expect(stemStageLabel('separate', { completed: 0, total: 3 })).toBe('Chunks processed: 0/3')
     expect(stemStageLabel('separate', { completed: 2, total: 3 })).toBe('Chunks processed: 2/3')
     expect(stemStageLabel('separate', { completed: 3, total: 3 })).toBe('Finishing stems…')
-    expect(stemStageLabel('load-model', { completed: 0, total: 1 })).toBe('Loading models…')
   })
 
   it('shows the slower vocal worker after all 73 model chunks but before publication', () => {

@@ -221,7 +221,7 @@ class StemSeparator
         std::unique_lock lock(preloadMutex, std::try_to_lock);
         if (!lock.owns_lock())
         {
-            if (report) report({"load-model", 0.0, ""});
+            if (report) report({"load-model", 0.0, "preload"});
             lock.lock();
         }
         return juce::ScopeGuard{[this] { releasePreloadedModels(); }};
