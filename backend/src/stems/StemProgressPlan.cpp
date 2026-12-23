@@ -49,9 +49,11 @@ double StemChunkTimings::cleanupWeight(bool gpu, const StemSeparationRequest& re
                                                   provider.dereverb == request.dereverb.enabled)))
         return rate * samples / chunkMs;
 
-    // Cold estimates in model windows per vocal-length section of audio.
-    constexpr std::array<double, kStemNames.size()> cold{0.5, 0.02, 0.02, 0.15};
-    return cold[index] * samples / MelRoformerSpectral::kChunkSamples;
+    // Cleanup runs on the CPU even with GPU inference. It costs a much smaller
+    // fraction of a CPU model window, particularly for the residual.
+    constexpr std::array<double, kStemNames.size()> gpuWindows{0.5, 0.02, 0.02, 0.15};
+    constexpr std::array<double, kStemNames.size()> cpuWindows{0.09, 0.001, 0.001, 0.01};
+    return (gpu ? gpuWindows : cpuWindows)[index] * samples / MelRoformerSpectral::kChunkSamples;
 }
 
 double StemChunkTimings::vocalWeight(bool gpu) const

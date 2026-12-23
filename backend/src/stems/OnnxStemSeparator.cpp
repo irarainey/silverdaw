@@ -137,11 +137,12 @@ class OnnxStemSeparator : public StemSeparator
         int count = 0;
         const auto warm = [&](StemPreloadModel kind, const juce::String& model, const juce::File& file, size_t tensors)
         {
-            if (stop(StemPreloadModel::Next) || (count > 0 && sessions.singleGpuModel()) ||
-                file == juce::File() || !file.existsAsFile()) return;
+            if (stop(StemPreloadModel::Next) || file == juce::File() || !file.existsAsFile())
+                return;
             const StemCancelFn cancel = [&] { return stop(kind); };
-            sessions.preload({request.jobId, model, file, 0, cancel, {}, kind != StemPreloadModel::BackupVocals}, tensors);
-            ++count;
+            if (sessions.preload({request.jobId, model, file, 0, cancel, {}, kind != StemPreloadModel::BackupVocals},
+                                 tensors))
+                ++count;
         };
         if (request.modelDir != juce::File())
         {

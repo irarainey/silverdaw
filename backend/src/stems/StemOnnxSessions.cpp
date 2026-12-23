@@ -213,12 +213,49 @@ void StemOnnxSessions::invalidate(const juce::String& kind) noexcept
     }
 }
 
-void StemOnnxSessions::preload(const StemModelPass& pass, size_t tensorCount)
+bool StemOnnxSessions::trimRhythmPreload(const juce::String& jobId)
+{
+    const auto rhythm = models.find("rhythm");
+    if (rhythm == models.end() || !rhythm->second.speculative || provider.canPreloadRhythm(lowMemoryRetry))
+        return false;
+    models.erase(rhythm);
+    log::info("stem-perf", "preload-release job=" + jobId + " model=rhythm reason=memory-budget");
+    return true;
+}
+
+bool StemOnnxSessions::preload(const StemModelPass& pass, size_t tensorCount)
 {
     const auto it = models.find(pass.model);
-    if (it != models.end() && it->second.matches(pass)) return;
+    if (it != models.end() && it->second.matches(pass))
+        return true;
     const auto warm = [&] { load(pass, 0, tensorCount, false).speculative = true; };
+    if (pass.model == "rhythm" && models.count("vocals") && provider.singleGpuModel(lowMemoryRetry))
+    {
+        if (!provider.canPreloadRhythm(lowMemoryRetry))
+        {
+            log::info("stem-perf", "preload-deferred job=" + pass.jobId + " model=rhythm reason=memory-budget");
+            return false;
+        }
+        // A speculative second load must not switch providers or evict the warmed vocal session.
+        try
+        {
+            warm();
+            return !trimRhythmPreload(pass.jobId);
+        }
+        catch (const Ort::Exception& error)
+        {
+            throwIfStemCancelled(pass.shouldCancel);
+            log::warn("stems", "Deferring rhythm load until after vocals: " + juce::String(error.what()));
+        }
+        catch (const std::bad_alloc&)
+        {
+            log::warn("stems", "Not enough memory to preload rhythm alongside vocals.");
+        }
+        models.erase(pass.model);
+        return false;
+    }
     if (!tryWindowsML(pass, warm)) warm();
+    return true;
 }
 
 bool StemOnnxSessions::tryWindowsML(const StemModelPass& pass, const std::function<void()>& attempt)
@@ -310,6 +347,8 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
 double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Value* inputs,
                              Ort::Value* outputs, size_t tensorCount)
 {
+    if (pass.model == "vocals" && provider.singleGpuModel(lowMemoryRetry))
+        trimRhythmPreload(pass.jobId);
     bool retry = false;
     double inferenceMs = 0.0;
     const auto attempt = [&]
@@ -356,7 +395,7 @@ double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Va
         runWithStemRetry(provider.usesGpu, pass.shouldCancel, attempt, reconfigure);
     }
     passRetried = retry || (chunk > 1 && passRetried);
-    if (singleGpuModel() && chunk == pass.totalChunks)
+    if (provider.singleGpuModel(lowMemoryRetry) && chunk == pass.totalChunks)
     {
         const auto started = Clock::now();
         models.erase(pass.model);

@@ -39,8 +39,7 @@ public:
     void clear() noexcept;
     StemChunkTimings& progressTimings() noexcept { return timings; }
     void finishPass(const StemModelPass& pass, const RoformerPerformance& performance);
-    bool singleGpuModel() const noexcept { return provider.singleGpuModel(lowMemoryRetry); }
-    void preload(const StemModelPass& pass, size_t tensorCount);
+    bool preload(const StemModelPass& pass, size_t tensorCount);
     void releasePreloaded(const juce::File& vocal = {}, const juce::File& rhythm = {}) noexcept;
     void invalidate(const juce::String& kind) noexcept;
 
@@ -62,6 +61,7 @@ private:
     };
 
     Model& load(const StemModelPass& pass, int chunk, size_t tensorCount, bool retry);
+    bool trimRhythmPreload(const juce::String& jobId);
     bool configure(bool requestGpu);
     bool tryWindowsML(const StemModelPass& pass, const std::function<void()>& attempt);
 

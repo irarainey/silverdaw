@@ -147,9 +147,21 @@ void testStemGpuSessionRetention()
     provider.windowsML = "OpenVINOExecutionProvider";
     require(!provider.singleGpuModel(true), "a different discrete GPU does not inherit DirectML pressure");
     provider.unifiedMemory = true;
-    require(provider.singleGpuModel(false), "Windows ML shares the integrated GPU preload limit");
+    require(!provider.canPreloadRhythm(false), "unknown headroom cannot authorise a second GPU session");
+    StemGpuHeadroom budget{13000, 18000, 9000};
+    provider.sharedHeadroom = [&] { return budget; };
+    require(provider.canPreloadRhythm(false) && provider.singleGpuModel(false),
+            "shared GPU can warm rhythm but still releases each completed pass");
+    budget.localMiB = 1000;
+    require(!provider.canPreloadRhythm(false), "a shrinking GPU budget overrides ample RAM");
+    budget = {2000, 18000, 9000};
+    require(!provider.canPreloadRhythm(false), "shared memory pressure defers rhythm");
+    budget = {13000, 2000, 9000};
+    require(!provider.canPreloadRhythm(false), "commit pressure defers rhythm");
     provider.windowsML.clear();
-    require(provider.singleGpuModel(false), "DirectML also limits retention before a failure");
+    budget = {13000, 18000, 9000};
+    require(provider.canPreloadRhythm(false) && !provider.canPreloadRhythm(true),
+            "DirectML never speculates during a low-memory retry");
 }
 
 void testStemCancellationWatcher()
@@ -660,6 +672,27 @@ void testModelWeightedProgress()
                 "the last chunk reaches the cleanup boundary");
 }
 
+void testColdCpuCleanupProgress()
+{
+    StemSeparationRequest request;
+    request.vocalEnhance.enabled = request.otherEnhance.enabled = true;
+    request.drumEnhance.enabled = request.bassEnhance.enabled = true;
+    constexpr int samples = 12'589'679;
+    StemChunkTimings timings;
+    const auto afterInference = [&]
+    {
+        const auto plan =
+            makeStemProgressPlan(request, samples, 300000, overlapForStemQuality("fast"), true, true, timings, false);
+        const auto& rhythm = plan.bands[1];
+        return rhythm.percentAtChunk(rhythm.chunks, 100);
+    };
+    const auto cold = afterInference();
+    require(cold > 98 && cold < 99, "a long CPU separation leaves a short but visible cleanup tail");
+    timings.record(false, "rhythm", 10000);
+    timings.recordCleanup(false, request, samples, {30000, 1000, 1000, 20000});
+    require(afterInference() < cold, "measured slower cleanup replaces the CPU estimate");
+}
+
 void testOverlappingCleanupProgress()
 {
     StemSeparationRequest request;
@@ -736,6 +769,7 @@ void addStemChunkTests(std::vector<TestCase>& tests)
 #endif
     tests.push_back({"stem progress counts shared passes once", testSharedPasses});
     tests.push_back({"stem progress weights chunks by model and provider", testModelWeightedProgress});
+    tests.push_back({"stem CPU progress reserves a realistic cleanup tail", testColdCpuCleanupProgress});
     tests.push_back({"stem progress follows the slower overlapping worker", testOverlappingCleanupProgress});
     tests.push_back({"stem progress accounts for shifted backup windows", testBackupWindows});
 }

@@ -893,7 +893,7 @@ void testOverlapForStemQuality()
         require(roformerChunkStarts(trackSamples, BsRoformerSpectral::kChunkSamples, overlap).size() == rhythmChunks,
                 "preset schedules the expected shared rhythm windows");
     };
-    check("fast", 0.05, 28, 38);
+    check("fast", 0.02, 27, 37);
     check("balanced", 0.15, 31, 42);
     check("best", 0.25, 35, 48);
 

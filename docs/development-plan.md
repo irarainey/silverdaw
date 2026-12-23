@@ -1380,7 +1380,7 @@ segments with a quality-selectable window overlap, and triangular-window weighte
 overlap-add reconstruction (`OnnxStemSeparator.cpp`). The stem dialog exposes a
 **Fast / Balanced / Best** quality preset that the renderer sends as
 `quality` on `STEM_SEPARATE`; the backend maps it to the inference overlap
-(5% / 15% / 25%, Balanced being the default and the fallback for an absent
+(2% / 15% / 25%, Balanced being the default and the fallback for an absent
 value). The **same preset overlap also drives the RoFormer packs' chunk stride**
 (threaded into the `MelRoformerVocals` / `BsRoformerRhythm` runners), so the
 speed/quality knob is meaningful on either engine. **Best** additionally applies

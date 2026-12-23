@@ -35,7 +35,7 @@ function check(): void {
 
 function install(name: StemProviderName): void {
   const current = status.value
-  if (props.busy || !current || current.downloading ||
+  if (!enabled.value || props.busy || !current || current.downloading ||
     !current.providers.some(row => row.name === name && !row.installed)) return
   if (send('STEM_PROVIDER_INSTALL', { name })) status.value = { providers: current.providers, downloading: name }
   else disconnected()
@@ -98,7 +98,10 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
         <BusySpinner /> Checking for Windows ML providers…
       </p>
       <template v-else>
-        <div class="radio-group">
+        <div
+          class="radio-group"
+          :class="{ 'opacity-50': !enabled }"
+        >
           <label
             v-for="choice in choices"
             :key="choice.name"
@@ -107,6 +110,7 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
               v-model="provider"
               type="radio"
               name="stem-gpu-provider"
+              :disabled="!enabled"
               :value="choice.name"
               :aria-label="labels[choice.name]"
             >
@@ -144,7 +148,7 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
               v-else
               type="button"
               :aria-label="`Install ${labels[row.name]}`"
-              :disabled="busy || !!status.downloading"
+              :disabled="!enabled || busy || !!status.downloading"
               class="dialog-btn-primary shrink-0 py-1 text-[11px] outline-none focus:border-sky-400"
               @click="install(row.name)"
             >
@@ -161,18 +165,22 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
           <button
             type="button"
             class="dialog-btn-cancel ml-auto shrink-0 py-1 text-[11px] outline-none focus:border-sky-500"
+            :disabled="!enabled"
             @click="check"
           >
             Check Again
           </button>
         </div>
         <p
-          v-else-if="unavailable"
+          v-else-if="enabled && unavailable"
           class="text-amber-300"
         >
           {{ labels[provider] }} is unavailable. Silverdaw will try DirectML instead.
         </p>
-        <p class="text-[11px] text-zinc-500">
+        <p
+          v-if="enabled"
+          class="text-[11px] text-zinc-500"
+        >
           <template v-if="available.length">
             Install downloads a provider now. Save applies your choice.
           </template>

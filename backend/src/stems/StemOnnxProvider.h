@@ -7,12 +7,20 @@
 namespace silverdaw
 {
 
+struct StemGpuHeadroom
+{
+    juce::uint64 physicalMiB = 0;
+    juce::uint64 commitMiB = 0;
+    juce::uint64 localMiB = 0;
+};
+
 struct StemOnnxProvider
 {
     bool usesGpu = false;
     bool unifiedMemory = false;
     std::function<juce::String()> memorySample;
     juce::String windowsML;
+    std::function<StemGpuHeadroom()> sharedHeadroom;
 
     bool isOpenVino() const { return windowsML == "OpenVINOExecutionProvider"; }
     bool isDirectML() const noexcept { return usesGpu && windowsML.isEmpty(); }
@@ -20,6 +28,7 @@ struct StemOnnxProvider
     {
         return (usesGpu && unifiedMemory) || (isDirectML() && directMLMemoryRetry);
     }
+    bool canPreloadRhythm(bool directMLMemoryRetry) const;
     juce::String name() const { return windowsML.isNotEmpty() ? windowsML : juce::String(usesGpu ? "directml" : "cpu"); }
 };
 

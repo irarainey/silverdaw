@@ -29,17 +29,39 @@ void configureCpuOptions(Ort::SessionOptions& options)
 }
 
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
-bool hasUnifiedMemory(ID3D12Device& device)
+constexpr auto mib = 1024ULL * 1024ULL;
+
+void inspectGpuMemory(StemOnnxProvider& provider, ID3D12Device& device, IDXGIAdapter1& adapter)
 {
+    provider.unifiedMemory = true;
     D3D12_FEATURE_DATA_ARCHITECTURE architecture{};
-    if (SUCCEEDED(device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture))))
-        return architecture.UMA != FALSE;
-    log::warn("stems", "Unknown GPU memory architecture; keeping one model at a time.");
-    return true;
+    if (FAILED(device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture))))
+    {
+        log::warn("stems", "Unknown GPU memory architecture; keeping one model at a time.");
+        return;
+    }
+    provider.unifiedMemory = architecture.UMA != FALSE;
+    if (!provider.unifiedMemory)
+        return;
+
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> budget;
+    if (FAILED(adapter.QueryInterface(IID_PPV_ARGS(budget.GetAddressOf()))))
+        return;
+    provider.sharedHeadroom = [budget]() -> StemGpuHeadroom
+    {
+        MEMORYSTATUSEX memory{};
+        memory.dwLength = sizeof(memory);
+        DXGI_QUERY_VIDEO_MEMORY_INFO local{};
+        if (!GlobalMemoryStatusEx(&memory) ||
+            FAILED(budget->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) ||
+            local.CurrentUsage >= local.Budget)
+            return {};
+        return {memory.ullAvailPhys / mib, memory.ullAvailPageFile / mib, (local.Budget - local.CurrentUsage) / mib};
+    };
 }
 
 #ifdef SILVERDAW_WINDOWS_ML
-bool windowsMLUnifiedMemory(unsigned vendor, unsigned deviceId)
+void inspectWindowsMLMemory(StemOnnxProvider& provider, unsigned vendor, unsigned deviceId)
 {
     Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
     if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))))
@@ -53,17 +75,19 @@ bool windowsMLUnifiedMemory(unsigned vendor, unsigned deviceId)
                 continue;
             Microsoft::WRL::ComPtr<ID3D12Device> device;
             if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(device.GetAddressOf()))))
-                return hasUnifiedMemory(*device.Get());
+            {
+                inspectGpuMemory(provider, *device.Get(), *adapter.Get());
+                return;
+            }
         }
     }
     log::warn("stems", "Could not inspect the Windows ML adapter; keeping one model at a time.");
-    return true;
+    provider.unifiedMemory = true;
 }
 #endif
 
 juce::String sampleMemory(IDXGIAdapter3* adapter)
 {
-    constexpr auto mib = 1024ULL * 1024ULL;
     juce::String fields;
     MEMORYSTATUSEX memory{};
     memory.dwLength = sizeof(memory);
@@ -115,7 +139,7 @@ bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options,
         log::warn("stems", "Could not resolve the selected DirectML adapter description");
         return false;
     }
-    provider.unifiedMemory = hasUnifiedMemory(*device.Get());
+    inspectGpuMemory(provider, *device.Get(), *adapter.Get());
 
     if (log::isEnabled(log::Level::Debug))
     {
@@ -144,6 +168,18 @@ bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options,
 }
 #endif
 } // namespace
+
+bool StemOnnxProvider::canPreloadRhythm(bool directMLMemoryRetry) const
+{
+    if (!singleGpuModel(directMLMemoryRetry))
+        return true;
+    if (directMLMemoryRetry || !sharedHeadroom)
+        return false;
+    // Leave room for the active model's workspace and the desktop, not just the weights.
+    constexpr auto systemReserveMiB = 8ULL * 1024, gpuReserveMiB = 4ULL * 1024;
+    const auto free = sharedHeadroom();
+    return free.physicalMiB >= systemReserveMiB && free.commitMiB >= systemReserveMiB && free.localMiB >= gpuReserveMiB;
+}
 
 #ifdef SILVERDAW_WINDOWS_ML
 StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& options, juce::String& registered,
@@ -186,7 +222,7 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
         StemOnnxProvider provider;
         provider.usesGpu = true;
         provider.windowsML = name;
-        provider.unifiedMemory = windowsMLUnifiedMemory(device.Device().VendorId(), device.Device().DeviceId());
+        inspectWindowsMLMemory(provider, device.Device().VendorId(), device.Device().DeviceId());
         log::info("stems", "Windows ML GPU provider=" + name + " vendorId=" + juce::String(device.Device().VendorId()) +
                                " deviceId=" + juce::String(device.Device().DeviceId()) +
                                " unifiedMemory=" + (provider.unifiedMemory ? "1" : "0"));

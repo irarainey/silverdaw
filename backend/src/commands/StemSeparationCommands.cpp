@@ -352,7 +352,8 @@ void handleStemSeparateCancel(const juce::var& payload,
 
 double overlapForStemQuality(const juce::String& quality)
 {
-    if (quality == "fast") return 0.05;
+    if (quality == "fast")
+        return 0.02;
     // Higher overlap added model runs without an audible gain in RoFormer benchmarks.
     if (quality == "best") return 0.25;
     return StemSeparationRequest::kBalancedOverlap;

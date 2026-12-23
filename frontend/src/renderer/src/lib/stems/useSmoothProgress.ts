@@ -1,4 +1,4 @@
-// Interpolate only the active chunk. The engine owns all milestones and completion.
+// Interpolate within a load or chunk. The engine owns all milestones and completion.
 
 import { getCurrentScope, onScopeDispose, ref, watch, type Ref } from 'vue'
 import type { StemSeparationActiveState } from '@/lib/stemSeparationState'
@@ -7,6 +7,8 @@ import { startStemFrameTrace } from './stemFrameTrace'
 // Limit the lead until the first chunk gives us a measured pace.
 const DEFAULT_TRICKLE_PER_SEC = 0.4
 const DEFAULT_TRICKLE_HEADROOM = 4
+const COLD_CPU_CHUNK_SECONDS = 15
+const MODEL_LOAD_SECONDS = 8
 const TRICKLE_MAX = 98
 // Ease through the last quarter instead of hitting a hard stop on a slow chunk.
 const EASE_FRACTION = 0.25
@@ -46,7 +48,9 @@ export function nextSmoothProgress(
     return Math.min(clampedTarget, v)
   }
   const trickle = Math.max(0, config?.tricklePerSec ?? DEFAULT_TRICKLE_PER_SEC)
-  const cap = Math.min(TRICKLE_MAX, config?.cap ?? clampedTarget + DEFAULT_TRICKLE_HEADROOM)
+  const cap = config
+    ? Math.min(99, config.cap)
+    : Math.min(TRICKLE_MAX, clampedTarget + DEFAULT_TRICKLE_HEADROOM)
   if (v < cap) {
     const remaining = cap - v
     const easeSpan = (cap - clampedTarget) * EASE_FRACTION
@@ -57,13 +61,22 @@ export function nextSmoothProgress(
 }
 
 /** A fixed four-point head start can skip several chunks on a long recording. */
-export function initialChunkPace(target: number, total?: number): SmoothStepConfig | undefined {
+export function initialChunkPace(target: number, total?: number, cpu = false): SmoothStepConfig | undefined {
   if (!total) return undefined
   const headroom = Math.min(DEFAULT_TRICKLE_HEADROOM, 100 / total)
-  return { tricklePerSec: DEFAULT_TRICKLE_PER_SEC * headroom / DEFAULT_TRICKLE_HEADROOM, cap: target + headroom }
+  const seconds = cpu ? COLD_CPU_CHUNK_SECONDS : DEFAULT_TRICKLE_HEADROOM / DEFAULT_TRICKLE_PER_SEC
+  return { tricklePerSec: headroom / seconds, cap: target + headroom }
 }
 
-type Progress = Pick<StemSeparationActiveState, 'jobId' | 'startedAt' | 'stage' | 'detail' | 'percent' | 'chunks' | 'cancelling'>
+type Progress = Pick<StemSeparationActiveState,
+  'jobId' | 'startedAt' | 'stage' | 'detail' | 'percent' | 'chunks' | 'cancelling' | 'provider'>
+
+// Share the first chunk's headroom with loading, not an additional chunk.
+function loadingPace(percent: number, total?: number): SmoothStepConfig {
+  const chunk = initialChunkPace(percent, total)
+  const headroom = chunk ? (chunk.cap - percent) / 2 : 0.9
+  return { tricklePerSec: headroom / MODEL_LOAD_SECONDS, cap: percent + headroom }
+}
 
 /** Measure consecutive separation intervals, not model loads or overlapping cleanup ticks. */
 export function createChunkPace() {
@@ -72,7 +85,7 @@ export function createChunkPace() {
   let chunkMs = 0
   let span = 0
 
-  return ({ stage, detail, percent, chunks }: Progress, nowMs: number): SmoothStepConfig | undefined => {
+  return ({ stage, detail, percent, chunks, provider }: Progress, nowMs: number): SmoothStepConfig | undefined => {
     // The next model can have a very different duration and share of the bar per chunk.
     if (stage === 'prepare' || detail !== model || (stage === 'load-model' && detail)) {
       start = undefined
@@ -82,7 +95,7 @@ export function createChunkPace() {
     }
     if (stage !== 'separate' || !chunks) {
       start = undefined
-      return undefined
+      return stage === 'load-model' ? loadingPace(percent, chunks?.total) : undefined
     }
     const { completed, total } = chunks
     if (start && completed > start.completed) {
@@ -95,7 +108,7 @@ export function createChunkPace() {
     }
     if (start?.completed !== completed) start = { ms: nowMs, completed, percent }
     if (completed >= total) return { tricklePerSec: 0, cap: percent }
-    if (!chunkMs) return initialChunkPace(percent, total)
+    if (!chunkMs) return initialChunkPace(percent, total, provider === 'cpu')
     return { tricklePerSec: span * 1000 / chunkMs, cap: percent + span }
   }
 }
@@ -120,7 +133,8 @@ export function useSmoothProgress(state: Readonly<Ref<Progress | null>>, traceFr
     lastTs = ts
     const done = active.stage === 'write'
     const current = displayPercent.value
-    if (!active.cancelling && (done || active.stage === 'separate' || active.percent > current)) {
+    const interpolating = active.stage === 'separate' || active.stage === 'load-model'
+    if (!active.cancelling && (done || interpolating || active.percent > current)) {
       displayPercent.value = nextSmoothProgress(current, active.percent, done, dt, config)
     }
   }

@@ -3017,8 +3017,12 @@ located folder points to the managed folder, removal is unavailable.
 **Preferences ▸ Stems ▸ Preload models when choosing stems** is on by default
 (`stems.preloadModels`). Opening the picker sends `STEM_PRELOAD` for installed
 packs only, or for the vocal specialist when the backup is forced. A worker
-creates ONNX sessions without running inference. Shared-memory GPUs and GPUs
-in low-memory retry mode preload at most one model. Start rechecks the selected
+creates ONNX sessions without running inference. On a shared-memory GPU it
+can preload rhythm alongside vocals if Windows reports at least 8 GiB each
+of available RAM and commit and 4 GiB of unused local GPU budget. The worker
+rechecks after loading rhythm and before each vocal inference. If headroom
+falls it releases the speculative rhythm session. Unknown budgets and
+low-memory retries keep the one-model limit. Start rechecks the selected
 models and reuses matching sessions. It asks ONNX Runtime to cancel an
 unneeded load, but keeps the vocal pass needed to remove bleed from rhythm
 stems. Load cancellation is best effort. Closing the picker or opening a download
@@ -3030,7 +3034,7 @@ the vocal pack's external weights. During GPU preparation the worker checks
 for cancellation while reading, verifying and rewriting the graph. The
 `gpu-graph` timing excludes ONNX session creation.
 
-**Fast / Balanced / Best** set 5% / 15% / 25% overlap on both engines.
+**Fast / Balanced / Best** set 2% / 15% / 25% overlap on both engines.
 Balanced is the initial default; the picker remembers the last choice.
 `quality` on `STEM_SEPARATE` changes the window stride, not the model.
 More overlap gives adjacent estimates more audio to blend but usually
@@ -3050,12 +3054,17 @@ drums and bass show the same chunks, counted once in the job total. A residual
 The engine learns average vocal and rhythm chunk times in this process,
 separately for CPU and GPU. This includes input preparation, inference and
 reconstruction, but excludes model loading and retried passes. Cleanup
-estimates scale with the length of the audio. When vocal cleanup overlaps
+estimates scale with the length of the audio. Before measurements are
+available, CPU inference reserves a smaller share of the bar for cleanup
+than GPU inference. When vocal cleanup overlaps
 rhythm separation, the bar follows the slower worker and counts that time
 only once. `vocalCleanupPercent` keeps updating even if the rhythm model
 finishes first. The Other stem reports progress through its spectral cleanup
 without adding model chunks. A track is added only after confirmation.
-The dialog updates elapsed time and progress on a 100 ms timer. CSS
+The dialog updates elapsed time and progress on a 100 ms timer. While
+waiting for model loads, it uses up to half the next chunk's initial
+allowance, or less than one point while waiting for the picker preload.
+Only engine messages advance the completed chunk count. CSS
 interpolates the bar using a transform. This keeps the values current when
 Chromium delays animation callbacks, but cannot force a screen refresh.
 While the dialog is open and transport is stopped, the timeline suspends
@@ -3210,6 +3219,8 @@ Only **Install** sends `STEM_PROVIDER_INSTALL` with an offered name. The
 worker checks it against the catalogue again before asking Windows to
 install it. `STEM_PROVIDER_CANCEL` requests cancellation. Installation
 is immediate; **Save** applies the choice without removing any provider.
+Disabling acceleration disables provider selection and installation without
+forgetting the selection. An active download can still be cancelled.
 
 `STEM_PRELOAD` and `STEM_SEPARATE` share the same `gpuProvider` preference
 and never request installation. `STEM_PROGRESS.gpuProvider` identifies
@@ -3267,8 +3278,8 @@ caching for that provider's CPU operators and releases each model after its
 last chunk. On unified-memory GPUs, Windows ML and DirectML release each
 model after its last chunk even before a failure. The engine checks memory
 architecture through Direct3D 12 and keeps the one-model limit if it cannot
-identify the adapter or its memory type. This trades warm model
-loads for lower memory use. It cannot shrink fixed model inputs.
+identify the adapter or its memory type. The budget check above permits a
+second speculative session, not two concurrent inference passes.
 
 Every input and output tensor is checked for non-finite values. Invalid
 input fails before inference rather than retrying the same corrupt input. A

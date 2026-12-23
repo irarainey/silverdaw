@@ -107,6 +107,45 @@ describe('chunk timing', () => {
     }
   })
 
+  it('moves during preload and model loading without consuming the first chunk or moving on cancel', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'setInterval', 'clearInterval'] })
+    const scope = effectScope()
+    const state = ref<(StemProgressPayload & { startedAt: number; cancelling?: boolean }) | null>(null)
+    try {
+      const { displayPercent } = scope.run(() => useSmoothProgress(readonly(state)))!
+      state.value = { ...tick(0, 0), stage: 'load-model', detail: 'preload', chunks: undefined }
+      vi.advanceTimersByTime(6000)
+      expect(displayPercent.value).toBeGreaterThan(0)
+      expect(displayPercent.value).toBeLessThan(1)
+      state.value = { ...tick(28, 40), chunks: { completed: 28, total: 66 }, stage: 'load-model', detail: 'drums+bass' }
+      vi.advanceTimersByTime(3000)
+      const duringLoad = displayPercent.value
+      expect(duringLoad).toBeGreaterThan(40)
+      vi.advanceTimersByTime(4000)
+      expect(displayPercent.value).toBeGreaterThan(duringLoad)
+      expect(displayPercent.value).toBeLessThan(41)
+      expect(state.value.chunks?.completed).toBe(28)
+      state.value = { ...state.value, cancelling: true }
+      const stopped = displayPercent.value
+      vi.advanceTimersByTime(3000)
+      expect(displayPercent.value).toBe(stopped)
+    } finally {
+      scope.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('paces a cold CPU chunk over a long inference and leaves completion to the engine', () => {
+    const pace = createChunkPace()
+    const first = pace({ ...tick(0, 1), provider: 'cpu', chunks: { completed: 0, total: 64 } }, 0)
+    const midway = nextSmoothProgress(1, 1, false, 10, first)
+    expect(midway).toBeLessThan(2.2)
+    expect(nextSmoothProgress(midway, 1, false, 5, first)).toBeGreaterThan(midway + 0.2)
+    const last = { tricklePerSec: 0.1, cap: 98.6 }
+    expect(nextSmoothProgress(98, 97.1, false, 2, last)).toBeGreaterThan(98)
+    expect(nextSmoothProgress(98, 97.1, false, 60, last)).toBeLessThanOrEqual(98.6)
+  })
+
   it('learns actual chunk times without counting model loading or overlapping cleanup', () => {
     const pace = createChunkPace()
     pace(tick(0, 1), 0)
