@@ -9,7 +9,11 @@
 #include "StemOnnxSessions.h"
 #endif
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
-#include "DirectMLVocalGraph.h"
+#include "GpuRoformerGraph.h"
+#endif
+#ifdef SILVERDAW_WINDOWS_ML
+#include "WindowsMLProviders.h"
+#include <onnxruntime_session_options_config_keys.h>
 #endif
 
 namespace silverdaw::tests
@@ -63,9 +67,14 @@ void testStemPreloadHandoff()
     handleStemPreload(payload, probe, pool);
     require(probe.started.wait(5000), "a CPU preload must reach the worker");
     probe.claimPreload();
-    probe.resume.signal();
+    bool loading = false;
     {
-        const auto preload = probe.acquirePreload();
+        const auto preload = probe.acquirePreload([&](StemProgress progress)
+        {
+            loading = juce::String(progress.stage) == "load-model";
+            probe.resume.signal();
+        });
+        require(loading, "Start reports model loading before waiting for the picker");
         require(probe.stopped && probe.loaded == model, "Start stops further loads but keeps the in-flight model");
     }
     require(probe.released.wait(0), "unused sessions are released on job exit");
@@ -201,6 +210,14 @@ void testChunkDiagnostics()
     require(trace.contains("chunk=2/3 outcome=complete durationMs="), "completed chunk has its own timing");
     require(trace.contains("output=1 values=1 zeros=0 nan=0 inf=0 finitePeak=0.5 finiteRms=0.5"),
             "output levels are measured after inference");
+    require(!trace.contains("gpu-sample"), "CPU inference does not collect GPU memory samples");
+    stems::runCancellable({jobId, "vocals", true, 2, 3}, {}, {&output, &output, 1},
+                          [&](Ort::RunOptions&) { sample = 0.0f; },
+                          [&] { return juce::String(sample == 0.0f ? " localUsageMiB=20" : " localUsageMiB=10"); });
+    const auto gpuTrace = file.loadFileAsString();
+    require(gpuTrace.contains("gpu-sample job=job-2 model=vocals provider=directml chunk=2/3 phase=before localUsageMiB=10") &&
+                gpuTrace.contains("chunk=2/3 phase=after localUsageMiB=20"),
+            "GPU memory samples bracket later chunks and identify the job");
 
     std::array<float, 4> corrupt{1.0f, std::numeric_limits<float>::infinity(),
                                  std::numeric_limits<float>::quiet_NaN(), -std::numeric_limits<float>::infinity()};
@@ -268,6 +285,21 @@ void testInvalidChunkOutput()
 }
 #endif
 
+#ifdef SILVERDAW_WINDOWS_ML
+void testWindowsMLProviderSelection()
+{
+    const stems::WindowsMLProvider npu{"QNNExecutionProvider", {}, true, {}};
+    const stems::WindowsMLProvider generic{"WebGpuExecutionProvider", {}, true, {}};
+    const stems::WindowsMLProvider missing{"NvTensorRtRtxExecutionProvider", {}, false, {}};
+    const stems::WindowsMLProvider ready{"OpenVINOExecutionProvider", {}, true, {}};
+    require(!stems::selectWindowsMLProvider({npu, generic}), "only hardware-specific GPU providers qualify");
+    const auto offer = stems::selectWindowsMLProvider({npu, missing});
+    require(offer && offer->name == missing.name && !offer->installed, "offer the missing GPU package");
+    const auto chosen = stems::selectWindowsMLProvider({missing, generic, ready});
+    require(chosen && chosen->name == ready.name && chosen->installed, "use an installed provider before a download");
+}
+#endif
+
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
 void testVocalGraphConversion()
 {
@@ -279,14 +311,30 @@ void testVocalGraphConversion()
                 "c2lsb24VzLyMK6ABARIHZml4dHVyZSoVCAIQASIIAAAAQAAAgL9CBXNjYWxlWhMKAXgSDgoMCAESCAoCCAIKAggCYhMKAXkS"
                 "DgoMCAESCAoCCAIKAggCQgQKABAXQhEKDWNvbS5taWNyb3NvZnQQAQ=="),
             "decode vocal graph fixture");
-    const auto model =
-        stems::detail::lowerVocalGraphToOpset21({static_cast<const char*>(graph.getData()), graph.getDataSize()});
+    const auto model = stems::detail::optimiseRoformerGraph(
+        {static_cast<const char*>(graph.getData()), graph.getDataSize()}, stems::RoformerPack::Vocals,
+        stems::RoformerGpu::DirectML);
     require(model.find("RMSNormalization") == std::string::npos, "the unsupported operator must be removed");
     Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "vocal-graph");
     Ort::SessionOptions options;
+#ifdef SILVERDAW_WINDOWS_ML
+    options.AddConfigEntry(kOrtSessionOptionsRecordEpGraphAssignmentInfo, "1");
+#endif
     Ort::Session session(env, model.data(), model.size(), options);
+#ifdef SILVERDAW_WINDOWS_ML
+    bool rejected = false;
+    try
+    {
+        checkWindowsMLAssignment(session, "vocals", "OpenVINOExecutionProvider");
+    }
+    catch (const Ort::Exception& error)
+    {
+        rejected = error.GetOrtErrorCode() == ORT_EP_FAIL;
+    }
+    require(rejected, "a CPU-only graph must not count as a Windows ML GPU session");
+#endif
     require(session.GetOpset("") == 21 && session.GetOpset("com.microsoft") == 1,
-            "lower the default opset only, leaving the attention operators unchanged");
+            "lower the default opset only, preserving the Microsoft domain");
     const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     std::array<float, 4> samples{3, 4, 0, 1.0e-6f};
     const int64_t shape[] = {2, 2};
@@ -299,6 +347,132 @@ void testVocalGraphConversion()
     requireNear(values[1], -4.0 / std::sqrt(12.5), 1e-5, "preserve per-bin scale");
     requireNear(values[2], 0.0, 1e-5, "zero input stays zero");
     requireNear(values[3], -1.0 / std::sqrt(1.5), 1e-5, "preserve the vocal pack epsilon near silence");
+}
+
+std::string openVinoGraph(stems::RoformerPack pack, const char* fixture)
+{
+    juce::MemoryOutputStream graph;
+    require(juce::Base64::convertFromBase64(graph, fixture), "decode OpenVINO graph fixture");
+    return stems::detail::optimiseRoformerGraph(
+        {static_cast<const char*>(graph.getData()), graph.getDataSize()}, pack, stems::RoformerGpu::OpenVINO);
+}
+
+void testOpenVinoRhythmFloor()
+{
+    // ReduceL2 -> Clip(min=1e-12) -> Div, two independent vectors.
+    const auto model = openVinoGraph(stems::RoformerPack::Rhythm,
+        "CAo6qQEKOgoBeBIEbm9ybSIIUmVkdWNlTDIqFAoEYXhlc0D///////////8BoAEHKg8KCGtlZXBkaW1zGAGgAQIKGAoEbm9ybQoD"
+        "ZXBzEgVmbG9vciIEQ2xpcAoSCgF4CgVmbG9vchIBeSIDRGl2EgRub3JtKg0QASIEzLyMK0IDZXBzWhMKAXgSDgoMCAESCAoCCAIK"
+        "AggCYhMKAXkSDgoMCAESCAoCCAIKAggCQgQKABAR");
+    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "rhythm-floor");
+    Ort::Session session(env, model.data(), model.size(), Ort::SessionOptions{});
+    const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    const int64_t shape[]{2, 2};
+    const char* x = "x";
+    const char* y = "y";
+    for (float quiet : {0.0f, 0x1p-17f})
+    {
+        std::array<float, 4> samples{3, 4, quiet, 0};
+        const auto input = Ort::Value::CreateTensor<float>(memory, samples.data(), samples.size(), shape, 2);
+        const auto output = session.Run(Ort::RunOptions{}, &x, &input, 1, &y, 1);
+        const auto* values = output[0].GetTensorData<float>();
+        requireNear(values[0], 0.6, 1e-5, "normal input retains unit norm");
+        requireNear(values[1], 0.8, 1e-5, "normal input retains direction");
+        requireNear(values[2], quiet == 0 ? 0 : 0.125, 1e-5, "a tiny denominator cannot overflow an FP16 reciprocal");
+        requireNear(values[3], 0, 1e-5, "silence stays silent");
+    }
+}
+
+void testOpenVinoVocalAttention()
+{
+    // Two FP16 heads, two frames, with the export's explicit attention scale.
+    const auto model = openVinoGraph(stems::RoformerPack::Vocals,
+        "CAo6lgQKKwoBcRIIYV9xX2JuaGQiCVRyYW5zcG9zZSoRCgRwZXJtQABAAkABQAOgAQcKHQoIYV9xX2JuaGQKBGZsYXQSAnFmIgdS"
+        "ZXNoYXBlCisKAWsSCGFfa19ibmhkIglUcmFuc3Bvc2UqEQoEcGVybUAAQAJAAUADoAEHCh0KCGFfa19ibmhkCgRmbGF0EgJrZiIH"
+        "UmVzaGFwZQorCgF2EghhX3ZfYm5oZCIJVHJhbnNwb3NlKhEKBHBlcm1AAEACQAFAA6ABBwodCghhX3ZfYm5oZAoEZmxhdBICdmYi"
+        "B1Jlc2hhcGUKVwoCcWYKAmtmCgJ2ZhIDYXR0IhJNdWx0aUhlYWRBdHRlbnRpb24qEAoJbnVtX2hlYWRzGAKgAQIqDwoFc2NhbGUV"
+        "AAAAPqABAToNY29tLm1pY3Jvc29mdAoXCgNhdHQKBGJhY2sSAWEiB1Jlc2hhcGUKJAoBYRIBeSIJVHJhbnNwb3NlKhEKBHBlcm1A"
+        "AEACQAFAA6ABBxIBdioPCAMQBzoDAQIEQgRmbGF0KhAIBBAHOgQBAgICQgRiYWNrWhsKAXESFgoUCAoSEAoCCAEKAggCCgIIAgoC"
+        "CAJaGwoBaxIWChQIChIQCgIIAQoCCAIKAggCCgIIAlobCgF2EhYKFAgKEhAKAggBCgIIAgoCCAIKAggCYhsKAXkSFgoUCAoSEAoC"
+        "CAEKAggCCgIIAgoCCAJCBAoAEBdCEQoNY29tLm1pY3Jvc29mdBAB");
+    require(model.find("MultiHeadAttention") == std::string::npos, "remove the partitioning operator");
+    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "vocal-attention");
+    Ort::Session session(env, model.data(), model.size(), Ort::SessionOptions{});
+    const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    const int64_t shape[]{1, 2, 2, 2};
+    const float data[][8]{{8, 0, 0, 8}, {1, 0, 0, 1}, {1, 0, 0, 1, 2, 6, 6, 10}};
+    Ort::Float16_t values[3][8]{};
+    std::vector<Ort::Value> inputs;
+    for (size_t i = 0; i < 3; ++i)
+    {
+        for (size_t j = 0; j < 8; ++j) values[i][j] = Ort::Float16_t(data[i][j]);
+        inputs.push_back(Ort::Value::CreateTensor<Ort::Float16_t>(memory, values[i], 8, shape, 4));
+    }
+    const char* names[]{"q", "k", "v"};
+    const char* y = "y";
+    const auto output = session.Run(Ort::RunOptions{}, names, inputs.data(), inputs.size(), &y, 1);
+    const double p = 1.0 / (1.0 + std::exp(-1.0));
+    const double expected[]{p, 1 - p, 1 - p, p, 4, 8, 4, 8};
+    for (size_t i = 0; i < 8; ++i)
+        requireNear(output[0].GetTensorData<Ort::Float16_t>()[i].ToFloat(), expected[i], 1e-3,
+                    "keep heads separate and normalise over frames");
+}
+
+void checkGroupedAttention(stems::RoformerPack pack, const char* fixture)
+{
+    juce::MemoryOutputStream graph;
+    require(juce::Base64::convertFromBase64(graph, fixture), "decode attention graph fixture");
+    const std::string_view original{static_cast<const char*>(graph.getData()), graph.getDataSize()};
+    const auto grouped = stems::detail::optimiseRoformerGraph(original, pack, stems::RoformerGpu::DirectML);
+    require(grouped.find("Split") != std::string::npos, "the temporal attention must run in smaller groups");
+
+    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "attention");
+    Ort::SessionOptions options;
+    options.SetIntraOpNumThreads(1);
+    Ort::Session reference(env, original.data(), original.size(), options);
+    Ort::Session converted(env, grouped.data(), grouped.size(), options);
+    const auto shape = reference.GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
+    const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    std::array<std::array<float, 32>, 3> data{};
+    std::vector<Ort::Value> inputs;
+    for (size_t i = 0; i < data.size(); ++i)
+    {
+        auto& samples = data[i];
+        for (size_t j = 0; j < samples.size(); ++j)
+            samples[j] = static_cast<float>((j * (i + 3)) % 17) - 8.0f;
+        inputs.push_back(
+            Ort::Value::CreateTensor<float>(memory, samples.data(), samples.size(), shape.data(), shape.size()));
+    }
+    const char* names[] = {"q", "k", "v"};
+    const char* result = "y";
+    const auto run = [&](Ort::Session& session)
+    { return session.Run(Ort::RunOptions{}, names, inputs.data(), inputs.size(), &result, 1); };
+    const auto expected = run(reference);
+    const auto actual = run(converted);
+    require(actual[0].GetTensorTypeAndShapeInfo().GetShape() == shape, "restore the original attention shape");
+    for (size_t i = 0; i < data.front().size(); ++i)
+        requireNear(actual[0].GetTensorData<float>()[i], expected[0].GetTensorData<float>()[i], 1e-5,
+                    "grouping must preserve attention, scale and output order");
+}
+
+void testGroupedAttention()
+{
+    // FP32 MultiHeadAttention [4 bands, 2 frames, 4 features], two heads per band.
+    checkGroupedAttention(
+        stems::RoformerPack::Vocals,
+        "CAo6ywEKXAoBcQoBawoBdhIBeRoIbWhhMF9taGEiEk11bHRpSGVhZEF0dGVudGlvbioQCgludW1faGVhZHMYAqABAioPCgVz"
+        "Y2FsZRUAAAA+oAEBOg1jb20ubWljcm9zb2Z0Egdncm91cGVkWhcKAXESEgoQCAESDAoCCAQKAggCCgIIBFoXCgFrEhIKEAgB"
+        "EgwKAggECgIIAgoCCARaFwoBdhISChAIARIMCgIIBAoCCAIKAggEYhcKAXkSEgoQCAESDAoCCAQKAggCCgIIBEIECgAQF0IR"
+        "Cg1jb20ubWljcm9zb2Z0EAE=");
+    // Einsum -> scalar multiply -> Softmax -> Einsum [1 band, 4 heads, 2 frames, 2 features].
+    checkGroupedAttention(
+        stems::RoformerPack::Rhythm,
+        "CAo65QIKYwoBcQoBaxIBcBokL2xheWVycy4wLjAvbGF5ZXJzLjAuMC9hdHRlbmQvRWluc3VtIgZFaW5zdW0qKgoIZXF1YXRp"
+        "b24iG2IgaCBpIGQsIGIgaCBqIGQgLT4gYiBoIGkgaqABAwoOCgFwCgFzEgFyIgNNdWwKJQoBchIBYSIHU29mdG1heCoUCgRh"
+        "eGlzGP///////////wGgAQIKPQoBYQoBdhIBeSIGRWluc3VtKioKCGVxdWF0aW9uIhtiIGggaSBqLCBiIGggaiBkIC0+IGIg"
+        "aCBpIGSgAQMSB2dyb3VwZWQqCxABIgQAAAA+QgFzWhsKAXESFgoUCAESEAoCCAEKAggECgIIAgoCCAJaGwoBaxIWChQIARIQ"
+        "CgIIAQoCCAQKAggCCgIIAlobCgF2EhYKFAgBEhAKAggBCgIIBAoCCAIKAggCYhsKAXkSFgoUCAESEAoCCAEKAggECgIIAgoC"
+        "CAJCBAoAEBE=");
 }
 #endif
 
@@ -388,8 +562,14 @@ void addStemChunkTests(std::vector<TestCase>& tests)
 {
     tests.push_back({"stem preload hands an in-flight model to Start", testStemPreloadHandoff});
     tests.push_back({"stem preload cancellation only releases the matching picker", testStemPreloadCancellation});
+#ifdef SILVERDAW_WINDOWS_ML
+    tests.push_back({"stem Windows ML selects an installed GPU provider before offering downloads", testWindowsMLProviderSelection});
+#endif
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
     tests.push_back({"stem DirectML vocal graph preserves scaled normalisation", testVocalGraphConversion});
+    tests.push_back({"stem OpenVINO rhythm normalisation protects quiet bands", testOpenVinoRhythmFloor});
+    tests.push_back({"stem OpenVINO vocal attention preserves heads and scale", testOpenVinoVocalAttention});
+    tests.push_back({"stem DirectML grouped attention preserves vocal and rhythm outputs", testGroupedAttention});
 #endif
 #if defined(SILVERDAW_STEM_SEPARATION)
     tests.push_back({"stem GPU fallback retries only the failed chunk", testFailedChunkOnly});

@@ -10,12 +10,14 @@ import {
   finishStemSeparation,
   logStemAction,
   markStemSeparationFinalizing,
+  showStemSeparationFailure,
   snapshotStemSeparationState
 } from '@/lib/stemSeparationState'
 import { createTracksFromStems, createTrackFromStem, forgetStemJob } from '@/lib/stems/createStemTracks'
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import { log } from '@/lib/log'
 import type { BridgeInboundHandlers } from '@/lib/bridge/handlerTypes'
+import { stemProviderStatus } from '@/lib/stems/stemProviderStatus'
 
 const FINALISING_PAINT_TIMEOUT_MS = 100
 
@@ -35,8 +37,12 @@ function nextPaint(): Promise<void> {
 }
 
 export const stemBridgeHandlers: BridgeInboundHandlers<
-  'STEM_PROGRESS' | 'STEM_PARTIAL' | 'STEM_READY' | 'STEM_FAILED'
+  'STEM_PROVIDER_STATUS' | 'STEM_PROGRESS' | 'STEM_PARTIAL' | 'STEM_READY' | 'STEM_FAILED'
 > = {
+  STEM_PROVIDER_STATUS: (payload) => {
+    stemProviderStatus.value = payload
+  },
+
   STEM_PROGRESS: (payload) => {
     applyStemProgress(payload)
   },
@@ -73,7 +79,7 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
       useNotificationsStore().pushInfo('Stem separation cancelled')
       log.info('stems', `cancelled jobId=${payload.jobId}`)
     } else {
-      useNotificationsStore().pushError(`Stem separation failed: ${payload.error}`)
+      if (!tracked.closeRequest?.confirmed) showStemSeparationFailure(payload.error)
       log.error('stems', `failed jobId=${payload.jobId} code=${payload.code} error=${payload.error}`)
     }
   }

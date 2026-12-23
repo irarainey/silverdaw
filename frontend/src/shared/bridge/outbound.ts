@@ -14,6 +14,7 @@ import type {
   LibraryItemKind,
   RecordingAttribution,
   StemName,
+  StemProviderName,
   TransitionRecipe
 } from './inbound'
 import type { SnapGrid } from '../snapGrid'
@@ -711,6 +712,9 @@ export interface BridgeOutboundMap {
   MIXDOWN_START: MixdownStartPayload
   TRACK_EXPORT_START: TrackExportStartPayload
   MIXDOWN_CANCEL: undefined
+  STEM_PROVIDER_QUERY: undefined
+  STEM_PROVIDER_INSTALL: { name: StemProviderName }
+  STEM_PROVIDER_CANCEL: undefined
   STEM_PRELOAD: StemPreloadPayload
   STEM_PRELOAD_CANCEL: StemSeparateCancelPayload
   STEM_SEPARATE: StemSeparatePayload
@@ -1426,6 +1430,9 @@ export const bridgeOutboundPayloadKinds: {
   MIXDOWN_START: 'payload',
   TRACK_EXPORT_START: 'payload',
   MIXDOWN_CANCEL: 'none',
+  STEM_PROVIDER_QUERY: 'none',
+  STEM_PROVIDER_INSTALL: 'payload',
+  STEM_PROVIDER_CANCEL: 'none',
   STEM_PRELOAD: 'payload',
   STEM_PRELOAD_CANCEL: 'payload',
   STEM_SEPARATE: 'payload',

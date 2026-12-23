@@ -182,8 +182,8 @@ const api = {
     return () => ipcRenderer.removeListener(IPC.project.openFromPath, listener)
   },
   /** Read backend-produced peaks bytes from the validated cache directory. */
-  readPeaksCacheFile: (cachePath: string): Promise<ArrayBuffer | null> =>
-    ipcRenderer.invoke(IPC.peaks.readCacheFile, cachePath),
+  readPeaksCacheFile: (cachePath: string, source?: string): Promise<ArrayBuffer | null> =>
+    ipcRenderer.invoke(IPC.peaks.readCacheFile, cachePath, source),
   // ─── Developer options ─────────────────────────────────────────────────
   /** Startup-only debug gates for logging and DevTools. */
   getStartupDebugPreferences: (): Promise<DebugPreferences> => ipcRenderer.invoke(IPC.debug.getStartupPrefs),

@@ -1,45 +1,48 @@
 # Changelog
 
-## 1.15.0
+## 2.0.0
 
 ### Added
 
-- **Preferences ▸ Stems** lets you remove individual downloaded models.
-- Silverdaw can preload installed models while you choose stems.
+- **Preferences ▸ Stems** lets you install a Windows ML provider for your GPU.
+- You can remove individual models in **Preferences ▸ Stems** to free up disk space.
+- Silverdaw can start loading models while you choose stems.
 - **New Project** shows a spinner while the project opens.
 
 ### Changed
 
-- **Stem separation** uses less memory on long recordings and skips duplicate
-  work at the end of clips.
-- GPU stem separation keeps more of the vocal processing on the graphics card.
-- The Fast, Balanced and Best stem separation presets now vary the overlap
-  between audio sections to give you a clearer choice between speed and sound
-  quality.
-- Separating just drums or bass skips reconstruction of the other stem.
-- GPU separation adds each stem to the timeline as soon as it's ready.
-- After a recoverable GPU failure, only the affected chunk runs again.
-- The stem progress dialog shows CPU or GPU use, clip duration, elapsed time,
-  chunk counts and the status of each stem.
-- The stem progress bar accounts for how long each model takes.
+- GPU stem separation now uses **Windows ML** for faster processing on
+  supported hardware, with DirectML as a fallback.
 - Silverdaw asks you to download only the missing models for your selected stems.
-- Stem diagnostics show timings, chunk counts and model input and output levels.
+- Stem separation uses less memory on long recordings and when you select
+  just drums or bass.
+- **Fast** and **Balanced** now use less overlap between sections of audio
+  for quicker stem separation.
+- When you separate a clip on the GPU, each stem appears on the timeline
+  as soon as it's ready.
+- Waveforms load faster for newly separated stems.
+- Silverdaw can retry a failed section without restarting the whole separation.
+- The progress dialog shows whether the CPU or GPU is in use, the clip length,
+  elapsed time and progress for each stem.
+- The progress bar better reflects how long each model takes.
+- Stem separation errors stay on screen until you dismiss them.
+- Diagnostic logs show how long each step takes and each model's input and
+  output levels.
 
 ### Fixed
 
-- GPU stem separation no longer crashes or produces silent stems on affected
-  graphics cards.
+- Fixed crashes and silent stems on some graphics cards.
 - Stems stay in sync with trimmed clips and keep their pitch, warp and reverse
   settings.
-- Separated stems preserve audio at both ends of the clip.
-- Stem separation uses the latest recording instead of an older cached copy.
-- Silverdaw checks stem files before import and reports missing or unplaced stems.
+- Stem separation no longer cuts off audio at the start or end of a clip.
+- Stem separation uses the current MP3 even if you replaced the original file.
+- Silverdaw tells you which stems it couldn't import or place on the timeline.
 - Long track names no longer cause stem files to overwrite one another.
-- Cancelling separation stops further stem imports.
-- Stem separation can finish while Silverdaw is minimised.
-- Projects opened from File Explorer wait for stem separation to finish.
+- Cancelling stem separation stops any further imports.
+- Minimising Silverdaw no longer prevents stem separation from finishing.
+- Opening a project from File Explorer no longer interrupts stem separation.
 - Silverdaw asks before cancelling stem separation when you close the app.
-- Normal startup no longer logs failed connections or dropped metronome commands.
+- Normal startup no longer logs false connection or metronome errors.
 
 ## 1.14.0
 

@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { stemBridgeHandlers } from '@/lib/bridge/handlers/stemHandlers'
+import { validateInbound } from '@/lib/bridge/inboundValidation'
+import { stemProviderStatus } from '@/lib/stems/stemProviderStatus'
 import { createTracksFromStems } from '@/lib/stems/createStemTracks'
 import { log } from '@/lib/log'
 import {
   beginStemSeparation,
   clearStemSeparationState,
-  snapshotStemSeparationState
+  dismissStemSeparationFailure,
+  snapshotStemSeparationState,
+  stemSeparationFailure
 } from '@/lib/stemSeparationState'
 
 const { forgetStemJob, pushInfo, pushError } = vi.hoisted(() => ({
@@ -23,12 +27,27 @@ vi.mock('@/stores/notificationsStore', () => ({
   useNotificationsStore: () => ({ pushInfo, pushError })
 }))
 vi.mock('@/lib/log', () => ({
-  log: { info: vi.fn(), error: vi.fn() }
+  log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() }
 }))
 
 beforeEach(() => {
   vi.clearAllMocks()
   clearStemSeparationState()
+})
+
+it('routes only recognised GPU providers to Preferences without changing a separation', () => {
+  beginStemSeparation('job', { sourceItemId: 'item', sourceName: 'Song' }, ['vocals'])
+  const type = 'STEM_PROVIDER_STATUS'
+  const name = 'OpenVINOExecutionProvider'
+  for (const state of ['available', 'downloading', 'installed']) {
+    const message = validateInbound({ type, payload: { state, name } })
+    if (message?.type !== type) throw new Error('Missing provider status')
+    stemBridgeHandlers.STEM_PROVIDER_STATUS(message.payload)
+    expect(stemProviderStatus.value).toEqual({ state, name })
+  }
+  expect(snapshotStemSeparationState()?.jobId).toBe('job')
+  expect(validateInbound({ type, payload: { state: 'available', name: 'QNNExecutionProvider' } })).toBeNull()
+  expect(validateInbound({ type, payload: { state: 'installed' } })).toBeNull()
 })
 
 it.each(['frame', 'timeout', 'hidden'])('finishes stem imports once (%s)', async (winner) => {
@@ -74,7 +93,7 @@ it('does not clear a replacement job when the old ready handler resumes', async 
 })
 
 describe('stem failure handler', () => {
-  it.each(['cancelled', 'inference'] as const)('forgets a %s job', (code) => {
+  it.each(['cancelled', 'inference', 'io'] as const)('releases a %s job and keeps errors visible until dismissed', (code) => {
     beginStemSeparation('job-1', { sourceItemId: 'item-1', sourceName: 'Song' }, ['vocals'])
     stemBridgeHandlers.STEM_PROGRESS({
       jobId: 'job-1', stage: 'separate', percent: 79, chunks: { completed: 2, total: 3 }
@@ -87,8 +106,15 @@ describe('stem failure handler', () => {
     expect(log.info).toHaveBeenCalledWith('stem-perf', expect.stringContaining(
       `summary outcome=${code} job=job-1 stage=separate requested=1 chunks=2/3 percent=79.0 elapsedMs=`
     ))
-    if (code === 'cancelled') expect(pushInfo).toHaveBeenCalledWith('Stem separation cancelled')
-    else expect(pushError).toHaveBeenCalledWith('Stem separation failed: Stopped')
+    expect(pushError).not.toHaveBeenCalled()
+    if (code === 'cancelled') {
+      expect(pushInfo).toHaveBeenCalledWith('Stem separation cancelled')
+      expect(stemSeparationFailure.value).toBeNull()
+    } else {
+      expect(stemSeparationFailure.value).toBe('Stopped')
+      dismissStemSeparationFailure()
+      expect(stemSeparationFailure.value).toBeNull()
+    }
   })
 
   it('cleans up a stale failure without clearing a newer active job', () => {
@@ -96,12 +122,13 @@ describe('stem failure handler', () => {
 
     stemBridgeHandlers.STEM_FAILED({
       jobId: 'job-old',
-      code: 'cancelled',
-      error: 'Cancelled'
+      code: 'io',
+      error: 'Access denied'
     })
 
     expect(forgetStemJob).toHaveBeenCalledExactlyOnceWith('job-old')
     expect(snapshotStemSeparationState()?.jobId).toBe('job-new')
+    expect(stemSeparationFailure.value).toBeNull()
     expect(pushInfo).not.toHaveBeenCalled()
     expect(pushError).not.toHaveBeenCalled()
   })

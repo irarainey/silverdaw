@@ -1,12 +1,12 @@
 <script setup lang="ts">
-// Modal progress dialog shown while a stem separation runs. Driven by the
-// singleton `stemSeparationState` ref: mounts on the first STEM_PROGRESS and
-// dismisses when a terminal envelope (READY/FAILED/cancel) clears the state.
-// Modal with backdrop so the timeline can't be edited mid-separation.
-
 import { computed, ref, watch } from 'vue'
 import BusySpinner from '@/components/BusySpinner.vue'
-import { dismissStemClose, useStemSeparationState } from '@/lib/stemSeparationState'
+import {
+  dismissStemClose,
+  dismissStemSeparationFailure,
+  stemSeparationFailure as failure,
+  useStemSeparationState
+} from '@/lib/stemSeparationState'
 import { useFocusTrap } from '@/lib/useFocusTrap'
 import { cancelActiveStemSeparation } from '@/lib/stems/stemSeparationFlow'
 import {
@@ -20,11 +20,12 @@ import {
 import { useSmoothProgress } from '@/lib/stems/useSmoothProgress'
 import { formatTime } from '@/lib/musicTime'
 import { log } from '@/lib/log'
+import { useAppStore } from '@/stores/appStore'
 
 const state = useStemSeparationState()
 
-const visible = computed(() => state.value !== null)
-const { displayPercent, elapsedSeconds } = useSmoothProgress(state)
+const visible = computed(() => state.value !== null || failure.value !== null)
+const { displayPercent, elapsedSeconds } = useSmoothProgress(state, useAppStore().loggingEnabled)
 const rows = computed(() => {
   const active = state.value
   if (!active) return []
@@ -67,10 +68,14 @@ const sourceDuration = computed(() => {
 
 const cancelling = computed(() => state.value?.cancelling === true)
 const confirmingClose = computed(() => canCancel.value && state.value?.closeRequest?.confirmed === false)
+const title = computed(() => {
+  if (failure.value) return 'Stem Separation Failed'
+  return confirmingClose.value ? 'Cancel Stem Separation and Exit?' : 'Separating Stems'
+})
 const dialog = ref<HTMLDivElement | null>(null)
-const keepOpen = ref<HTMLButtonElement | null>(null)
-useFocusTrap(dialog, confirmingClose)
-watch(keepOpen, (button) => button?.focus(), { flush: 'post' })
+const defaultButton = ref<HTMLButtonElement | null>(null)
+useFocusTrap(dialog, computed(() => dialog.value !== null && (confirmingClose.value || failure.value !== null)))
+watch(defaultButton, (button) => button?.focus(), { flush: 'post' })
 
 function onCancel(): void {
   const jobId = state.value?.jobId
@@ -89,7 +94,8 @@ function onCancel(): void {
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="stem-progress-title"
-      @keydown.esc.stop.prevent="dismissStemClose"
+      :aria-describedby="failure ? 'stem-failure-detail' : undefined"
+      @keydown.esc.stop.prevent="failure ? dismissStemSeparationFailure() : dismissStemClose()"
     >
       <div
         tabindex="-1"
@@ -101,7 +107,7 @@ function onCancel(): void {
               id="stem-progress-title"
               class="dialog-title"
             >
-              {{ confirmingClose ? 'Cancel Stem Separation and Exit?' : 'Separating Stems' }}
+              {{ title }}
             </h1>
             <span
               v-if="!confirmingClose && state?.provider"
@@ -110,7 +116,7 @@ function onCancel(): void {
             ><span class="sr-only">Separating on </span>{{ state.provider.toUpperCase() }}</span>
           </div>
           <p
-            v-if="!confirmingClose"
+            v-if="!confirmingClose && !failure"
             class="mt-1 flex items-baseline gap-2 text-xs text-zinc-400"
           >
             <span
@@ -125,7 +131,14 @@ function onCancel(): void {
         </div>
 
         <div
-          v-if="confirmingClose"
+          v-if="failure"
+          id="stem-failure-detail"
+          class="dialog-body max-h-[50vh] overflow-auto whitespace-pre-line break-words text-zinc-200"
+        >
+          {{ failure }}
+        </div>
+        <div
+          v-else-if="confirmingClose"
           class="dialog-body text-zinc-300"
         >
           Exiting will stop stem separation. Stems already added to your project will stay there.
@@ -136,9 +149,13 @@ function onCancel(): void {
         >
           <div class="flex items-baseline justify-between gap-3 text-xs text-zinc-300">
             <span role="status">
-              <template v-if="typeof stageLabel === 'string'">
+              <span
+                v-if="typeof stageLabel === 'string'"
+                class="inline-flex items-center gap-1.5"
+              >
                 {{ stageLabel }}
-              </template>
+                <BusySpinner v-if="!cancelling && (state?.stage === 'prepare' || state?.stage === 'load-model')" />
+              </span>
               <template v-else>
                 Processing chunk <span class="mr-0.5 font-mono tabular-nums">{{ stageLabel.current }}</span>
                 of <span class="ml-0.5 font-mono tabular-nums">{{ stageLabel.total }}</span>…
@@ -159,8 +176,8 @@ function onCancel(): void {
             aria-valuemax="100"
           >
             <div
-              class="h-full bg-sky-500 transition-[width] duration-150 ease-out"
-              :style="{ width: `${percent}%` }"
+              class="h-full origin-left bg-sky-500 transition-transform duration-150 ease-linear"
+              :style="{ transform: `scaleX(${percent / 100})` }"
             />
           </div>
           <ul
@@ -192,11 +209,24 @@ function onCancel(): void {
         </div>
 
         <div
-          v-if="confirmingClose"
+          v-if="failure"
           class="dialog-footer"
         >
           <button
-            ref="keepOpen"
+            ref="defaultButton"
+            type="button"
+            class="dialog-btn-primary"
+            @click="dismissStemSeparationFailure"
+          >
+            OK
+          </button>
+        </div>
+        <div
+          v-else-if="confirmingClose"
+          class="dialog-footer"
+        >
+          <button
+            ref="defaultButton"
             type="button"
             class="dialog-btn-cancel outline-none focus:border-sky-500"
             @click="dismissStemClose"

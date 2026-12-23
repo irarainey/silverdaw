@@ -240,7 +240,7 @@ void runStemSeparationJob(StemSeparationRequest request, StemSeparator& separato
 
     try
     {
-        const auto preload = separator.acquirePreload();
+        const auto preload = separator.acquirePreload(onProgress);
         // On a cache miss, match the gapless MP3 timeline used by playback (ADR 0029).
         if (request.sourceFile.hasFileExtension("mp3"))
         {

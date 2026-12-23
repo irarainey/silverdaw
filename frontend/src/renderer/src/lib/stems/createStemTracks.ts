@@ -16,6 +16,9 @@
 // the summary. A per-job set dedupes the two paths.
 
 import { importAudioIntoLibrary } from '@/lib/importAudio'
+import type { AudioImportFile } from '@/lib/audioImportPreparation'
+import { parsePeaksCacheBuffer } from '@/lib/bridge/peaksCache'
+import { basename } from '@/lib/project/projectPath'
 import { placeStemClip, type StemPlacement } from './stemClipPlacement'
 import { resolveLibraryItemMediaId, useLibraryStore } from '@/stores/libraryStore'
 import { STEM_NAME_SEPARATOR } from '@/stores/libraryItemHelpers'
@@ -70,6 +73,29 @@ export function forgetStemJob(jobId: string): void {
   jobs.delete(jobId)
 }
 
+async function openStemFile(stem: StemFile): Promise<AudioImportFile | null> {
+  const { waveform, filePath, sampleRate, durationMs, channelCount } = stem
+  if (waveform && sampleRate && durationMs && channelCount && waveform.peaksPerSecond > 0) {
+    const buffer = await window.silverdaw.readPeaksCacheFile(waveform.cachePath, filePath)
+      .catch((error: unknown) => {
+        log.warn('stems', `Waveform unavailable, reading WAV: ${String(error)}`)
+        return null
+      })
+    const parsed = parsePeaksCacheBuffer(buffer, waveform.peakCount, `stem=${stem.stem}`)
+    if (parsed && parsed.channels.length === channelCount) {
+      return {
+        filePath,
+        fileName: basename(filePath),
+        waveform: {
+          sampleRate, durationMs, channelCount,
+          peaks: parsed.summary, channelPeaks: parsed.channels, peaksPerSecond: waveform.peaksPerSecond
+        }
+      }
+    }
+  }
+  return window.silverdaw.readAudioFile(filePath)
+}
+
 /** Import a single stem into the library (and, for timeline jobs, place it on a
  *  new track). Returns true when the stem was imported. */
 async function performStemImport(
@@ -103,7 +129,7 @@ async function performStemImport(
         : Promise.resolve(null)
     }
     const [opened, sourceMetadata] = await Promise.all([
-      window.silverdaw.readAudioFile(filePath),
+      openStemFile(stemFile),
       job.sourceMetadata
     ])
     if (signal.aborted) return false

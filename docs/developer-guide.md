@@ -195,8 +195,8 @@ out of monolithic implementation files.
 
 ## Current status and roadmap
 
-The latest release is **[1.15.0](development-plan.md#release-acceptance-1150)**.
-The [1.15.0 changelog](../CHANGELOG.md#1150) covers stem model management,
+The next release is **[2.0.0](development-plan.md#release-acceptance-200)**.
+The [2.0.0 changelog](../CHANGELOG.md#200) covers stem model management,
 GPU processing, progress reporting and startup fixes.
 See the [1.14.0 changelog](../CHANGELOG.md#1140) for changes to clip selection,
 project recovery, rendering, effects, automation and export.
@@ -1704,7 +1704,7 @@ links can establish a passage or input window, but missing links need not.
 stored per library item. At first import each source file is minted a **media GUID**, and
 its tags are written to `<projectDir>/metadata/<guid>.json` and its cover image to
 `<projectDir>/covers/<guid>.<ext>` (before the first save the store lives in the temp
-workspace `<temp>/Silverdaw/{metadata,covers}` registered at startup, copied into the
+workspace's `metadata/` and `covers/` folders registered at startup, copied into the
 project folder on save). Every derived item — stems
 and samples — **carries the source's GUID** (the backend resolves it by walking the
 `sourceItemId` provenance chain) so it reads the same cover art and tags from that one
@@ -1791,7 +1791,11 @@ is visible. The override file rides along with the rest of the media store when 
 is first saved or Saved As (the covers dir is copied wholesale).
 
 **Temporary workspace and first save.** `projectArtifactsBaseDir` puts generated
-audio under `<temp>/Silverdaw/` until the project has a folder. On first save,
+audio under `<temp>/Silverdaw/` until the project has a folder. If a previous
+launch left that folder or its output directories unwritable, Electron selects
+`<temp>/Silverdaw-<profile ID>/` instead. It registers the same media roots
+and passes only the ID to the engine via `SILVERDAW_WORKSPACE_ID`. The ID is
+stable across restarts so unsaved work can be recovered. On first save,
 `saveProjectWithTempArtifacts` in
 [`ProjectSession.cpp`](../backend/src/project/ProjectSession.cpp) copies
 `stems/`, `samples/`, `channels/`, `scratches/` and `recordings/` without
@@ -3030,12 +3034,26 @@ and total model chunks across all passes, including internal vocal removal.
 drums and bass show the same chunks, counted once in the job total. A residual
 `other` needs no extra chunks.
 The engine weights vocal and rhythm chunks by their average inference times
-in this process, separately for CPU and DirectML. Until both models have run,
+in this process, separately for CPU and GPU. Until both models have run,
 it estimates equal times on CPU and 1.2 rhythm chunks per vocal chunk on
-DirectML. Weights stay fixed within each job; retries don't train the estimate.
+GPU. Weights stay fixed within each job; retries don't train the estimate.
 The overall percentage estimates cleanup separately and does not double-count
 vocal cleanup that overlaps rhythm inference. `vocalCleanupPercent` tracks that
 work independently. The dialog marks a track as added only after confirmation.
+The dialog updates elapsed time and progress on a 100 ms timer. CSS
+interpolates the bar using a transform. This keeps the values current when
+Chromium delays animation callbacks, but cannot force a screen refresh.
+While the dialog is open and transport is stopped, the timeline suspends
+its Pixi ticker and playhead loop. It still paints changes such as newly
+placed stems. Playback or closing the dialog resumes continuous animation.
+
+With diagnostic logging on, `renderer.log` records a `stem-perf` frame
+summary for each job. It counts visible animation callback gaps of at least
+50 ms and Chromium long tasks. Gaps and tasks of at least 100 ms get
+individual entries with start times relative to the job. `timerTicks` counts
+dialog updates during a frame gap. `callbackLagMs` compares callback time
+with the frame timestamp. Check focus and visibility before interpreting
+gaps. These measurements do not establish when Windows displayed a frame.
 
 Before publishing a stem
 (`STEM_PARTIAL`), the engine reopens the closed WAV and checks its format,
@@ -3043,11 +3061,12 @@ frame count and audio data length. `STEM_READY` waits for in-flight imports befo
 backfilling the rest and reporting completion. The renderer opens the preparing
 state before resolving request settings, reads the stem preferences once for
 dispatch, and resolves independent model paths and GPU status concurrently.
-Generated-stem envelopes include their sample rate, duration, and channel count.
-The import path still decodes each WAV for waveform peaks, but uses that
-authoritative geometry and the source's cached project media to skip file
-metadata extraction, sample-rate probing, musical-key detection, playback-path
-resolution, and repeated project-media reads.
+Generated stems include sample rate, duration, channel count and, when
+available, a waveform cache reference. The separation worker scans each
+finished WAV into the standard peaks cache. Main checks the audio path and
+file before returning the much smaller waveform. If the cache is missing or
+invalid, the renderer falls back to decoding the WAV. Both paths reuse the
+reported geometry and source media rather than analysing the stem again.
 
 Separation uses the current decoded cache entry, not an older WAV saved with
 the project. On an MP3 cache miss the worker decodes through `DecodedCache`
@@ -3144,11 +3163,35 @@ The backend can use a backup specialist when a pack path is absent. A runtime
 failure does not switch models. GPU recovery changes the execution provider
 or its memory settings, not the selected model.
 
-GPU acceleration uses the **DirectML** execution provider. The bundled ONNX
-Runtime is a DirectML build (one DLL serves CPU and GPU, with `DirectML.dll`
-shipped alongside); the renderer threads a `useGpu` flag through to the backend
-session options. Using the GPU is **opt-in** — the `stems.useGpu` preference
-defaults off. The Preferences ▸ Stems toggle is enabled unless a GPU probe
+**CPU only** is the default (`stems.useGpu` off). With GPU acceleration on,
+the engine prefers a locally installed Windows ML provider, then DirectML,
+then CPU. The MSVC GPU build loads ONNX Runtime and the Windows ML catalogue
+from the same compatible x64 Windows App Runtime 2 framework installed by
+Windows or the Store. Its ONNX Runtime can be newer than the bundled 1.24.4
+ABI. If the framework is absent or incompatible, the bundled ONNX Runtime
+and `DirectML.dll` still support offline CPU and GPU use on Windows 10.
+
+Preferences ▸ Stems sends `STEM_PROVIDER_QUERY`. The backend looks for
+certified NVIDIA TensorRT RTX, AMD GPU or Intel OpenVINO providers, preferring
+one already installed. Only **Download Provider** sends `STEM_PROVIDER_INSTALL`
+with the offered name. The worker checks it against the catalogue again before
+asking Windows to install it. `STEM_PROVIDER_CANCEL` requests cancellation;
+`STEM_PROVIDER_STATUS` reports availability, download, installation or error.
+Preload and separation never request installation. Neither the provider nor
+the runtime is a separate model or a replacement for the graphics driver.
+
+An installed provider can be `NotReady` in a fresh process. The backend
+activates it before registering the library. `StemOnnxProvider.cpp` selects
+a GPU device, not a CPU or NPU, and logs the vendor and device IDs, assigned
+node counts and partitions. Check the **backend** process's GPU engines;
+OpenVINO work can appear on Compute instead of 3D. Silverdaw requests one
+low-priority GPU stream with kernel reuse to leave room for desktop rendering.
+A provider failure, no assigned GPU nodes or non-finite output causes a
+retry via DirectML without redoing prior
+chunks. A successful provider installation invalidates cached GPU settings
+at the next configuration, not mid-inference.
+
+The Preferences ▸ Stems toggle is enabled unless a GPU probe
 positively reports software-only rendering (`detectGpuFromInfo`). An integrated
 GPU that Chromium reports as inactive or without a vendor ID may still work
 with DirectML. Provider configuration
@@ -3181,10 +3224,10 @@ Recovery happens before synthesis or overlap-add, so a failed load or run
 retries only the current chunk with the same input. Completed chunks, vocal
 subtraction, cleanup and published stems are not repeated.
 
-On a GPU memory error, the backend drops all sessions and provider options
+On a DirectML memory error, the backend drops all sessions and provider options
 and retries once with a fresh DirectML provider. It disables CPU arena
 caching for that provider's CPU operators and releases each model after its
-last chunk. On unified-memory GPUs, including integrated adapters, it releases
+last chunk. On unified-memory GPUs, DirectML releases
 each model after its last chunk even before a failure. This trades warm model
 loads for lower memory use. It cannot shrink fixed model inputs.
 
@@ -3194,7 +3237,7 @@ successful GPU call can still return invalid numbers, which would otherwise
 spread from the vocal estimate into the rhythm input and residual. Silence is
 valid. Invalid CPU output fails the job.
 
-Device loss or non-finite GPU output sends the chunk straight to the CPU.
+DirectML device loss or non-finite DirectML output sends the chunk to the CPU.
 If the low-memory retry also fails with a recoverable error, the same chunk
 runs on CPU. DirectML stays disabled for the rest
 of the process, including later jobs. GPU initialisation failure also selects
@@ -3222,24 +3265,46 @@ The count includes efficiency cores. A performance-core-only cap reduced the
 pool from 14 to 6 on a non-hyperthreaded Core Ultra 9 285H and made separation
 about 2.5 times slower in the July 2026 trial.
 GPU sessions keep this pool
-for operators that DirectML cannot execute, but disable idle thread spinning so
+for operators that the GPU cannot execute, but disable idle thread spinning so
 workers sleep rather than consume CPU while waiting for work. This applies to
 all stem models through the shared provider configuration; CPU-only sessions
 and CPU fallback retain their existing settings.
 
-When GPU acceleration is enabled, all three quality presets use the same
-DirectML vocal optimisation by default. `DirectMLVocalGraph.cpp` converts
-the pinned Mel-Band graph from ONNX opset 23 to 21 in memory when creating
-the session, including during preload.
+DirectML and OpenVINO use provider-specific
+[graph optimisations](../backend/src/stems/GpuRoformerGraph.cpp)
+at session creation, including preload. The engine converts the pinned
+Mel-Band graph from ONNX opset 23 to 21 in memory.
 The bundled provider can then keep reshapes, casts and transposes on the GPU.
 The 96 `RMSNormalization` nodes use equivalent FP32 operations with the
 original last-axis reduction, epsilon and learned scales. The external weights
 still load from the model folder. Neither file is rewritten.
 
-The conversion is specific to the graph SHA-256 in `melBandRoformerModel.ts`.
-Recheck operator compatibility and numerical parity before changing that pin.
-Other revisions, CPU sessions and CPU fallback use the original file. If the
-adapter rejects the converted graph at load, the engine tries the original;
+OpenVINO uses standard attention operations on the original four-dimensional
+tensors and tanh-approximated `Gelu` instead of the Microsoft extensions.
+This lets the GPU compile the vocal network as one partition. The rhythm
+graph floors L2 denominators at the smallest normal FP16 number (2⁻¹⁴)
+instead of 1e-12. This keeps the reciprocal finite for quiet bands after
+vocal subtraction. It can slightly change the output near silence.
+Unverified packs or rejected conversions go to DirectML rather than compiling
+the high-memory original vocal graph with OpenVINO.
+
+On DirectML the largest temporal attention calculations run in four groups of independent
+bands for vocals and four groups of independent heads for rhythm. Each group
+still sees every frame. This reduces temporary storage without shortening
+the audio window or changing overlap. On integrated GPUs this storage
+competes with the desktop for system RAM. With diagnostic logging on,
+`backend.log` records `gpu-sample` entries before and after each successful
+GPU inference and roughly every 500 ms during the call. They include system
+RAM and commit headroom and, where available, the backend's DXGI usage and
+budget on the selected adapter. On unified memory, local usage can be
+shared system RAM. Samples can miss brief peaks. Match the job, chunk and
+timestamp against `frame-gap` entries in `renderer.log`.
+
+These conversions require the graph size and SHA-256 in
+`melBandRoformerModel.ts` and `bsRoformerRhythmModel.ts`, respectively.
+Recheck operator compatibility and numerical parity before changing a pin.
+DirectML uses the original for other revisions, as do CPU sessions and CPU
+fallback. If DirectML rejects the conversion at load, it tries the original;
 device loss and memory errors still follow the normal recovery path.
 Spectral analysis, reconstruction and cleanup remain on CPU.
 
@@ -3308,7 +3373,7 @@ its WAVs into a
 (disambiguated with `-2`/`-3`… for repeat runs), so it matches the
 `samples/<sourceFileName>/` grouping and travels with the project folder when it
 is moved or synced between machines; an **unsaved** project writes them to the
-temporary workspace (`<temp>/Silverdaw/stems`) and they are migrated into the
+temporary workspace's `stems/` folder and they are migrated into the
 project folder on the first save (or discarded if the project is never saved).
 Each filename ends in the stem name and a **per-run GUID**
 (`<sourceName> - <stem> - <guid>.wav`). Long paths shorten the source name,
@@ -3463,7 +3528,7 @@ Silverdaw writes the file to
 `samples\<sourceFileName>\<name>-sample-001.wav` — grouped in a per-source subfolder
 named after the source's (sanitised) file name, under the current project folder, or
 under the temporary workspace
-(`<temp>/Silverdaw/samples`) when the project has not been saved yet; temp samples
+(`samples/`) when the project has not been saved yet; temp samples
 migrate into the project folder on the first save. The numeric
 suffix increments for duplicate base names. Sample, slice and channel exports
 stage their WAVs before adding them to the originating project's library. If you
@@ -5820,7 +5885,7 @@ reconfigure the Debug cache out from under your dev session.
 
 ## Packaging for Windows
 
-See the [1.15.0 release record](development-plan.md#release-acceptance-1150).
+See the [2.0.0 release record](development-plan.md#release-acceptance-200).
 Building packages does not run the quality gates,
 publish a GitHub release or submit to the Microsoft Store.
 Previous releases' test and manual sign-offs are not evidence

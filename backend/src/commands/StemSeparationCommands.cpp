@@ -26,7 +26,7 @@ void failInvalid(BridgeServer& bridge, const juce::String& jobId, const juce::St
                  const juce::String& message)
 {
     // ERROR so it reaches stderr → the always-on diagnostics log even with verbose
-    // logging off; every one of these produces a user-facing STEM_FAILED toast.
+    // logging off; every one of these produces a user-facing STEM_FAILED error.
     silverdaw::log::error("stems", "STEM_SEPARATE rejected job=" + jobId + " error=" + message);
     stem_bridge::broadcastFailed(bridge, jobId, clipId, StemFailureCode::Invalid, message);
 }
@@ -163,7 +163,7 @@ void handleStemSeparate(const juce::var& payload,
     if (busyFlag.load())
     {
         // Commonly a double-trigger (the dialog fires while a run is already dispatching);
-        // log it durably so "it failed with a toast" is diagnosable.
+        // log it durably so the rejection is diagnosable.
         silverdaw::log::error("stems", "STEM_SEPARATE rejected job=" + jobId +
                                            " error=already in progress");
         stem_bridge::broadcastFailed(bridge, jobId, clipId, StemFailureCode::Invalid,
@@ -213,9 +213,13 @@ void handleStemSeparate(const juce::var& payload,
     const auto created = outputDir.createDirectory();
     if (created.failed())
     {
+        const juce::String advice = projectPath.isEmpty()
+            ? "Save the project in a folder you can write to, then try again."
+            : "Check the project folder permissions and free space, or use Save As to choose another folder.";
+        log::error("stems", "Cannot create " + outputDir.getFullPathName() + ": " + created.getErrorMessage());
         stem_bridge::broadcastFailed(bridge, jobId, clipId, StemFailureCode::Io,
-                                     "Could not create stems output directory: " +
-                                         created.getErrorMessage());
+                                     "Could not create the stems folder. " + created.getErrorMessage()
+                                         + "\n\n" + outputDir.getFullPathName() + "\n\n" + advice);
         return;
     }
 

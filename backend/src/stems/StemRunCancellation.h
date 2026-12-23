@@ -22,6 +22,7 @@ struct InferenceChunk
     bool usesGpu;
     int number;
     int total;
+    juce::String provider = usesGpu ? "directml" : "cpu";
 };
 
 struct InferenceTensors
@@ -61,7 +62,7 @@ struct InvalidStemOutput final : StemSeparationError
 template <typename RunFn>
 void runCancellable(const InferenceChunk& chunk, const std::function<bool()>& shouldCancel,
                     const InferenceTensors& tensors,
-                    RunFn&& runFn)
+                    RunFn&& runFn, const std::function<juce::String()>& memorySample = {})
 {
     Ort::RunOptions runOptions;
     // Cached sessions otherwise retain a full pass's scratch space while the next model runs.
@@ -69,18 +70,33 @@ void runCancellable(const InferenceChunk& chunk, const std::function<bool()>& sh
         runOptions.AddConfigEntry(kOrtRunOptionsConfigEnableMemoryArenaShrinkage, "cpu:0");
     std::atomic<bool> stopWatcher{false};
     std::thread watcher;
+    const auto fields = " job=" + chunk.jobId + " model=" + chunk.model +
+                        " provider=" + chunk.provider +
+                        " chunk=" + juce::String(chunk.number) + "/" + juce::String(chunk.total);
+    const auto sample = [&](const char* phase)
+    {
+        log::debug("stem-perf", "gpu-sample" + fields + " phase=" + phase + memorySample());
+    };
 
     if (shouldCancel)
     {
         watcher = std::thread(
-            [&runOptions, &stopWatcher, &shouldCancel]()
+            [&runOptions, &stopWatcher, &shouldCancel, &memorySample, &sample]()
             {
+                using Clock = std::chrono::steady_clock;
+                constexpr auto sampleInterval = std::chrono::milliseconds(500);
+                auto nextSample = Clock::now() + sampleInterval;
                 while (! stopWatcher.load(std::memory_order_relaxed))
                 {
                     if (shouldCancel())
                     {
                         runOptions.SetTerminate();
                         return;
+                    }
+                    if (memorySample && Clock::now() >= nextSample)
+                    {
+                        sample("running");
+                        nextSample = Clock::now() + sampleInterval;
                     }
                     std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 }
@@ -101,12 +117,10 @@ void runCancellable(const InferenceChunk& chunk, const std::function<bool()>& sh
     } join{stopWatcher, watcher};
 
     // Flush the start before entering ONNX so a stalled call leaves a trace.
-    const auto fields = " job=" + chunk.jobId + " model=" + chunk.model +
-                        " provider=" + (chunk.usesGpu ? "directml" : "cpu") +
-                        " chunk=" + juce::String(chunk.number) + "/" + juce::String(chunk.total);
     if (inspectStemTensors(tensors.inputs, tensors.count, fields, true))
         throw StemSeparationError(StemFailureCode::Inference, "The input audio contains invalid values.");
     log::info("stem-perf", "inference-start" + fields);
+    if (memorySample) sample("before");
     const auto started = std::chrono::steady_clock::now();
     const auto finish = [&](const char* outcome)
     {
@@ -117,6 +131,7 @@ void runCancellable(const InferenceChunk& chunk, const std::function<bool()>& sh
     try
     {
         runFn(runOptions);
+        if (memorySample) sample("after");
     }
     catch (const Ort::Exception&)
     {

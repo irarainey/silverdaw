@@ -74,8 +74,8 @@ SOFTWARE.
 
 - **Licence**: BSD 2-Clause.
 - **Source**: <https://github.com/mapbox/protozero>
-- **Notice**: Header-only Protobuf reader and writer for the DirectML vocal
-  graph. The licence from `backend/build/_deps/protozero-src/LICENSE.md` is:
+- **Notice**: Header-only Protobuf reader and writer for the GPU RoFormer
+  graphs. The licence from `backend/build/_deps/protozero-src/LICENSE.md` is:
 
 ```text
 Copyright (C) 2022, Mapbox.
@@ -212,6 +212,17 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   These runtimes are not downloaded on first use. Model weights are downloaded
   separately as described below.
 
+### Windows ML (optional Windows component) — © Microsoft
+
+- **Licence**: Microsoft Windows ML Runtime software licence terms, in
+  `winml_sdk-src/license.txt` under the build's `_deps` directory. See also
+  `ThirdPartyNotices.txt` there and the [provider-specific terms](https://learn.microsoft.com/en-us/windows/ai/new-windows-ml/supported-execution-providers).
+- **Use**: The MSVC GPU build uses the catalogue C declarations from
+  `Microsoft.Windows.AI.MachineLearning` 2.5.103 at compile time. Silverdaw
+  does not redistribute this package, the Windows App Runtime framework or
+  vendor providers. It can use an installed Windows framework and ask Windows
+  to install a compatible provider at the user's request.
+
 ## Frontend (Electron + Vue)
 
 ### Electron, Chromium, Node.js
@@ -256,8 +267,8 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Managed downloads go under `%USERPROFILE%\Silverdaw\Models\<manifest-id>`,
 not in the release package. The downloader checks newly fetched files against
 pinned SHA-256 hashes. Adopting existing model files checks expected names and
-byte sizes; it does not rehash them. Separately, before optimising the vocal
-graph in memory, the DirectML loader checks the graph's size and SHA-256.
+byte sizes; it does not rehash them. Separately, before optimising either
+RoFormer graph in memory, the GPU loader checks its size and SHA-256.
 
 ### htdemucs fine-tuned — 4-stem separation model (backup)
 

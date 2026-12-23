@@ -5,6 +5,7 @@ import { useProjectStore } from '@/stores/projectStore'
 import { useLibraryStore, libraryItemSourceBpm } from '@/stores/libraryStore'
 import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
+import { useStemSeparationState } from '@/lib/stemSeparationState'
 import { isWarpPending } from '@/lib/warp'
 import { SCROLLBAR_HEIGHT, SCROLLBAR_WIDTH, RULER_HEIGHT } from '@/lib/timeline/constants'
 import { useGridGeometry } from '@/lib/timeline/useGridGeometry'
@@ -25,6 +26,7 @@ import { useTimelineRulerInteraction } from '@/lib/timeline/useTimelineRulerInte
 import { useTimelineZoom } from '@/lib/timeline/useTimelineZoom'
 import { createRedrawScheduler } from '@/lib/timeline/useRedrawScheduler'
 import { useTimelineRepaintWatches } from '@/lib/timeline/useTimelineRepaintWatches'
+import { useTimelineAnimation } from '@/lib/timeline/useTimelineAnimation'
 import { useTimelineHeaderResize } from '@/lib/timeline/useTimelineHeaderResize'
 import { useTimelineRangeSelection } from '@/lib/timeline/useTimelineRangeSelection'
 
@@ -38,6 +40,8 @@ export function useTimelineViewController(
   const library = useLibraryStore()
   const transport = useTransportStore()
   const ui = useUiStore()
+  const separation = useStemSeparationState()
+  const pauseAnimation = computed(() => separation.value !== null && !transport.isPlaying)
 
   // Late-bound so lifecycle callbacks can call drawing after composables wire up.
   // `redraw` is the rAF-coalesced entry point used by watchers and interaction
@@ -123,7 +127,11 @@ export function useTimelineViewController(
   })
   redrawNow = drawing.redraw
   // All watcher / interaction redraw requests coalesce to one rebuild per frame.
-  const redrawScheduler = createRedrawScheduler(redrawNow)
+  const redrawScheduler = createRedrawScheduler(() => {
+    redrawNow()
+    // Still show newly placed stems behind the dialog without continuously resubmitting the scene.
+    if (pauseAnimation.value && pixi.isReady.value) pixi.app.value?.render()
+  })
   redraw = redrawScheduler.schedule
   updatePlayhead = drawing.updatePlayhead
   const applyScroll = drawing.applyScroll
@@ -172,7 +180,6 @@ export function useTimelineViewController(
     host.value?.addEventListener('wheel', onWheel, { passive: false })
     host.value?.addEventListener('contextmenu', onContextMenu)
     host.value?.addEventListener('dblclick', onDoubleClick)
-    startPlayheadRaf()
   })
   onBeforeUnmount(() => {
     host.value?.removeEventListener('wheel', onWheel)
@@ -181,7 +188,6 @@ export function useTimelineViewController(
     document.removeEventListener('keydown', onRenameDocumentKeyDown, { capture: true })
     document.removeEventListener('pointerdown', onRenameDocumentPointerDown, { capture: true })
     disposeTimelineFileDrop()
-    stopPlayheadRaf()
     cancelTimelineScrollAnimation()
     redrawScheduler.cancel()
     // Debounced view-state writes must not outlive the timeline: a pending timer
@@ -300,12 +306,12 @@ export function useTimelineViewController(
 
   // ─── Playhead paint loop (RAF) ────────────────────────────────────────────
   // Paint on RAF for vsync batching, but never extrapolate beyond backend position.
-  let rafId: number | null = null
   let lastWarpSpinnerRedrawMs = 0
 
-  function startPlayheadRaf(): void {
-    const tick = (): void => {
-      rafId = requestAnimationFrame(tick)
+  useTimelineAnimation(
+    () => pixi.isReady.value ? pixi.app.value : null,
+    pauseAnimation,
+    () => {
       setDisplayPositionMs(transport.positionMs)
       if (hasPendingWarpClip.value) {
         const now = performance.now()
@@ -316,13 +322,7 @@ export function useTimelineViewController(
       }
       updatePlayhead()
     }
-    rafId = requestAnimationFrame(tick)
-  }
-
-  function stopPlayheadRaf(): void {
-    if (rafId !== null) cancelAnimationFrame(rafId)
-    rafId = null
-  }
+  )
 
   // ─── Watches that trigger repaints ────────────────────────────
   // Each watcher sources a distinct reactive input; details live in the composable.

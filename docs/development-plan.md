@@ -1,11 +1,11 @@
 # Silverdaw — Technical Design & Implementation Plan
 
-Latest release: **[1.15.0](#release-acceptance-1150)**.
+Upcoming release: **[2.0.0](#release-acceptance-200)**.
 Release acceptance records describe the named versions, not the current build.
 
-## Release acceptance (1.15.0)
+## Release acceptance (2.0.0)
 
-The [1.15.0 changelog](../CHANGELOG.md#1150) covers selective model downloads,
+The [2.0.0 changelog](../CHANGELOG.md#200) covers selective model downloads,
 removal and preloading, stem quality presets, GPU processing and recovery,
 progress reporting, clip alignment and startup fixes.
 
@@ -1093,7 +1093,7 @@ The Electron process launches the JUCE backend as a child process on startup and
 | Key detection                | Web Audio and a renderer Web Worker   | The renderer decodes the audio, analyses chroma off the UI thread and stores the key on the library item when available. |
 | FFT                          | KISS FFT                              | Implemented as part of the BTrack vendor copy. No FFTW dependency.                                                                                            |
 | Time-stretch / pitch shift   | Rubber Band Library                   | Implemented for real-time per-clip warp / pitch-shift playback.                                                                                               |
-| Stem separation              | ONNX Runtime, RoFormer quality models and htdemucs-ft backup | CPU by default, optional DirectML. See [Stem Separation](#6-stem-separation) for selection, downloads and GPU recovery. |
+| Stem separation              | ONNX Runtime, RoFormer quality models and htdemucs-ft backup | CPU by default, optional Windows ML with DirectML fallback. See [Stem Separation](#6-stem-separation) for selection, downloads and GPU recovery. |
 | Vocal-stem cleanup           | RNNoise (xiph, v0.1.1) + de-bleed     | Optional, model-aware post-separation vocal cleanup: htdemucs vocals get a cross-stem STFT Wiener de-bleed + RNNoise broadband denoise (BSD-2-Clause) + sub-bass high-pass/expander; the high-SDR RoFormer vocal skips the de-bleed and runs gentler denoise/expander. RNNoise is fetched and statically linked via CMake `FetchContent`. A separate per-run **Remove Reverb & Echo** option (`Dereverberator` STFT late-reverb subtraction + `VocalRestorer` level/presence restoration) is offered in the dialog, independent of the saved cleanup prefs. |
 | Decoding unsupported formats | Renderer Web Audio + temp WAV | Web Audio covers many formats JUCE can't decode natively; the decoded WAV is cached for the backend to load. |
 
@@ -1160,7 +1160,7 @@ type-checked list of every currently-defined envelope.
 { "type": "PROJECT_SET_VIEW", "payload": { "pxPerSecond": 80.0, "scrollX": 1240 } }
 
 // Backend → Renderer (state updates and events)
-{ "type": "READY", "payload": { "version": "1.15.0" } }
+{ "type": "READY", "payload": { "version": "2.0.0" } }
 { "type": "PROJECT_STATE", "payload": { "filePath": null, "name": "Untitled",
   "bpm": 100, "projectLengthMs": 0, "viewPxPerSecond": 60,
   "viewScrollX": 0, "playheadMs": 0,
@@ -1305,14 +1305,11 @@ being a required download for it. See the
 build — `DirectML.dll`. The model **weights are not shipped**: htdemucs and both
 RoFormer packs are downloaded on demand into `%USERPROFILE%\Silverdaw\Models`
 in both development and packaged builds, or located in a user-selected
-directory. GPU acceleration via the DirectML
-execution provider on Windows is **implemented**: the bundled ONNX Runtime is a
-DirectML build (a CPU+GPU superset — a single `onnxruntime.dll` serves both EPs),
-and the renderer threads a `useGpu` flag through to the backend's session options
-so the DirectML EP is appended when the user opts in. The GPU runtime is bundled
-by default, but **using** the GPU is opt-in: the `stems.useGpu` preference
-defaults off. The renderer disables the option for a software-only GPU probe.
-The backend checks the actual adapter selected by DirectML.
+directory. GPU acceleration is opt-in (`stems.useGpu` defaults off). The
+renderer disables the option for a software-only GPU probe. The backend
+prefers an installed Windows ML GPU provider and verifies that it was assigned
+work. **Preferences ▸ Stems** can ask Windows to install a compatible provider.
+The bundled runtime supports DirectML and CPU without Windows ML.
 
 | Approach          | Pros                                      | Cons                                  |
 | ----------------- | ----------------------------------------- | ------------------------------------- |
@@ -1327,7 +1324,9 @@ DirectML-capable ONNX Runtime from NuGet (the DirectML EP is not in the GitHub C
 release) plus the `Microsoft.AI.DirectML` package it depends on; setting that
 option `OFF` falls back to the official prebuilt `onnxruntime-win-x64` GitHub
 archive (CPU-only). DirectML builds also fetch the header-only Protozero
-library for the vocal graph conversion. With `SILVERDAW_ENABLE_STEM_SEPARATION`
+library for the RoFormer graph conversions and the Windows ML catalogue
+headers. The Windows framework and vendor providers are not bundled.
+With `SILVERDAW_ENABLE_STEM_SEPARATION`
 enabled (the default), CMake uses `FetchContent` with pinned versions and
 SHA-256 checks. It exposes ONNX Runtime as an `IMPORTED` target and defines
 `SILVERDAW_STEM_SEPARATION=1` for the backend core.
@@ -1430,11 +1429,10 @@ host-side STFT (n_fft 2048, hop 441), complex mask multiplication and iSTFT.
 The pipeline has an identity-mask round-trip test and was checked against a
 NumPy reference of the original WebGPU host.
 
-All presets use the same DirectML vocal optimisation. At session creation,
-including preload, the backend checks the pinned graph's size and SHA-256.
-For that export only, it converts opset 23 to 21 in memory so more operations
-stay on the GPU. CPU sessions, other exports and CPU fallback use the original
-file. Neither the installed graph nor its external weights change.
+For DirectML and OpenVINO, the backend checks the pinned graph's size and
+SHA-256 at session creation, including preload. For that export only, it
+converts opset 23 to 21 in memory. CPU sessions use the original file.
+Neither the installed graph nor its external weights change.
 
 **Rhythm Quality Pack:** the four-stem **BS-RoFormer** model is an MIT-licensed
 export of ZFTurbo's MUSDB18-HQ checkpoint, `model_bs_roformer_ep_17_sdr_9.6568`.
@@ -1445,6 +1443,13 @@ produces **drums and bass** with it (`BsRoformerRhythm` + the host-side STFT/iST
 engine `BsRoformerSpectral`). A single inference pass supplies both parts.
 The real and imaginary output tensors each contain all four stems. The host
 reconstructs only the requested drums and bass.
+
+**GPU memory:** For both verified RoFormer exports, DirectML processes
+temporal attention in smaller groups to reduce peak memory demand. OpenVINO
+uses standard attention operations for vocals and protects quiet rhythm
+bands against half-precision underflow. The
+[graph conversions](developer-guide.md#stem-separation) preserve the complete
+time window and leave downloaded files unchanged.
 
 **Cascaded vocal pre-removal:** when both quality packs are active the rhythm
 pack is fed `mixture − vocal` (using the dedicated vocal pack's high-SDR estimate)
@@ -1459,9 +1464,10 @@ chunk overlap. It is exported at an 8 s window (T=801). The host pipeline has
 an identity round-trip test. The C++ runner matched the NumPy reference to
 four decimals for drums and bass RMS on CPU and DirectML.
 
-**GPU recovery:** `StemOnnxSessions` retries only the failed chunk. A GPU
-memory error gets one fresh DirectML attempt with a single model. Device
-loss, non-finite GPU output or another recoverable failure switches to CPU
+**GPU recovery:** `StemOnnxSessions` retries only the failed chunk. Windows ML
+provider failures fall back to DirectML. A DirectML memory error gets one
+fresh DirectML attempt with a single model. DirectML device loss, non-finite
+output or another recoverable failure switches to CPU
 for the rest of the process. This does not change the model selection or
 saved GPU preference. See [stem separation](developer-guide.md#stem-separation)
 for driver exclusions, session caching and cancellation.

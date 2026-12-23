@@ -86,6 +86,7 @@ const INBOUND_TYPES = {
   TRACK_EXPORT_READY: true,
   MIXDOWN_DONE: true,
   MIXDOWN_FAILED: true,
+  STEM_PROVIDER_STATUS: true,
   STEM_PROGRESS: true,
   STEM_PARTIAL: true,
   STEM_READY: true,

@@ -15,6 +15,7 @@
 #include <onnxruntime_cxx_api.h>
 
 #include "Log.h"
+#include "PeaksCache.h"
 #include "StemOnnxSessions.h"
 #include "StemShifts.h"
 #include "BsRoformerRhythm.h"
@@ -297,12 +298,17 @@ class OnnxStemSeparator : public StemSeparator
 
         // Keep the files alive until the vocal worker joins, including on failure.
         StemWavOutputs outputs;
+        const PeaksCache peaks;
         const auto finishStem = [&](const StemResultFile& file)
         {
             throwIfStemCancelled(shouldCancel);
-            result.stems.push_back(file);
             const StemStepTimer timer(request.jobId, "publish", "stem=" + file.stem + " files=1");
-            outputs.publish(file, shouldCancel, onStemReady);
+            outputs.publish(file, shouldCancel, [&](const StemResultFile& published)
+            {
+                auto& ready = result.stems.emplace_back(published);
+                cacheStemWaveform(ready, peaks);
+                onStemReady(ready);
+            });
             timer.finish();
         };
         // Only the job thread reports progress and publishes files.

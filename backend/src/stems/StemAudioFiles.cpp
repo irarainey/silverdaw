@@ -1,5 +1,9 @@
 #include "StemAudioFiles.h"
 
+#include "Log.h"
+#include "PeaksCache.h"
+#include "WaveformCommands.h"
+
 #include <array>
 #include <cmath>
 #include <cwchar>
@@ -145,6 +149,25 @@ juce::String stemFileName(const StemSeparationRequest& request, const juce::Stri
     const auto excess = static_cast<int>(std::wcslen(path.toWideCharPointer())) + 2 - MAX_PATH;
     if (excess > 0) title = title.dropLastCharacters(juce::jmin(excess, title.length())).trimEnd();
     return title + suffix;
+}
+
+void cacheStemWaveform(StemResultFile& stem, const PeaksCache& cache)
+{
+    // Read the final 24-bit samples on the worker, not a full PCM copy in Electron.
+    juce::AudioFormatManager formats;
+    formats.registerFormat(new juce::WavAudioFormat(), true);
+    const auto peaks = waveform::computePeaks(stem.file, formats);
+    if (peaks.peaks.empty()) return;
+    cache.store(stem.file, peaks);
+    const auto file = cache.getCacheFilePath(stem.file, peaks.peaksPerSecond);
+    if (!file.existsAsFile())
+    {
+        log::warn("stems", "Could not cache " + stem.stem + " waveform; using WAV import.");
+        return;
+    }
+    stem.peaksFile = file;
+    stem.peakCount = peaks.bucketsPerLane();
+    stem.peaksPerSecond = effectivePeaksPerSecond(peaks);
 }
 
 juce::File StemWavOutputs::stage(const juce::File& outputFile)

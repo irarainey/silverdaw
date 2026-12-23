@@ -3,6 +3,7 @@
 import { send as sendBridge, probeAudioFile } from '@/lib/bridgeService'
 import {
   prepareAudioImport,
+  type AudioImportFile,
   type GeneratedAudioGeometry
 } from '@/lib/audioImportPreparation'
 import { log } from '@/lib/log'
@@ -304,11 +305,7 @@ export async function importAudioIntoTrack(
 
 /** Add an opened file to the library, de-duping by path and always draining import progress. */
 export async function importAudioIntoLibrary(
-  opened: {
-    filePath: string
-    fileName: string
-    data: ArrayBuffer
-  },
+  opened: AudioImportFile,
   options?: AudioImportOptions
 ): Promise<string | null> {
   const library = useLibraryStore()

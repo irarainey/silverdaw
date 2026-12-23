@@ -2,6 +2,7 @@
 
 import { getCurrentScope, onScopeDispose, ref, watch, type Ref } from 'vue'
 import type { StemSeparationActiveState } from '@/lib/stemSeparationState'
+import { startStemFrameTrace } from './stemFrameTrace'
 
 // Limit the lead until the first chunk gives us a measured pace.
 const DEFAULT_TRICKLE_PER_SEC = 0.4
@@ -11,6 +12,8 @@ const TRICKLE_MAX = 98
 const EASE_FRACTION = 0.25
 const CATCHUP_PER_SEC = 8
 const DONE_PER_SEC = 8
+// CSS interpolates between updates without laying out the dialog on every frame.
+const DISPLAY_INTERVAL_MS = 100
 
 /** Per-step creep tuning derived from the observed milestone pace (omitted during cold start). */
 export interface SmoothStepConfig {
@@ -98,32 +101,35 @@ export function createChunkPace() {
 }
 
 /** Animated, continuously-moving progress percent for the stem-separation dialog. */
-export function useSmoothProgress(state: Readonly<Ref<Progress | null>>) {
+export function useSmoothProgress(state: Readonly<Ref<Progress | null>>, traceFrames = false) {
   const displayPercent = ref(0)
   const elapsedSeconds = ref(0)
-  let raf: number | null = null
+  let timer: ReturnType<typeof setInterval> | undefined
   let lastTs = 0
+  let trace: ReturnType<typeof startStemFrameTrace> | undefined
   let measure = createChunkPace()
   let config: SmoothStepConfig | undefined
 
-  const frame = (ts: number): void => {
+  const update = (): void => {
     const active = state.value
     if (!active) return
+    const ts = performance.now()
+    trace?.tick(ts)
     elapsedSeconds.value = Math.max(0, Math.floor((ts - active.startedAt) / 1000))
-    const dt = lastTs > 0 ? Math.min(0.1, (ts - lastTs) / 1000) : 0.016
+    const dt = Math.min(DISPLAY_INTERVAL_MS, ts - lastTs) / 1000
     lastTs = ts
     const done = active.stage === 'write'
-    if (!active.cancelling && (done || active.stage === 'separate' || active.percent > displayPercent.value)) {
-      displayPercent.value = nextSmoothProgress(displayPercent.value, active.percent, done, dt, config)
+    const current = displayPercent.value
+    if (!active.cancelling && (done || active.stage === 'separate' || active.percent > current)) {
+      displayPercent.value = nextSmoothProgress(current, active.percent, done, dt, config)
     }
-    raf = requestAnimationFrame(frame)
   }
 
   const stop = (): void => {
-    if (raf !== null) {
-      cancelAnimationFrame(raf)
-      raf = null
-    }
+    clearInterval(timer)
+    timer = undefined
+    trace?.stop()
+    trace = undefined
   }
 
   watch(
@@ -133,12 +139,16 @@ export function useSmoothProgress(state: Readonly<Ref<Progress | null>>) {
         stop()
         displayPercent.value = 0
         elapsedSeconds.value = 0
-        lastTs = 0
         measure = createChunkPace()
+        if (active) {
+          lastTs = performance.now()
+          if (traceFrames) trace = startStemFrameTrace(active, () => state.value)
+          // Bridge messages and timers can still run when Chromium stops issuing frames.
+          timer = setInterval(update, DISPLAY_INTERVAL_MS)
+        }
       }
       if (!active) return
       config = measure(active, performance.now())
-      if (raf === null) raf = requestAnimationFrame(frame)
     },
     { immediate: true, flush: 'sync' }
   )

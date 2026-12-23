@@ -13,6 +13,14 @@ void addStemFile(juce::DynamicObject& obj, const StemResultFile& stem, const juc
     obj.setProperty("sampleRate", stem.sampleRate);
     obj.setProperty("durationMs", stem.durationMs);
     obj.setProperty("channelCount", stem.channelCount);
+    if (stem.peakCount > 0)
+    {
+        auto* waveform = new juce::DynamicObject();
+        waveform->setProperty("cachePath", stem.peaksFile.getFullPathName());
+        waveform->setProperty("peakCount", stem.peakCount);
+        waveform->setProperty("peaksPerSecond", stem.peaksPerSecond);
+        obj.setProperty("waveform", juce::var(waveform));
+    }
     if (attribution.isObject())
     {
         auto forStem = attribution.clone();

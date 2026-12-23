@@ -87,6 +87,17 @@ export function stemClipTiming(clip: Clip): Pick<StemSeparationTarget, 'startMs'
 }
 
 const state: Ref<StemSeparationActiveState | null> = ref(null)
+// A failed job no longer owns the engine, but its explanation must outlive progress.
+const failure = ref<string | null>(null)
+export const stemSeparationFailure = readonly(failure)
+
+export function showStemSeparationFailure(message: string): void {
+  failure.value = message.trim() || 'Silverdaw could not separate the selected stems.'
+}
+
+export function dismissStemSeparationFailure(): void {
+  failure.value = null
+}
 
 export function logStemAction(active: StemSeparationActiveState, action: string): void {
   const { jobId, startedAt, stems, stage, chunks, percent } = active
@@ -108,6 +119,7 @@ export function beginStemSeparation(
   target: StemSeparationTarget,
   stems: readonly StemName[]
 ): void {
+  dismissStemSeparationFailure()
   state.value = { jobId, startedAt: performance.now(), target, stems: [...stems], percent: 0, stage: 'prepare', status: {} }
   logStemAction(state.value, 'prepare')
 }
@@ -184,6 +196,7 @@ export function dismissStemClose(): void {
 
 /** A reset or disconnect is not confirmation that the worker cleaned up. */
 export function clearStemSeparationState(outcome = 'abandoned'): void {
+  dismissStemSeparationFailure()
   if (state.value) logStemAction(state.value, `summary outcome=${outcome}`)
   state.value = null
 }

@@ -2,6 +2,7 @@
 import { onMounted } from 'vue'
 import { useStemModelManager } from '@/lib/stems/useStemModelManager'
 import StemModelRow from '@/components/StemModelRow.vue'
+import StemGpuProvider from '@/components/StemGpuProvider.vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
 import type { StemEnhanceStrength } from '@shared/bridge-protocol'
 
@@ -247,11 +248,9 @@ onMounted(refresh)
             <template v-if="gpu.available">
               Detected graphics:
               <span class="text-zinc-400">{{ gpu.name ?? 'compatible adapter' }}</span>.
-              Off by default. Separation runs on the CPU unless you enable this.
-              The same model is used either way, so there is no separate GPU model
-              to download.
-              A high-performance adapter is preferred; the selected adapter is
-              recorded in the diagnostic logs.
+              Off uses only the CPU. When enabled, Silverdaw tries your installed
+              Windows ML GPU provider first, then DirectML, then the CPU.
+              All three use the same models.
               <span class="mt-1 block text-amber-400/90">
                 Experimental. Best on dedicated graphics cards; integrated GPUs
                 may be slower. If separation fails or the display resets, turn
@@ -264,6 +263,10 @@ onMounted(refresh)
           </span>
         </span>
       </label>
+      <StemGpuProvider
+        v-if="gpu.available"
+        :busy="busy"
+      />
     </div>
   </section>
 </template>

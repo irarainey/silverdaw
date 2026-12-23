@@ -1079,6 +1079,21 @@ export type TrackLevelsPayload = z.infer<typeof TrackLevelsPayloadSchema>
 export const StemNameSchema = z.enum(['vocals', 'drums', 'bass', 'other'])
 export type StemName = z.infer<typeof StemNameSchema>
 
+const stemProviderName = z.enum([
+  'OpenVINOExecutionProvider',
+  'AMDGPUExecutionProvider',
+  'NvTensorRtRtxExecutionProvider'
+])
+export const StemProviderStatusSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('unavailable') }),
+  z.object({ state: z.literal('available'), name: stemProviderName }),
+  z.object({ state: z.literal('downloading'), name: stemProviderName }),
+  z.object({ state: z.literal('installed'), name: stemProviderName }),
+  z.object({ state: z.literal('failed'), error: z.string().min(1) })
+])
+export type StemProviderStatus = z.infer<typeof StemProviderStatusSchema>
+export type StemProviderName = z.infer<typeof stemProviderName>
+
 /** Separation tick; `percent` is 0..100 and monotonic within one job. */
 export const StemProgressPayloadSchema = z.object({
   jobId: z.string().min(1),
@@ -1109,6 +1124,9 @@ export const StemFileSchema = z.object({
   attribution: RecordingAttributionSchema.optional(),
   stem: StemNameSchema,
   filePath: z.string().min(1),
+  waveform: WaveformReadyPayloadSchema.pick({
+    cachePath: true, peakCount: true, peaksPerSecond: true
+  }).optional(),
   sampleRate: z.number().positive().optional(),
   durationMs: z.number().nonnegative().optional(),
   channelCount: z.number().int().positive().optional()
@@ -1236,6 +1254,7 @@ export interface BridgeInboundMap {
   MIXDOWN_DONE: MixdownDonePayload
   TRACK_EXPORT_READY: z.infer<typeof import('./trackExport').TrackExportReadySchema>
   MIXDOWN_FAILED: MixdownFailedPayload
+  STEM_PROVIDER_STATUS: StemProviderStatus
   STEM_PROGRESS: StemProgressPayload
   STEM_PARTIAL: StemPartialPayload
   STEM_READY: StemReadyPayload
@@ -1327,6 +1346,7 @@ const INBOUND_TYPES: ReadonlySet<BridgeInboundType> = new Set<BridgeInboundType>
   'MIXDOWN_DONE',
   'TRACK_EXPORT_READY',
   'MIXDOWN_FAILED',
+  'STEM_PROVIDER_STATUS',
   'STEM_PROGRESS',
   'STEM_PARTIAL',
   'STEM_READY',

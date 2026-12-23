@@ -31,6 +31,7 @@
 #include "ScratchPatternCommands.h"
 #include "ScratchSaveCommands.h"
 #include "ScratchPatternReplayCommands.h"
+#include "StemProviderCommands.h"
 #include "StemSeparationCommands.h"
 #include "StemSeparator.h"
 #include "TrackCommands.h"
@@ -975,7 +976,11 @@ bool dispatchStem(const DispatchContext& ctx)
     const auto& decodedCache = ctx.decodedCache;
     auto& session = ctx.session;
 
-    if (type == "STEM_PRELOAD")
+    if (type == "STEM_PROVIDER_QUERY" || type == "STEM_PROVIDER_INSTALL" || type == "STEM_PROVIDER_CANCEL")
+    {
+        handleStemProviderCommand(type, payload, bridge, peakPool);
+    }
+    else if (type == "STEM_PRELOAD")
     {
         if (!g_stemBusy.load()) handleStemPreload(payload, stemSeparator(), peakPool);
     }

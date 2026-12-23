@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { effectScope, readonly, ref } from 'vue'
 import type { StemProgressPayload } from '@shared/bridge-protocol'
+import { log } from '@/lib/log'
 import { createChunkPace, initialChunkPace, nextSmoothProgress, useSmoothProgress } from '@/lib/stems/useSmoothProgress'
 
 describe('chunk timing', () => {
@@ -8,23 +9,65 @@ describe('chunk timing', () => {
     jobId: 'job', startedAt: 400, stage: 'separate' as const, chunks: { completed, total: 3 }, percent
   })
 
-  it('keeps advancing through the last rhythm chunk and stops on completion', () => {
+  it('keeps the timer and progress moving without frames and excludes hidden time from the trace', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'setInterval', 'clearInterval'] })
+    vi.advanceTimersByTime(400)
     const scope = effectScope()
-    const state = ref<(StemProgressPayload & { startedAt: number }) | null>(null)
-    let now = 0
+    const state = ref<ReturnType<typeof tick> | null>(tick(0, 1))
+    const page = Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true })
+    const info = vi.spyOn(log, 'info')
+    const disconnect = vi.fn()
     let frame: FrameRequestCallback | undefined
-    const advanceTo = (ms: number) => {
-      while (now < ms) {
-        now = Math.min(ms, now + 50)
-        frame?.(now)
-      }
-    }
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    vi.stubGlobal('document', page)
+    vi.stubGlobal('PerformanceObserver', class {
+      observe = vi.fn()
+      takeRecords = () => [{ startTime: 460, duration: 120 }]
+      disconnect = disconnect
+    })
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
       frame = callback
       return 1
     })
     vi.stubGlobal('cancelAnimationFrame', () => { frame = undefined })
+    try {
+      const { displayPercent, elapsedSeconds } = scope.run(() => useSmoothProgress(readonly(state), true))!
+      vi.advanceTimersByTime(16)
+      frame?.(416)
+      vi.advanceTimersByTime(2000)
+      expect(displayPercent.value).toBeGreaterThan(1)
+      expect(elapsedSeconds.value).toBe(2)
+      frame?.(2410)
+      page.hidden = true
+      page.dispatchEvent(new Event('visibilitychange'))
+      vi.advanceTimersByTime(5000)
+      page.hidden = false
+      page.dispatchEvent(new Event('visibilitychange'))
+      vi.advanceTimersByTime(16)
+      frame?.(7432)
+      state.value = null
+      expect(vi.getTimerCount()).toBe(0)
+      expect(frame).toBeUndefined()
+      expect(disconnect).toHaveBeenCalledOnce()
+      expect(info).toHaveBeenCalledWith('stem-perf', expect.stringContaining(
+        'frame-gap job=job stage=separate completed=0 startMs=16 durationMs=2000 timerTicks=20 callbackLagMs=6'
+      ))
+      expect(info).toHaveBeenCalledWith('stem-perf', expect.stringContaining('long-task job=job startMs=60 durationMs=120'))
+      expect(info).toHaveBeenCalledWith('stem-perf', expect.stringContaining(
+        'slowFrames=1 maxGapMs=2000 longTasks=1 maxTaskMs=120 maxTimerGapMs=100'
+      ))
+    } finally {
+      scope.stop()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+      info.mockRestore()
+    }
+  })
+
+  it('keeps advancing through the last rhythm chunk and stops on completion', () => {
+    const scope = effectScope()
+    const state = ref<(StemProgressPayload & { startedAt: number }) | null>(null)
+    vi.useFakeTimers({ toFake: ['performance', 'setInterval', 'clearInterval'] })
+    const advanceTo = (ms: number) => vi.advanceTimersByTime(ms - performance.now())
     try {
       const { displayPercent: display, elapsedSeconds } = scope.run(() => useSmoothProgress(readonly(state)))!
       state.value = { ...tick(0, 1), stage: 'load-model' }
@@ -56,12 +99,11 @@ describe('chunk timing', () => {
       expect(elapsedSeconds.value).toBe(63)
       state.value = null
       expect(elapsedSeconds.value).toBe(0)
-      expect(frame).toBeUndefined()
+      expect(vi.getTimerCount()).toBe(0)
       expect(display.value).toBe(0)
     } finally {
       scope.stop()
-      vi.unstubAllGlobals()
-      clock.mockRestore()
+      vi.useRealTimers()
     }
   })
 

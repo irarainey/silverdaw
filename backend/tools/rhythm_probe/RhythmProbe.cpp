@@ -4,7 +4,7 @@
 // separates drums + bass on the real runtime, matching the Python reference.
 //
 // Usage: SilverdawRhythmProbe <core.onnx> <inputWav> <outDrumsWav> <outBassWav>
-//   SILVERDAW_STEM_USE_GPU=1 selects the DirectML provider.
+//   SILVERDAW_STEM_USE_GPU=1 requests GPU acceleration as in the application.
 
 #include "../../src/core/Log.h"
 #include "../../src/stems/BsRoformerRhythm.h"

@@ -8,6 +8,7 @@
 
 namespace silverdaw
 {
+class PeaksCache;
 
 inline constexpr int kModelSampleRate = 44100;
 inline constexpr int kModelChannels = 2;
@@ -25,6 +26,7 @@ juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double
 juce::String stemFileName(const StemSeparationRequest& request, const juce::String& stem);
 void writeStemWav(const juce::File& tempFile, const juce::AudioBuffer<float>& buffer,
                   const StemCancelFn& shouldCancel);
+void cacheStemWaveform(StemResultFile& stem, const PeaksCache& cache);
 
 // One separation attempt owns the temporary WAVs until their partial notifications.
 // Unwinding a cancelled or failed job discards only unpublished files.

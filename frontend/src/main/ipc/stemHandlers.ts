@@ -20,7 +20,6 @@ import { ModelStore, ModelDownloadError } from '../stems/modelStore'
 import { detectGpuFromInfo } from '../stems/gpuDetect'
 import { sanitiseStemModelDir, getManagedModelsRoot } from '../preferences'
 import type { PrefsService } from '../prefsService'
-import { registerStemsWriteRoot, registerSamplesWriteRoot, registerChannelsWriteRoot, registerRecordingsWriteRoot } from '../audioPaths'
 
 export interface StemHandlersContext {
   getMainWindow(): BrowserWindow | null
@@ -201,22 +200,6 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
   // aren't lost when the default moves to the discoverable Silverdaw folder.
   migrateLegacyManagedModels()
   const modelsRoot = getManagedModelsRoot()
-  // Unsaved projects write separated stems into a temporary workspace; trust it
-  // for renderer reads and sidecar writes until the project is saved (at which
-  // point the backend migrates them beside the project file). Saved-project stems
-  // dirs are registered separately in projectHandlers.
-  registerStemsWriteRoot(join(app.getPath('temp'), 'Silverdaw', 'stems'))
-  // Unsaved projects likewise export samples into the temp workspace; trust it for
-  // renderer reads and music-sample sidecar writes until the project is saved (the
-  // backend then migrates them beside the project file). Saved-project samples dirs
-  // are registered separately in projectHandlers.
-  registerSamplesWriteRoot(join(app.getPath('temp'), 'Silverdaw', 'samples'))
-  // Split-out stereo channels are likewise written to the temp workspace while
-  // unsaved; trust it for renderer reads (backend migrates them on save).
-  registerChannelsWriteRoot(join(app.getPath('temp'), 'Silverdaw', 'channels'))
-  // Takes recorded before the project is saved land in the temp workspace too;
-  // trust it for renderer reads (backend migrates them on save).
-  registerRecordingsWriteRoot(join(app.getPath('temp'), 'Silverdaw', 'recordings'))
   const channels = IPC.stems
   const models = {
     htdemucs: registerModel(ctx, modelsRoot, HTDEMUCS_FT_MANIFEST, 'stemModelDir', {

@@ -31,6 +31,7 @@ import { registerAutosaveHandlers } from './ipc/autosaveHandlers'
 import { registerWindowHandlers } from './ipc/windowHandlers'
 import { registerPreferencesHandlers } from './ipc/preferencesHandlers'
 import { registerProjectHandlers } from './ipc/projectHandlers'
+import { selectProjectWorkspace } from './projectWorkspace'
 import { registerMixdownHandlers } from './ipc/mixdownHandlers'
 import { registerRuntimeHandlers } from './ipc/runtimeHandlers'
 import { registerPeaksHandlers } from './ipc/peaksHandlers'
@@ -68,7 +69,7 @@ function resolveBackendExePath(): string {
   return join(__dirname, '..', '..', '..', 'backend', 'build', 'SilverdawBackend_artefacts', buildConfig, exeName)
 }
 
-function buildBackendEnv(): NodeJS.ProcessEnv {
+function buildBackendEnv(workspaceId: string): NodeJS.ProcessEnv {
   const { audioOutput, keepAwakeByDevice } = prefs.get()
   const hasPreferredDevice = Boolean(audioOutput.typeName && audioOutput.deviceName)
   // The device is opened during backend startup, before the renderer can push the per-device
@@ -79,6 +80,7 @@ function buildBackendEnv(): NodeJS.ProcessEnv {
     hasPreferredDevice && keepAwakeByDevice[audioOutput.deviceName as string] === true
   return {
     ...process.env,
+    SILVERDAW_WORKSPACE_ID: workspaceId,
     // Keep AUTH token out of argv; the backend reads it from env.
     SILVERDAW_BRIDGE_TOKEN: bridgeToken,
     // Backend may fall back if the saved device is unavailable.
@@ -106,7 +108,7 @@ function sendBackendStatus(status: BackendStatus): void {
   }
 }
 
-function createBackendSupervisor(): BackendSupervisor {
+function createBackendSupervisor(workspaceId: string): BackendSupervisor {
   // Record exactly what the backend is handed, so a missing backend.log (e.g. under
   // MSIX redirection) is diagnosable from startup.log alone.
   logDiag(
@@ -117,7 +119,7 @@ function createBackendSupervisor(): BackendSupervisor {
   )
   return new BackendSupervisor({
     resolveExePath: resolveBackendExePath,
-    buildEnv: buildBackendEnv,
+    buildEnv: () => buildBackendEnv(workspaceId),
     getPort: () => bridgePort,
     // Writable cwd so the backend never inherits the read-only WindowsApps
     // install dir (MSIX); the temp dir is always writable/redirected.
@@ -270,7 +272,8 @@ app.whenReady().then(async () => {
     })
   )
 
-  const supervisor = createBackendSupervisor()
+  const workspace = await selectProjectWorkspace(app.getPath('temp'), app.getPath('userData'))
+  const supervisor = createBackendSupervisor(workspace.id)
   registerRuntimeHandlers({
     getBridgePort: () => supervisor.getListeningPort(),
     getBridgeToken: () => bridgeToken,
@@ -306,6 +309,7 @@ app.whenReady().then(async () => {
   })
 
   registerProjectHandlers({
+    unsavedRoot: workspace.root,
     getMainWindow: () => mainWindow,
     prefs,
     consumePendingOpenPath: () => {

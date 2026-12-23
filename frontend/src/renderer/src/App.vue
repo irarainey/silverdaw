@@ -13,7 +13,7 @@ import {
   useStemModelFlow,
   useStemSelection
 } from '@/lib/stems/stemSeparationFlow'
-import { useStemSeparationState } from '@/lib/stemSeparationState'
+import { stemSeparationFailure, useStemSeparationState } from '@/lib/stemSeparationState'
 import { useChannelSplitSelection } from '@/lib/stems/channelSplitFlow'
 import { useMixdownState } from '@/lib/mixdownState'
 import {
@@ -667,7 +667,7 @@ const { handleMenuAction } = useAppMenuActions({
 
     <StemModelDownloadDialog v-if="stemModelFlow !== null" />
 
-    <StemSeparationProgressDialog v-if="stemSeparationState !== null" />
+    <StemSeparationProgressDialog v-if="stemSeparationState !== null || stemSeparationFailure !== null" />
 
     <ChannelSplitDialog v-if="channelSplitSelection !== null" />
 

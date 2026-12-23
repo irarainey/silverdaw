@@ -165,6 +165,17 @@ beforeEach(() => {
 describe('createTracksFromStems (timeline target)', () => {
   beforeEach(() => registerStemJob('job-1', timelineTarget, ['vocals', 'drums']))
 
+  it('falls back to the checked WAV import if the waveform was evicted', async () => {
+    const vocal = partial('vocals')
+    const waveform = { cachePath: 'C:\\cache\\vocals.peaks', peakCount: 500, peaksPerSecond: 500 }
+    const readPeaksCacheFile = vi.fn().mockResolvedValue(null)
+    vi.stubGlobal('window', { silverdaw: { readPeaksCacheFile, readAudioFile } })
+    await createTrackFromStem({ ...vocal, waveform })
+    expect(readPeaksCacheFile).toHaveBeenCalledWith(waveform.cachePath, vocal.filePath)
+    expect(readAudioFile).toHaveBeenCalledWith(vocal.filePath)
+    expect(addClipFromLibrary).toHaveBeenCalledTimes(1)
+  })
+
   it('creates one named track per stem aligned to the source start', async () => {
     await createTracksFromStems(payload())
 

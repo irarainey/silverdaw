@@ -6,10 +6,13 @@ import { send as sendBridge } from '@/lib/bridgeService'
 import {
   beginStemSeparation,
   clearStemSeparationState,
+  dismissStemSeparationFailure,
   finishStemSeparation,
   logStemAction,
+  showStemSeparationFailure,
   snapshotStemSeparationState,
   stemClipTiming,
+  stemSeparationFailure,
   type StemSeparationTarget
 } from '@/lib/stemSeparationState'
 import { forgetStemJob, registerStemJob } from '@/lib/stems/createStemTracks'
@@ -95,7 +98,7 @@ export function abandonActiveStemSeparation(reason: string): void {
   releasePickerPreload()
   forgetStemJob(active.jobId)
   clearStemSeparationState()
-  useNotificationsStore().pushError(reason)
+  showStemSeparationFailure(reason)
   log.warn('stems', `active separation abandoned jobId=${active.jobId}: ${reason}`)
 }
 
@@ -290,7 +293,7 @@ export async function confirmStemSelection(): Promise<void> {
     }
   } catch (err) {
     if (resolvingGate.value !== gate) return
-    useNotificationsStore().pushError('Could not check the stem-separation models. Try again.')
+    showStemSeparationFailure('Could not check the stem-separation models. Try again.')
     log.error('stem-perf', `${action} outcome=failed durationMs=${(performance.now() - started).toFixed(1)} error=${String(err)}`)
   } finally {
     if (preload === pending) releasePickerPreload()
@@ -328,11 +331,12 @@ const resolvingGate = ref<symbol | null>(null)
 /** Include the gap between dismissing the picker and resolving the model check. */
 export function isStemFlowBusy(): boolean {
   return selection.value !== null || resolvingGate.value !== null || flow.value !== null ||
-    snapshotStemSeparationState() !== null
+    snapshotStemSeparationState() !== null || stemSeparationFailure.value !== null
 }
 
 /** A replacement snapshot invalidates every continuation from the previous project. */
 export function resetStemFlowForProject(): void {
+  dismissStemSeparationFailure()
   resolvingGate.value = null
   cancelStemSelection()
   cancelModelFlow()
@@ -509,7 +513,6 @@ async function dispatchSeparation(request: SeparationRequest): Promise<void> {
   const preparation = Symbol('stem-preparation')
   activePreparation = preparation
   const preparationStarted = performance.now()
-  const notifications = useNotificationsStore()
   registerStemJob(jobId, target, stems)
   beginStemSeparation(jobId, target, stems)
   try {
@@ -554,7 +557,7 @@ async function dispatchSeparation(request: SeparationRequest): Promise<void> {
       // preparation-failure path below.
       forgetStemJob(jobId)
       clearStemSeparationState('dispatch-rejected')
-      notifications.pushError('Could not start stem separation — the audio engine is not connected.')
+      showStemSeparationFailure('The audio engine is not connected. Try again when it reconnects.')
       log.error('stems', `dispatch failed: bridge rejected STEM_SEPARATE jobId=${jobId}`)
       return
     }
@@ -579,7 +582,7 @@ async function dispatchSeparation(request: SeparationRequest): Promise<void> {
     if (activePreparation !== preparation) return
     forgetStemJob(jobId)
     clearStemSeparationState('preparation-failed')
-    notifications.pushError('Could not start stem separation.')
+    showStemSeparationFailure('Could not prepare the selected models. Check Preferences > Stems and try again.')
     log.error('stems', `dispatch failed: ${err instanceof Error ? err.message : String(err)}`)
   } finally {
     if (activePreparation === preparation) activePreparation = null

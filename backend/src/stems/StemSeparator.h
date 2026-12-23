@@ -53,6 +53,9 @@ struct StemResultFile
     double sampleRate = 0.0;
     double durationMs = 0.0;
     int channelCount = 0;
+    juce::File peaksFile{};
+    int peakCount = 0;
+    double peaksPerSecond = 0.0;
 };
 
 struct StemSeparationResult
@@ -211,9 +214,14 @@ class StemSeparator
     void claimPreload();
 
     // Worker only: hand over the session cache, including on an early decode failure.
-    auto acquirePreload()
+    auto acquirePreload(const StemProgressFn& report = {})
     {
-        const std::scoped_lock lock(preloadMutex);
+        std::unique_lock lock(preloadMutex, std::try_to_lock);
+        if (!lock.owns_lock())
+        {
+            if (report) report({"load-model", 0.0, ""});
+            lock.lock();
+        }
         return juce::ScopeGuard{[this] { releasePreloadedModels(); }};
     }
 

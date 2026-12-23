@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "StemGpuFallback.h"
+#include "StemOnnxProvider.h"
 #include "StemProgressPlan.h"
 #include "StemRunCancellation.h"
 
@@ -33,8 +34,8 @@ public:
     StemOnnxSessions();
     bool configure(bool requestGpu);
     void clear() noexcept;
-    double vocalChunkWeight() const { return timings.vocalWeight(usesGpu); }
-    bool singleGpuModel() const noexcept { return usesGpu && (unifiedMemory || lowMemoryRetry); }
+    double vocalChunkWeight() const { return timings.vocalWeight(provider.usesGpu); }
+    bool singleGpuModel() const noexcept { return provider.usesGpu && (provider.unifiedMemory || lowMemoryRetry); }
     void preload(const StemModelPass& pass, size_t tensorCount);
     void releasePreloaded(const juce::File& vocal = {}, const juce::File& rhythm = {}) noexcept;
 
@@ -53,14 +54,19 @@ private:
     };
 
     Model& load(const StemModelPass& pass, int chunk, size_t tensorCount, bool retry);
+    bool tryWindowsML(const StemModelPass& pass, const std::function<void()>& attempt);
 
     Ort::Env env;
     Ort::SessionOptions options;
     StemGpuFallbackState fallback;
     StemChunkTimings timings;
     bool configured = false;
-    bool usesGpu = false;
-    bool unifiedMemory = false;
+    StemOnnxProvider provider;
+#ifdef SILVERDAW_WINDOWS_ML
+    juce::String registeredProvider;
+    unsigned providerGeneration = 0;
+    bool skipWindowsML = false;
+#endif
     bool lowMemoryRetry = false;
     std::map<juce::String, Model> models;
 };

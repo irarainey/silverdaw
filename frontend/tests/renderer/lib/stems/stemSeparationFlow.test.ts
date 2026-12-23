@@ -18,7 +18,13 @@ import {
   cancelActiveStemSeparation,
   loadStemQualityPreference
 } from '@/lib/stems/stemSeparationFlow'
-import { clearStemSeparationState, guardStemClose, snapshotStemSeparationState } from '@/lib/stemSeparationState'
+import {
+  clearStemSeparationState,
+  dismissStemSeparationFailure,
+  guardStemClose,
+  snapshotStemSeparationState,
+  stemSeparationFailure
+} from '@/lib/stemSeparationState'
 import { stemBridgeHandlers } from '@/lib/bridge/handlers/stemHandlers'
 
 // `send` returns false when the bridge is down; the flow now treats that as a
@@ -490,7 +496,7 @@ describe('stem selection dialog', () => {
     sendMock.mockReturnValueOnce(false)
     cancelActiveStemSeparation(true)
     expect(close).not.toHaveBeenCalled()
-    expect(pushError).toHaveBeenCalled()
+    expect(stemSeparationFailure.value).toContain('not connected')
     expect(snapshotStemSeparationState()).toBeNull()
   })
 
@@ -632,7 +638,10 @@ describe('stemSeparationFlow', () => {
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', FULL_DISPATCH)
     expect(forgetStemJob).toHaveBeenCalledWith('job-123')
     expect(snapshotStemSeparationState()).toBeNull()
-    expect(pushError).toHaveBeenCalledOnce()
+    expect(stemSeparationFailure.value).toContain('not connected')
+    expect(isStemFlowBusy()).toBe(true)
+    dismissStemSeparationFailure()
+    expect(isStemFlowBusy()).toBe(false)
   })
 
   it('does not dispatch a second separation while one is already in progress', async () => {
@@ -724,7 +733,7 @@ describe('stemSeparationFlow', () => {
     api.getStemPrefs.mockRejectedValueOnce(new Error('Unavailable'))
     api.getStemModelState.mockResolvedValue({ ...INSTALLED_STATE, installed: false, presentBytes: 0 })
     await startClipSeparation()
-    expect(pushError).toHaveBeenCalledOnce()
+    expect(stemSeparationFailure.value).toContain('Could not check')
     expect(useStemModelFlow().value).toBeNull()
     expect(sendMock).not.toHaveBeenCalled()
   })
@@ -813,12 +822,13 @@ describe('abandonActiveStemSeparation', () => {
 
     expect(snapshotStemSeparationState()).toBeNull()
     expect(forgetStemJob).toHaveBeenCalledWith('job-123')
-    expect(pushError).toHaveBeenCalledWith('engine restarted')
+    expect(stemSeparationFailure.value).toBe('engine restarted')
   })
 
   it('is a no-op when no separation is active', () => {
     abandonActiveStemSeparation('engine restarted')
     expect(forgetStemJob).not.toHaveBeenCalled()
+    expect(stemSeparationFailure.value).toBeNull()
     expect(pushError).not.toHaveBeenCalled()
   })
 })

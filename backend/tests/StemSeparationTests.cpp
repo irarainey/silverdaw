@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <vector>
+#include <windows.h>
 
 #include "BridgeServer.h"
 #include "BsRoformerSpectral.h"
@@ -19,6 +20,7 @@
 #include "Log.h"
 #include "MelRoformerSpectral.h"
 #include "Mp3Export.h"
+#include "PeaksCache.h"
 #include "ProjectSession.h"
 #include "ProjectState.h"
 #include "StemSeparationCommands.h"
@@ -461,6 +463,27 @@ void testIncompleteStemPublication()
     }
 }
 
+void testStemWaveformCache()
+{
+    const auto dir = makeTempDir("stem-waveform");
+    const PeaksCache cache(dir.getChildFile("peaks"));
+    StemResultFile stem{"vocals", dir.getChildFile("vocals.wav"), kModelSampleRate, 10.0, kModelChannels};
+    juce::AudioBuffer<float> buffer(kModelChannels, 441);
+    buffer.clear();
+    buffer.setSample(0, 0, 0.75f);
+    buffer.setSample(1, 0, -0.5f);
+    writeStemWav(stem.file, buffer, {});
+    cacheStemWaveform(stem, cache);
+    const auto peaks = cache.tryLoad(stem.file, waveform::kDefaultPeaksPerSecond);
+    require(stem.peaksFile.existsAsFile() && peaks.laneCount == 3 && peaks.bucketsPerLane() == 6,
+            "cache the summary, both channels and the partial final bucket");
+    require(stem.peakCount == peaks.bucketsPerLane(), "envelope count is per lane");
+    requireNear(stem.peaksPerSecond, 44100.0 / 88.0, 1e-6, "publish the effective bucket rate");
+    requireNear(peaks.peaks[1], 0.125, 1e-5, "summary matches the written mix");
+    requireNear(peaks.peaks[13], 0.75, 1e-5, "preserve the left channel peak");
+    requireNear(peaks.peaks[24], -0.5, 1e-5, "preserve the right channel trough");
+}
+
 void testCancelledStemPublication()
 {
     const auto dir = makeTempDir("stem-publish");
@@ -624,12 +647,18 @@ void testDefaultSeparatorFailsFastWithoutModel()
 
 void testStemsOutputBaseDir()
 {
-    // Unsaved project -> the disposable temp workspace (…/Temp/Silverdaw/stems).
+    const auto previous = juce::SystemStats::getEnvironmentVariable("SILVERDAW_WORKSPACE_ID", {});
+    const juce::ScopeGuard restore{[&] {
+        SetEnvironmentVariableW(L"SILVERDAW_WORKSPACE_ID", previous.isEmpty() ? nullptr : previous.toWideCharPointer());
+    }};
+    require(SetEnvironmentVariableW(L"SILVERDAW_WORKSPACE_ID", L"0123456789abcdef") != 0,
+            "select temporary workspace");
     const auto temp = silverdaw::stemsOutputBaseDir(juce::String{});
-    require(temp.getFileName() == "stems", "unsaved project writes stems to the temp workspace");
-    requireEqual(temp.getFullPathName(),
-                 silverdaw::tempArtifactsRoot().getChildFile("stems").getFullPathName(),
-                 "unsaved stems live under the temp artifacts root");
+    const auto systemTemp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+    requireEqual(temp.getFullPathName(), systemTemp.getChildFile("Silverdaw-0123456789abcdef")
+                                                  .getChildFile("stems").getFullPathName(),
+                 "unsaved stems use the workspace selected by Electron");
+    require(temp.getParentDirectory() == silverdaw::tempArtifactsRoot(), "first save uses the same workspace");
 
     // Saved project -> a portable "stems" subfolder beside the project file.
     const auto projectDir = makeTempDir("stem-base");
@@ -638,6 +667,14 @@ void testStemsOutputBaseDir()
     requireEqual(base.getFullPathName(), projectDir.getChildFile("stems").getFullPathName(),
                  "saved project keeps stems beside the project file");
     projectDir.deleteRecursively();
+
+    require(SetEnvironmentVariableW(L"SILVERDAW_WORKSPACE_ID", L"..\\outside") != 0, "set invalid workspace");
+    const auto isolated = silverdaw::tempArtifactsRoot();
+    require(isolated.getParentDirectory() == systemTemp && isolated.getFileName().startsWith("Silverdaw-"),
+            "invalid identifiers cannot redirect workspace deletion");
+    require(SetEnvironmentVariableW(L"SILVERDAW_WORKSPACE_ID", nullptr) != 0, "clear workspace override");
+    require(silverdaw::tempArtifactsRoot() == systemTemp.getChildFile("Silverdaw"),
+            "default workspace stays compatible with older installations");
 }
 
 void testOverlapForStemQuality()
@@ -795,6 +832,7 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem rhythm overlap preserves outer edges", testRhythmWindowEdges});
     tests.push_back({"stem publication rejects incomplete WAVs", testIncompleteStemPublication});
     tests.push_back({"stem cancellation preserves only published files", testCancelledStemPublication});
+    tests.push_back({"stem waveform cache preserves stereo geometry", testStemWaveformCache});
     tests.push_back({"stem other cleanup honours cancellation", testOtherCleanupHonoursCancellation});
     tests.push_back({"stem raw mixture denormalisation preserves samples", testStemMixtureDenormalisation});
     tests.push_back({"stem raw mixture follows the selected execution plan", testRawStemMixturePlanning});

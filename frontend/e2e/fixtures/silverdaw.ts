@@ -87,6 +87,8 @@ export interface LaunchOptions {
    * because seeding would overwrite the very file under test.
    */
   userDataDir?: string
+  /** Override the OS temp directory to exercise an existing project workspace. */
+  tempDir?: string
 }
 
 /** Writes the seeded autosave buckets into a profile before the app reads them. */
@@ -175,6 +177,11 @@ export async function launchSilverdaw(options: LaunchOptions = {}): Promise<Silv
   )
   // Selects the backend build tree in an unpackaged run (main/index.ts).
   env['SILVERDAW_BACKEND_CONFIG'] = process.env['SILVERDAW_BACKEND_CONFIG'] ?? 'Debug'
+  // New Project clears the unsaved workspace. Never let it target a real session.
+  const tempDir = options.tempDir ?? join(userDataDir, 'Temp')
+  mkdirSync(tempDir, { recursive: true })
+  env['TEMP'] = tempDir
+  env['TMP'] = tempDir
   const privateDesktop = !env['CI'] && env['SILVERDAW_E2E_HEADED'] !== '1'
   if (privateDesktop) {
     env['SILVERDAW_E2E_ELECTRON'] = createRequire(import.meta.url)('electron')
