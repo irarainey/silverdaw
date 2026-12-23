@@ -375,6 +375,45 @@ void testStemResamplingTiming()
     requireNear(single.getSample(0, 0), 0.5, 1e-6, "shorter than interpolator latency");
 }
 
+void testStemAudioBlocks()
+{
+    juce::TemporaryFile file(".wav");
+    juce::AudioBuffer<float> source(2, 96000);
+    source.clear();
+    source.setSample(0, 48000, 0.5f);
+    source.setSample(1, 95999, -0.5f);
+    writeStemWav(file.getFile(), source, {});
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatReader> reader(wav.createReaderFor(file.getFile().createInputStream().release(), true));
+    require(reader != nullptr, "multi-block WAV opens");
+    reader->sampleRate = 48000;
+    const auto result = decodeStereo44k(*reader, 0, 0);
+    requireNear(result.getSample(0, 44100), 0.5, 1e-6, "resampler phase survives block boundaries");
+    require(result.getSample(1, 88199) < -0.4f, "the final partial block retains its last frame");
+
+    const auto expectCancelled = [](const auto& run)
+    {
+        int polls = 0;
+        try
+        {
+            run([&] { return ++polls >= 5; });
+        }
+        catch (const StemSeparationError& error)
+        {
+            require(error.code == StemFailureCode::Cancelled, "block processing reports cancellation");
+            return;
+        }
+        require(false, "audio processing must poll cancellation between blocks");
+    };
+    reader->sampleRate = 44100;
+    expectCancelled([&](const StemCancelFn& cancel) { decodeStereo44k(*reader, 0, 0, nullptr, cancel); });
+    reader->sampleRate = 8000;
+    expectCancelled([&](const StemCancelFn& cancel) { decodeStereo44k(*reader, 0, 1500, nullptr, cancel); });
+    juce::TemporaryFile partial(".wav");
+    expectCancelled([&](const StemCancelFn& cancel) { writeStemWav(partial.getFile(), source, cancel); });
+    require(partial.getFile().getSize() < file.getFile().getSize(), "cancelled write stops before EOF");
+}
+
 void testStemDecodeRejectsTruncatedWav()
 {
     juce::TemporaryFile file(".wav");
@@ -591,13 +630,18 @@ void testStemMixtureDenormalisation()
     normalised.setSample(1, 1, -0.5f);
     normalised.setSample(1, 2, 0.75f);
 
-    const auto raw = silverdaw::denormaliseStemMixture(normalised, 2, 0.1f, 2.0f);
+    const auto raw = prepareRawStemMixture(normalised, true, 0.1f, 2.0f);
+    requireNear(normalised.getSample(0, 0), -1.0, 1e-6, "backup and residual retain the normalised input");
     requireNear(raw.getSample(0, 0), -1.9, 1e-6, "left negative sample is preserved");
     requireNear(raw.getSample(0, 1), 0.1, 1e-6, "mean is restored");
     requireNear(raw.getSample(0, 2), 2.1, 1e-6, "left positive sample is preserved");
     requireNear(raw.getSample(1, 0), 0.6, 1e-6, "right sample is preserved");
     requireNear(raw.getSample(1, 1), -0.9, 1e-6, "right negative sample is preserved");
     requireNear(raw.getSample(1, 2), 1.6, 1e-6, "right positive sample is preserved");
+
+    const auto* samples = normalised.getReadPointer(0);
+    const auto reused = prepareRawStemMixture(normalised, false, 0.0f, 1.0f);
+    require(reused.getReadPointer(0) == samples, "pack-only jobs reuse the decoded allocation");
 }
 
 void testVocalCleanupHonoursCancellation()
@@ -912,6 +956,7 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem decode rejects short reads", testStemDecodeRejectsShortReads});
     tests.push_back({"stem decode preserves clip overhangs", testStemDecodePreservesOverhangs});
     tests.push_back({"stem resampling preserves impulse timing", testStemResamplingTiming});
+    tests.push_back({"stem audio blocks preserve timing and support cancellation", testStemAudioBlocks});
     tests.push_back({"stem decode rejects truncated WAV", testStemDecodeRejectsTruncatedWav});
     tests.push_back({"stem RoFormer windows cover the tail only once", testRoformerChunkStarts});
     tests.push_back({"stem RoFormer chunks preserve channel layout, scale and padding", testRoformerChunkPreparation});

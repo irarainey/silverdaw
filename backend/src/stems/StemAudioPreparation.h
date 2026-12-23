@@ -12,8 +12,8 @@ void prepareRoformerChunk(const juce::AudioBuffer<float>& mixture, int start, fl
                           std::vector<float>& stereoChunk);
 std::vector<float> rhythmOverlapWindow(int chunkSamples);
 
-juce::AudioBuffer<float> denormaliseStemMixture(
-    const juce::AudioBuffer<float>& mixture, int channelCount, float mean, float standardDeviation);
+juce::AudioBuffer<float> prepareRawStemMixture(
+    juce::AudioBuffer<float>& mixture, bool normalised, float mean, float standardDeviation);
 
 bool shouldBuildRawStemMixture(
     bool haveVocalPack, bool vocalsSelected, bool useRhythmPack) noexcept;

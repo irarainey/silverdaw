@@ -16,6 +16,19 @@ namespace silverdaw
 namespace
 {
 constexpr int kStemBitsPerSample = 24;
+constexpr int kAudioBlockFrames = 16384;
+
+template <typename Process>
+void processAudioBlocks(int frames, const StemCancelFn& shouldCancel, Process process)
+{
+    for (int start = 0; start < frames;)
+    {
+        throwIfStemCancelled(shouldCancel);
+        const int count = juce::jmin(kAudioBlockFrames, frames - start);
+        process(start, count);
+        start += count;
+    }
+}
 
 // JUCE's WAV reader reports success even when it had to zero-fill a short read.
 bool hasCompleteWavData(juce::InputStream& input)
@@ -68,8 +81,9 @@ void StemPadding::clearFrom(juce::AudioBuffer<float>& buffer) const
 }
 
 juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double startMs, double lengthMs,
-                                         StemPadding* padding)
+                                         StemPadding* padding, const StemCancelFn& shouldCancel)
 {
+    throwIfStemCancelled(shouldCancel);
     const auto totalLength = reader.lengthInSamples;
     if (totalLength <= 0)
         throw StemSeparationError(StemFailureCode::Decode, "Source audio is empty.");
@@ -109,12 +123,16 @@ juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double
         const auto first = static_cast<juce::int64>(juce::jmax(0.0, startSample));
         const auto offset = static_cast<int>(juce::jmax(0.0, -startSample));
         const auto count = static_cast<int>(juce::jmin<juce::int64>(sourceLength - offset, totalLength - first));
-        if (! reader.read(&decoded, offset, count, first, true, reader.numChannels > 1))
-            throw StemSeparationError(StemFailureCode::Decode, "Could not read the selected source audio.");
-        if (reader.numChannels == 1)
-            decoded.copyFrom(1, offset, decoded, 0, offset, count);
+        processAudioBlocks(count, shouldCancel, [&](int start, int frames)
+        {
+            if (!reader.read(&decoded, offset + start, frames, first + start, true, reader.numChannels > 1))
+                throw StemSeparationError(StemFailureCode::Decode, "Could not read the selected source audio.");
+            if (reader.numChannels == 1)
+                decoded.copyFrom(1, offset + start, decoded, 0, offset + start, frames);
+        });
     }
 
+    throwIfStemCancelled(shouldCancel);
     if (readerRate == kModelSampleRate) return decoded;
 
     juce::AudioBuffer<float> resampled(kModelChannels, resampledLength);
@@ -125,10 +143,15 @@ juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double
         constexpr int latency = static_cast<int>(juce::LagrangeInterpolator::getBaseLatency());
         std::array<float, latency> discarded{};
         const auto* input = decoded.getReadPointer(ch);
-        const int used = interpolator.process(1.0, input, discarded.data(), latency, sourceLength, 0);
+        int used = interpolator.process(1.0, input, discarded.data(), latency, sourceLength, 0);
         const float silence = 0.0f;
-        interpolator.process(ratio, used < sourceLength ? input + used : &silence,
-                             resampled.getWritePointer(ch), resampledLength, juce::jmax(1, sourceLength - used), 0);
+        processAudioBlocks(resampledLength, shouldCancel, [&](int start, int frames)
+        {
+            const int available = sourceLength - used;
+            const int consumed = interpolator.process(ratio, available > 0 ? input + used : &silence,
+                resampled.getWritePointer(ch, start), frames, juce::jmax(1, available), 0);
+            used += juce::jmin(consumed, available);
+        });
     }
     overhang.clearFrom(resampled);
     return resampled;
@@ -197,8 +220,11 @@ void writeStemWav(const juce::File& tempFile, const juce::AudioBuffer<float>& bu
         throw StemSeparationError(StemFailureCode::Io,
                                   "Could not create WAV writer: " + tempFile.getFullPathName());
 
-    if (! writer->writeFromAudioSampleBuffer(buffer, 0, buffer.getNumSamples()))
-        throw StemSeparationError(StemFailureCode::Io, "Failed writing stem: " + tempFile.getFullPathName());
+    processAudioBlocks(buffer.getNumSamples(), shouldCancel, [&](int start, int frames)
+    {
+        if (!writer->writeFromAudioSampleBuffer(buffer, start, frames))
+            throw StemSeparationError(StemFailureCode::Io, "Failed writing stem: " + tempFile.getFullPathName());
+    });
 }
 
 void StemWavOutputs::publish(StemResultFile stem, const StemCancelFn& shouldCancel,

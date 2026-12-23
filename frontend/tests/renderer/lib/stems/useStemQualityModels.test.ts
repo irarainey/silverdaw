@@ -20,6 +20,7 @@ const missing: StemModelState = {
   installed: false,
   located: false,
   presentBytes: 20,
+  removableBytes: 20,
   totalBytes: 100,
   fileCount: 1
 }
@@ -27,6 +28,7 @@ const installed: StemModelState = {
   installed: true,
   located: false,
   presentBytes: 100,
+  removableBytes: 100,
   totalBytes: 100,
   fileCount: 1
 }

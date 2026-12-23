@@ -228,6 +228,8 @@ export interface StemModelState {
   installed: boolean
   located: boolean
   presentBytes: number
+  /** App-managed bytes that can be removed without deleting a located copy. */
+  removableBytes: number
   totalBytes: number
   fileCount: number
 }

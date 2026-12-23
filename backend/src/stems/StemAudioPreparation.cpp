@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace silverdaw
 {
@@ -52,9 +53,12 @@ std::vector<float> rhythmOverlapWindow(int chunkSamples)
     return window;
 }
 
-juce::AudioBuffer<float> denormaliseStemMixture(
-    const juce::AudioBuffer<float>& mixture, int channelCount, float mean, float standardDeviation)
+juce::AudioBuffer<float> prepareRawStemMixture(
+    juce::AudioBuffer<float>& mixture, bool normalised, float mean, float standardDeviation)
 {
+    // Only a backup pass or residual needs to keep the original mixture.
+    if (!normalised) return std::move(mixture);
+    const int channelCount = mixture.getNumChannels();
     juce::AudioBuffer<float> raw(channelCount, mixture.getNumSamples());
     for (int channel = 0; channel < channelCount; ++channel)
     {

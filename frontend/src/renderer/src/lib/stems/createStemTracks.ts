@@ -41,6 +41,7 @@ interface StemJob {
   controller: AbortController
   sourceMediaId?: string
   requested: readonly StemName[]
+  published: Map<StemName, StemFile>
   imported: Set<StemName>
   placements: Map<StemName, StemPlacement>
   pendingPlacements: Map<StemName, { audio: LibraryItem; name: string }>
@@ -61,6 +62,7 @@ export function registerStemJob(jobId: string, target: StemSeparationTarget, req
     controller: new AbortController(),
     sourceMediaId: resolveLibraryItemMediaId(library.getItem(target.sourceItemId), library.byId),
     requested,
+    published: new Map(),
     imported: new Set<StemName>(),
     placements: new Map<StemName, StemPlacement>(),
     pendingPlacements: new Map(),
@@ -256,15 +258,30 @@ function startStemImport(job: StemJob, stemFile: StemFile, source: 'partial' | '
 export async function createTrackFromStem(payload: StemPartialPayload): Promise<void> {
   const job = jobs.get(payload.jobId)
   if (!job || job.imported.has(payload.stem) || job.imports.has(payload.stem)) return
+  job.published.set(payload.stem, payload)
   useLibraryStore().beginImportBatch(1)
   await startStemImport(job, payload, 'partial')
 }
 
-/** Final pass on STEM_READY: import any stem not already added incrementally, then
- *  report the per-job summary and forget the job's state. */
+/** Cancel and failure leave published WAVs on disk, but send no final file list. */
+export async function finishPublishedStems(jobId: string): Promise<void> {
+  const job = jobs.get(jobId)
+  if (!job) return
+  if (!job.published.size) {
+    jobs.delete(jobId)
+    return
+  }
+  await finishImports(job, job.requested.filter((stem) => job.published.has(stem)))
+}
+
 export async function createTracksFromStems(payload: StemReadyPayload): Promise<void> {
   const job = jobs.get(payload.jobId)
   if (!job) return
+  for (const file of payload.stems) job.published.set(file.stem, file)
+  await finishImports(job, job.requested)
+}
+
+async function finishImports(job: StemJob, expected: readonly StemName[]): Promise<void> {
   const started = performance.now()
   const library = useLibraryStore()
   const notifications = useNotificationsStore()
@@ -273,9 +290,8 @@ export async function createTracksFromStems(payload: StemReadyPayload): Promise<
   await Promise.all(job.imports.values())
   if (job.controller.signal.aborted) return
 
-  // A failed partial import is eligible for the final ready payload's one retry.
-  const files = new Map(payload.stems.map((file) => [file.stem, file]))
-  const pending = [...files.values()].filter(({ stem }) => !job.imported.has(stem))
+  // Retry a failed partial once, even if separation stopped before STEM_READY.
+  const pending = [...job.published.values()].filter(({ stem }) => !job.imported.has(stem))
   if (pending.length > 0) library.beginImportBatch(pending.length)
   // Drain every reserved slot, including unread files if the job is abandoned.
   for (const stemFile of pending) {
@@ -288,15 +304,15 @@ export async function createTracksFromStems(payload: StemReadyPayload): Promise<
   const onTimeline = job.target.clipId !== undefined
   const placements = [...job.placements.values()]
   const created = onTimeline ? placements.filter((p) => p.status === 'placed').length : job.imported.size
-  const failed = job.requested.filter((stem) => !job.imported.has(stem))
+  const failed = expected.filter((stem) => !job.imported.has(stem))
   const unplaced = onTimeline
     ? [...job.imported].filter((stem) => (job.placements.get(stem)?.status ?? 'failed') === 'failed')
     : []
   const sourceName = job.target.sourceName
-  jobs.delete(payload.jobId)
+  jobs.delete(job.jobId)
   log.info(
     'stem-perf',
-    `ready-imports job=${payload.jobId} missing=${pending.length} awaited=${inFlightAtReady} ` +
+    `ready-imports job=${job.jobId} missing=${pending.length} awaited=${inFlightAtReady} ` +
       `requested=${job.requested.length} imported=${job.imported.size} created=${created} ` +
       `failed=${failed.length} unplaced=${unplaced.length} unconfirmed=${placements.filter((p) => p.status === 'unconfirmed').length} ` +
       `durationMs=${(performance.now() - started).toFixed(1)}`

@@ -111,9 +111,8 @@ export function cancelActiveStemSeparation(closeAfterCancel = false): void {
   }
   active.cancelling = true
   logStemAction(active, 'cancel-request')
-  // Stop pending imports now, not when the worker acknowledges cancellation.
-  forgetStemJob(active.jobId)
   if (activePreparation !== null) {
+    forgetStemJob(active.jobId)
     activePreparation = null
     releasePickerPreload()
     finishStemSeparation(active.jobId, 'cancelled')
@@ -339,7 +338,9 @@ export function resetStemFlowForProject(): void {
   resolvingGate.value = null
   cancelStemSelection()
   cancelModelFlow()
-  if (snapshotStemSeparationState()) {
+  const active = snapshotStemSeparationState()
+  if (active) {
+    forgetStemJob(active.jobId)
     cancelActiveStemSeparation()
     clearStemSeparationState()
   }

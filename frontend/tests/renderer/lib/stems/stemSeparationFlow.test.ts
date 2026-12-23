@@ -35,8 +35,10 @@ vi.mock('@/lib/log', () => ({ log: { info: vi.fn(), error: vi.fn(), warn: vi.fn(
 
 const registerStemJob = vi.fn()
 const forgetStemJob = vi.fn()
+const finishPublishedStems = vi.fn()
 vi.mock('@/lib/stems/createStemTracks', () => ({
   registerStemJob: (...args: unknown[]) => registerStemJob(...args),
+  finishPublishedStems: (jobId: string) => finishPublishedStems(jobId),
   forgetStemJob: (...args: unknown[]) => forgetStemJob(...args)
 }))
 
@@ -468,13 +470,16 @@ describe('stem selection dialog', () => {
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', FULL_DISPATCH)
   })
 
-  it('stops accepting imports immediately while the backend acknowledges cancel', async () => {
+  it('keeps published imports alive on cancel but abandons them on project replacement', async () => {
     await startClipSeparation()
     cancelActiveStemSeparation()
 
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE_CANCEL', { jobId: 'job-123' })
-    expect(forgetStemJob).toHaveBeenCalledWith('job-123')
+    expect(forgetStemJob).not.toHaveBeenCalled()
     expect(snapshotStemSeparationState()?.jobId).toBe('job-123')
+    resetStemFlowForProject()
+    expect(forgetStemJob).toHaveBeenCalledWith('job-123')
+    expect(snapshotStemSeparationState()).toBeNull()
   })
 
   it('waits for the matching terminal event before resuming a confirmed exit', async () => {
@@ -484,9 +489,14 @@ describe('stem selection dialog', () => {
     expect(sendMock).not.toHaveBeenCalledWith('STEM_SEPARATE_CANCEL', expect.anything())
     cancelActiveStemSeparation(true)
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE_CANCEL', { jobId: 'job-123' })
-    stemBridgeHandlers.STEM_FAILED({ jobId: 'older', code: 'cancelled', error: 'Cancelled' })
+    await stemBridgeHandlers.STEM_FAILED({ jobId: 'older', code: 'cancelled', error: 'Cancelled' })
     expect(close).not.toHaveBeenCalled()
-    stemBridgeHandlers.STEM_FAILED({ jobId: 'job-123', code: 'cancelled', error: 'Cancelled' })
+    let finish!: () => void
+    finishPublishedStems.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve }))
+    const cancelled = stemBridgeHandlers.STEM_FAILED({ jobId: 'job-123', code: 'cancelled', error: 'Cancelled' })
+    expect(close).not.toHaveBeenCalled()
+    finish()
+    await cancelled
     expect(close).toHaveBeenCalledTimes(1)
     expect(snapshotStemSeparationState()).toBeNull()
   })

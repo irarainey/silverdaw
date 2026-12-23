@@ -107,6 +107,18 @@ export class ModelStore {
     return this.modelDir
   }
 
+  /** A located folder can be another spelling or a junction to the managed folder. */
+  async removableBytesBeside(locatedDir: string): Promise<number> {
+    const bytes = await this.alreadyPresentBytes()
+    if (!bytes) return 0
+    const managed = await stat(this.modelDir, { bigint: true })
+    const located = await stat(locatedDir, { bigint: true }).catch((error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
+      throw error
+    })
+    return located && managed.dev === located.dev && managed.ino === located.ino ? 0 : bytes
+  }
+
   /**
    * Fast presence check (size-only, no hashing). The model counts as installed
    * only when the revision sentinel matches and every file is present at its

@@ -65,7 +65,7 @@ juce::File modelFileFor(const juce::File& modelDir, const char* stem)
 // only that portion, so clip-scoped separation produces clip-length stems.
 // Throws StemSeparationError{Decode} on any read failure.
 juce::AudioBuffer<float> decodeStereo44k(const juce::File& sourceFile, double startMs,
-                                         double lengthMs, StemPadding& padding)
+                                         double lengthMs, StemPadding& padding, const StemCancelFn& shouldCancel)
 {
     juce::AudioFormatManager formatManager;
     formatManager.registerBasicFormats();
@@ -75,7 +75,7 @@ juce::AudioBuffer<float> decodeStereo44k(const juce::File& sourceFile, double st
         throw StemSeparationError(StemFailureCode::Decode,
                                   "Could not read source audio: " + sourceFile.getFullPathName());
 
-    return silverdaw::decodeStereo44k(*reader, startMs, lengthMs, &padding);
+    return silverdaw::decodeStereo44k(*reader, startMs, lengthMs, &padding, shouldCancel);
 }
 
 // Triangular overlap-add window (demucs `apply_model`): rises 1..L/2 then falls
@@ -213,9 +213,11 @@ class OnnxStemSeparator : public StemSeparator
 
         // Validate only the htdemucs weights actually needed: a fully pack-covered
         // run requires no htdemucs model on disk at all.
+        bool needsNormalisedMix = allFourSelected;
         for (const auto* stem : kStemNames)
         {
             if (! isSelected(stem) || ! stemUsesBackup(juce::String(stem))) continue;
+            needsNormalisedMix = true;
             if (! modelFileFor(request.modelDir, stem).existsAsFile())
                 throw StemSeparationError(StemFailureCode::Model,
                                           juce::String("Missing model weight: ") +
@@ -226,21 +228,24 @@ class OnnxStemSeparator : public StemSeparator
 
         const StemStepTimer decode(request.jobId, "decode-resample", "files=1");
         StemPadding padding;
-        auto mixture = decodeStereo44k(request.sourceFile, request.startMs, request.lengthMs, padding);
+        auto mixture = decodeStereo44k(request.sourceFile, request.startMs, request.lengthMs, padding, shouldCancel);
         const int numSamples = mixture.getNumSamples();
         const auto sampleCount = "samples=" + juce::String(numSamples);
         decode.finish(sampleCount);
 
-        // Centre + scale by the mono mixture statistics before inference.
-        const StemStepTimer normalise(request.jobId, "normalise", sampleCount);
-        const auto norm = computeNormalisation(mixture);
-        for (int ch = 0; ch < kModelChannels; ++ch)
+        Normalisation norm;
+        if (needsNormalisedMix)
         {
-            float* d = mixture.getWritePointer(ch);
-            for (int i = 0; i < numSamples; ++i)
-                d[i] = (d[i] - norm.mean) / norm.std;
+            const StemStepTimer normalise(request.jobId, "normalise", sampleCount);
+            norm = computeNormalisation(mixture);
+            for (int ch = 0; ch < kModelChannels; ++ch)
+            {
+                float* d = mixture.getWritePointer(ch);
+                for (int i = 0; i < numSamples; ++i)
+                    d[i] = (d[i] - norm.mean) / norm.std;
+            }
+            normalise.finish();
         }
-        normalise.finish();
 
         std::vector<float> window;
         const double overlap = std::clamp(request.overlap, 0.0, kMaxOverlap);
@@ -299,7 +304,7 @@ class OnnxStemSeparator : public StemSeparator
         if (shouldBuildRawStemMixture(haveVocalPack, isSelected("vocals"), useRhythmPack))
         {
             const StemStepTimer rawMixture(request.jobId, "raw-mixture", sampleCount);
-            rawMix = denormaliseStemMixture(mixture, kModelChannels, norm.mean, norm.std);
+            rawMix = prepareRawStemMixture(mixture, needsNormalisedMix, norm.mean, norm.std);
             rawMixture.finish();
         }
 

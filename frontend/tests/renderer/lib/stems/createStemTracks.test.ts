@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createTracksFromStems,
   createTrackFromStem,
+  finishPublishedStems,
   forgetStemJob,
   registerStemJob
 } from '@/lib/stems/createStemTracks'
@@ -198,6 +199,7 @@ describe('createTracksFromStems (timeline target)', () => {
       }))
       return 'first'
     })
+
     const vocals = createTrackFromStem(partial('vocals'))
     await createTrackFromStem(partial('drums'))
     expect(readAudioFile).toHaveBeenCalledTimes(2)
@@ -205,6 +207,23 @@ describe('createTracksFromStems (timeline target)', () => {
     finish()
     await Promise.all([vocals, createTracksFromStems(payload())])
     expect(setTrackName.mock.calls.map((call) => call[1])).toEqual(['Vocals — Song', 'Drums — Song'])
+  })
+
+  it('finishes a published WAV still being read on cancel without reporting unpublished stems as missing', async () => {
+    let finish!: () => void
+    readAudioFile.mockReturnValueOnce(new Promise((resolve) => {
+      finish = () => resolve({ filePath: 'v.wav', fileName: 'v.wav', data: new ArrayBuffer(0) })
+    }))
+    const partialImport = createTrackFromStem(partial('vocals'))
+    const cancelled = finishPublishedStems('job-1')
+    expect(importAudioIntoLibrary).not.toHaveBeenCalled()
+    finish()
+    await Promise.all([partialImport, cancelled])
+    expect(importAudioIntoLibrary).toHaveBeenCalledOnce()
+    expect(addTrack).toHaveBeenCalledOnce()
+    expect(pushError).not.toHaveBeenCalled()
+    await createTrackFromStem(partial('drums'))
+    expect(readAudioFile).toHaveBeenCalledOnce()
   })
 
   it('imports each stem as a nested stem item derived from the source', async () => {

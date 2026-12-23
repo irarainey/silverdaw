@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { stemBridgeHandlers } from '@/lib/bridge/handlers/stemHandlers'
 import { validateInbound } from '@/lib/bridge/inboundValidation'
 import { stemProviderStatus } from '@/lib/stems/stemProviderStatus'
-import { createTracksFromStems } from '@/lib/stems/createStemTracks'
+import { createTracksFromStems, finishPublishedStems } from '@/lib/stems/createStemTracks'
 import { log } from '@/lib/log'
 import {
   beginStemSeparation,
@@ -21,6 +21,7 @@ const { forgetStemJob, pushInfo, pushError } = vi.hoisted(() => ({
 vi.mock('@/lib/stems/createStemTracks', () => ({
   createTracksFromStems: vi.fn(),
   createTrackFromStem: vi.fn(),
+  finishPublishedStems: vi.fn(),
   forgetStemJob
 }))
 vi.mock('@/stores/notificationsStore', () => ({
@@ -99,15 +100,16 @@ it('does not clear a replacement job when the old ready handler resumes', async 
 })
 
 describe('stem failure handler', () => {
-  it.each(['cancelled', 'inference', 'io'] as const)('releases a %s job and keeps errors visible until dismissed', (code) => {
+  it.each(['cancelled', 'inference', 'io'] as const)('releases a %s job and keeps errors visible until dismissed', async (code) => {
     beginStemSeparation('job-1', { sourceItemId: 'item-1', sourceName: 'Song' }, ['vocals'])
     stemBridgeHandlers.STEM_PROGRESS({
       jobId: 'job-1', stage: 'separate', percent: 79, chunks: { completed: 2, total: 3 }
     })
 
-    stemBridgeHandlers.STEM_FAILED({ jobId: 'job-1', code, error: 'Stopped' })
+    await stemBridgeHandlers.STEM_FAILED({ jobId: 'job-1', code, error: 'Stopped' })
 
-    expect(forgetStemJob).toHaveBeenCalledExactlyOnceWith('job-1')
+    expect(finishPublishedStems).toHaveBeenCalledExactlyOnceWith('job-1')
+    expect(forgetStemJob).not.toHaveBeenCalled()
     expect(snapshotStemSeparationState()).toBeNull()
     expect(log.info).toHaveBeenCalledWith('stem-perf', expect.stringContaining(
       `summary outcome=${code} job=job-1 stage=separate requested=1 chunks=2/3 percent=79.0 elapsedMs=`
@@ -121,6 +123,15 @@ describe('stem failure handler', () => {
       dismissStemSeparationFailure()
       expect(stemSeparationFailure.value).toBeNull()
     }
+  })
+
+  it('releases the job even if finalising a published stem fails', async () => {
+    beginStemSeparation('job-1', { sourceItemId: 'item-1', sourceName: 'Song' }, ['vocals'])
+    vi.mocked(finishPublishedStems).mockRejectedValueOnce(new Error('Import failed'))
+    await stemBridgeHandlers.STEM_FAILED({ jobId: 'job-1', code: 'cancelled', error: 'Stopped' })
+    expect(forgetStemJob).toHaveBeenCalledWith('job-1')
+    expect(pushError).toHaveBeenCalledOnce()
+    expect(snapshotStemSeparationState()).toBeNull()
   })
 
   it('cleans up a stale failure without clearing a newer active job', () => {

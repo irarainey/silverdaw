@@ -22,7 +22,7 @@ struct StemPadding
 };
 
 juce::AudioBuffer<float> decodeStereo44k(juce::AudioFormatReader& reader, double startMs, double lengthMs,
-                                         StemPadding* padding = nullptr);
+                                         StemPadding* padding = nullptr, const StemCancelFn& shouldCancel = {});
 juce::String stemFileName(const StemSeparationRequest& request, const juce::String& stem);
 void writeStemWav(const juce::File& tempFile, const juce::AudioBuffer<float>& buffer,
                   const StemCancelFn& shouldCancel);

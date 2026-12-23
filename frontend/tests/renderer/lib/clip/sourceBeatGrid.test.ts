@@ -79,6 +79,17 @@ describe('resolveSourceBeatGrid', () => {
     expect(resolveSourceBeatGrid(noBpm, { nobpm: noBpm })).toBeNull()
     expect(resolveSourceBeatGrid(noBeats, { nobeats: noBeats })).toBeNull()
   })
+
+  it('applies a clip correction before testing whether a beat fits in a short stem', () => {
+    const stem = makeItem({
+      id: 'stem', kind: 'stem', durationMs: 100, bpm: 120, beats: [], beatAnchorSec: -0.25,
+      derivedFrom: { sourceItemId: 'src', inMs: 1250, durationMs: 100 }
+    })
+    const library = { items: [source, stem], byId: { src: source, stem } }
+    const clip = { libraryItemId: 'stem', filePath: stem.filePath, inMs: 0, durationMs: 100 }
+    expect(clipFirstBeatOffsetMs(clip, library)).toBeNull()
+    expect(clipFirstBeatOffsetMs({ ...clip, beatOffsetMs: -200 }, library)).toBe(50)
+  })
 })
 
 describe('firstSourceBeatMsAtOrAfter', () => {

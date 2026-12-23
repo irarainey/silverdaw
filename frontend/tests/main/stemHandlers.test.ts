@@ -83,6 +83,32 @@ describe('stem model removal IPC', () => {
     expect(await invoke(channels.getVocalPackPath)).not.toBe('')
   })
 
+  it('removes a separate managed download and keeps the located model active', async () => {
+    const external = join(home, 'external')
+    await seedVocal(dir)
+    await seedVocal(external)
+    await invoke(channels.locateVocalPack, external)
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({
+      installed: true, located: true, removableBytes: vocal.totalBytes
+    })
+    expect(await invoke(channels.removeModel, 'vocalPack')).toEqual({ ok: true })
+    expect(await readdir(dir)).toEqual([])
+    expect(await invoke(channels.getVocalPackPath)).toBe(join(external, vocal.files[0].fileName))
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({
+      installed: true, located: true, presentBytes: vocal.totalBytes, removableBytes: 0
+    })
+  })
+
+  it('protects a located alias of the managed folder', async () => {
+    await seedVocal(dir)
+    const alias = join(home, 'alias')
+    await symlink(dir, alias, 'junction')
+    expect(await invoke(channels.locateVocalPack, alias)).toMatchObject({ ok: true })
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({ located: true, removableBytes: 0 })
+    expect(await invoke(channels.removeModel, 'vocalPack')).toMatchObject({ ok: false })
+    expect(await invoke(channels.getVocalPackPath)).not.toBe('')
+  })
+
   it.each(['model folder', 'models root'])(
     'refuses to follow a junction at the %s',
     async (location) => {

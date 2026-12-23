@@ -13,7 +13,7 @@ import {
   showStemSeparationFailure,
   snapshotStemSeparationState
 } from '@/lib/stemSeparationState'
-import { createTracksFromStems, createTrackFromStem, forgetStemJob } from '@/lib/stems/createStemTracks'
+import { createTracksFromStems, createTrackFromStem, finishPublishedStems, forgetStemJob } from '@/lib/stems/createStemTracks'
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import { log } from '@/lib/log'
 import type { BridgeInboundHandlers } from '@/lib/bridge/handlerTypes'
@@ -70,8 +70,20 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
     }
   },
 
-  STEM_FAILED: (payload) => {
-    forgetStemJob(payload.jobId)
+  STEM_FAILED: async (payload) => {
+    if (snapshotStemSeparationState()?.jobId !== payload.jobId) {
+      forgetStemJob(payload.jobId)
+      return
+    }
+    try {
+      await finishPublishedStems(payload.jobId)
+    } catch (error) {
+      forgetStemJob(payload.jobId)
+      log.error('stems', `Could not finish published imports jobId=${payload.jobId}: ${String(error)}`)
+      if (snapshotStemSeparationState()?.jobId === payload.jobId) {
+        useNotificationsStore().pushError('Could not finish importing the separated stems. Check the stems folder.')
+      }
+    }
     const tracked = snapshotStemSeparationState()
     if (tracked?.jobId !== payload.jobId) return
     finishStemSeparation(payload.jobId, payload.code)

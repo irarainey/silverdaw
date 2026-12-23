@@ -39,6 +39,8 @@
 - Cancelling a model download no longer interrupts another request for it.
 - Stem tracks appear in the order shown in the stem dialog.
 - Short stems no longer include beat markers past the end of the audio.
+- Short stems keep beat markers moved into the clip by a grid correction.
+- You can remove a downloaded model while keeping a copy you located.
 - Cancelling separation discards unpublished stem files.
 - Removing or replacing a stem model releases its cached session.
 - Cancelling GPU model loading responds sooner.
@@ -48,7 +50,8 @@
 - Stem separation uses the current MP3 even if you replaced the original file.
 - Silverdaw tells you which stems it couldn't import or place on the timeline.
 - Long track names no longer cause stem files to overwrite one another.
-- Cancelling stem separation stops any further imports.
+- Cancelling stem separation keeps finished stems in the library.
+- Cancellation responds sooner when reading, resampling and writing audio.
 - Minimising Silverdaw no longer prevents stem separation from finishing.
 - Opening a project from File Explorer no longer interrupts stem separation.
 - Silverdaw asks before cancelling stem separation when you close the app.

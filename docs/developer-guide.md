@@ -3010,6 +3010,10 @@ share each active download and its progress. Queued models also count as
 in use. Only the last owner can cancel a transfer, and a retry waits for
 the previous transfer to close its files.
 
+Locating a model changes the active folder without deleting a previous
+download. **Remove Download** frees only the separate managed copy. If the
+located folder points to the managed folder, removal is unavailable.
+
 **Preferences ▸ Stems ▸ Preload models when choosing stems** is on by default
 (`stems.preloadModels`). Opening the picker sends `STEM_PRELOAD` for installed
 packs only, or for the vocal specialist when the backup is forced. A worker
@@ -3069,10 +3073,12 @@ gaps. These measurements do not establish when Windows displayed a frame.
 Before publishing a stem
 (`STEM_PARTIAL`), the engine reopens the closed WAV and checks its format,
 frame count and audio data length. It scans the staged WAV before the final
-rename. Cancellation before handoff discards the unpublished WAV and peaks,
-not earlier stems. Partial imports can overlap, but tracks are added in picker
-order. `STEM_READY` waits for in-flight imports before backfilling the rest
-and reporting completion. The renderer opens the preparing
+rename. Cancellation before handoff discards the unpublished WAV and peaks.
+On cancellation or failure, the renderer finishes importing published stems
+before resuming a pending exit. Project replacement and engine disconnection
+still abandon outstanding imports. Partial imports can overlap, but tracks
+are added in picker order. `STEM_READY` waits for in-flight imports before
+backfilling the rest and reporting completion. The renderer opens the preparing
 state before resolving request settings, reads the stem preferences once for
 dispatch, and resolves independent model paths and GPU status concurrently.
 Generated stems include sample rate, duration, channel count and, when
@@ -3082,10 +3088,15 @@ file before returning the much smaller waveform. If the cache is missing or
 invalid, the renderer falls back to decoding the WAV. Both paths reuse the
 reported geometry and source media rather than analysing the stem again.
 
+Source reads, resampling and stem WAV writes check for cancellation between
+blocks. RoFormer jobs that need neither a backup pass nor a residual reuse
+the decoded buffer directly.
+
 Separation uses the current decoded cache entry, not an older WAV saved with
 the project. On an MP3 cache miss the worker decodes through `DecodedCache`
 before extracting the window (ADR 0029). A stem inherits the source tempo
-and grid phase, but only beat positions within its own duration;
+and grid phase, even if no beat falls inside the window until the clip's
+phase offset is applied. Only in-window beat positions are stored, and
 only a whole number of beats within half an output frame is recorded as its
 musical length, so an off-grid trim follows the same warp as the source.
 

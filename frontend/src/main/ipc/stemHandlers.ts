@@ -109,7 +109,7 @@ function registerModel(
   const override = (): string | undefined => sanitiseStemModelDir(prefs.get().paths[pathKey])
   const effectiveDir = (): string => override() ?? managed.directory
   let download: { controller: AbortController; settled: Promise<void> } | null = null
-  let removing = false
+  let changing = false
 
   const getState = timedModelAction(manifest, 'check', async (): Promise<StemModelState> => {
     const dir = override()
@@ -119,6 +119,7 @@ function registerModel(
       installed: state.installed,
       located: dir !== undefined,
       presentBytes: state.presentBytes,
+      removableBytes: dir ? await managed.removableBytesBeside(dir) : state.presentBytes,
       totalBytes: state.totalBytes,
       fileCount: state.files.length
     }
@@ -134,15 +135,18 @@ function registerModel(
   const locate = timedModelAction(manifest, 'locate', async (_trace, dir: unknown): Promise<LocateStemModelResult> => {
     const candidate = sanitiseStemModelDir(dir)
     if (!candidate) return { ok: false, error: 'No folder was selected.' }
-    if (removing) return { ok: false, error: 'The model is being removed.' }
+    if (changing || download) return { ok: false, error: 'The model is busy. Try again later.' }
+    changing = true
     try {
       await managed.adoptDirectory(candidate)
+      prefs.get().paths[pathKey] = candidate
+      prefs.flushSaveSync()
+      return { ok: true, directory: candidate }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    } finally {
+      changing = false
     }
-    prefs.get().paths[pathKey] = candidate
-    prefs.flushSaveSync()
-    return { ok: true, directory: candidate }
   })
   ipcMain.handle(channels.locate, (_evt, dir: unknown) => locate(dir))
 
@@ -150,7 +154,7 @@ function registerModel(
     if (download && !download.controller.signal.aborted) {
       return { ok: false, error: 'A model download is already in progress.' }
     }
-    if (removing) return { ok: false, error: 'The model is being removed.' }
+    if (changing) return { ok: false, error: 'The model is busy. Try again later.' }
     const previous = download
     const controller = new AbortController()
     let finish!: () => void
@@ -187,17 +191,20 @@ function registerModel(
   ipcMain.on(channels.cancel, () => download?.controller.abort())
 
   const remove = timedModelAction(manifest, 'remove', async (): Promise<RemoveStemModelResult> => {
-    if (override()) return { ok: false, error: 'Silverdaw cannot remove a model you located.' }
-    if (download || removing) return { ok: false, error: 'The model is busy. Try again later.' }
-    removing = true
+    if (download || changing) return { ok: false, error: 'The model is busy. Try again later.' }
+    changing = true
     try {
+      const located = override()
+      if (located && !(await managed.removableBytesBeside(located))) {
+        return { ok: false, error: 'Silverdaw cannot remove a model you located.' }
+      }
       await ModelStore.removeDownload(root, manifest)
       return { ok: true }
     } catch (err) {
       logMain('WARN ', 'stems', `Could not remove ${manifest.id}`, err)
       return { ok: false, error: 'Could not remove the model. Check the folder permissions and try again.' }
     } finally {
-      removing = false
+      changing = false
     }
   })
 

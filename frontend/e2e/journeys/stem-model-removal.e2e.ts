@@ -15,13 +15,24 @@ test('Stems removes a confirmed download but never offers to delete a located co
     ipcMain.removeHandler(channels.getVocalPackState)
     ipcMain.removeHandler(channels.getRhythmPackState)
     ipcMain.removeHandler(channels.getModelInfo)
-    const installed = { installed: true, located: false, presentBytes: 1024 ** 2, totalBytes: 1024 ** 2, fileCount: 1 }
-    const missing = { ...installed, installed: false, presentBytes: 0 }
+    const installed = {
+      installed: true, located: false, presentBytes: 1024 ** 2, removableBytes: 1024 ** 2,
+      totalBytes: 1024 ** 2, fileCount: 1
+    }
+    const missing = { ...installed, installed: false, presentBytes: 0, removableBytes: 0 }
     let removed = false
+    let removedDownload = false
     ipcMain.handle(channels.getVocalPackState, () => removed ? missing : installed)
-    ipcMain.handle(channels.getRhythmPackState, () => ({ ...installed, located: true }))
+    ipcMain.handle(channels.getRhythmPackState, () => ({
+      ...installed, located: true, presentBytes: 1024 ** 3, totalBytes: 1024 ** 3,
+      removableBytes: removedDownload ? 0 : 256 * 1024 ** 2
+    }))
     ipcMain.handle(channels.getModelInfo, () => ({ ...missing, directory: '' }))
     ipcMain.handle(channels.removeModel, (_event, kind) => {
+      if (kind === 'rhythmPack') {
+        removedDownload = true
+        return { ok: true }
+      }
       if (kind !== 'vocalPack') throw new Error('Unexpected model')
       removed = true
       return { ok: true }
@@ -33,7 +44,14 @@ test('Stems removes a confirmed download but never offers to delete a located co
   await dialog.getByRole('tab', { name: 'Stems' }).click()
   const vocal = dialog.getByRole('group', { name: 'Vocal model' })
   const remove = vocal.getByRole('button', { name: 'Remove…', exact: true })
-  await expect(dialog.getByRole('group', { name: 'Drums and bass model' })).toContainText('Located')
+  const rhythm = dialog.getByRole('group', { name: 'Drums and bass model' })
+  await rhythm.getByRole('button', { name: 'Remove Download…' }).click()
+  const downloadDialog = page.getByRole('alertdialog', { name: 'Remove Separation Model' })
+  await expect(downloadDialog).toContainText('free up 256 MB')
+  await expect(downloadDialog).toContainText('Your located copy')
+  await downloadDialog.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(rhythm.getByRole('button', { name: /Remove/ })).toHaveCount(0)
+  await expect(rhythm).toContainText('Located')
   await expect(dialog.getByRole('button', { name: 'Remove…' })).toHaveCount(1)
   await remove.click()
   const confirmation = page.getByRole('alertdialog', { name: 'Remove Separation Model' })
