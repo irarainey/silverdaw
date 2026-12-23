@@ -41,7 +41,7 @@ hosted plugin — it still draws no Silverdaw interface of its own.
   It also owns the **path allow-list**: a folder becomes readable only when the
   user picks it in a native dialog (or it is restored from prefs main itself
   wrote), which is what confines the library file browser to folders the user
-  chose. See `docs/developer-guide.md#file-browser-files-tab`.
+  chose. It stores the folder index and saved analysis separately from projects.
 - **Preload** — least-privilege `contextBridge` surface (`window.silverdaw`).
 - **Renderer (Vue 3 + Pinia + PixiJS)** — all UI, drag-and-drop, timeline
   rendering and key detection (Web Audio decode, chroma analysis in a Web
@@ -83,10 +83,10 @@ hosted plugin — it still draws no Silverdaw interface of its own.
   `WAVEFORM_READY` for every waiter. Live clip copies that already hold complete
   peaks opt out before joining the pool. `WAVEFORM_FAILED` lets the renderer
   fall back to local decoding.
-- **Tempo detection** runs on that same pool, then `callAsync`s its result onto
-  the message thread to apply it. The result is discarded if the user set that
-  item's tempo by hand while the job was running, so a slow analysis can never
-  overwrite a correction. See ADR 0027 and ADR 0028.
+- **Tempo detection** shares the peaks pool with AIFF decoding for the
+  renderer. For a Library item, `callAsync` returns the result to the message
+  thread. A manual tempo correction made while detection was running takes
+  precedence over the result. See ADR 0027 and ADR 0028.
 
 ## Data-flow rules
 
@@ -95,6 +95,11 @@ hosted plugin — it still draws no Silverdaw interface of its own.
   peak caches, stems, recordings, exports, and project files live on disk.
   The renderer reads peaks via main IPC; export completion reports a file or
   folder path, not rendered audio. See ADR 0003.
+- **[Files](docs/developer-guide.md#file-browser-files-tab) is independent of
+  the open project.** The renderer queues detection and filters the index.
+  Main validates paths and issues one-use IDs for `FILE_ANALYSE`. The engine
+  returns `FILE_ANALYSED` without adding a library item. Filters read saved
+  summaries; a source import can reuse the key and full beat grid.
 - **Stem separation** runs in backend workers. The renderer checks which
   models the selection needs and sends local paths, not model or audio bytes.
   Preload and separation share ONNX sessions. The engine validates each WAV

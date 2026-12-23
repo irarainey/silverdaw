@@ -9,6 +9,7 @@
 - You can switch between **Dark** and **Light** in **Preferences ▸ General ▸ Theme**.
 - In **Files**, you can detect BPM and key for selected tracks or entire
   folders without importing them.
+- Folders in **Files** show their file count and analysis progress.
 - In **Files**, you can combine filters for BPM, key, track name, artist and
   file name.
 - The Library reuses saved BPM and key results across projects.

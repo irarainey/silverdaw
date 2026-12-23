@@ -16,10 +16,13 @@ audio engine, linked by a per-session-authenticated loopback WebSocket.
 ## Current state
 
 **Latest version: [2.0.0](docs/development-plan.md#release-acceptance-200)**
-(not yet released). It adds a [Light theme](docs/developer-guide.md#preferences)
-alongside the default Dark theme. It also adds individual model removal and
-improves downloads, GPU processing and progress reporting for
-[stem separation](docs/developer-guide.md#stem-separation).
+(not yet released). The [Files tab](docs/developer-guide.md#file-browser-files-tab)
+can analyse files and folders before import, reuse results across projects and
+combine BPM, key and text filters. Version 2.0.0 also adds a
+[Light theme](docs/developer-guide.md#preferences) alongside the default Dark
+theme. [Stem separation](docs/developer-guide.md#stem-separation) gains
+individual model removal and improvements to downloads, GPU processing and
+progress reporting.
 
 Core arrangement, mixing, analysis, stem separation, supported MIDI deck
 control, Scratch Editor, and out-of-process engine recovery are all shipped, as

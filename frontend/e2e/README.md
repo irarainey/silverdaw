@@ -79,6 +79,15 @@ Light, checks the startup screen and Preferences after a restart, then
 checks Cancel and switching back to Dark. The launch fixture sets
 `colorScheme: null` so Playwright doesn't override Electron's theme.
 
+[`file-browser-audition.e2e.ts`](journeys/file-browser-audition.e2e.ts) checks
+selection and playback without importing. The
+[file analysis journeys](journeys/file-analysis.e2e.ts) cover folder progress,
+AIFF decoding, retry after reload and reuse of saved results after restart.
+The filter journey reloads before searching a closed folder so visible rows
+cannot supply the result. It combines BPM, key and text filters, clears them
+and checks that filtering did not analyse another file. Run both specs
+with `pnpm test:e2e file-browser-audition file-analysis`.
+
 The timeline is a PixiJS canvas with no DOM for individual clips. Check
 persisted clip state through the saved `.silverdaw` file rather than pixels
 (`helpers/projectDocument.ts` addresses nodes by `$type`, since nesting is by
@@ -167,8 +176,9 @@ record a take or validate microphone capture.
 ## Isolation
 
 Each launch gets a throwaway `--user-data-dir`, which isolates preferences,
-recent projects, and Electron's single-instance lock. A spec can therefore run
-while an ordinary Silverdaw is open.
+recent projects, the folder index, saved file analysis and Electron's
+single-instance lock. A spec can therefore run while an ordinary Silverdaw
+is open.
 
 A journey that has to prove state survives a restart is the one exception: pass
 `launchApp({ userDataDir })` to relaunch onto the profile the previous session
