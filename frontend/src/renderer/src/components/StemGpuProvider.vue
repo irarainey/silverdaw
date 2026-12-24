@@ -18,10 +18,11 @@ const transport = useTransportStore()
 const installed = computed(() => status.value?.providers.filter(row => row.installed) ?? [])
 const available = computed(() => status.value?.providers.filter(row => !row.installed) ?? [])
 const recommended = computed(() => installed.value.length ? undefined : available.value[0])
+const preferred = computed(() => installed.value[0] ?? recommended.value)
 const automaticHint = computed(() => {
   if (status.value?.error) return ''
   if (installed.value[0]) return `Prefers ${labels[installed.value[0].name]}`
-  return recommended.value ? 'Uses DirectML until you install a provider' : 'Uses DirectML'
+  return recommended.value ? `Uses DirectML until you install ${labels[recommended.value.name]}` : 'Uses DirectML'
 })
 const choices = computed(() => [
   { name: 'auto', hint: automaticHint.value },
@@ -29,7 +30,10 @@ const choices = computed(() => [
     name: row.name,
     hint: `Windows ML · Installed${row.version ? ` · ${row.version}` : ''}`
   })),
-  { name: 'directml', hint: 'Built in' }
+  {
+    name: 'directml',
+    hint: preferred.value ? `Built in · Usually slower than ${labels[preferred.value.name]}` : 'Built in'
+  }
 ] as const)
 const unavailable = computed(() => !choices.value.some(row => row.name === provider.value))
 
@@ -224,7 +228,7 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
           <template v-if="provider === 'directml'">
             DirectML skips Windows ML. If needed, Silverdaw uses the CPU.
           </template>
-          <template v-else-if="provider === 'AMDGPUExecutionProvider' || (provider === 'auto' && (installed[0] ?? recommended)?.name === 'AMDGPUExecutionProvider')">
+          <template v-else-if="provider === 'AMDGPUExecutionProvider' || (provider === 'auto' && preferred?.name === 'AMDGPUExecutionProvider')">
             {{ compilationHint }} You can separate stems once it's finished.
           </template>
           <template v-else-if="available.length">
