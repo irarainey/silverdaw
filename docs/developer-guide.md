@@ -6103,8 +6103,33 @@ pnpm dist:dir --publish never    # win-unpacked only
 
 ## Quality gates
 
-The `pnpm` gates below run from `frontend/` (the only package manifest in the
-repo); the `pwsh` and `scripts/` gates run from the workspace root.
+After development setup, run these shortcuts from PowerShell at the repository
+root. Use `pnpm run` to list them.
+
+Run `pnpm check:frontend` for lint, typecheck and unit tests, or
+`pnpm check:backend` for strict lint, a Debug build of the engine and test
+harness, and CTest. Both commands stop at the first failure and leave
+end-to-end journeys separate.
+
+| Area | Lint | Test |
+| --- | --- | --- |
+| Frontend | `pnpm lint:frontend` | `pnpm test:frontend` |
+| Backend | `pnpm lint:backend` | `pnpm test:backend` |
+| End-to-end | `pnpm lint:e2e` | `pnpm test:e2e` |
+
+`pnpm typecheck:frontend` checks TypeScript and Vue. Frontend lint includes
+Playwright; `lint:e2e` checks just the journeys, helpers and Playwright config.
+Backend lint uses the standalone `clang-tidy` on `PATH` in strict mode and
+configures the Ninja tree if its compile database is missing. `test:backend`
+builds the engine as a dependency of the test target, so `check:backend`
+does not need a second build.
+
+Before the first end-to-end run or after native changes, use `pnpm build:backend`
+to build the Debug engine without running the native tests. `pnpm test:e2e`
+rebuilds the frontend and accepts a journey name, e.g. `pnpm test:e2e automation-steps`.
+
+The detailed commands below run from `frontend/` for `pnpm` and from the
+repository root for PowerShell scripts.
 
 - **C++**: `clang-tidy` via `scripts/Invoke-ClangTidy.ps1` (`backend: lint` task), using
   `backend/.clang-tidy` (enables `modernize-*`, `bugprone-*`, `performance-*`,
