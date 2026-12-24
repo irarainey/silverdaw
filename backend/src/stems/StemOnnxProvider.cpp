@@ -222,6 +222,15 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
             settings["load_config"] = R"({"GPU":{"PERFORMANCE_HINT":"LATENCY","NUM_STREAMS":"1",)"
                                       R"("GPU_ENABLE_KERNELS_REUSE":"YES","GPU_QUEUE_PRIORITY":"LOW"}})";
         }
+        else if (name == stems::webGpuProvider)
+        {
+            // With the default NHWC layout, ORT omits WebGPU nodes from the assignment report.
+            settings["preferredLayout"] = "NCHW";
+            // The rhythm pack's 62-way splits and joins exceed WebGPU's per-shader buffer limit.
+            settings["forceCpuNodeNames"] =
+                "/band_split/Split\n/band_split/Concat\n/mask_estimators.0/Split\n"
+                "/mask_estimators.0/Concat\n/mask_estimators.1/Concat\n/mask_estimators.2/Concat\n/mask_estimators.3/Concat";
+        }
         options.AppendExecutionProvider_V2(env, {device}, settings);
         StemOnnxProvider provider;
         provider.usesGpu = true;

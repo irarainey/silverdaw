@@ -3294,6 +3294,12 @@ or non-finite output can trigger a retry via DirectML if available, otherwise
 on CPU. Installing or switching providers invalidates cached GPU settings
 at the next configuration, not mid-inference.
 
+WebGPU requests `NCHW` so ONNX Runtime reports GPU assignments for both
+models. The rhythm model's two 62-way splits and five joins exceed the
+per-shader storage buffer limit on some GPUs. `forceCpuNodeNames` runs
+just those operations on the CPU. Recheck the node names and GPU assignments
+when replacing the rhythm model.
+
 The Preferences ▸ Stems toggle is enabled unless a GPU probe
 positively reports software-only rendering (`detectGpuFromInfo`). An integrated
 GPU that Chromium reports as inactive or without a vendor ID may still work
