@@ -4,7 +4,7 @@ import { useNotificationsStore } from '@/stores/notificationsStore'
 import { WEBGPU_PROVIDER, type StemGpuPreference, type StemProviderStatus } from '@shared/bridge-protocol'
 import type { StemPrefsDto } from '@shared/types'
 import {
-  automaticProvider, completedProviderInstall, GPU_PROVIDER_LABELS, isWindowsMLProvider, missingStemProvider, stemProviderStatus
+  automaticProvider, GPU_PROVIDER_LABELS, isWindowsMLProvider, missingStemProvider, stemProviderStatus
 } from './stemProviderStatus'
 
 const PROVIDER_CHECK_TIMEOUT_MS = 15_000
@@ -12,13 +12,12 @@ const providerCheck = shallowRef<ReturnType<typeof setTimeout>>()
 const stemPreparation = ref<'ready' | 'checking' | 'compiling' | 'failed' | 'cancelled'>('ready')
 type ProviderSettings = Pick<StemPrefsDto, 'useGpu' | 'gpuProvider'>
 const saved = shallowRef<ProviderSettings>({ useGpu: false, gpuProvider: 'auto' })
-const installingProvider = computed(() => {
-  const installing = stemProviderStatus.value?.downloading
+export const installingProvider = computed(() => {
   const { useGpu, gpuProvider } = saved.value
-  return useGpu && !!installing && (gpuProvider === installing || (gpuProvider === 'auto' && installing !== WEBGPU_PROVIDER))
+  return useGpu && stemProviderStatus.value?.providers.some(row => row.download === 'installing' &&
+    (gpuProvider === row.name || (gpuProvider === 'auto' && row.name !== WEBGPU_PROVIDER)))
 })
 export const stemModelsReady = computed(() => !providerCheck.value && !installingProvider.value && stemPreparation.value === 'ready')
-export const compilationHint = 'Silverdaw compiles each model once on this PC for your AMD GPU. This can take several minutes. Changes to the model, driver or GPU may require another compile.'
 export const preparationMessage = computed(() => {
   if (installingProvider.value) return 'Installing the Windows ML provider…'
   if (providerCheck.value) return 'Checking for Windows ML providers…'
@@ -54,9 +53,9 @@ export function restoreStemProvider({ useGpu, gpuProvider }: ProviderSettings, q
 }
 
 export function handleStemProviderStatus(status: StemProviderStatus): void {
-  const installing = stemProviderStatus.value?.downloading
+  const wasInstalling = installingProvider.value
   stemProviderStatus.value = status
-  if (status.downloading) return
+  if (installingProvider.value) return
   const restoring = !!providerCheck.value
   endProviderCheck()
   if (status.error) return
@@ -66,7 +65,8 @@ export function handleStemProviderStatus(status: StemProviderStatus): void {
     saved.value = { useGpu, gpuProvider: 'auto' }
     stemPreparation.value = 'checking'
     pending = resetMissingProvider(++generation, gpuProvider, useGpu && !!automaticProvider(status.providers)?.installed)
-  } else if ((restoring && useGpu) || (installing !== WEBGPU_PROVIDER && completedProviderInstall(status, installing))) {
+  } else if (useGpu && (restoring || (wasInstalling && gpuProvider !== WEBGPU_PROVIDER &&
+    (gpuProvider !== 'auto' || automaticProvider(status.providers)?.installed)))) {
     prepareStemModels()
   }
 }

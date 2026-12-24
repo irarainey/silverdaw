@@ -23,6 +23,10 @@ import { useAppStore } from '@/stores/appStore'
 
 const state = useStemSeparationState()
 
+const cpuFallbackNotice = computed(() => {
+  const notice = state.value?.providerNotice
+  return notice === 'initial' || notice === 'cpu-fallback' ? PROVIDER_NOTICES[notice] : undefined
+})
 const visible = computed(() => state.value !== null || failure.value !== null)
 const { displayPercent, elapsedSeconds } = useSmoothProgress(state, useAppStore().loggingEnabled)
 const rows = computed(() => {
@@ -92,10 +96,12 @@ function onCancel(): void {
             </h1>
             <span
               v-if="!confirmingClose && state?.provider"
-              class="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 font-mono text-[11px] font-medium tracking-wide text-zinc-300"
+              class="shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-medium tracking-wide"
+              :class="cpuFallbackNotice ? 'bg-amber-500/15 text-amber-200' : 'bg-zinc-800 text-zinc-300'"
+              :title="cpuFallbackNotice"
               role="status"
             >
-              <span class="sr-only">Separating on </span>{{ state.provider.toUpperCase() }}
+              <span class="sr-only">{{ cpuFallbackNotice ? 'Switched to ' : 'Separating on ' }}</span>{{ state.provider.toUpperCase() }}
               <template v-if="state.gpuProvider"> · {{ GPU_PROVIDER_LABELS[state.gpuProvider] }}</template>
             </span>
           </div>
@@ -227,10 +233,11 @@ function onCancel(): void {
           class="dialog-footer"
         >
           <p
+            v-if="state?.providerNotice === 'gpu-retry'"
             class="mr-auto text-xs text-amber-200"
             role="status"
           >
-            {{ state?.providerNotice ? PROVIDER_NOTICES[state.providerNotice] : '' }}
+            {{ PROVIDER_NOTICES[state.providerNotice] }}
           </p>
           <button
             type="button"

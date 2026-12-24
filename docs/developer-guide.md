@@ -3147,7 +3147,8 @@ placed stems. Playback or closing the dialog resumes continuous animation.
 **Separating Stems** shows the trimmed clip length or full library item
 length, elapsed time since preparation began, and the processor in use.
 The CPU/GPU badge follows the engine, not the saved preference. A GPU
-retry or a switch to CPU appears as a notice. The dialog stays open during
+retry shows a footer notice. On CPU fallback, the badge turns amber and
+its tooltip explains the change. The dialog stays open during
 **Adding stems…** until imports and placement requests settle.
 
 `STEM_SEPARATE_CANCEL` asks the worker to stop. Source reads, resampling,
@@ -3267,12 +3268,13 @@ sends `STEM_PROVIDER_QUERY`. `STEM_PROVIDER_STATUS`
 lists compatible providers, installed first. Each group lists certified
 vendor providers in automatic selection order (NVIDIA TensorRT RTX, AMD GPU,
 Intel OpenVINO), followed by Microsoft WebGPU when available.
-It includes versions when available, the current download and any error.
-Only **Install** sends `STEM_PROVIDER_INSTALL` with an offered name. The
-worker checks it against the catalogue again before asking Windows to
-install it. `STEM_PROVIDER_CANCEL` requests cancellation. A successful install
-selects that provider in the open form unless the user changed their choice
-during the download. **Save** applies the choice. **Cancel** keeps downloads
+Each row includes the version when available and a `download` state while
+installing or after a failure. **Install** sends `STEM_PROVIDER_INSTALL`
+with an offered name. Each worker checks the catalogue again before asking
+Windows to install it. Providers can download concurrently, once per name.
+`STEM_PROVIDER_CANCEL` targets only the named download. The last provider
+requested is selected in the open form when it finishes unless the user
+changed their choice. **Save** applies the choice. **Cancel** keeps downloads
 and the previous setting, so **Automatic** can still use a new vendor provider.
 Disabling acceleration disables provider selection and installation without
 forgetting the selection. An active download can still be cancelled.

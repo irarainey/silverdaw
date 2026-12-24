@@ -7,7 +7,7 @@ import StemGpuProvider from '@/components/StemGpuProvider.vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
 import type { StemEnhanceStrength, StemGpuPreference, StemProviderName } from '@shared/bridge-protocol'
 
-const emit = defineEmits<{ installing: [name?: StemProviderName] }>()
+const emit = defineEmits<{ installing: [name: StemProviderName, cancelled?: boolean] }>()
 const useGpu = defineModel<boolean>('useGpuForStems', { required: true })
 const gpuProvider = defineModel<StemGpuPreference>('gpuProvider', { required: true })
 const preloadModels = defineModel<boolean>('preloadModels', { required: true })
@@ -59,7 +59,7 @@ onMounted(refresh)
       v-model:provider="gpuProvider"
       :gpu="gpu"
       :busy="busy"
-      @installing="emit('installing', $event)"
+      @installing="(name, cancelled) => emit('installing', name, cancelled)"
     />
     <p
       v-else-if="gpuError"

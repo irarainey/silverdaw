@@ -9,62 +9,90 @@
 
 namespace silverdaw
 {
+#ifdef SILVERDAW_WINDOWS_ML
+StemProviderDownloads::Cancellation StemProviderDownloads::start(const juce::String& name)
+{
+    const auto offered = stems::selectWindowsMLProvider(providers, name);
+    if (!offered || offered->name != name || offered->installed || active.count(name)) return {};
+    failed.removeString(name);
+    auto cancelled = std::make_shared<std::atomic<bool>>(false);
+    active.emplace(name, cancelled);
+    return cancelled;
+}
+
+void StemProviderDownloads::cancel(const juce::String& name)
+{
+    const auto it = active.find(name);
+    if (it != active.end()) *it->second = true;
+}
+
+void StemProviderDownloads::finish(const juce::String& name, const std::optional<stems::WindowsMLProvider>& result)
+{
+    const auto it = active.find(name);
+    if (it == active.end()) return;
+    // Another worker's catalogue snapshot can predate a successful install. Merge only our row.
+    if (result && result->installed)
+    {
+        for (auto& row : providers)
+            if (row.name == name) row = *result;
+        providers = stems::orderWindowsMLProviders(providers);
+    }
+    else if (!it->second->load())
+        failed.add(name);
+    active.erase(it);
+}
+#endif
+
 namespace
 {
-using Providers = std::vector<stems::WindowsMLProvider>;
+#ifdef SILVERDAW_WINDOWS_ML
+std::mutex requestMutex;
+bool querying = false;
+StemProviderDownloads downloads;
+#endif
 
-void report(BridgeServer& bridge, const Providers& providers, const juce::String& downloading = {},
-            const juce::String& error = {})
+void report(BridgeServer& bridge, const juce::String& error = {})
 {
     auto* status = new juce::DynamicObject();
     juce::Array<juce::var> rows;
-    for (const auto& provider : providers)
+#ifdef SILVERDAW_WINDOWS_ML
+    for (const auto& provider : downloads.providers)
     {
         auto* row = new juce::DynamicObject();
         row->setProperty("name", provider.name);
         row->setProperty("installed", provider.installed);
+        if (downloads.active.count(provider.name)) row->setProperty("download", "installing");
+        else if (downloads.failed.contains(provider.name)) row->setProperty("download", "failed");
         if (provider.version.isNotEmpty()) row->setProperty("version", provider.version);
         rows.add(juce::var(row));
     }
+#endif
     status->setProperty("providers", rows);
-    if (downloading.isNotEmpty()) status->setProperty("downloading", downloading);
     if (error.isNotEmpty()) status->setProperty("error", error);
     bridge.broadcast("STEM_PROVIDER_STATUS", juce::var(status));
 }
 
 #ifdef SILVERDAW_WINDOWS_ML
-// One OS-managed operation per engine, including when Preferences is reopened.
-struct ProviderRequest
+void queryProviders(BridgeServer& bridge)
 {
-    std::mutex mutex;
-    bool busy = false;
-    Providers providers;
-    juce::String installing;
-    std::atomic<bool> cancel{false};
-};
+    auto providers = stems::findWindowsMLProviders();
+    const std::scoped_lock lock(requestMutex);
+    querying = false;
+    downloads.failed.clear();
+    if (providers) downloads.providers = std::move(*providers);
+    else downloads.providers.clear();
+    report(bridge, providers ? "" : "Could not check Windows ML providers. Try again.");
+}
 
-ProviderRequest request;
-
-void runRequest(BridgeServer& bridge, const juce::String& name)
+void installProvider(BridgeServer& bridge, const juce::String& name, const StemProviderDownloads::Cancellation& cancelled)
 {
     const auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
-    const auto stopped = [job] { return request.cancel.load() || (job && job->shouldExit()); };
-    juce::String error;
-    const bool ok = name.isEmpty() || stems::installWindowsMLProvider(name, stopped);
-    auto providers = stems::findWindowsMLProviders();
-    if (!providers)
-        error = "Could not check Windows ML providers. Try again.";
-    else if (!stopped() && name.isNotEmpty())
-    {
-        const auto selected = stems::selectWindowsMLProvider(*providers, name);
-        if (!ok || !selected || !selected->installed)
-            error = "Windows could not install the GPU provider. Check your connection and try again.";
-    }
-    const std::scoped_lock lock(request.mutex);
-    request.busy = false;
-    request.installing.clear();
-    request.providers = providers ? std::move(*providers) : Providers{};
-    report(bridge, request.providers, {}, error);
+    const auto stopped = [&] { return cancelled->load() || (job && job->shouldExit()); };
+    stems::installWindowsMLProvider(name, stopped);
+    const auto providers = stems::findWindowsMLProviders();
+    const std::scoped_lock lock(requestMutex);
+    downloads.finish(name, providers ? stems::selectWindowsMLProvider(*providers, name) : std::nullopt);
+    report(bridge);
 }
 #endif
 } // namespace
@@ -73,35 +101,37 @@ void handleStemProviderCommand(const juce::String& type, const juce::var& payloa
                                BridgeServer& bridge, juce::ThreadPool& pool)
 {
 #ifdef SILVERDAW_WINDOWS_ML
-    const std::scoped_lock lock(request.mutex);
+    const std::scoped_lock lock(requestMutex);
+    if (querying) return;
+    if (type == "STEM_PROVIDER_QUERY")
+    {
+        if (!downloads.active.empty())
+            report(bridge);
+        else
+        {
+            querying = true;
+            pool.addJob([&bridge] { queryProviders(bridge); });
+        }
+        return;
+    }
+    const auto name = bridge::tryGetRequiredString(payload, "name");
     if (type == "STEM_PROVIDER_CANCEL")
     {
-        if (request.installing.isNotEmpty()) request.cancel = true;
+        if (name) downloads.cancel(*name);
         return;
     }
-    if (request.busy)
+    if (type != "STEM_PROVIDER_INSTALL") return;
+    if (!name || !stems::windowsMLGpuSpec(*name))
     {
-        if (request.installing.isNotEmpty()) report(bridge, request.providers, request.installing);
+        report(bridge, "This GPU provider is not available. Check again.");
         return;
     }
-    if (type == "STEM_PROVIDER_INSTALL")
-    {
-        const auto name = bridge::tryGetRequiredString(payload, "name");
-        const auto offered = name ? stems::selectWindowsMLProvider(request.providers, *name) : std::nullopt;
-        if (!offered || offered->installed)
-        {
-            report(bridge, request.providers, {}, "This GPU provider is not available. Check again.");
-            return;
-        }
-        request.installing = offered->name;
-        report(bridge, request.providers, request.installing);
-    }
-    request.busy = true;
-    request.cancel = false;
-    pool.addJob([&bridge, name = request.installing] { runRequest(bridge, name); });
+    const auto cancelled = downloads.start(*name);
+    report(bridge);
+    if (cancelled) pool.addJob([&bridge, name = *name, cancelled] { installProvider(bridge, name, cancelled); });
 #else
     juce::ignoreUnused(type, payload, pool);
-    report(bridge, {});
+    report(bridge);
 #endif
 }
 } // namespace silverdaw

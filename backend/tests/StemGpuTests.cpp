@@ -6,6 +6,7 @@
 #include "GpuRoformerGraph.h"
 #endif
 #ifdef SILVERDAW_WINDOWS_ML
+#include "StemProviderCommands.h"
 #include "WindowsMLProviders.h"
 #endif
 
@@ -39,6 +40,34 @@ void testStemGpuSessionRetention()
 }
 
 #ifdef SILVERDAW_WINDOWS_ML
+void testParallelProviderDownloads()
+{
+    StemProviderDownloads downloads;
+    stems::WindowsMLProvider amd{stems::amdProvider, {}, false, {}};
+    stems::WindowsMLProvider webGpu{stems::webGpuProvider, {}, false, {}};
+    downloads.providers = {amd, webGpu};
+    const auto first = downloads.start(amd.name);
+    const auto second = downloads.start(webGpu.name);
+    require(first && second && !downloads.start(amd.name) && !downloads.start("OpenVINOExecutionProvider"),
+            "allow concurrent offered providers but reject duplicates and unlisted providers");
+    downloads.cancel(amd.name);
+    require(first->load() && !second->load(), "cancel only the named download");
+    downloads.finish(amd.name, std::nullopt);
+    require(downloads.failed.isEmpty() && downloads.active.count(webGpu.name), "cancel is not a failure");
+    require(downloads.start(amd.name) != nullptr, "a cancelled provider can restart while the other runs");
+    webGpu.installed = true;
+    downloads.finish(webGpu.name, webGpu);
+    downloads.finish(amd.name, std::nullopt);
+    require(downloads.failed.contains(amd.name) && !downloads.start(webGpu.name) &&
+                downloads.providers.front().name == webGpu.name && downloads.providers.front().installed,
+            "a later failure does not undo the other installation");
+    require(downloads.start(amd.name) && downloads.failed.isEmpty(), "retry clears the row error");
+    amd.installed = true;
+    downloads.finish(amd.name, amd);
+    require(downloads.active.empty() && downloads.providers.front().name == amd.name &&
+                downloads.providers.back().installed, "completion order must not change automatic priority");
+}
+
 void testWindowsMLProviderSelection()
 {
     const stems::WindowsMLProvider npu{"QNNExecutionProvider", {}, true, {}};
@@ -121,6 +150,7 @@ void addStemGpuTests(std::vector<TestCase>& tests)
 {
     tests.push_back({"stem GPU session retention follows the active adapter", testStemGpuSessionRetention});
 #ifdef SILVERDAW_WINDOWS_ML
+    tests.push_back({"stem Windows ML downloads finish and cancel independently", testParallelProviderDownloads});
     tests.push_back({"stem Windows ML selects an installed GPU provider before offering downloads", testWindowsMLProviderSelection});
 #endif
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)

@@ -718,7 +718,7 @@ export interface BridgeOutboundMap {
   MIXDOWN_CANCEL: undefined
   STEM_PROVIDER_QUERY: undefined
   STEM_PROVIDER_INSTALL: { name: StemProviderName }
-  STEM_PROVIDER_CANCEL: undefined
+  STEM_PROVIDER_CANCEL: BridgeOutboundMap['STEM_PROVIDER_INSTALL']
   STEM_PRELOAD: StemPreloadPayload
   STEM_PRELOAD_CANCEL: StemSeparateCancelPayload
   STEM_MODEL_INVALIDATE: { kind: StemModelKind }
@@ -1441,7 +1441,7 @@ export const bridgeOutboundPayloadKinds: {
   MIXDOWN_CANCEL: 'none',
   STEM_PROVIDER_QUERY: 'none',
   STEM_PROVIDER_INSTALL: 'payload',
-  STEM_PROVIDER_CANCEL: 'none',
+  STEM_PROVIDER_CANCEL: 'payload',
   STEM_PRELOAD: 'payload',
   STEM_PRELOAD_CANCEL: 'payload',
   STEM_MODEL_INVALIDATE: 'payload',

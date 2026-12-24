@@ -9,7 +9,7 @@ import { startNewProject } from '../helpers/startup'
 async function openGpuPreferences(
   { page, electronApp }: SilverdawApp,
   providers: StemProviderStatus['providers'],
-  holdFirstDownload = false
+  holdDownloads = false
 ) {
   await startNewProject(page)
   await electronApp.evaluate(({ ipcMain }, channel) => {
@@ -18,23 +18,27 @@ async function openGpuPreferences(
   }, IPC.stems.getGpuStatus)
 
   // A provider install affects Windows outside the test profile. Only simulate catalogue messages.
-  const catalogue = await page.evaluateHandle(({ providers, holdFirstDownload }) => {
+  const catalogue = await page.evaluateHandle(({ providers, holdDownloads }) => {
     const send = WebSocket.prototype.send
-    let holdDownload = holdFirstDownload
+    let socket: WebSocket
+    function report() {
+      const data = JSON.stringify({ type: 'STEM_PROVIDER_STATUS', payload: { providers } })
+      queueMicrotask(() => socket.dispatchEvent(new MessageEvent('message', { data })))
+    }
     WebSocket.prototype.send = function (data) {
       if (typeof data !== 'string' || !data.includes('"STEM_PROVIDER_')) return send.call(this, data)
+      socket = this
       const { type, payload } = JSON.parse(data)
-      if (type === 'STEM_PROVIDER_INSTALL') {
-        if (holdDownload) return
-        const row = providers.find(entry => entry.name === payload.name)
-        if (row) row.installed = true
+      const row = providers.find(entry => entry.name === payload?.name)
+      if (row && type === 'STEM_PROVIDER_INSTALL') {
+        if (holdDownloads) row.download = 'installing'
+        else row.installed = true
       }
-      if (type === 'STEM_PROVIDER_CANCEL') holdDownload = false
-      const response = JSON.stringify({ type: 'STEM_PROVIDER_STATUS', payload: { providers } })
-      queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: response })))
+      if (row && type === 'STEM_PROVIDER_CANCEL') delete row.download
+      report()
     }
-    return providers
-  }, { providers, holdFirstDownload })
+    return { providers, report }
+  }, { providers, holdDownloads })
 
   const dialog = page.getByRole('dialog', { name: 'Preferences' })
   const open = async () => {
@@ -61,7 +65,7 @@ test('A removed GPU provider switches to Automatic once without making Preferenc
   await gpu.getByRole('radio', { name: 'AMD GPU' }).check()
   await save.click()
   await expect(dialog).toBeHidden()
-  await catalogue.evaluate(rows => { rows[0].installed = false })
+  await catalogue.evaluate(({ providers }) => { providers[0].installed = false })
   await open()
   const notice = page.getByRole('status').filter({ hasText: 'couldn’t find AMD GPU' })
   await expect(notice).toContainText('Stem separation has switched to Automatic.')
@@ -85,6 +89,8 @@ test('Stems recommends Windows ML above DirectML on a new machine', async ({ sil
   const { dialog, acceleration, gpu } = await openGpuPreferences(silverdaw, [{ name: 'AMDGPUExecutionProvider', installed: false }])
   const detected = dialog.getByText('Detected: Test graphics', { exact: true })
   await expect(detected).toBeVisible()
+  await expect(dialog).not.toContainText('Turn this off if separation fails')
+  await expect(gpu).not.toContainText('compiles each model')
   const checkboxBounds = await acceleration.boundingBox()
   const detectedBounds = await detected.boundingBox()
   if (!checkboxBounds || !detectedBounds) throw new Error('Expected the acceleration checkbox and detected GPU')
@@ -164,7 +170,7 @@ test('Microsoft WebGPU is opt-in even when it is the only Windows ML provider', 
   await expect(gpu).not.toContainText('Usually slower')
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toBeHidden()
-  await catalogue.evaluate(rows => { rows.push({ name: 'AMDGPUExecutionProvider', installed: true }) })
+  await catalogue.evaluate(({ providers }) => { providers.push({ name: 'AMDGPUExecutionProvider', installed: true }) })
   await open()
   await expect(webGpu).toBeChecked()
   await expect(gpu).toContainText('Prefers AMD GPU')
@@ -181,10 +187,35 @@ test('Stems offers DirectML without an install prompt when Windows ML has no mat
   await expect(gpu.getByText('Recommended')).toHaveCount(0)
 })
 
+test('Parallel downloads can finish out of order without changing the last requested choice', async ({ silverdaw }) => {
+  const { gpu, catalogue } = await openGpuPreferences(silverdaw, [
+    { name: 'AMDGPUExecutionProvider', installed: false },
+    { name: 'WebGpuExecutionProvider', installed: false }
+  ], true)
+  await gpu.getByRole('button', { name: 'Install AMD GPU' }).click()
+  await gpu.getByRole('button', { name: 'Install Microsoft WebGPU' }).click()
+  await expect(gpu.getByRole('button', { name: /Cancel Download/ })).toHaveCount(2)
+  await catalogue.evaluate(({ providers, report }) => {
+    providers[1].installed = true
+    delete providers[1].download
+    report()
+  })
+  const webGpu = gpu.getByRole('radio', { name: 'Microsoft WebGPU' })
+  await expect(webGpu).toBeChecked()
+  await expect(gpu.getByRole('button', { name: 'Cancel Download for AMD GPU' })).toBeVisible()
+  await catalogue.evaluate(({ providers, report }) => {
+    providers[0].installed = true
+    delete providers[0].download
+    report()
+  })
+  await expect(gpu.getByRole('radio', { name: 'AMD GPU' })).toBeEnabled()
+  await expect(webGpu).toBeChecked()
+})
+
 test('Stems can install another provider and save a choice without changing the Windows installation', async ({
   silverdaw
 }) => {
-  const { dialog, open, acceleration, gpu } = await openGpuPreferences(silverdaw, [
+  const { dialog, open, acceleration, gpu, catalogue } = await openGpuPreferences(silverdaw, [
     { name: 'OpenVINOExecutionProvider', installed: true },
     { name: 'NvTensorRtRtxExecutionProvider', installed: false },
     { name: 'AMDGPUExecutionProvider', installed: false }
@@ -218,12 +249,26 @@ test('Stems can install another provider and save a choice without changing the 
   await expect(gpu.getByRole('radio', { name: 'Intel OpenVINO' })).toBeChecked()
   await expect(nvidia).toHaveCount(0)
   await install.click()
-  await expect(gpu.getByRole('button', { name: 'Install AMD GPU' })).toBeDisabled()
+  const amd = gpu.getByRole('button', { name: 'Install AMD GPU' })
+  await amd.click()
   await acceleration.uncheck()
-  await gpu.getByRole('button', { name: 'Cancel Download' }).click()
+  await gpu.getByRole('button', { name: 'Cancel Download for AMD GPU' }).click()
+  await expect(amd).toBeDisabled()
+  await expect(gpu.getByRole('button', { name: 'Cancel Download for NVIDIA TensorRT RTX' })).toBeEnabled()
   await acceleration.check()
   await expect(gpu.getByRole('radio', { name: 'Intel OpenVINO' })).toBeChecked()
+  await catalogue.evaluate(({ providers, report }) => {
+    providers[1].download = 'failed'
+    report()
+  })
+  await expect(gpu.getByRole('alert')).toContainText('Install failed')
   await install.click()
+  await expect(gpu.getByRole('alert')).toHaveCount(0)
+  await catalogue.evaluate(({ providers, report }) => {
+    providers[1].installed = true
+    delete providers[1].download
+    report()
+  })
   await expect(nvidia).toBeChecked()
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toBeHidden()

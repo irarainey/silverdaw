@@ -21,8 +21,8 @@ export function isWindowsMLProvider(provider: StemGpuPreference): provider is St
 }
 
 export function missingStemProvider(provider: StemGpuPreference, status?: StemProviderStatus): boolean {
-  return isWindowsMLProvider(provider) && !!status && !status.error && !status.downloading &&
-    !status.providers.some(row => row.name === provider && row.installed)
+  return isWindowsMLProvider(provider) && !!status && !status.error &&
+    !status.providers.some(row => row.name === provider && (row.installed || row.download === 'installing'))
 }
 
 /** A removed provider changes the saved baseline, not an unrelated edit in the open dialog. */
@@ -33,19 +33,19 @@ export function useStemProviderFallback(initial: Ref<StemGpuPreference>, draft: 
   })
 }
 
-export function completedProviderInstall(status: StemProviderStatus, name?: StemProviderName): boolean {
-  return !!name && !status.downloading && !status.error &&
-    status.providers.some(row => row.name === name && row.installed)
-}
-
 /** Keep the pending choice across tab changes, but never across Preferences sessions. */
 export function useStemProviderDraft(enabled: Ref<boolean>, provider: Ref<StemGpuPreference>) {
   let pending: StemProviderName | undefined
   watch([enabled, provider], () => { pending = undefined })
   watch(stemProviderStatus, status => {
-    if (!pending || !status || status.downloading) return
-    if (enabled.value && completedProviderInstall(status, pending)) provider.value = pending
+    if (!pending || !status) return
+    const row = status.providers.find(entry => entry.name === pending)
+    if (row && !row.installed && row.download !== 'failed') return
+    if (enabled.value && row?.installed) provider.value = row.name
     pending = undefined
   })
-  return (name?: StemProviderName) => { pending = name }
+  return (name: StemProviderName, cancelled = false) => {
+    if (!cancelled) pending = name
+    else if (pending === name) pending = undefined
+  }
 }

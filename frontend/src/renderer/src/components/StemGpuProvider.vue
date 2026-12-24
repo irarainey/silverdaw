@@ -4,14 +4,14 @@ import BusySpinner from '@/components/BusySpinner.vue'
 import { send } from '@/lib/bridgeService'
 import { automaticProvider, GPU_PROVIDER_LABELS as labels, stemProviderStatus as status } from '@/lib/stems/stemProviderStatus'
 import {
-  cancelStemPreparation, compilationHint, prepareStemModels, preparingModels, preparationMessage
+  cancelStemPreparation, installingProvider, prepareStemModels, preparingModels, preparationMessage
 } from '@/lib/stems/stemModelPreparation'
 import { useTransportStore } from '@/stores/transportStore'
 import { WEBGPU_PROVIDER, type StemGpuPreference, type StemProviderName } from '@shared/bridge-protocol'
 import type { StemGpuStatus } from '@shared/types'
 
 const props = defineProps<{ gpu: StemGpuStatus; busy: boolean }>()
-const emit = defineEmits<{ installing: [name?: StemProviderName] }>()
+const emit = defineEmits<{ installing: [name: StemProviderName, cancelled?: boolean] }>()
 const enabled = defineModel<boolean>('enabled', { required: true })
 const provider = defineModel<StemGpuPreference>('provider', { required: true })
 const transport = useTransportStore()
@@ -42,22 +42,20 @@ function disconnected(): void {
 }
 
 function check(): void {
-  if (!transport.connected || !status.value?.downloading) status.value = undefined
+  if (!transport.connected || !status.value?.providers.some(row => row.download === 'installing')) status.value = undefined
   if (transport.connected && props.gpu.available && !send('STEM_PROVIDER_QUERY')) disconnected()
 }
 
 function install(name: StemProviderName): void {
-  const current = status.value
-  if (!enabled.value || props.busy || !current || current.downloading ||
-    !current.providers.some(row => row.name === name && !row.installed)) return
+  if (!enabled.value || props.busy ||
+    !available.value.some(row => row.name === name && row.download !== 'installing')) return
   if (!send('STEM_PROVIDER_INSTALL', { name })) return disconnected()
   emit('installing', name)
-  status.value = { providers: current.providers, downloading: name }
 }
 
-function cancel(): void {
-  emit('installing')
-  if (!send('STEM_PROVIDER_CANCEL')) disconnected()
+function cancel(name: StemProviderName): void {
+  emit('installing', name, true)
+  if (!send('STEM_PROVIDER_CANCEL', { name })) disconnected()
 }
 
 watch([() => transport.connected, () => props.gpu.available], check, { immediate: true })
@@ -78,22 +76,19 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
         :disabled="!gpu.available && !enabled"
         class="mt-0.5 h-4 w-4 cursor-pointer accent-sky-500 disabled:cursor-not-allowed"
       >
-      <span class="flex-1">
-        <span class="block font-medium text-zinc-200">Use GPU acceleration for stem separation</span>
-        <span class="mt-0.5 block text-zinc-500">
-          <template v-if="gpu.available">
-            {{ enabled ? 'Turn this off if separation fails or the display resets.' : 'Off uses only the CPU.' }}
-          </template>
-          <template v-else>No compatible GPU was detected. Turn off acceleration to use the CPU.</template>
-        </span>
-      </span>
+      <span class="font-medium text-zinc-200">Use GPU acceleration for stem separation</span>
     </label>
     <p
       v-if="gpu.available && gpu.name"
-      class="mt-1 ml-7 truncate text-[11px] text-zinc-400"
-      :title="gpu.name"
+      class="mt-2 ml-7 text-xs text-zinc-300"
     >
-      Detected: {{ gpu.name }}
+      Detected: <span class="text-sm font-semibold text-zinc-100">{{ gpu.name }}</span>
+    </p>
+    <p
+      v-else-if="!gpu.available"
+      class="mt-2 ml-7 text-xs text-zinc-400"
+    >
+      No compatible GPU was detected.
     </p>
     <fieldset
       v-if="gpu.available"
@@ -130,7 +125,7 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
                 class="ml-2 rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-200"
               >Recommended</span>
             </span>
-            <template v-if="status.downloading === row.name">
+            <template v-if="row.download === 'installing'">
               <span
                 role="status"
                 class="flex items-center gap-2"
@@ -138,21 +133,28 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
               <button
                 type="button"
                 class="dialog-btn-cancel py-1 text-[11px] outline-none focus:border-sky-500"
-                @click="cancel"
+                :aria-label="`Cancel Download for ${labels[row.name]}`"
+                @click="cancel(row.name)"
               >
                 Cancel Download
               </button>
             </template>
-            <button
-              v-else
-              type="button"
-              :aria-label="`Install ${labels[row.name]}`"
-              :disabled="!enabled || busy || !!status.downloading"
-              class="dialog-btn-primary shrink-0 py-1 text-[11px] outline-none focus:border-sky-400"
-              @click="install(row.name)"
-            >
-              Install
-            </button>
+            <template v-else>
+              <span
+                v-if="row.download === 'failed'"
+                role="alert"
+                class="text-red-400"
+              >Install failed. Try again.</span>
+              <button
+                type="button"
+                :aria-label="`Install ${labels[row.name]}`"
+                :disabled="!enabled || busy"
+                class="dialog-btn-primary shrink-0 py-1 text-[11px] outline-none focus:border-sky-400"
+                @click="install(row.name)"
+              >
+                Install
+              </button>
+            </template>
           </div>
         </div>
         <div
@@ -191,7 +193,7 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
           </button>
         </div>
         <div
-          v-if="enabled && provider !== 'directml' && provider !== WEBGPU_PROVIDER && !status.downloading && preparationMessage"
+          v-if="enabled && provider !== 'directml' && provider !== WEBGPU_PROVIDER && !installingProvider && preparationMessage"
           class="flex items-center gap-2 text-[11px] text-zinc-400"
           role="status"
         >
@@ -217,29 +219,6 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
             </button>
           </template>
         </div>
-        <p
-          v-else-if="enabled"
-          class="text-[11px] text-zinc-500"
-        >
-          <template v-if="provider === 'directml'">
-            DirectML skips Windows ML. If needed, Silverdaw uses the CPU.
-          </template>
-          <template v-else-if="provider === WEBGPU_PROVIDER">
-            Save to use Microsoft WebGPU instead of your GPU manufacturer’s provider.
-          </template>
-          <template v-else-if="provider === 'AMDGPUExecutionProvider' || (provider === 'auto' && preferred?.name === 'AMDGPUExecutionProvider')">
-            {{ compilationHint }} You can separate stems once it's finished.
-          </template>
-          <template v-else-if="available.length">
-            Install selects the provider. Save applies your choice. Cancel keeps downloads.
-          </template>
-          <template v-else-if="installed.length">
-            Save applies your choice. Separation starts only when the provider is ready.
-          </template>
-          <template v-else>
-            If DirectML can't run, Silverdaw uses the CPU.
-          </template>
-        </p>
       </template>
     </fieldset>
   </div>

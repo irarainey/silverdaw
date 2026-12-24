@@ -281,8 +281,8 @@ afterEach(() => {
 describe('stem selection dialog', () => {
   it('keeps WebGPU installs separate from AMD preparation and passes the saved choice to both stages', async () => {
     const gpuProvider = 'WebGpuExecutionProvider'
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ downloading: gpuProvider, providers: [
-      { name: PREFS.gpuProvider, installed: true }, { name: gpuProvider, installed: false }
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [
+      { name: PREFS.gpuProvider, installed: true }, { name: gpuProvider, installed: false, download: 'installing' }
     ] })
     const providers = [{ name: PREFS.gpuProvider, installed: true }, { name: gpuProvider, installed: true }] as const
     stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [...providers] })
@@ -357,18 +357,26 @@ describe('stem selection dialog', () => {
     expect(pushInfo).toHaveBeenCalledWith(expect.stringContaining('Intel OpenVINO'))
   })
 
-  it('does not start on DirectML while Automatic is installing a Windows ML provider', async () => {
+  it('Automatic waits for a vendor install but not a concurrent WebGPU download', async () => {
     api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider: 'auto' })
     await loadStemQualityPreference()
+    await waitForStemPreparation()
+    api.prepareStemModels.mockClear()
     const name = 'AMDGPUExecutionProvider'
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ downloading: name, providers: [{ name, installed: false }] })
+    const webGpu = { name: 'WebGpuExecutionProvider', installed: false, download: 'installing' } as const
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name, installed: false, download: 'installing' }, webGpu] })
     await startClipSeparation()
     expect(sendMock).not.toHaveBeenCalled()
     expect(preparationMessage.value).toContain('Installing')
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name, installed: true }] })
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name, installed: true }, webGpu] })
     await waitForStemPreparation()
+    expect(api.prepareStemModels).toHaveBeenCalledOnce()
     await confirmStemSelection()
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ gpuProvider: 'auto' }))
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [
+      { name, installed: true }, { name: webGpu.name, installed: true }
+    ] })
+    expect(api.prepareStemModels).toHaveBeenCalledOnce()
   })
 
   it('blocks preload and Start during local compilation and honours the chosen GPU once ready', async () => {

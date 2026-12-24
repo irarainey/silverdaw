@@ -17,9 +17,10 @@ export const StemProviderStatusSchema = z.object({
   providers: z.array(z.object({
     name: stemProviderName,
     installed: z.boolean(),
+    download: z.enum(['installing', 'failed']).optional(),
     version: z.string().optional()
-  })).max(stemProviderName.options.length).refine(rows => new Set(rows.map(row => row.name)).size === rows.length),
-  downloading: stemProviderName.optional(),
+  }).refine(row => !row.installed || !row.download))
+    .max(stemProviderName.options.length).refine(rows => new Set(rows.map(row => row.name)).size === rows.length),
   error: z.string().min(1).optional()
 })
 export type StemProviderStatus = z.infer<typeof StemProviderStatusSchema>
