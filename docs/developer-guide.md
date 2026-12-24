@@ -5307,11 +5307,6 @@ bucket-by-rate summary and three exit paths:
 whitelists `0` (clear), `44100` and `48000`; the dropdowns enforce the same
 on the renderer side.
 
-> **Scope.** This is the shipped foundation: probe envelope, target-rate field,
-> prompt dialog, RATE indicator and classification gates. An on-disk rate-keyed
-> playback cache and project-rate change-and-rebuild are tracked as Phase 8 work
-> in [the development plan](development-plan.md).
-
 ## Keyboard & mouse reference
 
 The timeline accepts the following inputs. Modifiers behave **live** during drags — pressing
