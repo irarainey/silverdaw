@@ -52,6 +52,7 @@ const editingValue = defineModel<string>('editingValue', { required: true })
       Drop audio files here, or click
       <button
         type="button"
+        data-borderless-button="true"
         class="mx-1 cursor-pointer font-medium text-zinc-300 underline-offset-2 outline-none hover:text-zinc-100 hover:underline focus-visible:text-zinc-100 focus-visible:underline"
         @click="emit('import')"
       >
