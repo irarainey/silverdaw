@@ -263,8 +263,8 @@ export type EnsureStemModelResult =
 export interface StemGpuStatus {
   /** True when a hardware GPU (not a software / basic-render adapter) is present. */
   available: boolean
-  /** Human-readable adapter name when known, else null. */
-  name: string | null
+  /** Detected adapter names, not the engine's execution order. */
+  names: string[]
 }
 
 /** Persisted stem-separation preferences surfaced to the renderer. */

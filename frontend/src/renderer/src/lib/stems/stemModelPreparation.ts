@@ -14,8 +14,11 @@ type ProviderSettings = Pick<StemPrefsDto, 'useGpu' | 'gpuProvider'>
 const saved = shallowRef<ProviderSettings>({ useGpu: false, gpuProvider: 'auto' })
 export const installingProvider = computed(() => {
   const { useGpu, gpuProvider } = saved.value
-  return useGpu && stemProviderStatus.value?.providers.some(row => row.download === 'installing' &&
-    (gpuProvider === row.name || (gpuProvider === 'auto' && row.name !== WEBGPU_PROVIDER)))
+  const status = stemProviderStatus.value
+  const selected = gpuProvider === 'auto'
+    ? automaticProvider(status)
+    : status?.providers.find(row => row.name === gpuProvider)
+  return useGpu && selected?.download === 'installing'
 })
 export const stemModelsReady = computed(() => !providerCheck.value && !installingProvider.value && stemPreparation.value === 'ready')
 export const preparationMessage = computed(() => {
@@ -64,9 +67,9 @@ export function handleStemProviderStatus(status: StemProviderStatus): void {
     if (preparingModels.value) window.silverdaw.cancelStemPreparation()
     saved.value = { useGpu, gpuProvider: 'auto' }
     stemPreparation.value = 'checking'
-    pending = resetMissingProvider(++generation, gpuProvider, useGpu && !!automaticProvider(status.providers)?.installed)
+    pending = resetMissingProvider(++generation, gpuProvider, useGpu && !!automaticProvider(status)?.installed)
   } else if (useGpu && (restoring || (wasInstalling && gpuProvider !== WEBGPU_PROVIDER &&
-    (gpuProvider !== 'auto' || automaticProvider(status.providers)?.installed)))) {
+    (gpuProvider !== 'auto' || automaticProvider(status)?.installed)))) {
     prepareStemModels()
   }
 }

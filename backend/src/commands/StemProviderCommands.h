@@ -16,7 +16,7 @@ class BridgeServer;
 struct StemProviderDownloads
 {
     using Cancellation = std::shared_ptr<std::atomic<bool>>;
-    std::vector<stems::WindowsMLProvider> providers;
+    stems::WindowsMLProviderList providers;
     std::map<juce::String, Cancellation> active;
     juce::StringArray failed;
 

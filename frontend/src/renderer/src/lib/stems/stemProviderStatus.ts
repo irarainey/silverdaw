@@ -12,8 +12,10 @@ export const GPU_PROVIDER_LABELS: Record<StemGpuPreference, string> = {
 
 export const stemProviderStatus = shallowRef<StemProviderStatus>()
 
-export function automaticProvider(rows: StemProviderStatus['providers']) {
-  return rows.find(row => row.name !== WEBGPU_PROVIDER)
+export function automaticProvider(status?: StemProviderStatus) {
+  return status?.providers.find(row =>
+    status.preferredProvider ? row.name === status.preferredProvider : row.name !== WEBGPU_PROVIDER
+  )
 }
 
 export function isWindowsMLProvider(provider: StemGpuPreference): provider is StemProviderName {

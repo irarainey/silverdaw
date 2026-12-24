@@ -40,12 +40,14 @@ std::unique_ptr<Ort::Session> StemOnnxSessions::createStemSession(const StemMode
 {
     throwIfStemCancelled(pass.shouldCancel);
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
-    if (provider.usesGpu && pass.roformer && (provider.windowsML.isEmpty() || provider.isOpenVino()))
+    if (provider.usesGpu && pass.roformer)
     {
         const auto pack = pass.model == "vocals" ? stems::RoformerPack::Vocals : stems::RoformerPack::Rhythm;
-        const auto gpu = provider.isOpenVino() ? stems::RoformerGpu::OpenVINO : stems::RoformerGpu::DirectML;
-        if (auto session = stems::tryGpuRoformerSession(env, options, pass.file, pack, gpu, pass.shouldCancel, pass.jobId))
-            return session;
+        if (const auto gpu = provider.roformerRewrite(pack))
+        {
+            auto session = stems::tryGpuRoformerSession(env, options, pass.file, pack, *gpu, pass.shouldCancel, pass.jobId);
+            if (session) return session;
+        }
     }
 #endif
 #ifdef SILVERDAW_WINDOWS_ML
@@ -189,7 +191,7 @@ bool StemOnnxSessions::configure(bool requestGpu)
             const auto providers = stems::findWindowsMLProviders();
             if (!providers)
                 throw StemSeparationError(StemFailureCode::Model, "Could not check the Windows ML providers.");
-            const auto selected = stems::selectWindowsMLProvider(*providers, candidate);
+            const auto selected = providers->select(candidate);
             candidate = selected ? selected->name : juce::String{};
         }
         try

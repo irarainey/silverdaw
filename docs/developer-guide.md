@@ -3222,7 +3222,12 @@ another decoded copy.
 
 The CPU is the default (`stems.useGpu` off). With GPU acceleration on,
 **Automatic** prefers an installed GPU manufacturer's Windows ML provider
-and otherwise uses DirectML. Choosing **DirectML** bypasses Windows ML. If the
+and otherwise uses DirectML. On hybrid systems it follows the first hardware
+Direct3D 12 adapter in Windows' high-performance order, not the order of
+the detected names in Preferences. If that vendor's provider isn't installed,
+Automatic uses DirectML rather than another GPU's provider. Other compatible
+providers remain available for manual selection.
+Choosing **DirectML** bypasses Windows ML. If the
 Windows ML catalogue confirms a saved provider is no longer installed,
 Silverdaw resets the choice to **Automatic** before preparing models
 and shows a one-time notification naming the missing provider.
@@ -3266,8 +3271,9 @@ beside the executable. Neither path bundles vendor GPU providers.
 With a GPU available and the engine connected, **Preferences ▸ Stems**
 sends `STEM_PROVIDER_QUERY`. `STEM_PROVIDER_STATUS`
 lists compatible providers, installed first. Each group lists certified
-vendor providers in automatic selection order (NVIDIA TensorRT RTX, AMD GPU,
-Intel OpenVINO), followed by Microsoft WebGPU when available.
+vendor providers (NVIDIA TensorRT RTX, AMD GPU, Intel OpenVINO), followed by
+Microsoft WebGPU when available. On hybrid systems `preferredProvider`
+identifies the preferred vendor even if Windows ML has no matching download.
 Each row includes the version when available and a `download` state while
 installing or after a failure. **Install** sends `STEM_PROVIDER_INSTALL`
 with an offered name. Each worker checks the catalogue again before asking
@@ -3386,7 +3392,7 @@ They disable idle thread spinning so workers sleep while waiting for work.
 
 ### GPU graph optimisations
 
-DirectML, OpenVINO and AMD GPU use provider-specific
+DirectML, OpenVINO, AMD GPU and NVIDIA TensorRT RTX use provider-specific
 [graph optimisations](../backend/src/stems/GpuRoformerGraph.cpp)
 at session creation, including preload. The engine converts the pinned
 Mel-Band graph from ONNX opset 23 to 21 in memory.
@@ -3395,10 +3401,12 @@ The 96 `RMSNormalization` nodes use equivalent FP32 operations with the
 original last-axis reduction, epsilon and learned scales. The external weights
 still load from the model folder. Neither file is rewritten.
 
-OpenVINO and AMD GPU use standard attention operations on the four-dimensional
-tensors and tanh-approximated `Gelu` instead of the Microsoft extensions.
-This lets OpenVINO compile the vocal network as one partition. The rhythm
-graph floors L2 denominators at the smallest normal FP16 number (2⁻¹⁴)
+OpenVINO, AMD GPU and TensorRT RTX use standard attention operations on the
+four-dimensional vocal tensors and tanh-approximated `Gelu` instead of the
+Microsoft extensions. This lets OpenVINO compile the vocal network as one
+partition and avoids the `FastGelu` plugin TensorRT RTX could not find.
+TensorRT RTX loads the original rhythm graph. On OpenVINO and AMD GPU the
+rhythm graph floors L2 denominators at the smallest normal FP16 number (2⁻¹⁴)
 instead of 1e-12. This keeps the reciprocal finite for quiet bands after
 vocal subtraction. It can slightly change the output near silence.
 If a Windows ML provider rejects the rewritten graph, loading fails rather

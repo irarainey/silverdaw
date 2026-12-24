@@ -14,9 +14,10 @@ struct GpuProviderSpec
     std::optional<unsigned> vendor;
 };
 
+inline constexpr auto nvidiaProvider = "NvTensorRtRtxExecutionProvider";
 inline constexpr auto amdProvider = "AMDGPUExecutionProvider";
 inline constexpr auto webGpuProvider = "WebGpuExecutionProvider";
-inline constexpr std::array gpuProviders{GpuProviderSpec{"NvTensorRtRtxExecutionProvider", 0x10de},
+inline constexpr std::array gpuProviders{GpuProviderSpec{nvidiaProvider, 0x10de},
                                          GpuProviderSpec{amdProvider, 0x1002},
                                          GpuProviderSpec{"OpenVINOExecutionProvider", 0x8086},
                                          GpuProviderSpec{webGpuProvider, std::nullopt}};
@@ -28,6 +29,12 @@ inline const GpuProviderSpec* windowsMLGpuSpec(const juce::String& name)
     return nullptr;
 }
 
+struct WindowsMLAdapter
+{
+    unsigned vendor;
+    unsigned device;
+};
+
 struct WindowsMLProvider
 {
     juce::String name;
@@ -35,12 +42,23 @@ struct WindowsMLProvider
     bool installed = false;
     juce::String family;
     juce::String version;
+    juce::String catalogName;
+    WindowsMLAdapter adapter{};
 };
 
+struct WindowsMLProviderList
+{
+    std::vector<WindowsMLProvider> rows;
+    juce::String preferredProvider;
+
+    std::optional<WindowsMLProvider> select(const juce::String& requested) const;
+};
+
+juce::String canonicalProviderName(const juce::String& name);
+WindowsMLProviderList matchWindowsMLProviders(const std::vector<WindowsMLProvider>& providers,
+                                             const std::vector<WindowsMLAdapter>& adapters);
 std::vector<WindowsMLProvider> orderWindowsMLProviders(const std::vector<WindowsMLProvider>& providers);
-std::optional<WindowsMLProvider> selectWindowsMLProvider(const std::vector<WindowsMLProvider>& providers,
-                                                       const juce::String& requested);
-std::optional<std::vector<WindowsMLProvider>> findWindowsMLProviders();
+std::optional<WindowsMLProviderList> findWindowsMLProviders();
 std::optional<WindowsMLProvider> activateInstalledWindowsMLProvider(const juce::String& requested);
 bool installWindowsMLProvider(const juce::String& requested, const std::function<bool()>& cancelled);
 unsigned windowsMLGeneration() noexcept;

@@ -11,7 +11,7 @@ function stubSilverdaw(overrides: Record<string, unknown> = {}): void {
   vi.stubGlobal('window', {
     silverdaw: {
       prepareStemModels: vi.fn(async () => true),
-      getStemGpuStatus: vi.fn(async () => ({ available: true, name: 'Test GPU' })),
+      getStemGpuStatus: vi.fn(async () => ({ available: true, names: ['Test GPU'] })),
       getVocalPackState: vi.fn(async () => downloaded),
       getRhythmPackState: vi.fn(async () => downloaded),
       getStemModelInfo: vi.fn(async () => ({
@@ -39,7 +39,7 @@ describe('useStemModelManager', () => {
   it('refresh loads GPU status and model info', async () => {
     const mgr = useStemModelManager()
     await mgr.refresh()
-    expect(mgr.gpu.value).toEqual({ available: true, name: 'Test GPU' })
+    expect(mgr.gpu.value).toEqual({ available: true, names: ['Test GPU'] })
     expect(mgr.models.value.htdemucs?.directory).toBe('C:/models/htdemucs-ft')
     expect(mgr.models.value.htdemucs?.installed).toBe(false)
   })

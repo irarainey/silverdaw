@@ -27,7 +27,7 @@ import {
 } from '@/lib/stemSeparationState'
 import { stemBridgeHandlers } from '@/lib/bridge/handlers/stemHandlers'
 import { preparationMessage, prepareStemModels, waitForStemPreparation } from '@/lib/stems/stemModelPreparation'
-import type { StemPrefsDto } from '@shared/types'
+import type { StemGpuStatus, StemPrefsDto } from '@shared/types'
 
 // `send` returns false when the bridge is down; the flow now treats that as a
 // dispatch failure, so the default mock has to report success.
@@ -138,9 +138,9 @@ const api = {
   getStemModelDir: vi.fn(async () => 'C:\\models\\htdemucs-ft'),
   getStemPrefs: vi.fn(async (): Promise<StemPrefsDto> => PREFS),
   getStemGpuStatus: vi.fn(
-    async (): Promise<{ available: boolean; name: string | null }> => ({
+    async (): Promise<StemGpuStatus> => ({
       available: true,
-      name: 'Test GPU'
+      names: ['Test GPU']
     })
   ),
   // htdemucs backup
@@ -254,7 +254,7 @@ beforeEach(async () => {
   vi.stubGlobal('crypto', { randomUUID: () => 'job-123' })
   api.getStemModelDir.mockResolvedValue('C:\\models\\htdemucs-ft')
   api.getStemPrefs.mockResolvedValue(PREFS)
-  api.getStemGpuStatus.mockResolvedValue({ available: true, name: 'Test GPU' })
+  api.getStemGpuStatus.mockResolvedValue({ available: true, names: ['Test GPU'] })
   api.getStemModelState.mockResolvedValue(INSTALLED_STATE)
   api.getVocalPackState.mockResolvedValue(INSTALLED_STATE)
   api.getRhythmPackState.mockResolvedValue(INSTALLED_STATE)
@@ -355,6 +355,21 @@ describe('stem selection dialog', () => {
     await waitForStemPreparation()
     expect(api.prepareStemModels).toHaveBeenCalledOnce()
     expect(pushInfo).toHaveBeenCalledWith(expect.stringContaining('Intel OpenVINO'))
+  })
+
+  it('Automatic ignores downloads for the integrated GPU on a hybrid laptop', async () => {
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider: 'auto' })
+    await loadStemQualityPreference()
+    await waitForStemPreparation()
+    api.prepareStemModels.mockClear()
+    const preferredProvider = 'NvTensorRtRtxExecutionProvider'
+    const name = 'OpenVINOExecutionProvider'
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({
+      preferredProvider, providers: [{ name, installed: false, download: 'installing' }]
+    })
+    expect(preparationMessage.value).toBe('')
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ preferredProvider, providers: [{ name, installed: true }] })
+    expect(api.prepareStemModels).not.toHaveBeenCalled()
   })
 
   it('Automatic waits for a vendor install but not a concurrent WebGPU download', async () => {
@@ -590,7 +605,7 @@ describe('stem selection dialog', () => {
 
   it('dispatches useGpu=false when Automatic detects no GPU', async () => {
     api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider: 'auto' })
-    api.getStemGpuStatus.mockResolvedValue({ available: false, name: null })
+    api.getStemGpuStatus.mockResolvedValue({ available: false, names: [] })
     await startClipSeparation()
 
     expect(sendMock).toHaveBeenCalledWith(
@@ -600,7 +615,7 @@ describe('stem selection dialog', () => {
   })
 
   it('does not substitute the CPU for an unavailable named Windows ML provider', async () => {
-    api.getStemGpuStatus.mockResolvedValue({ available: false, name: null })
+    api.getStemGpuStatus.mockResolvedValue({ available: false, names: [] })
     await startClipSeparation()
     expect(sendMock).not.toHaveBeenCalled()
     expect(stemSeparationFailure.value).toBeTruthy()

@@ -13,7 +13,7 @@ enum class RoformerPack
     Rhythm
 };
 
-enum class RoformerGpu { DirectML, OpenVINO, AMD };
+enum class RoformerGpu { DirectML, OpenVINO, AMD, TensorRT };
 
 // Size only identifies a candidate. The session loader verifies the full graph before rewriting.
 std::optional<RoformerPack> roformerPackCandidate(const juce::File& file);

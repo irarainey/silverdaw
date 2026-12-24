@@ -18,12 +18,15 @@ const transport = useTransportStore()
 
 const installed = computed(() => status.value?.providers.filter(row => row.installed) ?? [])
 const available = computed(() => status.value?.providers.filter(row => !row.installed) ?? [])
-const preferred = computed(() => automaticProvider(status.value?.providers ?? []))
+const preferred = computed(() => automaticProvider(status.value))
 const recommended = computed(() => preferred.value?.installed ? undefined : preferred.value)
 const automaticHint = computed(() => {
   if (status.value?.error) return ''
   if (preferred.value?.installed) return `Prefers ${labels[preferred.value.name]}`
-  return recommended.value ? `Uses DirectML until you install ${labels[recommended.value.name]}` : 'Uses DirectML'
+  if (recommended.value) return `Uses DirectML until you install ${labels[recommended.value.name]}`
+  return status.value?.preferredProvider
+    ? `Uses DirectML · ${labels[status.value.preferredProvider]} unavailable`
+    : 'Uses DirectML'
 })
 const choices = computed(() => [
   { name: 'auto', hint: automaticHint.value },
@@ -78,12 +81,20 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
       >
       <span class="font-medium text-zinc-200">Use GPU acceleration for stem separation</span>
     </label>
-    <p
-      v-if="gpu.available && gpu.name"
-      class="mt-2 ml-7 text-xs text-zinc-300"
+    <div
+      v-if="gpu.available && gpu.names.length"
+      class="mt-2 ml-7 flex items-baseline gap-1 text-xs text-zinc-300"
     >
-      Detected: <span class="text-sm font-semibold text-zinc-100">{{ gpu.name }}</span>
-    </p>
+      Detected:
+      <ul class="min-w-0 text-sm font-semibold text-zinc-100">
+        <li
+          v-for="name in gpu.names"
+          :key="name"
+        >
+          {{ name }}
+        </li>
+      </ul>
+    </div>
     <p
       v-else-if="!gpu.available"
       class="mt-2 ml-7 text-xs text-zinc-400"

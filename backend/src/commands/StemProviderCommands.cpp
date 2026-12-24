@@ -12,7 +12,7 @@ namespace silverdaw
 #ifdef SILVERDAW_WINDOWS_ML
 StemProviderDownloads::Cancellation StemProviderDownloads::start(const juce::String& name)
 {
-    const auto offered = stems::selectWindowsMLProvider(providers, name);
+    const auto offered = providers.select(name);
     if (!offered || offered->name != name || offered->installed || active.count(name)) return {};
     failed.removeString(name);
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
@@ -33,9 +33,9 @@ void StemProviderDownloads::finish(const juce::String& name, const std::optional
     // Another worker's catalogue snapshot can predate a successful install. Merge only our row.
     if (result && result->installed)
     {
-        for (auto& row : providers)
+        for (auto& row : providers.rows)
             if (row.name == name) row = *result;
-        providers = stems::orderWindowsMLProviders(providers);
+        providers.rows = stems::orderWindowsMLProviders(providers.rows);
     }
     else if (!it->second->load())
         failed.add(name);
@@ -56,7 +56,9 @@ void report(BridgeServer& bridge, const juce::String& error = {})
     auto* status = new juce::DynamicObject();
     juce::Array<juce::var> rows;
 #ifdef SILVERDAW_WINDOWS_ML
-    for (const auto& provider : downloads.providers)
+    if (downloads.providers.preferredProvider.isNotEmpty())
+        status->setProperty("preferredProvider", downloads.providers.preferredProvider);
+    for (const auto& provider : downloads.providers.rows)
     {
         auto* row = new juce::DynamicObject();
         row->setProperty("name", provider.name);
@@ -80,7 +82,7 @@ void queryProviders(BridgeServer& bridge)
     querying = false;
     downloads.failed.clear();
     if (providers) downloads.providers = std::move(*providers);
-    else downloads.providers.clear();
+    else downloads.providers = {};
     report(bridge, providers ? "" : "Could not check Windows ML providers. Try again.");
 }
 
@@ -91,7 +93,7 @@ void installProvider(BridgeServer& bridge, const juce::String& name, const StemP
     stems::installWindowsMLProvider(name, stopped);
     const auto providers = stems::findWindowsMLProviders();
     const std::scoped_lock lock(requestMutex);
-    downloads.finish(name, providers ? stems::selectWindowsMLProvider(*providers, name) : std::nullopt);
+    downloads.finish(name, providers ? providers->select(name) : std::nullopt);
     report(bridge);
 }
 #endif

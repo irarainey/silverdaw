@@ -304,13 +304,13 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
       logMain(
         'INFO ',
         'stems',
-        `GPU probe: available=${status.available} name=${status.name ?? '-'} count=${Array.isArray(devices) ? devices.length : 0} ` +
+        `GPU probe: available=${status.available} name=${status.names.join(', ') || '-'} count=${Array.isArray(devices) ? devices.length : 0} ` +
           `durationMs=${(performance.now() - started).toFixed(1)} devices=${JSON.stringify(devices ?? [])}`
       )
       return status
     } catch (err) {
       logMain('WARN ', 'stems', `GPU probe failed durationMs=${(performance.now() - started).toFixed(1)}`, err)
-      return { available: false, name: null }
+      return { available: false, names: [] }
     }
   })
 }

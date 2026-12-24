@@ -96,7 +96,7 @@ int runStemModelPreparation(bool verify)
     if (requested != "auto" && !windowsMLGpuSpec(requested)) return 1;
     const auto providers = findWindowsMLProviders();
     if (!providers) return 1;
-    const auto selected = selectWindowsMLProvider(*providers, requested);
+    const auto selected = providers->select(requested);
     if (!selected || !selected->installed) return requested == "auto" ? 0 : 1;
     if (selected->name != amdProvider) return 0;
 

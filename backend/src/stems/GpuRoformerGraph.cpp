@@ -416,6 +416,18 @@ std::string detail::optimiseRoformerGraph(std::string_view model, RoformerPack p
 
 namespace
 {
+const char* graphProviderName(RoformerGpu gpu)
+{
+    switch (gpu)
+    {
+        case RoformerGpu::DirectML: return "DirectML";
+        case RoformerGpu::OpenVINO: return "OpenVINO";
+        case RoformerGpu::AMD: return "AMD";
+        case RoformerGpu::TensorRT: return "TensorRT RTX";
+    }
+    throw std::logic_error("Unknown RoFormer GPU provider");
+}
+
 std::string readVerifiedGraph(const juce::File& file, const Export& spec, const StemCancelFn& shouldCancel)
 {
     throwIfStemCancelled(shouldCancel);
@@ -454,8 +466,7 @@ std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::Se
 {
     const auto& spec = pack == RoformerPack::Vocals ? vocalExport : rhythmExport;
     const bool directML = gpu == RoformerGpu::DirectML;
-    const auto* provider = directML ? "DirectML" : (gpu == RoformerGpu::AMD ? "AMD" : "OpenVINO");
-    const auto label = juce::String(provider) + " " + spec.name + " graph";
+    const auto label = juce::String(graphProviderName(gpu)) + " " + spec.name + " graph";
     const auto model = [&]
     {
         const StemStepTimer timer(jobId, "gpu-graph",
@@ -476,7 +487,7 @@ std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::Se
     {
         auto local = options.Clone();
         // Keep ORT from fusing the standard operations back into vendor extensions.
-        if (gpu == RoformerGpu::AMD) local.SetGraphOptimizationLevel(ORT_DISABLE_ALL);
+        if (gpu == RoformerGpu::AMD || gpu == RoformerGpu::TensorRT) local.SetGraphOptimizationLevel(ORT_DISABLE_ALL);
         if (pack == RoformerPack::Vocals)
             local.AddConfigEntry(kOrtSessionOptionsModelExternalInitializersFileFolderPath,
                                  file.getParentDirectory().getFullPathName().toRawUTF8());

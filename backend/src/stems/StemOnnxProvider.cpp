@@ -173,6 +173,21 @@ bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options,
 #endif
 } // namespace
 
+#ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+std::optional<stems::RoformerGpu> StemOnnxProvider::roformerRewrite(stems::RoformerPack pack) const
+{
+    if (isDirectML()) return stems::RoformerGpu::DirectML;
+#ifdef SILVERDAW_WINDOWS_ML
+    if (windowsML == "OpenVINOExecutionProvider") return stems::RoformerGpu::OpenVINO;
+    // TensorRT RTX cannot import the vocal export's Microsoft FastGelu nodes.
+    if (windowsML == stems::nvidiaProvider && pack == stems::RoformerPack::Vocals) return stems::RoformerGpu::TensorRT;
+#else
+    juce::ignoreUnused(pack);
+#endif
+    return std::nullopt;
+}
+#endif
+
 bool StemOnnxProvider::canPreloadRhythm(bool directMLMemoryRetry) const
 {
     if (!singleGpuModel(directMLMemoryRetry))
@@ -197,19 +212,36 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
     }
 
     const auto& name = selected->name;
-    if (registered != name)
+    if (registered != selected->catalogName)
     {
         if (registered.isNotEmpty())
         {
             env.UnregisterExecutionProviderLibrary(registered.toRawUTF8());
             registered.clear();
         }
-        env.RegisterExecutionProviderLibrary(name.toRawUTF8(), selected->library.toWideCharPointer());
-        registered = name;
+        env.RegisterExecutionProviderLibrary(selected->catalogName.toRawUTF8(), selected->library.toWideCharPointer());
+        registered = selected->catalogName;
     }
-    for (const auto& device : env.GetEpDevices())
+    const auto devices = env.GetEpDevices();
+    const Ort::ConstEpDevice* best = nullptr;
+    for (const auto& device : devices)
     {
-        if (name != device.EpName() || device.Device().Type() != OrtHardwareDeviceType_GPU) continue;
+        if (name != stems::canonicalProviderName(device.EpName()) || device.Device().Type() != OrtHardwareDeviceType_GPU)
+            continue;
+        const auto hardware = device.Device();
+        if (hardware.VendorId() == selected->adapter.vendor && hardware.DeviceId() == selected->adapter.device)
+        {
+            best = &device;
+            break;
+        }
+        // Some providers expose only a generic GPU without PCI IDs.
+        if (!best && (hardware.VendorId() == 0 || hardware.VendorId() == selected->adapter.vendor ||
+                      name == stems::webGpuProvider))
+            best = &device;
+    }
+    if (best)
+    {
+        const auto& device = *best;
         configureCpuOptions(options);
         options.DisableMemPattern();
         options.SetExecutionMode(ORT_SEQUENTIAL);
@@ -256,7 +288,7 @@ void checkWindowsMLAssignment(const Ort::Session& session, const juce::String& m
     for (const auto& graph : session.GetEpGraphAssignmentInfo())
     {
         const auto nodes = graph.GetNodes();
-        if (provider == juce::String(graph.GetEpName()))
+        if (provider == stems::canonicalProviderName(juce::String(graph.GetEpName())))
         {
             ++partitions;
             gpu += nodes.size();

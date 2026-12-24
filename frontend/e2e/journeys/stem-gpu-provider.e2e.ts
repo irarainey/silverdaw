@@ -9,20 +9,22 @@ import { startNewProject } from '../helpers/startup'
 async function openGpuPreferences(
   { page, electronApp }: SilverdawApp,
   providers: StemProviderStatus['providers'],
-  holdDownloads = false
+  holdDownloads = false,
+  preferredProvider?: StemProviderStatus['preferredProvider']
 ) {
   await startNewProject(page)
-  await electronApp.evaluate(({ ipcMain }, channel) => {
+  const names = preferredProvider ? ['Intel(R) Graphics', 'NVIDIA GeForce RTX 5070 Ti Laptop GPU'] : ['Test graphics']
+  await electronApp.evaluate(({ ipcMain }, { channel, names }) => {
     ipcMain.removeHandler(channel)
-    ipcMain.handle(channel, () => ({ available: true, name: 'Test graphics' }))
-  }, IPC.stems.getGpuStatus)
+    ipcMain.handle(channel, () => ({ available: true, names }))
+  }, { channel: IPC.stems.getGpuStatus, names })
 
   // A provider install affects Windows outside the test profile. Only simulate catalogue messages.
-  const catalogue = await page.evaluateHandle(({ providers, holdDownloads }) => {
+  const catalogue = await page.evaluateHandle(({ providers, holdDownloads, preferredProvider }) => {
     const send = WebSocket.prototype.send
     let socket: WebSocket
     function report() {
-      const data = JSON.stringify({ type: 'STEM_PROVIDER_STATUS', payload: { providers } })
+      const data = JSON.stringify({ type: 'STEM_PROVIDER_STATUS', payload: { providers, preferredProvider } })
       queueMicrotask(() => socket.dispatchEvent(new MessageEvent('message', { data })))
     }
     WebSocket.prototype.send = function (data) {
@@ -38,7 +40,7 @@ async function openGpuPreferences(
       report()
     }
     return { providers, report }
-  }, { providers, holdDownloads })
+  }, { providers, holdDownloads, preferredProvider })
 
   const dialog = page.getByRole('dialog', { name: 'Preferences' })
   const open = async () => {
@@ -111,6 +113,32 @@ test('Stems recommends Windows ML above DirectML on a new machine', async ({ sil
   await expect(gpu).toContainText('Prefers AMD GPU')
   await expect(gpu.getByRole('radio', { name: 'AMD GPU' })).toBeChecked()
   await expect(gpu.getByText('Recommended')).toHaveCount(0)
+})
+
+test('Automatic follows the high-performance GPU even when Intel is listed and installed first', async ({ silverdaw }) => {
+  const { dialog, gpu, catalogue } = await openGpuPreferences(silverdaw, [
+    { name: 'OpenVINOExecutionProvider', installed: true }
+  ], false, 'NvTensorRtRtxExecutionProvider')
+  const intel = dialog.getByText('Intel(R) Graphics', { exact: true })
+  const nvidia = dialog.getByText('NVIDIA GeForce RTX 5070 Ti Laptop GPU', { exact: true })
+  await expect(intel).toBeVisible()
+  await expect(nvidia).toBeVisible()
+  const first = await intel.boundingBox()
+  const second = await nvidia.boundingBox()
+  if (!first || !second) throw new Error('Expected both detected GPUs')
+  expect(second.y).toBeGreaterThanOrEqual(first.y + first.height)
+  await expect(gpu).toContainText('Uses DirectML · NVIDIA TensorRT RTX unavailable')
+  await expect(gpu.getByRole('radio', { name: 'Intel OpenVINO' })).toBeEnabled()
+  await expect(gpu.getByRole('button', { name: /Install NVIDIA/ })).toHaveCount(0)
+  await catalogue.evaluate(({ providers, report }) => {
+    providers.push({ name: 'NvTensorRtRtxExecutionProvider', installed: false })
+    report()
+  })
+  await expect(gpu).toContainText('Uses DirectML until you install NVIDIA TensorRT RTX')
+  await expect(gpu.getByText('Recommended')).toBeVisible()
+  await gpu.getByRole('button', { name: 'Install NVIDIA TensorRT RTX' }).click()
+  await expect(gpu).toContainText('Prefers NVIDIA TensorRT RTX')
+  await expect(gpu.getByRole('radio', { name: 'NVIDIA TensorRT RTX' })).toBeChecked()
 })
 
 test('The status bar shows compilation after Preferences closes, but not during checks', async ({ silverdaw }) => {

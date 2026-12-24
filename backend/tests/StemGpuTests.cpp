@@ -40,12 +40,52 @@ void testStemGpuSessionRetention()
 }
 
 #ifdef SILVERDAW_WINDOWS_ML
+void testTensorRtVocalGraph()
+{
+    StemOnnxProvider provider;
+    provider.usesGpu = true;
+    provider.windowsML = stems::nvidiaProvider;
+    const auto gpu = provider.roformerRewrite(stems::RoformerPack::Vocals);
+    require(gpu && !provider.roformerRewrite(stems::RoformerPack::Rhythm),
+            "only the NVIDIA vocal export needs the standard graph");
+
+    // The pinned export uses single-input com.microsoft::FastGelu (no bias).
+    juce::MemoryOutputStream graph;
+    require(juce::Base64::convertFromBase64(graph,
+        "CAo6WworCgF4EgF5GgpGYXN0R2VsdV8wIghGYXN0R2VsdToNY29tLm1pY3Jvc29mdBIKdm9jYWxfZ2VsdVoPCgF4EgoKCAgBEgQK"
+        "AggGYg8KAXkSCgoICAESBAoCCAZCBAoAEBdCEQoNY29tLm1pY3Jvc29mdBAB"), "decode FastGelu fixture");
+    const std::string_view source{static_cast<const char*>(graph.getData()), graph.getDataSize()};
+    const auto model = stems::detail::optimiseRoformerGraph(source, stems::RoformerPack::Vocals, *gpu);
+    require(model.find("FastGelu") == std::string::npos, "TensorRT must not need a FastGelu plugin");
+
+    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "vocal-gelu");
+    Ort::SessionOptions options;
+    options.SetGraphOptimizationLevel(ORT_DISABLE_ALL);
+    const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    const int64_t shape[]{6};
+    float data[]{-3.0f, -1.0f, -0.1f, 0.0f, 0.5f, 2.0f};
+    const auto input = Ort::Value::CreateTensor<float>(memory, data, 6, shape, 1);
+    const auto run = [&](std::string_view bytes)
+    {
+        Ort::Session session(env, bytes.data(), bytes.size(), options);
+        const char* x = "x";
+        const char* y = "y";
+        const auto output = session.Run(Ort::RunOptions{}, &x, &input, 1, &y, 1);
+        const auto* values = output[0].GetTensorData<float>();
+        return std::vector<float>(values, values + 6);
+    };
+    const auto expected = run(source);
+    const auto actual = run(model);
+    for (size_t i = 0; i < actual.size(); ++i)
+        requireNear(actual[i], expected[i], 1e-6, "preserve FastGelu's tanh approximation");
+}
+
 void testParallelProviderDownloads()
 {
     StemProviderDownloads downloads;
     stems::WindowsMLProvider amd{stems::amdProvider, {}, false, {}};
     stems::WindowsMLProvider webGpu{stems::webGpuProvider, {}, false, {}};
-    downloads.providers = {amd, webGpu};
+    downloads.providers.rows = {amd, webGpu};
     const auto first = downloads.start(amd.name);
     const auto second = downloads.start(webGpu.name);
     require(first && second && !downloads.start(amd.name) && !downloads.start("OpenVINOExecutionProvider"),
@@ -59,13 +99,13 @@ void testParallelProviderDownloads()
     downloads.finish(webGpu.name, webGpu);
     downloads.finish(amd.name, std::nullopt);
     require(downloads.failed.contains(amd.name) && !downloads.start(webGpu.name) &&
-                downloads.providers.front().name == webGpu.name && downloads.providers.front().installed,
+                downloads.providers.rows.front().name == webGpu.name && downloads.providers.rows.front().installed,
             "a later failure does not undo the other installation");
     require(downloads.start(amd.name) && downloads.failed.isEmpty(), "retry clears the row error");
     amd.installed = true;
     downloads.finish(amd.name, amd);
-    require(downloads.active.empty() && downloads.providers.front().name == amd.name &&
-                downloads.providers.back().installed, "completion order must not change automatic priority");
+    require(downloads.active.empty() && downloads.providers.rows.front().name == amd.name &&
+                downloads.providers.rows.back().installed, "completion order must not change automatic priority");
 }
 
 void testWindowsMLProviderSelection()
@@ -76,20 +116,45 @@ void testWindowsMLProviderSelection()
     const stems::WindowsMLProvider ready{"OpenVINOExecutionProvider", {}, true, {}};
     const stems::WindowsMLProvider amd{"AMDGPUExecutionProvider", {}, true, {}};
     const stems::WindowsMLProvider duplicate{"OpenVINOExecutionProvider", {}, false, {}};
-    const auto rows = stems::orderWindowsMLProviders({npu, missing, webGpu, duplicate, ready, amd});
-    require(rows.size() == 4 && rows.front().name == amd.name, "list compatible providers once in priority order");
-    const auto offer = stems::selectWindowsMLProvider(rows, missing.name);
+    const auto list = stems::matchWindowsMLProviders({npu, missing, webGpu, duplicate, ready, amd},
+                                                    {{0x1002, 1}, {0x8086, 2}, {0x10de, 3}});
+    require(list.rows.size() == 4 && list.rows.front().name == amd.name, "list compatible providers once in priority order");
+    const auto offer = list.select(missing.name);
     require(offer && !offer->installed, "offer a download even when another provider is installed");
-    const auto chosen = stems::selectWindowsMLProvider(rows, ready.name);
+    const auto chosen = list.select(ready.name);
     require(chosen && chosen->name == ready.name && chosen->installed, "use an installed provider before a download");
-    const auto automatic = stems::selectWindowsMLProvider(rows, "auto");
+    const auto automatic = list.select("auto");
     require(automatic && automatic->name == amd.name, "automatic prefers installed providers");
-    const auto explicitWebGpu = stems::selectWindowsMLProvider(rows, webGpu.name);
-    require(explicitWebGpu && explicitWebGpu->installed && !stems::selectWindowsMLProvider({webGpu}, "auto"),
+    const auto explicitWebGpu = list.select(webGpu.name);
+    require(explicitWebGpu && explicitWebGpu->installed && !stems::WindowsMLProviderList{{webGpu}}.select("auto"),
             "WebGPU is selectable alongside a vendor provider but never replaces Automatic's DirectML fallback");
-    require(!stems::selectWindowsMLProvider({missing}, "auto") &&
-            !stems::selectWindowsMLProvider({amd}, ready.name) && !stems::selectWindowsMLProvider(rows, "directml"),
+    require(!stems::WindowsMLProviderList{{missing}}.select("auto") &&
+            !stems::WindowsMLProviderList{{amd}}.select(ready.name) && !list.select("directml"),
             "do not substitute another Windows ML provider or trigger a download");
+}
+
+void testHybridGpuProviderSelection()
+{
+    const std::vector<stems::WindowsMLAdapter> adapters{{0x10de, 1}, {0x8086, 2}};
+    const stems::WindowsMLProvider intel{"OpenVINOExecutionProvider", {}, true};
+    stems::WindowsMLProvider nvidia{"NvTensorRTRTXExecutionProvider", {}, false};
+    const auto missing = stems::matchWindowsMLProviders({intel}, adapters);
+    require(missing.preferredProvider == stems::nvidiaProvider && !missing.select("auto") &&
+                !missing.select(stems::nvidiaProvider), "use DirectML without inventing an NVIDIA download");
+    const auto available = stems::matchWindowsMLProviders({intel, nvidia}, adapters);
+    const auto offer = available.select(stems::nvidiaProvider);
+    require(offer && !offer->installed && offer->catalogName == nvidia.name && !available.select("auto"),
+            "preserve the catalogue spelling for NVIDIA installation without choosing integrated graphics");
+    nvidia.installed = true;
+    const auto installed = stems::matchWindowsMLProviders({intel, nvidia, {stems::nvidiaProvider}}, adapters);
+    const auto automatic = installed.select("auto");
+    const auto manual = installed.select(intel.name);
+    require(installed.rows.size() == 2 && automatic && automatic->name == stems::nvidiaProvider &&
+                automatic->adapter.device == 1 && manual && manual->adapter.device == 2,
+            "choose the high-performance adapter and keep explicit Intel selection available");
+    const auto intelOnly = stems::matchWindowsMLProviders({intel, nvidia}, {adapters.back()});
+    require(intelOnly.rows.size() == 1 && intelOnly.select("auto") && !intelOnly.select(stems::nvidiaProvider),
+            "keep single-GPU selection and exclude providers with no matching adapter");
 }
 #endif
 
@@ -150,8 +215,10 @@ void addStemGpuTests(std::vector<TestCase>& tests)
 {
     tests.push_back({"stem GPU session retention follows the active adapter", testStemGpuSessionRetention});
 #ifdef SILVERDAW_WINDOWS_ML
+    tests.push_back({"stem TensorRT vocal graph preserves FastGelu without a plugin", testTensorRtVocalGraph});
     tests.push_back({"stem Windows ML downloads finish and cancel independently", testParallelProviderDownloads});
     tests.push_back({"stem Windows ML selects an installed GPU provider before offering downloads", testWindowsMLProviderSelection});
+    tests.push_back({"stem Windows ML hybrid GPUs follow the high-performance adapter", testHybridGpuProviderSelection});
 #endif
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
     tests.push_back({"stem AMD vocal masks match single and overlapping predictions", testAmdVocalMasks});
