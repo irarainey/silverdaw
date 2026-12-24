@@ -3,6 +3,15 @@
   "private": true,
   "packageManager": "pnpm@12.16.1",
   "scripts": {
+    "lint:frontend": "pnpm --dir frontend run lint",
+    "typecheck:frontend": "pnpm --dir frontend run typecheck",
+    "test:frontend": "pnpm --dir frontend run test",
+    "check:frontend": "pnpm run lint:frontend && pnpm run typecheck:frontend && pnpm run test:frontend",
+    "lint:backend": "pwsh -NoProfile -File scripts\\Invoke-BackendCheck.ps1 Lint",
+    "test:backend": "pwsh -NoProfile -File scripts\\Invoke-BackendCheck.ps1 Test",
+    "check:backend": "pnpm run lint:backend && pnpm run test:backend",
+    "build:backend": "pwsh -NoProfile -File scripts\\Invoke-BackendCheck.ps1 Build",
+    "lint:e2e": "pnpm --dir frontend exec eslint e2e playwright.config.ts",
     "test:e2e": "pnpm --dir frontend run test:e2e"
   }
 }

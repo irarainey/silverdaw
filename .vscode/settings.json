@@ -86,8 +86,6 @@
   "C_Cpp.autocomplete": "disabled",
   "C_Cpp.errorSquiggles": "disabled",
   "C_Cpp.formatting": "disabled",
-  // Use the clangd bundled with Visual Studio 2026 so it matches the MSVC toolchain.
-  "clangd.path": "C:\\Program Files\\Microsoft Visual Studio\\18\\Professional\\VC\\Tools\\Llvm\\x64\\bin\\clangd.exe",
   // Tell clangd where the build dir with compile_commands.json lives. Only the
   // Ninja tree emits one — the Visual Studio generator used for
   // `backend/build` does not — so point at `backend/build-release`, the same

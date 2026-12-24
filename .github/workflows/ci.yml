@@ -24,8 +24,8 @@
 #
 # The tiers are separate jobs so a failure names itself in the checks list —
 # "Backend clang-tidy" is a more useful red than a single monolithic "CI" — and
-# so the independent ones run in parallel. Only `e2e` has to wait, because it
-# runs the backend the `backend` job built.
+# so the selected tiers run in parallel. `e2e` also waits for the backend
+# build, even when the PR doesn't need native tests.
 
 name: CI
 
@@ -55,8 +55,47 @@ env:
   CLANG_TIDY_VERSION: "22.1.8"
 
 jobs:
+  changes:
+    name: Select checks
+    runs-on: windows-2022
+    timeout-minutes: 5
+    outputs:
+      lint: ${{ steps.select.outputs.lint }}
+      typecheck: ${{ steps.select.outputs.typecheck }}
+      vitest: ${{ steps.select.outputs.vitest }}
+      ctest: ${{ steps.select.outputs.ctest }}
+      build_tests: ${{ steps.select.outputs.build_tests }}
+      tidy: ${{ steps.select.outputs.tidy }}
+      e2e: ${{ steps.select.outputs.e2e }}
+    steps:
+      # The PR merge commit and its parents give us the complete change
+      # against the base, including for forks, without fetching all history.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select checks for this run
+        id: select
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          RUN_E2E: ${{ inputs.run_e2e }}
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            .\scripts\Select-CiChecks.ps1 -Full -SkipE2e:($env:RUN_E2E -eq 'false') >> $env:GITHUB_OUTPUT
+          } else {
+            # Treat moves as deletion + addition so both areas are checked.
+            if (-not $env:BASE_SHA) { throw 'Missing pull request base commit.' }
+            $paths = @(git -c core.quotePath=false diff --no-renames --name-only $env:BASE_SHA HEAD --)
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the pull request changes.' }
+            .\scripts\Select-CiChecks.ps1 -Paths $paths >> $env:GITHUB_OUTPUT
+          }
+
   frontend:
     name: Frontend lint, typecheck and unit tests
+    needs: changes
+    if: needs.changes.outputs.lint == 'true' || needs.changes.outputs.typecheck == 'true' || needs.changes.outputs.vitest == 'true'
     runs-on: windows-2022
     timeout-minutes: 30
     defaults:
@@ -90,16 +129,21 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Lint
+        if: needs.changes.outputs.lint == 'true'
         run: pnpm lint
 
       - name: Typecheck
+        if: needs.changes.outputs.typecheck == 'true'
         run: pnpm typecheck
 
       - name: Unit tests
+        if: needs.changes.outputs.vitest == 'true'
         run: pnpm test
 
   backend:
     name: Backend build and unit tests
+    needs: changes
+    if: needs.changes.outputs.build_tests == 'true' || needs.changes.outputs.e2e == 'true'
     runs-on: windows-2022
     timeout-minutes: 60
     defaults:
@@ -128,10 +172,8 @@ jobs:
           restore-keys: cmake-deps-vs-windows-2022-
 
       # Visual Studio generator, matching .vscode/settings.json and the
-      # developer guide. CMake locates MSVC itself for this generator, so no
-      # developer shell is required here. This is the multi-config Debug tree;
-      # release packaging uses a separate Ninja tree. Tests default to OFF,
-      # hence the explicit switch.
+      # developer guide. Leave the test harness and probes out of builds
+      # that only supply the backend for Playwright.
       #
       # The retry makes a stale dependency cache self-healing. Scoping the key
       # to the image stops the known cross-image case, but a Visual Studio
@@ -140,11 +182,12 @@ jobs:
       # Discarding the tree and configuring again turns that into a slower green
       # run instead of a baffling red one.
       - name: Configure
+        env:
+          BUILD_TESTS: ${{ needs.changes.outputs.build_tests == 'true' && 'ON' || 'OFF' }}
         run: |
           $configure = {
-            cmake -S backend -B backend/build `
-              -G "Visual Studio 17 2022" `
-              -DSILVERDAW_BUILD_TESTS=ON
+            pwsh -NoProfile -File scripts/Invoke-DevShell.ps1 `
+              "cmake -S backend -B backend/build -G 'Visual Studio 17 2022' -DSILVERDAW_BUILD_TESTS=$env:BUILD_TESTS"
           }
           & $configure
           if ($LASTEXITCODE -ne 0) {
@@ -155,7 +198,7 @@ jobs:
           }
 
       - name: Build
-        run: cmake --build backend/build --config Debug --parallel
+        run: pwsh -NoProfile -File scripts/Invoke-DevShell.ps1 "cmake --build backend/build --config Debug --parallel"
 
       # Two native tests drive the transport — one seeks and reads the
       # playhead back, the other asserts `play()` reaches `isPlaying()`. Neither
@@ -164,10 +207,12 @@ jobs:
       # hardware. Without this they fail, and they are worth keeping honest
       # rather than skipping.
       - name: Install a virtual audio device
+        if: needs.changes.outputs.ctest == 'true'
         run: pwsh -NoProfile -File scripts/Install-VirtualAudioDevice.ps1
 
       - name: Unit tests
-        run: ctest --test-dir backend/build --build-config Debug --output-on-failure
+        if: needs.changes.outputs.ctest == 'true'
+        run: pwsh -NoProfile -File scripts/Invoke-DevShell.ps1 "ctest --test-dir backend/build --build-config Debug --output-on-failure"
 
       # Handed to the e2e job so it runs the binary this job proved, and so the
       # backend is built once rather than twice. The directory is otherwise
@@ -178,6 +223,7 @@ jobs:
       # is around 840 MB, which would dominate the run in upload and download
       # time for a tier that never reads it.
       - name: Upload the backend build
+        if: needs.changes.outputs.e2e == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: backend-debug
@@ -190,6 +236,8 @@ jobs:
 
   backend-lint:
     name: Backend linting
+    needs: changes
+    if: needs.changes.outputs.tidy == 'true'
     runs-on: windows-2022
     timeout-minutes: 60
     defaults:
@@ -262,8 +310,8 @@ jobs:
 
   e2e:
     name: End-to-end journeys
-    needs: backend
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_e2e }}
+    needs: [changes, backend]
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: windows-2022
     timeout-minutes: 60
     defaults:

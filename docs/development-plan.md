@@ -1026,11 +1026,10 @@ installation, certificate-trust changes, commits or tags.
 ## 1. Product Scope
 
 A Windows desktop DAW with an Electron frontend and a JUCE audio backend, aimed
-at bedroom DJs, producers, and mixers who want to create mixes and mashups
-easily. It is a studio creation tool, not a live-performance instrument. Focused
-on:
+at bedroom DJs, producers, and mixers. It is a studio creation tool, not a
+live-performance instrument. Focused on:
 
-- Remixing and mashup production
+- Remixes, mashups, and sample-based music
 - Sample and loop-based workflows
 - Stem separation and harmonic matching
 - Fast import-to-arrangement pipeline
@@ -1329,8 +1328,6 @@ and licences.
 - [Import, timing and file layout](developer-guide.md#stem-import-and-placement)
 - [Cleanup and reverb reduction](developer-guide.md#stem-cleanup)
 - [Timing and diagnostic logs](developer-guide.md#stem-diagnostics)
-
-**Future option:** an experimental six-stem model adding guitar and piano.
 
 ---
 
@@ -2216,10 +2213,9 @@ persists the open lane order and heights.
 - **Tile images:** library tiles can show embedded cover art or a fallback icon; this is toggleable via the persisted `uiStore.showLibraryTileImages` preference. The fallback is styled **per kind** when no cover shows (an original source: sky music-note on a sky tint; a stem: teal layers icon on a teal tint; a saved sample: indigo bars icon on an indigo tint), plus the persistent stem / sample corner badge. A tile's right-click menu manages its cover art: **Update Image…** (pick a new image, copied into the project's `covers/` dir as a per-item `coverArtOverride` shown on that tile only), **Remove Image** / **Restore Image** (a per-item `coverArtHidden` display flag that suppresses the cover without deleting the shared media-store image). Both are per-item, persisted in the project, and never mutate the GUID-keyed shared media store. List view is deferred to Phase 8.
 - **Inline rename:** single-click the name on any library tile (or pick **Rename…** from the right-click menu) edits it inline. Saved clips inherit a sensible default name from their source + offset.
 - **Vertical scroll:** Library tiles scroll within the panel.
-- **Future Library browsing:** Phase 8 covers user-defined tags stored on
-  Library items, filtering by those tags and sorting by name, BPM, duration
-  or date added.
-- **Library item information dialog:** pick **Show information** from a library tile's right-click context menu (double-clicking the tile opens the Clip Editor instead) → opens a non-blocking dialog with file path, decoded cache path, sample rate, channel count, duration, detected BPM / key, embedded metadata (artist / title / cover art), the item type (source / stem / sample / clip), provenance labels (**Separated from** for stems, **Saved from** for samples, **Source** for clips / other items), and a list of every track on the timeline where this file is currently placed. Tag editing and jump-to-clip links are Phase 8 polish.
+- **Future Library browsing:** filtering by user-defined tags and sorting by
+  name, BPM, duration or date added are separate from editing tags in Phase 8.
+- **Library item information dialog:** pick **Show information** from a library tile's right-click context menu (double-clicking the tile opens the Clip Editor instead) → opens a non-blocking dialog with file path, decoded cache path, sample rate, channel count, duration, detected BPM / key, embedded metadata (artist / title / cover art), the item type (source / stem / sample / clip), provenance labels (**Separated from** for stems, **Saved from** for samples, **Source** for clips / other items), and a list of every track on the timeline where this file is currently placed.
 - Rendered in Vue (panel) + Pixi (waveform thumbnails); no Pixi for the list cards.
 
 ### 7.13 Project Save / Load
@@ -3422,7 +3418,7 @@ detected BPM/key, warp, region selection, and a tag-aware library.
 - [x] Warped timeline clips and warped saved clips render through a fresh offline Rubber Band processor when baked as a **simple** sample so it matches the clip's tempo/pitch state; **music** samples are exported at the source tempo/pitch so they re-warp on drop
 
 **Library upgrades:**
-- [x] Library item information dialog (context menu): file path, decoded cache path, sample rate, channel count, duration, detected BPM / key, embedded metadata, cover art and "used on" track list. Tag editor and jump links are deferred to Phase 8.
+- [x] Library item information dialog (context menu): file path, decoded cache path, sample rate, channel count, duration, detected BPM / key, embedded metadata, cover art and "used on" track list.
 
 ### Phase 5 — Mixing, Effects & Automation
 
@@ -3869,29 +3865,39 @@ playable at every point):
 reduce memory pressure, and add release-process hardening that improves
 robustness without changing the core editing model.
 
-- [ ] **Optional "freeze / bounce" of warped clips** — bake a warped clip's
-  time-stretched audio to a cached WAV at its target BPM so playback reads a
-  plain file instead of running Rubber Band live, saving real-time CPU on
-  many-warped-clip projects and letting every per-clip effect compose trivially
-  (today a record-stop brake/backspin has to bypass the pitch-preserving
-  stretcher for its tail — see §7.16). Must stay **opt-in** and not regress the
-  instant, live warp UX: warp tweaks would invalidate and re-render the bake in
-  the background (with the live stretcher as the fallback until the bake is
-  ready). Consider exposing it as an explicit "Freeze clip" action rather than
-  automatic, given the re-render cost on every warp change.
-- [ ] **Preserve turntable tails on duplicate.** `duplicateClip` replays
-  reverse, envelope and lock onto its copy but not `brake` or `backspin`.
+**Planned work**
+
+- [ ] **Preserve Brake and Backspin on duplicate.** In `duplicateClip`, apply
+  the original's active effect to the new clip with `setClipBrake` or
+  `setClipBackspin` after `CLIP_ADD` and before restoring the lock. Leave the
+  flags unset until the setter runs so it updates both the timeline and the
+  engine. Keep the original unchanged. `duplicateSelectedClips` already uses
+  this path, so no separate group implementation is needed.
+  - Verify single, repeated and group duplicates with each effect, neither
+    effect and Reverse. Include warped and locked clips. Check the overlay
+    and audible tail, one undo/redo per gesture and save/reopen.
+- [ ] **Edit tags in Library Item Info.** Add a **Tags** field to **Show
+  information** for adding, renaming and removing labels such as `vocal` or
+  `intro`. Save the edits together in one undo step; Cancel or Escape discards
+  the draft. Trim whitespace, ignore empty entries and merge duplicates
+  case-insensitively. Keep **Used on tracks** read-only.
+  - Define the optional tag list and update command in the bridge schema first.
+    Validate the list in the backend and store it on the project's Library
+    item, not on a clip or the source file. Mirror it through `PROJECT_STATE`.
+    All placements of the item share its tags; stems and samples have their
+    own. Keep embedded metadata, cover art and export tags unchanged.
+  - Verify clearing the last tag, cancelling, undo/redo, save/reopen and
+    opening older projects without tags. Check that refreshing file metadata
+    cannot overwrite project tags.
+- [ ] **Fade out the project mixdown.** Add an optional duration in seconds
+  to **Export Mixdown**. See §11.4 for timing and acceptance checks.
+
+**Delivered**
+
 - [x] `sliceClipToTimeline` maps source-time markers from the end of the
   source window for reversed clips, including when warped.
-- [ ] Tag editing and jump-to-clip links in the Library Item Info dialog.
-- [ ] **Sample-rate handling, phase 2.** Phase 1 (probe envelope, project
-  target-rate field, mismatch prompt, RATE indicator and classification gates)
-  shipped and is documented in the developer guide. Phase 2 adds an on-disk
-  rate-keyed playback cache (libsamplerate-converted WAVs under
-  `%APPDATA%/Silverdaw/playback/`), project-rate change-and-rebuild that
-  regenerates those caches and resumes transport behind a transcode-generation
-  counter for stale-ack safety, sample-bake at the project rate, and a throttled
-  probe-on-load batch for older projects that stored a wrong renderer-side rate.
+- [x] Sample-rate detection, project target rate, mismatch prompt and RATE
+  indicator are documented in the developer guide.
 - [x] VST3 effect-plugin scanning and hosting as per-track inserts: scanning in
   a child process behind a persistent blacklist, hosting in the engine process,
   and a **Plugins** tab directly after Track FX. See ADR 0025. *(implemented in
@@ -4006,10 +4012,9 @@ Three independent design critiques converged on the following constraints.
 - **No live performance triggering.** Cue points are **library/song landmarks**
   (intro / verse / chorus / drop / outro) for navigation and drop-alignment, not
   performance hot-cue pads.
-- **No master automation lane and no live sidechain.** "Fade out the ending"
-  and "duck music under a vocal" are implemented as **generated, non-destructive
-  volume shapes** on the affected clips (reusing the Phase 5 §7.11 breakpoint
-  primitive), not as a master envelope or a realtime sidechain detector.
+- **No master automation lane and no live sidechain.** The planned ending fade
+  affects only the exported mixdown (§11.4). Ducking music under a vocal would
+  use non-destructive clip volume shapes (§7.11), not a live detector.
 
 ### 11.1 Transitions & blending — *crossfade engine shipped; FX-based recipes remain*
 
@@ -4099,27 +4104,37 @@ Implementation increments (foundations first; each keeps build + tests green):
   project grid follows — while phase is per clip, so correcting one clip cannot move
   the markers on its siblings.
 
-### 11.4 Loudness & gain — *Phase 5/8*
+### 11.4 Export Mixdown ending fade — *planned for Phase 8*
 
-- [ ] **Clip gain assist (Match Loudness)** —
-  one beginner-facing command that sets non-destructive clip gain toward a
-  reference LUFS using the existing `LoudnessAnalyzer`. Applied as a visible,
-  resettable **Auto Gain** badge after analysis completes; gated heuristics with
-  an RMS/peak fallback for short clips and a capped adjustment range. Subsumes a
-  separate "normalize clip" command (keep peak-normalize advanced/internal only).
-- [ ] **Fade out the ending** — one action writes a volume-shape fade-out
-  across clips crossing the project end. Implemented via §7.11 shapes, **not** a
-  master automation lane.
+1. **Choose the duration.** Add **Fade out** to **Export Mixdown**, off by
+   default. When enabled, accept positive seconds, including decimals. Remember
+   the choice in the project's export settings. Add an optional `fadeOutSeconds`
+   to the `MIXDOWN_START` bridge contract; omit it when off. Validate in the
+   form and backend against the actual export length after the start offset.
+   Reject a fade longer than the export rather than silently shortening it.
+2. **Use the chosen endpoint.** Fade to silence at the end of the last clip,
+   fixed duration or selected range, whichever defines the export. A 5-second
+   fade on a 30-second selection starts 25 seconds into the file. While fading,
+   disable **Tail** without losing its saved value and use the exact output
+   window so no effect tail plays past the fade.
+3. **Fade the mix once.** In `MixdownRenderPass1`, apply the same linear gain
+   ramp to both channels after effects, resampling and range trimming, before
+   loudness analysis, normalisation, dithering and encoding. Count output
+   frames across blocks, ending at zero gain on the last frame. Do not change
+   playback, clip volume shapes, source files or individual track exports.
+4. **Verify the result.** Check a steady tone before, during and at the end of
+   the fade, including fractional seconds, a full-length fade, a non-zero
+   start bar, resampling and a selection with reverb or delay. Verify exact
+   frame counts, normalisation without a second fade, invalid durations and
+   unchanged output with the option off or absent in an older project.
 
-### 11.5 Fast import-to-arrangement - *largely delivered*
+### 11.5 Fast import-to-arrangement — *shipped*
 
-Most of this cluster either already shipped incrementally or has been
-deprioritised. **Conform-on-drop already happens today** — dropping a library
-item auto-warps to project BPM by default (gated by
+Dropping a library item auto-warps it to the project BPM by default (gated by
 `matchProjectTempoOnDrop`), including variable-tempo music using its
 representative detected BPM, and anchors the source downbeat to the grid.
-In-context library audition was dropped (the
-Clip Editor already auditions a clip). The remaining work is:
+In-context library audition was dropped (the Clip Editor already auditions
+a clip).
 
 - [x] **Import assets from another project** - *delivered in 1.4.0; see
   Section 8.*
@@ -4127,20 +4142,8 @@ Clip Editor already auditions a clip). The remaining work is:
   stems and samples as independent destination assets. Selecting a scratch
   sample also imports its linked Scratch pattern and source-audio snapshot.
   Timeline arrangement state is out of scope.
-- [ ] **Auto pitch-shift on drop** — *future, low priority.* Extend conform-on-drop
-  to also suggest a key-shift. Deliberately deferred: a user may want to keep a
-  clip's pitch different, and it can only ever transpose (never convert
-  major↔minor), so it needs the §11.3 **mode-aware** Camelot / Open-Key model +
-  Key-match action first, and must stay an overridable suggestion.
-
 
 ### 11.6 Recording & live input — *record audio shipped in 1.9.0*
-
-Subsections 11.6–11.9 capture functionality requested via GitHub issues that
-**intentionally extends beyond the original §1–§2 scope constraints** (pure
-arrangement of existing audio). They are large, cross-layer efforts (engine,
-bridge, UI). Rough relative priority is noted on each subsection heading; final
-sequencing into the phase plan is still to be decided.
 
 - [x] **Record audio** (issue #35) — *shipped in 1.9.0.* Record from any input
   device — vocals, an instrument or line input, music, or sound effects — while
@@ -4273,20 +4276,7 @@ sequencing into the phase plan is still to be decided.
   [ADR 0021](adr/0021-scratch-editor-action-patterns.md); feature detail in the
   [developer guide](developer-guide.md#scratch-editor).
 
-### 11.8 Sequence tracks & sequencing — *secondary focus, fills a gap*
-
-- [ ] **Sequence tracks alongside audio tracks** (issue #23) — add a second track
-  type next to the existing sample/audio tracks: a **sequence track** that
-  triggers samples or an external/virtual MIDI device. This lets a connected
-  device (e.g. a drum machine) or a virtual instrument be sequenced on the
-  timeline alongside sampled audio. Should sit comfortably beside audio tracks,
-  not become the application's main focus or a front-and-centre surface.
-- [ ] **Drum / step sequencer on a sequence track** (issue #32) — the first
-  concrete sequence-track use: lay out and trigger several drum sounds/samples on
-  a shared step grid — effectively a small multitrack within one track — for
-  building beats inline on the timeline without leaving the arrangement.
-
-### 11.9 Distribution & web presence — *shipped*
+### 11.8 Distribution & web presence — *shipped*
 
 All items in this section are delivered.
 

@@ -193,6 +193,8 @@ describe('performance project corpus', () => {
 
   it.each(['chopped', 'longform'])(
     'generates ten-minute %s sessions with real overlapping layers and valid source windows',
+    // Synthesising and verifying the full WAVs can exceed five seconds in Test Explorer.
+    { timeout: 30_000 },
     async (id) => {
       const scenario = selectScenarios([id])[0]
       const directory = join(await root(), id)

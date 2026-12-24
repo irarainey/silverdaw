@@ -1,6 +1,6 @@
 # Project Context — Silverdaw
 
-_Last reviewed: 2026-12-23 · Owner: @irarainey_
+_Last reviewed: 2026-12-24 · Owner: @irarainey_
 
 The small, always-on source of truth. Read this first. It is mostly an index —
 inline only what is `CRITICAL`; open the linked documents only when a task
@@ -9,9 +9,10 @@ touches them.
 ## What this is
 
 An open-source **Windows desktop DAW** for bedroom DJs, producers, and mixers
-making remixes and mashups. A studio **creation** tool, not a live-performance
-instrument. Two processes: an Electron 45 + Vue 3 UI and a headless JUCE 8 C++
-audio engine, linked by a per-session-authenticated loopback WebSocket.
+making remixes, mashups, and sample-based music. A studio **creation** tool, not
+a live-performance instrument. Two processes: an Electron 45 + Vue 3 UI and a
+headless JUCE 8 C++ audio engine, linked by a per-session-authenticated loopback
+WebSocket.
 
 ## Current state
 
@@ -122,8 +123,8 @@ and saved projects must keep working across every update (see ADR 0019).
 
 - **Goal:** radical, beginner-friendly simplicity — sensible defaults, no modal
   dialogs for common actions, drag-and-drop everywhere, immediate feedback.
-- **Goal:** fast import-to-arrangement for remixes, mashups, stems, harmonic
-  matching.
+- **Goal:** fast import-to-arrangement for remixes, mashups, and sample-based
+  music, with stem separation and harmonic matching.
 - **Non-goal:** notation and live DJ performance (explicitly deprioritised).
 - **Non-goal (permanent):** any non-Windows platform or a hosted/web version.
   Silverdaw is, and will remain, a **Windows x64 desktop application only** — do
