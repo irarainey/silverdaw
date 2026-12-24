@@ -1,0 +1,63 @@
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { StemModelPreparation } from '@main/stems/stemModelPreparation'
+
+const spawn = vi.fn()
+vi.mock('node:child_process', () => ({ spawn: (...args: unknown[]) => spawn(...args) }))
+vi.mock('@main/log', () => ({ logMain: vi.fn() }))
+
+class Worker extends EventEmitter {
+  stdout = new PassThrough()
+  kill = vi.fn(() => this.emit('close', null))
+}
+
+const graph = 'C:\\models\\vocals.onnx'
+const provider = 'AMDGPUExecutionProvider'
+const onCompile = vi.fn()
+let preparation: StemModelPreparation
+
+beforeEach(() => {
+  spawn.mockReset()
+  onCompile.mockClear()
+  preparation = new StemModelPreparation('backend.exe', 'C:\\cache', onCompile)
+})
+
+describe('GPU model preparation', () => {
+  it('shares a compile across scans and requires a fresh worker to verify the cache', async () => {
+    const compile = new Worker()
+    const verify = new Worker()
+    spawn.mockReturnValueOnce(compile).mockReturnValueOnce(verify)
+    const first = preparation.prepareInstalled(provider, Promise.resolve([[graph]]))
+    const second = preparation.prepareInstalled(provider, Promise.resolve([[graph]]))
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce())
+    compile.stdout.write('comp')
+    compile.stdout.write('iling\n')
+    expect(onCompile).toHaveBeenCalledOnce()
+    compile.emit('close', 10)
+    await vi.waitFor(() => expect(spawn).toHaveBeenLastCalledWith(
+      'backend.exe', ['--verify-stem-model'], expect.objectContaining({
+        env: expect.objectContaining({ SILVERDAW_STEM_GRAPH: graph, SILVERDAW_STEM_PROVIDER: provider })
+      })
+    ))
+    verify.emit('close', 1)
+    expect(await Promise.all([first, second])).toEqual([false, false])
+  })
+
+  it('kills blocked compilation, drops queued graphs and allows retry', async () => {
+    const compile = new Worker()
+    const retry = new Worker()
+    spawn.mockReturnValueOnce(compile).mockReturnValueOnce(retry)
+    const pending = preparation.prepareInstalled(provider, Promise.resolve([[graph, 'C:\\models\\rhythm.onnx']]))
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce())
+    preparation.stop()
+    expect(await pending).toBe(false)
+    expect(compile.kill).toHaveBeenCalledOnce()
+    expect(spawn).toHaveBeenCalledOnce()
+    const ready = preparation.prepareInstalled(provider, Promise.resolve([[graph]]))
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2))
+    retry.emit('close', 0)
+    expect(await ready).toBe(true)
+    expect(onCompile).not.toHaveBeenCalled()
+  })
+})

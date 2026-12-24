@@ -4,6 +4,7 @@ import { log } from '@/lib/log'
 import { send as sendBridge } from '@/lib/bridgeService'
 import { useStemSeparationState } from '@/lib/stemSeparationState'
 import { MODEL_LABELS, MODEL_SOURCES } from './stemModelSources'
+import { prepareStemModels } from './stemModelPreparation'
 import { useStemQualityModels } from './useStemQualityModels'
 
 // File operations take effect immediately, independently of the Preferences Save button.
@@ -62,6 +63,8 @@ export function useStemModelManager() {
         result = await MODEL_SOURCES[kind].locate(dir)
       } else {
         result = await window.silverdaw.removeStemModel(kind)
+        // Removal stops any running compiler. Recheck only the remaining graphs.
+        prepareStemModels()
       }
       if (!result.ok) error.value = result.error
       else if (!sendBridge('STEM_MODEL_INVALIDATE', { kind })) {

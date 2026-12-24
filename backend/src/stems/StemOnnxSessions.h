@@ -60,6 +60,7 @@ private:
         std::vector<const char*> inputs, outputs;
     };
 
+    std::unique_ptr<Ort::Session> createStemSession(const StemModelPass& pass);
     Model& load(const StemModelPass& pass, int chunk, size_t tensorCount, bool retry);
     bool trimRhythmPreload(const juce::String& jobId);
     bool configure(bool requestGpu);

@@ -12,6 +12,7 @@
 #include "GpuRoformerGraph.h"
 #endif
 #ifdef SILVERDAW_WINDOWS_ML
+#include "StemGpuCache.h"
 #include "WindowsMLProviders.h"
 #include <onnxruntime_session_options_config_keys.h>
 #endif
@@ -73,8 +74,7 @@ void testStemPreloadHandoff()
     StemSeparationRequest selected;
     selected.roformerModelFile = model;
     selected.stems = {"vocals"};
-    std::atomic<bool> cancelled{false};
-    probe.claimPreload(selected, cancelled);
+    probe.claimPreload(selected);
     bool waitingForPreload = false;
     {
         const auto preload = probe.acquirePreload([&](StemProgress progress)
@@ -92,28 +92,42 @@ void testStemPreloadHandoff()
 void testStemPreloadSelection()
 {
     PreloadProbe probe;
-    std::atomic<bool> cancelled{false};
     juce::ThreadPool pool(1);
     StemSeparationRequest request;
     request.jobId = "picker";
     const auto dir = makeTempDir("stem-preload-selection");
     request.roformerModelFile = dir.getChildFile("vocals.onnx");
     request.rhythmModelFile = dir.getChildFile("rhythm.onnx");
-    const auto claim = [&](const char* stem, bool cancel)
+    const auto claim = [&](const char* stem)
     {
         probe.preloadAsync(request, pool);
         require(probe.started.wait(5000), "preload should be active");
         request.stems = {stem};
-        probe.claimPreload(request, cancelled);
-        cancelled.store(cancel);
+        probe.claimPreload(request);
+    };
+    for (const auto* stem : {"vocals", "drums"})
+    {
+        claim(stem);
         probe.resume.signal();
         const auto preload = probe.acquirePreload();
-    };
-    claim("vocals", false);
-    require(!probe.cancelVocal && probe.cancelRhythm, "vocals alone stop an in-flight rhythm load");
-    claim("drums", false);
-    require(!probe.cancelVocal && !probe.cancelRhythm, "drums keep the internal vocal pass");
-    claim("bass", true);
+        require(!probe.cancelVocal && probe.cancelRhythm == request.selects("vocals"),
+                "vocals stop rhythm, drums keep the internal vocal pass");
+    }
+    claim("bass");
+    probe.released.reset();
+    int checks = 0;
+    try
+    {
+        const auto preload = probe.acquirePreload({}, [&] { return ++checks == 2; });
+        require(false, "cancel must return before the blocked model load");
+    }
+    catch (const StemSeparationError& error)
+    {
+        require(error.code == StemFailureCode::Cancelled && !probe.released.wait(0),
+                "the waiter cannot dispose of the preload worker's session");
+    }
+    probe.resume.signal();
+    require(probe.released.wait(5000), "the worker releases an abandoned session when the driver returns");
     require(probe.cancelVocal && probe.cancelRhythm, "job cancellation also interrupts claimed loads");
 }
 
@@ -362,6 +376,30 @@ void testInvalidChunkOutput()
 #endif
 
 #ifdef SILVERDAW_WINDOWS_ML
+void testStemGpuCache()
+{
+    const auto root = makeTempDir("stem-gpu-cache");
+    const auto graph = root.getChildFile("test.onnx");
+    require(graph.replaceWithText("graph"), "create test graph");
+    const auto cache = stems::stemGpuCache(root.getChildFile("cache"), graph, "gpu:driver");
+    require(cache.directory.createDirectory().wasOk() && !cache.approve(), "empty caches cannot be approved");
+    const auto artifact = cache.directory.getChildFile("model.mxr");
+    require(artifact.replaceWithText("compiled"), "create test cache");
+    Ort::SessionOptions options;
+    bool rejected = false;
+    try { cache.requireReady(options); }
+    catch (const StemSeparationError& error) { rejected = error.code == StemFailureCode::Model; }
+    require(rejected, "unverified AMD caches must block loading, not trigger provider recovery");
+    require(cache.approve() && cache.ready(), "a verified cache survives a new lookup");
+    cache.requireReady(options);
+    require(!stems::stemGpuCache(root.getChildFile("cache"), graph, "gpu:new-driver").ready(),
+            "a new driver needs a separate cache");
+    require(root.getChildFile("test.onnx.data").replaceWithText("weights") &&
+                !stems::stemGpuCache(root.getChildFile("cache"), graph, "gpu:driver").ready(),
+            "external weights are part of the cache key");
+    require(artifact.replaceWithText("changed artifact") && !cache.ready(), "reject a changed cache file");
+}
+
 void testWindowsMLProviderSelection()
 {
     const stems::WindowsMLProvider npu{"QNNExecutionProvider", {}, true, {}};
@@ -748,6 +786,7 @@ void addStemChunkTests(std::vector<TestCase>& tests)
     tests.push_back({"stem preload cancels only unneeded sessions at Start", testStemPreloadSelection});
     tests.push_back({"stem preload cancellation only releases the matching picker", testStemPreloadCancellation});
 #ifdef SILVERDAW_WINDOWS_ML
+    tests.push_back({"stem AMD GPU cache requires verified matching artifacts", testStemGpuCache});
     tests.push_back({"stem Windows ML selects an installed GPU provider before offering downloads", testWindowsMLProviderSelection});
 #endif
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)

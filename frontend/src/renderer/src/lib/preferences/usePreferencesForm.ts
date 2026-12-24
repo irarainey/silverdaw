@@ -10,6 +10,7 @@ import { useBackspinSettingsStore } from '@/stores/backspinSettingsStore'
 import { useScratchRealismSettingsStore } from '@/stores/scratchRealismSettingsStore'
 import { useScratchInputSettingsStore } from '@/stores/scratchInputSettingsStore'
 import { log } from '@/lib/log'
+import { applyStemProvider } from '@/lib/stems/stemModelPreparation'
 import { DEFAULT_MIDI_DEVICE_PREFERENCES } from '@shared/types'
 import type {
   AppTheme,
@@ -747,6 +748,9 @@ export function usePreferencesForm(): PreferencesForm {
       stemPatch.otherEnhanceStrength = otherEnhanceStrength.value
     }
     if (Object.keys(stemPatch).length > 0) await window.silverdaw.setStemPrefs(stemPatch)
+    if (stemPatch.useGpu !== undefined || stemPatch.gpuProvider !== undefined) {
+      applyStemProvider(useGpuForStems.value, gpuProvider.value)
+    }
   }
 
   return {

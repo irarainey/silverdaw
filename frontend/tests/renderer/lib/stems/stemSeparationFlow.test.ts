@@ -26,6 +26,8 @@ import {
   stemSeparationFailure
 } from '@/lib/stemSeparationState'
 import { stemBridgeHandlers } from '@/lib/bridge/handlers/stemHandlers'
+import { preparationMessage, prepareStemModels, waitForStemPreparation } from '@/lib/stems/stemModelPreparation'
+import type { StemPrefsDto } from '@shared/types'
 
 // `send` returns false when the bridge is down; the flow now treats that as a
 // dispatch failure, so the default mock has to report success.
@@ -131,8 +133,10 @@ const PREFS = {
 }
 
 const api = {
+  prepareStemModels: vi.fn(async (_onCompile: () => void) => true),
+  cancelStemPreparation: vi.fn(),
   getStemModelDir: vi.fn(async () => 'C:\\models\\htdemucs-ft'),
-  getStemPrefs: vi.fn(async () => PREFS),
+  getStemPrefs: vi.fn(async (): Promise<StemPrefsDto> => PREFS),
   getStemGpuStatus: vi.fn(
     async (): Promise<{ available: boolean; name: string | null }> => ({
       available: true,
@@ -273,6 +277,67 @@ afterEach(() => {
 })
 
 describe('stem selection dialog', () => {
+  it('does not start on DirectML while Automatic is installing a Windows ML provider', async () => {
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider: 'auto' })
+    await loadStemQualityPreference()
+    const name = 'AMDGPUExecutionProvider'
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ downloading: name, providers: [{ name, installed: false }] })
+    await startClipSeparation()
+    expect(sendMock).not.toHaveBeenCalled()
+    expect(preparationMessage.value).toContain('Installing')
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name, installed: true }] })
+    await waitForStemPreparation()
+    await confirmStemSelection()
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ gpuProvider: 'auto' }))
+  })
+
+  it('blocks preload and Start during local compilation and honours the chosen GPU once ready', async () => {
+    const gpuProvider = 'AMDGPUExecutionProvider'
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
+    let finish!: (ready: boolean) => void
+    api.prepareStemModels.mockImplementationOnce(onCompile => {
+      onCompile()
+      return new Promise(resolve => { finish = resolve })
+    })
+    await loadStemQualityPreference()
+    await startClipSeparation()
+    expect(preparationMessage.value).toContain('one-time')
+    expect(useStemSelection().value).not.toBeNull()
+    expect(sendMock).not.toHaveBeenCalled()
+    finish(true)
+    await waitForStemPreparation()
+    await confirmStemSelection()
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ gpuProvider, useGpu: true }))
+  })
+
+  it('does not dispatch if preparation fails after downloading a model', async () => {
+    api.getVocalPackState.mockResolvedValue({ ...INSTALLED_STATE, installed: false })
+    api.prepareStemModels.mockResolvedValueOnce(false)
+    await startClipSeparation()
+    await confirmModelDownload()
+    expect(stemSeparationFailure.value).toBeTruthy()
+    expect(registerStemJob).not.toHaveBeenCalled()
+    dismissStemSeparationFailure()
+  })
+
+  it('cancels compilation after download and ignores a late success until the user retries', async () => {
+    api.getVocalPackState.mockResolvedValue({ ...INSTALLED_STATE, installed: false })
+    let finish!: (ready: boolean) => void
+    api.prepareStemModels.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    await startClipSeparation()
+    const running = confirmModelDownload()
+    await vi.waitFor(() => expect(useStemModelFlow().value?.phase).toBe('preparing'))
+    cancelModelFlow()
+    expect(api.cancelStemPreparation).toHaveBeenCalledOnce()
+    finish(true)
+    await running
+    expect(preparationMessage.value).toContain('cancelled')
+    expect(registerStemJob).not.toHaveBeenCalled()
+    prepareStemModels()
+    await waitForStemPreparation()
+    expect(preparationMessage.value).toBe('')
+  })
+
   it('preloads installed packs without downloading or separating, then releases them on cancel', async () => {
     api.getRhythmPackPath.mockResolvedValue('')
     await requestStemSeparationForClip('c1')
@@ -431,7 +496,8 @@ describe('stem selection dialog', () => {
     )
   })
 
-  it('dispatches useGpu=false when no GPU is detected even if the preference is on', async () => {
+  it('dispatches useGpu=false when Automatic detects no GPU', async () => {
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider: 'auto' })
     api.getStemGpuStatus.mockResolvedValue({ available: false, name: null })
     await startClipSeparation()
 
@@ -439,6 +505,14 @@ describe('stem selection dialog', () => {
       'STEM_SEPARATE',
       expect.objectContaining({ useGpu: false })
     )
+  })
+
+  it('does not substitute the CPU for an unavailable named Windows ML provider', async () => {
+    api.getStemGpuStatus.mockResolvedValue({ available: false, name: null })
+    await startClipSeparation()
+    expect(sendMock).not.toHaveBeenCalled()
+    expect(stemSeparationFailure.value).toBeTruthy()
+    dismissStemSeparationFailure()
   })
 
   it('defers model lookups until Start when disabled, then prepares in parallel', async () => {

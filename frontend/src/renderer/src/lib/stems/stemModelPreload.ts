@@ -1,5 +1,6 @@
 import { send as sendBridge } from '@/lib/bridgeService'
 import { log } from '@/lib/log'
+import { stemModelsReady } from './stemModelPreparation'
 import type { StemPreloadPayload } from '@shared/bridge-protocol'
 import type { StemPrefsDto } from '@shared/types'
 
@@ -7,12 +8,15 @@ import type { StemPrefsDto } from '@shared/types'
 export async function resolveStemRuntime(prefs: StemPrefsDto) {
   const [gpu, vocals, rhythm] = await Promise.all([
     window.silverdaw.getStemGpuStatus().catch((err) => {
-      log.warn('stems', `getStemGpuStatus failed, defaulting to CPU: ${String(err)}`)
+      log.warn('stems', `getStemGpuStatus failed: ${String(err)}`)
       return { available: false }
     }),
     prefs.useBackupModel ? '' : window.silverdaw.getVocalPackPath(),
     prefs.useBackupModel ? '' : window.silverdaw.getRhythmPackPath()
   ])
+  if (prefs.useGpu && !gpu.available && prefs.gpuProvider !== 'auto' && prefs.gpuProvider !== 'directml') {
+    throw new Error('The selected Windows ML GPU is unavailable.')
+  }
   const useGpu = prefs.useGpu && gpu.available
   return {
     useGpu,
@@ -36,7 +40,7 @@ export function startStemPreload(jobId: string) {
       if (!(await window.silverdaw.getStemModelState()).installed || !picking) return
       models.modelDir = await window.silverdaw.getStemModelDir()
     } else if (!models.roformerModelPath && !models.rhythmModelPath) return
-    if (!picking) return
+    if (!picking || !stemModelsReady.value) return
     sent = sendBridge('STEM_PRELOAD', models)
     const count = [models.roformerModelPath, models.rhythmModelPath, models.modelDir].filter(Boolean).length
     log.info('stem-perf', `preload job=${jobId} models=${count} sent=${sent} elapsedMs=${(performance.now() - started).toFixed(1)}`)

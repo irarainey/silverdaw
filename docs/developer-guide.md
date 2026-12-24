@@ -3080,7 +3080,7 @@ low-memory retries keep the one-model limit.
 
 **Start** checks for missing models. Once the worker receives the job,
 it won't start another preload. If a model the job needs is still loading,
-the dialog shows **Finishing model preload…**.
+the dialog shows **Waiting for models to load…**.
 The job reuses matching sessions and loads any remaining models when it
 needs them. An in-flight load that the job doesn't need gets a cancellation
 request. Closing the picker or opening a download prompt sends
@@ -3153,7 +3153,11 @@ retry or a switch to CPU appears as a notice. The dialog stays open during
 `STEM_SEPARATE_CANCEL` asks the worker to stop. Source reads, resampling,
 cleanup and WAV writes check for cancellation between blocks. During ONNX
 inference, `runCancellable()` checks every 50 ms and calls `SetTerminate()`
-on cancellation. The current operator can take longer to return.
+on cancellation. The current operator can take longer to return. The preload
+wait also checks for cancellation every 50 ms. If a driver blocks, a watchdog
+reports cancellation after a two-second grace period or fails a model load
+after 90 seconds. The worker keeps ownership of its sessions until it returns.
+Late results are discarded, and the engine rejects overlapping jobs.
 
 Closing the app during active processing asks for confirmation. During
 **Adding stems…**, cancellation is disabled. The renderer waits for the
@@ -3216,10 +3220,27 @@ another decoded copy.
 ### Stem GPU providers
 
 The CPU is the default (`stems.useGpu` off). With GPU acceleration on,
-**Automatic** prefers an installed Windows ML provider, then DirectML,
-then CPU. Choosing a specific Windows ML provider tries only that provider
-before DirectML and CPU. Choosing **DirectML** bypasses Windows ML provider
-selection. A retry changes the provider or its settings, not the model.
+**Automatic** prefers an installed Windows ML provider and uses DirectML
+if none is installed. Choosing **DirectML** bypasses Windows ML. If the
+selected Windows ML provider is unavailable or can't load a model, separation
+doesn't start on another provider. An inference retry changes the provider
+or its settings, not the model.
+
+For **AMD GPU**, Silverdaw checks installed models at startup, after a model
+download or location change, after provider installation and when saving a
+GPU choice. The first local compile can take several minutes. **Start** and
+picker preloading wait for preparation. **Preferences ▸ Stems** shows the
+status and lets the user cancel or retry. A download started from the picker
+continues to separation only after preparation succeeds.
+
+Electron runs `--prepare-stem-model` in a separate backend process for each
+graph, one at a time. A fresh `--verify-stem-model` process must load the
+model with GPU assignments and unchanged, non-empty `.mxr` files before
+marking the cache ready. Each compile has a 20-minute limit and verification
+has a 30-second limit. Cancelling stops the worker, not the audio engine.
+The cache under `userData\stem-gpu-cache` is specific to the graph, external
+weights, GPU, driver, provider and ONNX Runtime. Changes to those inputs or
+removing the cache can require recompilation.
 
 The MSVC GPU build prefers a compatible x64 Windows App Runtime 2 installed
 by Windows or the Store. If it cannot load that framework, Windows 10
@@ -3254,8 +3275,8 @@ a GPU device, not a CPU or NPU, and logs the vendor and device IDs, assigned
 node counts and partitions. Check the **backend** process's GPU engines;
 OpenVINO work can appear on Compute instead of 3D. For OpenVINO, Silverdaw
 requests one low-priority GPU stream with kernel reuse to leave room for
-desktop rendering. A Windows ML provider failure, no assigned GPU nodes
-or non-finite output triggers a retry via DirectML if available, otherwise
+desktop rendering. Once a model is loaded, a Windows ML inference failure
+or non-finite output can trigger a retry via DirectML if available, otherwise
 on CPU. Installing or switching providers invalidates cached GPU settings
 at the next configuration, not mid-inference.
 

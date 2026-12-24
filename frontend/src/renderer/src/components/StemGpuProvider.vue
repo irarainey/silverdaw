@@ -3,6 +3,9 @@ import { computed, watch } from 'vue'
 import BusySpinner from '@/components/BusySpinner.vue'
 import { send } from '@/lib/bridgeService'
 import { GPU_PROVIDER_LABELS as labels, stemProviderStatus as status } from '@/lib/stems/stemProviderStatus'
+import {
+  cancelStemPreparation, compilationHint, prepareStemModels, preparingModels, preparationMessage
+} from '@/lib/stems/stemModelPreparation'
 import { useTransportStore } from '@/stores/transportStore'
 import type { StemGpuPreference, StemProviderName } from '@shared/bridge-protocol'
 import type { StemGpuStatus } from '@shared/types'
@@ -68,12 +71,12 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
     </div>
     <label
       class="flex items-start gap-3"
-      :class="gpu.available ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'"
+      :class="gpu.available || enabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'"
     >
       <input
         v-model="enabled"
         type="checkbox"
-        :disabled="!gpu.available"
+        :disabled="!gpu.available && !enabled"
         class="mt-0.5 h-4 w-4 cursor-pointer accent-sky-500 disabled:cursor-not-allowed"
       >
       <span class="flex-1">
@@ -82,7 +85,7 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
           <template v-if="gpu.available">
             {{ enabled ? 'Turn this off if separation fails or the display resets.' : 'Off uses only the CPU.' }}
           </template>
-          <template v-else>No compatible GPU was detected, so separation runs on the CPU.</template>
+          <template v-else>No compatible GPU was detected. Turn off acceleration to use the CPU.</template>
         </span>
       </span>
     </label>
@@ -185,20 +188,50 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
           v-else-if="enabled && unavailable"
           class="text-amber-300"
         >
-          {{ labels[provider] }} is unavailable. Silverdaw will try DirectML instead.
+          {{ labels[provider] }} is unavailable. Install it or choose another provider.
         </p>
+        <div
+          v-if="enabled && provider !== 'directml' && !status.downloading && preparationMessage"
+          class="flex items-center gap-2 text-[11px] text-zinc-400"
+          role="status"
+        >
+          <template v-if="preparingModels">
+            <BusySpinner />
+            {{ preparationMessage }} Separation will be available when they're ready.
+            <button
+              type="button"
+              class="dialog-btn-cancel ml-auto shrink-0 py-1 text-[11px]"
+              @click="cancelStemPreparation"
+            >
+              Cancel Preparation
+            </button>
+          </template>
+          <template v-else>
+            {{ preparationMessage }}
+            <button
+              type="button"
+              class="dialog-btn-cancel ml-auto shrink-0 py-1 text-[11px]"
+              @click="prepareStemModels"
+            >
+              Try Again
+            </button>
+          </template>
+        </div>
         <p
-          v-if="enabled"
+          v-else-if="enabled"
           class="text-[11px] text-zinc-500"
         >
           <template v-if="provider === 'directml'">
             DirectML skips Windows ML. If needed, Silverdaw uses the CPU.
           </template>
+          <template v-else-if="provider === 'AMDGPUExecutionProvider' || (provider === 'auto' && (installed[0] ?? recommended)?.name === 'AMDGPUExecutionProvider')">
+            {{ compilationHint }} You can separate stems once it's finished.
+          </template>
           <template v-else-if="available.length">
             Install downloads a provider now. Save applies your choice.
           </template>
           <template v-else-if="installed.length">
-            If Windows ML can't run, Silverdaw tries DirectML, then the CPU.
+            Save applies your choice. Separation starts only when the provider is ready.
           </template>
           <template v-else>
             If DirectML can't run, Silverdaw uses the CPU.

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
+import { preparationMessage, stemModelsReady } from '@/lib/stems/stemModelPreparation'
 import {
   useStemSelection,
   toggleStemSelection,
@@ -28,7 +29,7 @@ const QUALITY_OPTIONS: ReadonlyArray<{ value: StemQuality; label: string; hint: 
 ]
 
 const canStart = computed(() =>
-  STEM_ROWS.some((row) => selection.value?.selected[row.stem])
+  stemModelsReady.value && STEM_ROWS.some((row) => selection.value?.selected[row.stem])
 )
 
 function onStart(): void {
@@ -67,6 +68,13 @@ function onStart(): void {
         </div>
 
         <div class="dialog-body space-y-4 text-xs">
+          <p
+            v-if="preparationMessage"
+            role="status"
+            class="text-zinc-300"
+          >
+            {{ preparationMessage }}
+          </p>
           <fieldset>
             <legend class="mb-1.5 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
               Stems to extract

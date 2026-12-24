@@ -20,6 +20,7 @@ struct StemOnnxProvider
     bool unifiedMemory = false;
     std::function<juce::String()> memorySample;
     juce::String windowsML;
+    juce::String cacheDevice;
     std::function<StemGpuHeadroom()> sharedHeadroom;
 
     bool isOpenVino() const { return windowsML == "OpenVINOExecutionProvider"; }

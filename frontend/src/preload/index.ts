@@ -352,6 +352,16 @@ const api = {
     ipcRenderer.invoke(IPC.stems.removeModel, kind),
   /** Whether a hardware GPU is present, gating the "use GPU" preference. */
   getStemGpuStatus: (): Promise<StemGpuStatus> => ipcRenderer.invoke(IPC.stems.getGpuStatus),
+  prepareStemModels: async (onCompile: () => void): Promise<boolean> => {
+    const listener = (): void => onCompile()
+    ipcRenderer.on(IPC.stems.compiling, listener)
+    try {
+      return await ipcRenderer.invoke(IPC.stems.prepareModels)
+    } finally {
+      ipcRenderer.removeListener(IPC.stems.compiling, listener)
+    }
+  },
+  cancelStemPreparation: (): void => ipcRenderer.send(IPC.stems.cancelPreparation),
   /** Adopt an existing on-disk model directory instead of downloading. */
   locateStemModel: (dir: string): Promise<LocateStemModelResult> =>
     ipcRenderer.invoke(IPC.stems.locateModel, dir),

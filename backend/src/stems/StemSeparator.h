@@ -217,18 +217,12 @@ class StemSeparator
     void preloadAsync(StemSeparationRequest request, juce::ThreadPool& pool);
     void cancelPreload(const juce::String& jobId, juce::ThreadPool& pool);
     void invalidateModelAsync(const juce::String& kind, juce::ThreadPool& pool);
-    void claimPreload(const StemSeparationRequest& request, const std::atomic<bool>& cancelFlag);
+    void claimPreload(const StemSeparationRequest& request);
 
-    // Worker only: hand over the session cache, including on an early decode failure.
-    auto acquirePreload(const StemProgressFn& report = {})
+    // Keep queued removals off the session cache until the worker finishes.
+    auto acquirePreload(const StemProgressFn& report = {}, const StemCancelFn& shouldCancel = {})
     {
-        std::unique_lock lock(preloadMutex, std::try_to_lock);
-        if (!lock.owns_lock())
-        {
-            if (report) report({"load-model", 0.0, "preload"});
-            lock.lock();
-        }
-        // A queued model removal must not destroy sessions during inference.
+        auto lock = waitForPreload(report, shouldCancel);
         return juce::ScopeGuard{[this, held = std::move(lock)] { releasePreloadedModels(); }};
     }
 
@@ -247,11 +241,13 @@ class StemSeparator
     virtual void invalidateModel(const juce::String& /*kind*/) noexcept {}
 
   private:
+    std::unique_lock<std::timed_mutex> waitForPreload(const StemProgressFn& report, const StemCancelFn& shouldCancel);
     juce::String pickerJobId;
     struct PreloadSelection;
     std::shared_ptr<PreloadSelection> pickerSelection;
+    std::shared_ptr<PreloadSelection> claimedSelection;
     std::atomic<unsigned> preloadGeneration{0};
-    std::mutex preloadMutex;
+    std::timed_mutex preloadMutex;
 };
 
 // Returns the ONNX-backed separator when built with stem separation enabled,

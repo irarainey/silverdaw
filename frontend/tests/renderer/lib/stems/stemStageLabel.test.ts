@@ -41,7 +41,8 @@ describe('stemChunkLabel', () => {
 
 describe('stemStageLabel', () => {
   it('distinguishes an unfinished picker preload from loading a model on demand', () => {
-    expect(stemStageLabel('load-model', undefined, 'preload')).toBe('Finishing model preload…')
+    expect(stemStageLabel('load-model', undefined, 'preload')).toBe('Waiting for models to load…')
+    expect(stemStageLabel('load-model', undefined, 'provider')).toBe('Setting up stem processing…')
     expect(stemStageLabel('load-model', { completed: 0, total: 1 }, 'vocals')).toBe('Loading models…')
   })
 

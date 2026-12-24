@@ -10,6 +10,7 @@ const missing = { ...downloaded, installed: false, presentBytes: 0 }
 function stubSilverdaw(overrides: Record<string, unknown> = {}): void {
   vi.stubGlobal('window', {
     silverdaw: {
+      prepareStemModels: vi.fn(async () => true),
       getStemGpuStatus: vi.fn(async () => ({ available: true, name: 'Test GPU' })),
       getVocalPackState: vi.fn(async () => downloaded),
       getRhythmPackState: vi.fn(async () => downloaded),
@@ -75,6 +76,7 @@ describe('useStemModelManager', () => {
     expect(mgr.qualityInstalled.value).toBe(true)
     await mgr.remove('vocalPack')
     expect(window.silverdaw.removeStemModel).toHaveBeenCalledWith('vocalPack')
+    expect(window.silverdaw.prepareStemModels).toHaveBeenCalledOnce()
     expect(send).toHaveBeenCalledWith('STEM_MODEL_INVALIDATE', { kind: 'vocalPack' })
     expect(mgr.models.value.vocalPack?.installed).toBe(false)
     expect(mgr.models.value.rhythmPack?.installed).toBe(true)

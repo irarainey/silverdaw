@@ -14,8 +14,9 @@ struct GpuProviderSpec
     unsigned vendor;
 };
 
+inline constexpr auto amdProvider = "AMDGPUExecutionProvider";
 inline constexpr std::array gpuProviders{GpuProviderSpec{"NvTensorRtRtxExecutionProvider", 0x10de},
-                                         GpuProviderSpec{"AMDGPUExecutionProvider", 0x1002},
+                                         GpuProviderSpec{amdProvider, 0x1002},
                                          GpuProviderSpec{"OpenVINOExecutionProvider", 0x8086}};
 
 inline const GpuProviderSpec* windowsMLGpuSpec(const juce::String& name)

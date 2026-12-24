@@ -171,7 +171,9 @@ class OnnxStemSeparator : public StemSeparator
             if (!completed) sessions.clear();
         }};
         throwIfStemCancelled(shouldCancel);
+        report({"load-model", 0.0, "provider"});
         const bool usingGpu = sessions.configure(request);
+        throwIfStemCancelled(shouldCancel);
         const char* provider = usingGpu ? "gpu" : "cpu";
         StemProgress preparing{"prepare", 0.0, request.useGpu && !usingGpu ? "gpu-fallback" : provider};
         preparing.gpuProvider = sessions.gpuProvider();

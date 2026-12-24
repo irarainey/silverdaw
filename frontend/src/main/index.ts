@@ -37,6 +37,7 @@ import { registerMixdownHandlers } from './ipc/mixdownHandlers'
 import { registerRuntimeHandlers } from './ipc/runtimeHandlers'
 import { registerPeaksHandlers } from './ipc/peaksHandlers'
 import { registerStemHandlers } from './ipc/stemHandlers'
+import { StemModelPreparation, stemCacheRoot } from './stems/stemModelPreparation'
 
 let backendSupervisor: BackendSupervisor | null = null
 let mainWindow: BrowserWindow | null = null
@@ -83,6 +84,7 @@ function buildBackendEnv(workspaceId: string): NodeJS.ProcessEnv {
     ...process.env,
     SILVERDAW_WORKSPACE_ID: workspaceId,
     SILVERDAW_ANALYSIS_DIR: fileAnalysisDirectory(app.getPath('userData')),
+    SILVERDAW_STEM_CACHE: stemCacheRoot(app.getPath('userData')),
     // Keep AUTH token out of argv; the backend reads it from env.
     SILVERDAW_BRIDGE_TOKEN: bridgeToken,
     // Backend may fall back if the saved device is unavailable.
@@ -326,7 +328,11 @@ app.whenReady().then(async () => {
 
   registerPeaksHandlers()
 
-  registerStemHandlers({ getMainWindow: () => mainWindow, prefs })
+  const preparation = new StemModelPreparation(resolveBackendExePath(), stemCacheRoot(app.getPath('userData')), () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.stems.compiling)
+  })
+  app.once('before-quit', () => preparation.stop())
+  registerStemHandlers({ getMainWindow: () => mainWindow, prefs, preparation })
 
   // Resolve the port probed in parallel with prefs/logging above.
   const free = await portPromise

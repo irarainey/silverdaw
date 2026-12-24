@@ -76,6 +76,10 @@ void inspectWindowsMLMemory(StemOnnxProvider& provider, unsigned vendor, unsigne
             Microsoft::WRL::ComPtr<ID3D12Device> device;
             if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(device.GetAddressOf()))))
             {
+                LARGE_INTEGER driver{};
+                if (provider.windowsML == stems::amdProvider &&
+                    SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &driver)))
+                    provider.cacheDevice = juce::String(deviceId) + ":" + juce::String(driver.QuadPart);
                 inspectGpuMemory(provider, *device.Get(), *adapter.Get());
                 return;
             }
@@ -188,7 +192,7 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
     const auto selected = stems::activateInstalledWindowsMLProvider(requested);
     if (!selected || !selected->installed)
     {
-        if (requested != "auto") log::warn("stems", requested + " unavailable; trying DirectML.");
+        if (requested != "auto") log::warn("stems", requested + " unavailable.");
         return {};
     }
 
@@ -223,6 +227,8 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
         provider.usesGpu = true;
         provider.windowsML = name;
         inspectWindowsMLMemory(provider, device.Device().VendorId(), device.Device().DeviceId());
+        if (provider.cacheDevice.isNotEmpty())
+            provider.cacheDevice << ":" << selected->version << ":" << selected->library;
         log::info("stems", "Windows ML GPU provider=" + name + " vendorId=" + juce::String(device.Device().VendorId()) +
                                " deviceId=" + juce::String(device.Device().DeviceId()) +
                                " unifiedMemory=" + (provider.unifiedMemory ? "1" : "0"));
@@ -230,7 +236,7 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
             provider.memorySample = [] { return sampleMemory(nullptr); };
         return provider;
     }
-    log::warn("stems", "Windows ML provider " + name + " has no GPU device; trying DirectML.");
+    log::warn("stems", "Windows ML provider " + name + " has no GPU device.");
     return {};
 }
 

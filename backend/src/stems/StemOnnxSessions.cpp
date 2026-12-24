@@ -4,7 +4,9 @@
 #include <cmath>
 
 #include "OnnxLogging.h"
+#include "StemStepTimer.h"
 #ifdef SILVERDAW_WINDOWS_ML
+#include "StemGpuCache.h"
 #include "WindowsMLProviders.h"
 #endif
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
@@ -32,8 +34,9 @@ double elapsedMs(Clock::time_point start)
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
-std::unique_ptr<Ort::Session> createStemSession(Ort::Env& env, const Ort::SessionOptions& options,
-                                                const StemModelPass& pass, const StemOnnxProvider& provider)
+} // namespace
+
+std::unique_ptr<Ort::Session> StemOnnxSessions::createStemSession(const StemModelPass& pass)
 {
     throwIfStemCancelled(pass.shouldCancel);
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
@@ -47,6 +50,13 @@ std::unique_ptr<Ort::Session> createStemSession(Ort::Env& env, const Ort::Sessio
 #endif
     const auto path = pass.file.getFullPathName();
     auto local = options.Clone();
+#ifdef SILVERDAW_WINDOWS_ML
+    if (provider.windowsML == stems::amdProvider)
+    {
+        const auto cache = stems::stemGpuCache(stems::stemGpuCacheRoot(), pass.file, provider.cacheDevice);
+        cache.requireReady(local);
+    }
+#endif
     if (!provider.usesGpu && pass.roformer)
     {
         // RoFormer memory patterns can allocate a second multi-GiB workspace on chunk two.
@@ -54,7 +64,6 @@ std::unique_ptr<Ort::Session> createStemSession(Ort::Env& env, const Ort::Sessio
     }
     return stems::loadCancellable(env, local, pass.shouldCancel, path.toWideCharPointer());
 }
-} // namespace
 
 std::optional<size_t> stems::inspectStemTensors(const Ort::Value* tensors, size_t count,
                                                 const juce::String& fields, bool isInput)
@@ -146,7 +155,8 @@ bool StemOnnxSessions::configure(const StemSeparationRequest& request)
 {
 #ifdef SILVERDAW_WINDOWS_ML
     const auto generation = stems::windowsMLGeneration();
-    if (request.useGpu && (generation != providerGeneration || requestedProvider != request.gpuProvider))
+    if (request.useGpu && (generation != providerGeneration || requestedProvider != request.gpuProvider ||
+                           (skipWindowsML && requestedProvider != "auto")))
     {
         requestedProvider = request.gpuProvider;
         providerGeneration = generation;
@@ -154,7 +164,11 @@ bool StemOnnxSessions::configure(const StemSeparationRequest& request)
         skipWindowsML = false;
     }
 #endif
-    return configure(request.useGpu);
+    const StemStepTimer setup(request.jobId, "provider-setup", "requested=" +
+                              (request.useGpu ? request.gpuProvider : juce::String("cpu")));
+    const bool gpu = configure(request.useGpu);
+    setup.finish("provider=" + provider.name());
+    return gpu;
 }
 
 bool StemOnnxSessions::configure(bool requestGpu)
@@ -169,14 +183,27 @@ bool StemOnnxSessions::configure(bool requestGpu)
 #ifdef SILVERDAW_WINDOWS_ML
     if (useGpu && tryWindowsProvider)
     {
+        auto candidate = requestedProvider;
+        if (candidate == "auto")
+        {
+            const auto providers = stems::findWindowsMLProviders();
+            if (!providers)
+                throw StemSeparationError(StemFailureCode::Model, "Could not check the Windows ML providers.");
+            const auto selected = stems::selectWindowsMLProvider(*providers, candidate);
+            candidate = selected ? selected->name : juce::String{};
+        }
         try
         {
-            provider = configureWindowsMLGpu(env, options, registeredProvider, requestedProvider);
+            if (candidate.isNotEmpty())
+                provider = configureWindowsMLGpu(env, options, registeredProvider, candidate);
         }
         catch (const Ort::Exception& error)
         {
-            log::warn("stems", "Windows ML initialisation failed; trying DirectML: " + juce::String(error.what()));
+            log::warn("stems", "Windows ML initialisation failed: " + juce::String(error.what()));
         }
+        if (!provider.usesGpu && candidate.isNotEmpty())
+            throw StemSeparationError(StemFailureCode::Model,
+                                      "The selected GPU provider is not ready. Check Preferences > Stems.");
         if (!provider.usesGpu) skipWindowsML = true;
     }
 #endif
@@ -265,6 +292,15 @@ bool StemOnnxSessions::tryWindowsML(const StemModelPass& pass, const std::functi
     const auto recover = [&](const char* error)
     {
         throwIfStemCancelled(pass.shouldCancel);
+        // A provider that couldn't load the model isn't an inference failure. Don't
+        // silently change the user's choice, including during speculative preload.
+        const auto model = models.find(pass.model);
+        if (model == models.end() || !model->second.session)
+        {
+            log::warn("stems", provider.name() + " could not load " + pass.model + ": " + error);
+            throw StemSeparationError(StemFailureCode::Model,
+                                      "Windows ML could not load the model. Check Preferences > Stems.");
+        }
         log::warn("stems", "Windows ML " + provider.name() + " failed for " + pass.model +
                                (fallback.isQuarantined() ? "; using CPU: " : "; trying DirectML: ") + error);
         skipWindowsML = true;
@@ -320,7 +356,10 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
         loaded.file = pass.file;
         loaded.graph = fileStamp(pass.file);
         if (pass.model == "vocals") loaded.weights = fileStamp(vocalWeights(pass.file));
-        loaded.session = createStemSession(env, options, pass, provider);
+        log::info("stem-perf", "session-start job=" + pass.jobId + " model=" + pass.model +
+                      " configuredProvider=" + provider.name());
+        loaded.session = createStemSession(pass);
+        throwIfStemCancelled(pass.shouldCancel);
 #ifdef SILVERDAW_WINDOWS_ML
         if (provider.windowsML.isNotEmpty())
             checkWindowsMLAssignment(*loaded.session, pass.model, provider.windowsML);

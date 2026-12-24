@@ -13,6 +13,9 @@
 #include "ProjectSession.h"
 #include "ProjectState.h"
 #include "Version.h"
+#ifdef SILVERDAW_WINDOWS_ML
+#include "StemGpuCache.h"
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -464,6 +467,10 @@ int main(int argc, char* argv[])
         if (silverdaw::plugins::isScanWorkerCommandLine(commandLine))
             return silverdaw::plugins::runScanWorker(commandLine);
 
+#ifdef SILVERDAW_WINDOWS_ML
+        if (argc == 2 && (commandLine == "--prepare-stem-model" || commandLine == "--verify-stem-model"))
+            return silverdaw::stems::runStemModelPreparation(commandLine == "--verify-stem-model");
+#endif
         return runBackend(argc, argv);
     }
     catch (const std::exception& e)

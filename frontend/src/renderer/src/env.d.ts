@@ -205,6 +205,8 @@ declare global {
       getStemModelInfo(): Promise<SharedStemModelInfo>
       removeStemModel(kind: SharedStemModelKind): Promise<SharedRemoveStemModelResult>
       getStemGpuStatus(): Promise<SharedStemGpuStatus>
+      prepareStemModels(onCompile: () => void): Promise<boolean>
+      cancelStemPreparation(): void
       locateStemModel(dir: string): Promise<SharedLocateStemModelResult>
       getStemPrefs(): Promise<SharedStemPrefsDto>
       setStemPrefs(partial: Partial<SharedStemPrefsDto>): Promise<void>

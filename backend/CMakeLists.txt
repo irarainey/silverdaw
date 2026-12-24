@@ -587,6 +587,7 @@ add_library(silverdaw_backend_core STATIC
     src/stems/StemAudioPreparation.cpp
     src/stems/StemBroadcast.cpp
     src/stems/StemGpuFallback.cpp
+    src/stems/StemJobWatchdog.cpp
     src/stems/StemProgressCoalescer.cpp
     src/stems/StemProgressPlan.cpp
     src/stems/StemSeparationEngine.cpp
@@ -656,7 +657,7 @@ if(SILVERDAW_ENABLE_STEM_SEPARATION)
         target_sources(silverdaw_backend_core PRIVATE src/stems/GpuRoformerGraph.cpp)
         if(MSVC)
             target_sources(silverdaw_backend_core PRIVATE
-                src/stems/WindowsMLRuntime.cpp src/stems/WindowsMLProviders.cpp)
+                src/stems/WindowsMLRuntime.cpp src/stems/WindowsMLProviders.cpp src/stems/StemGpuCache.cpp)
             target_include_directories(silverdaw_backend_core PRIVATE "${winml_sdk_SOURCE_DIR}/include")
             target_compile_definitions(silverdaw_backend_core PUBLIC SILVERDAW_WINDOWS_ML=1)
             target_link_libraries(silverdaw_backend_core PUBLIC runtimeobject onecoreuap d3d12)
@@ -917,6 +918,7 @@ if(SILVERDAW_BUILD_TESTS)
 tests/MixdownRenderTests.cpp
         tests/StemSeparationTests.cpp
         tests/StemChunkTests.cpp
+        tests/StemWatchdogTests.cpp
         tests/BpmDetectorTests.cpp
         tests/VocalEnhancerTests.cpp
         tests/VocalDenoiserTests.cpp
