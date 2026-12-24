@@ -6317,6 +6317,25 @@ run. A newer run cancels an older one on the same ref.
 
 To check a branch before opening a pull request, select it under
 **Actions ▸ CI ▸ Run workflow**. Merging to `main` does not trigger another run.
+Manual runs include all checks unless you turn off the end-to-end tier.
+
+On pull requests, **Select checks** compares the merge commit with the base
+commit. `scripts/Select-CiChecks.ps1` combines the checks for every changed
+path, including both sides of a rename. The workflow still reports a result
+when no build is needed. Changes to the workflow, the selector or unknown
+shared inputs run all tiers.
+
+| Change | Checks |
+| --- | --- |
+| Documentation, including Markdown inside either app | Selection only |
+| Frontend application code or dependencies | Frontend lint, typecheck, Vitest and end-to-end journeys |
+| Renderer CSS, HTML or icons | End-to-end journeys |
+| Frontend unit tests or performance fixtures | Frontend lint, typecheck and Vitest |
+| Playwright journeys | Frontend lint, typecheck and journeys; shared fixtures also run Vitest |
+| Backend source, dependencies or main CMake configuration | Backend build, CTest, clang-tidy and journeys |
+| Backend tests | Backend build and CTest |
+| Native probe tools | Build the test-enabled tree without running CTest |
+| ESLint or clang-tidy configuration | The corresponding linter only |
 
 Every job runs on `windows-2022`. Silverdaw is Windows-x64 only, so a green
 result anywhere else would be false signal — and the image is pinned rather
@@ -6332,7 +6351,7 @@ reuse a tree configured by a different generator).
 | Job | What it proves |
 | --- | --- |
 | **Frontend lint, typecheck and unit tests** | `pnpm lint`, `pnpm typecheck`, `pnpm test` |
-| **Backend build and unit tests** | Visual Studio generator with `-DSILVERDAW_BUILD_TESTS=ON`, then `ctest` |
+| **Backend build and unit tests** | Visual Studio Debug build, plus `ctest` when native tests are selected |
 | **Backend linting** | The zero-warning clang-tidy baseline, run `-Strict` as an error gate |
 | **End-to-end journeys** | The Playwright tier against the backend the build job produced |
 
@@ -6355,9 +6374,10 @@ Six details are worth knowing before changing it:
   `Invoke-DevShell.ps1` (Ninja needs the MSVC environment that the VS generator
   finds for itself). The lint job configures without building: nothing here is
   generated at build time, so compiling first would only cost minutes.
-- **The backend is built once.** The build job uploads
-  `SilverdawBackend_artefacts/Debug/` and the e2e job downloads it to the path
-  the Electron main process resolves in a development launch.
+- **The backend is built once.** When only journeys need it, the build uses
+  `-DSILVERDAW_BUILD_TESTS=OFF` to skip compiling the test harness and probes.
+  Only runs with journeys upload `SilverdawBackend_artefacts/Debug/` for the
+  e2e job to download to the path Electron uses in development.
 - **clang-tidy is version-pinned, and named explicitly.** `-Strict` turns
   warnings into errors, and different clang-tidy releases disagree about what
   to warn on, so an unpinned runner would fail the gate on findings nobody can
@@ -6387,9 +6407,10 @@ Six details are worth knowing before changing it:
   be arranged on a hosted image. Trusting a third-party driver publisher
   machine-wide is only acceptable on a disposable machine, so the script
   refuses to run unless `CI=true` or `-AllowLocal` is passed. It is a separate
-  step so a driver problem never reads as a test failure. Both the e2e job and
-  the **backend** job install it: two unit tests drive the transport (one seeks
-  and reads the playhead back, one asserts `play()` reaches `isPlaying()`) and
+  step so a driver problem never reads as a test failure. The e2e job always
+  installs it; the **backend** job only needs it for CTest. Two unit tests
+  drive the transport (one seeks and reads the playhead back, one asserts
+  `play()` reaches `isPlaying()`) and
   neither names a JUCE device class, so their dependency on an open device is
   easy to miss until they fail.
 - **The dependency cache is scoped to the runner image, and configure retries
