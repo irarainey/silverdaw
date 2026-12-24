@@ -376,22 +376,27 @@ void testInvalidChunkOutput()
 #endif
 
 #ifdef SILVERDAW_WINDOWS_ML
+std::string vocalGraphFixture();
+
 void testStemGpuCache()
 {
     const auto root = makeTempDir("stem-gpu-cache");
     const auto graph = root.getChildFile("test.onnx");
-    require(graph.replaceWithText("graph"), "create test graph");
+    const auto model = vocalGraphFixture();
+    require(graph.replaceWithData(model.data(), model.size()), "create test graph");
     const auto cache = stems::stemGpuCache(root.getChildFile("cache"), graph, "gpu:driver");
     require(cache.directory.createDirectory().wasOk() && !cache.approve(), "empty caches cannot be approved");
     const auto artifact = cache.directory.getChildFile("model.mxr");
     require(artifact.replaceWithText("compiled"), "create test cache");
+    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "cache");
     Ort::SessionOptions options;
     bool rejected = false;
-    try { cache.requireReady(options); }
+    try { cache.loadReady(env, options, {}, "test"); }
     catch (const StemSeparationError& error) { rejected = error.code == StemFailureCode::Model; }
     require(rejected, "unverified AMD caches must block loading, not trigger provider recovery");
     require(cache.approve() && cache.ready(), "a verified cache survives a new lookup");
-    cache.requireReady(options);
+    require(cache.loadReady(env, options, {}, "test")->GetOpset("") == 23,
+            "unrelated models use the original graph, not the quality pack rewrite");
     require(!stems::stemGpuCache(root.getChildFile("cache"), graph, "gpu:new-driver").ready(),
             "a new driver needs a separate cache");
     require(root.getChildFile("test.onnx.data").replaceWithText("weights") &&
@@ -518,18 +523,21 @@ void testVocalGraphConversion()
     requireNear(values[3], -1.0 / std::sqrt(1.5), 1e-5, "preserve the vocal pack epsilon near silence");
 }
 
-std::string openVinoGraph(stems::RoformerPack pack, const char* fixture)
+std::string standardGpuGraph(stems::RoformerPack pack, const char* fixture)
 {
     juce::MemoryOutputStream graph;
-    require(juce::Base64::convertFromBase64(graph, fixture), "decode OpenVINO graph fixture");
-    return stems::detail::optimiseRoformerGraph(
-        {static_cast<const char*>(graph.getData()), graph.getDataSize()}, pack, stems::RoformerGpu::OpenVINO);
+    require(juce::Base64::convertFromBase64(graph, fixture), "decode GPU graph fixture");
+    const std::string_view source{static_cast<const char*>(graph.getData()), graph.getDataSize()};
+    auto model = stems::detail::optimiseRoformerGraph(source, pack, stems::RoformerGpu::AMD);
+    require(model == stems::detail::optimiseRoformerGraph(source, pack, stems::RoformerGpu::OpenVINO),
+            "AMD and OpenVINO must receive the same standard ONNX graph");
+    return model;
 }
 
-void testOpenVinoRhythmFloor()
+void testStandardGpuRhythmFloor()
 {
     // ReduceL2 -> Clip(min=1e-12) -> Div, two independent vectors.
-    const auto model = openVinoGraph(stems::RoformerPack::Rhythm,
+    const auto model = standardGpuGraph(stems::RoformerPack::Rhythm,
         "CAo6qQEKOgoBeBIEbm9ybSIIUmVkdWNlTDIqFAoEYXhlc0D///////////8BoAEHKg8KCGtlZXBkaW1zGAGgAQIKGAoEbm9ybQoD"
         "ZXBzEgVmbG9vciIEQ2xpcAoSCgF4CgVmbG9vchIBeSIDRGl2EgRub3JtKg0QASIEzLyMK0IDZXBzWhMKAXgSDgoMCAESCAoCCAIK"
         "AggCYhMKAXkSDgoMCAESCAoCCAIKAggCQgQKABAR");
@@ -552,10 +560,10 @@ void testOpenVinoRhythmFloor()
     }
 }
 
-void testOpenVinoVocalAttention()
+void testStandardGpuVocalAttention()
 {
     // Two FP16 heads, two frames, with the export's explicit attention scale.
-    const auto model = openVinoGraph(stems::RoformerPack::Vocals,
+    const auto model = standardGpuGraph(stems::RoformerPack::Vocals,
         "CAo6lgQKKwoBcRIIYV9xX2JuaGQiCVRyYW5zcG9zZSoRCgRwZXJtQABAAkABQAOgAQcKHQoIYV9xX2JuaGQKBGZsYXQSAnFmIgdS"
         "ZXNoYXBlCisKAWsSCGFfa19ibmhkIglUcmFuc3Bvc2UqEQoEcGVybUAAQAJAAUADoAEHCh0KCGFfa19ibmhkCgRmbGF0EgJrZiIH"
         "UmVzaGFwZQorCgF2EghhX3ZfYm5oZCIJVHJhbnNwb3NlKhEKBHBlcm1AAEACQAFAA6ABBwodCghhX3ZfYm5oZAoEZmxhdBICdmYi"
@@ -793,8 +801,8 @@ void addStemChunkTests(std::vector<TestCase>& tests)
     tests.push_back({"stem graph rewrite honours cancellation", testStemGraphCancellation});
     tests.push_back({"stem warmed sessions follow model replacement and removal", testStemSessionInvalidation});
     tests.push_back({"stem DirectML vocal graph preserves scaled normalisation", testVocalGraphConversion});
-    tests.push_back({"stem OpenVINO rhythm normalisation protects quiet bands", testOpenVinoRhythmFloor});
-    tests.push_back({"stem OpenVINO vocal attention preserves heads and scale", testOpenVinoVocalAttention});
+    tests.push_back({"stem AMD and OpenVINO rhythm normalisation protects quiet bands", testStandardGpuRhythmFloor});
+    tests.push_back({"stem AMD and OpenVINO vocal attention preserves heads and scale", testStandardGpuVocalAttention});
     tests.push_back({"stem DirectML grouped attention preserves vocal and rhythm outputs", testGroupedAttention});
 #endif
 #if defined(SILVERDAW_STEM_SEPARATION)

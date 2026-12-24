@@ -3366,7 +3366,7 @@ They disable idle thread spinning so workers sleep while waiting for work.
 
 ### GPU graph optimisations
 
-DirectML and OpenVINO use provider-specific
+DirectML, OpenVINO and AMD GPU use provider-specific
 [graph optimisations](../backend/src/stems/GpuRoformerGraph.cpp)
 at session creation, including preload. The engine converts the pinned
 Mel-Band graph from ONNX opset 23 to 21 in memory.
@@ -3375,14 +3375,20 @@ The 96 `RMSNormalization` nodes use equivalent FP32 operations with the
 original last-axis reduction, epsilon and learned scales. The external weights
 still load from the model folder. Neither file is rewritten.
 
-OpenVINO uses standard attention operations on the original four-dimensional
+OpenVINO and AMD GPU use standard attention operations on the four-dimensional
 tensors and tanh-approximated `Gelu` instead of the Microsoft extensions.
-This lets the GPU compile the vocal network as one partition. The rhythm
+This lets OpenVINO compile the vocal network as one partition. The rhythm
 graph floors L2 denominators at the smallest normal FP16 number (2⁻¹⁴)
 instead of 1e-12. This keeps the reciprocal finite for quiet bands after
 vocal subtraction. It can slightly change the output near silence.
-Unverified packs or rejected conversions go to DirectML rather than compiling
-the high-memory original vocal graph with OpenVINO.
+If a Windows ML provider rejects the rewritten graph, loading fails rather
+than silently switching providers.
+
+AMD compilation, cache verification and separation use the same in-memory
+rewrite. The cache key separates these graphs from the original exports.
+Backup models still load from disk unchanged. With diagnostic logging enabled,
+`stem-preparation/backend.log` in the session folder records graph conversion,
+AMD session creation and GPU partition counts for compilation and verification.
 
 On DirectML the largest temporal attention calculations run in four groups
 of independent bands for vocals or independent heads for rhythm. Each group

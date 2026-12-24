@@ -5,7 +5,8 @@ import { StemModelPreparation } from '@main/stems/stemModelPreparation'
 
 const spawn = vi.fn()
 vi.mock('node:child_process', () => ({ spawn: (...args: unknown[]) => spawn(...args) }))
-vi.mock('@main/log', () => ({ logMain: vi.fn() }))
+const getSessionDir = vi.hoisted(() => vi.fn(() => ''))
+vi.mock('@main/log', () => ({ getSessionDir, logMain: vi.fn() }))
 
 class Worker extends EventEmitter {
   stdout = new PassThrough()
@@ -19,12 +20,14 @@ let preparation: StemModelPreparation
 
 beforeEach(() => {
   spawn.mockReset()
+  getSessionDir.mockReset()
   onCompile.mockClear()
   preparation = new StemModelPreparation('backend.exe', 'C:\\cache', onCompile)
 })
 
 describe('GPU model preparation', () => {
   it('shares a compile across scans and requires a fresh worker to verify the cache', async () => {
+    getSessionDir.mockReturnValue('C:\\logs\\session')
     const compile = new Worker()
     const verify = new Worker()
     spawn.mockReturnValueOnce(compile).mockReturnValueOnce(verify)
@@ -37,7 +40,11 @@ describe('GPU model preparation', () => {
     compile.emit('close', 10)
     await vi.waitFor(() => expect(spawn).toHaveBeenLastCalledWith(
       'backend.exe', ['--verify-stem-model'], expect.objectContaining({
-        env: expect.objectContaining({ SILVERDAW_STEM_GRAPH: graph, SILVERDAW_STEM_PROVIDER: provider })
+        env: expect.objectContaining({
+          SILVERDAW_STEM_GRAPH: graph,
+          SILVERDAW_STEM_PROVIDER: provider,
+          SILVERDAW_LOG_DIR: 'C:\\logs\\session\\stem-preparation'
+        })
       })
     ))
     verify.emit('close', 1)
@@ -50,6 +57,7 @@ describe('GPU model preparation', () => {
     spawn.mockReturnValueOnce(compile).mockReturnValueOnce(retry)
     const pending = preparation.prepareInstalled(provider, Promise.resolve([[graph, 'C:\\models\\rhythm.onnx']]))
     await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce())
+    expect(spawn.mock.calls[0][2].env.SILVERDAW_LOG_DIR).toBe('')
     preparation.stop()
     expect(await pending).toBe(false)
     expect(compile.kill).toHaveBeenCalledOnce()

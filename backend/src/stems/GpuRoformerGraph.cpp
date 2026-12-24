@@ -219,8 +219,8 @@ std::string nodeOutput(Reader op)
 
 // The export flattens Q/K/V for com.microsoft.MultiHeadAttention and then
 // undoes the flattening. Express attention directly on [batch, heads, frames, 64]
-// so OpenVINO can compile one GPU graph instead of allocating per partition.
-void addOpenVinoAttention(Writer& target, Reader& source, Reader first)
+// so the provider can compile a single graph without Microsoft-only operators.
+void addStandardAttention(Writer& target, Reader& source, Reader first)
 {
     const auto next = [&](const char* expected)
     {
@@ -256,7 +256,7 @@ void addOpenVinoAttention(Writer& target, Reader& source, Reader first)
     addNode(target, "MatMul", result, {result + "_weights", v});
 }
 
-void addOpenVinoGelu(Writer& target, Reader op)
+void addStandardGelu(Writer& target, Reader op)
 {
     Writer gelu(target, node);
     gelu.add_string(opType, "Gelu");
@@ -272,7 +272,7 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
                    const StemCancelFn& shouldCancel)
 {
     Writer target(model, graph);
-    const bool openVino = gpu == RoformerGpu::OpenVINO;
+    const bool standardOps = gpu != RoformerGpu::DirectML;
     // The pinned vocal export alternates temporal and frequency attention.
     int vocalAttentionIndex = 0;
     while (source.next())
@@ -281,7 +281,7 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
         // All GraphProto fields in these exports are strings or messages.
         const auto tag = source.tag();
         const auto bytes = source.get_view();
-        if (openVino && pack == RoformerPack::Vocals && tag == valueInfo) continue;
+        if (standardOps && pack == RoformerPack::Vocals && tag == valueInfo) continue;
         if (tag != node)
         {
             target.add_bytes(tag, bytes);
@@ -291,16 +291,16 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
         const auto type = op.next(opType) ? op.get_string() : std::string{};
         if (pack == RoformerPack::Vocals && type == "RMSNormalization")
             addNormalisation(target, Reader(bytes));
-        else if (openVino && pack == RoformerPack::Vocals && type == "Transpose" &&
+        else if (standardOps && pack == RoformerPack::Vocals && type == "Transpose" &&
                  nodeOutput(Reader(bytes)).find("_q_bnhd") != std::string::npos)
-            addOpenVinoAttention(target, source, Reader(bytes));
-        else if (openVino && pack == RoformerPack::Vocals && type == "FastGelu")
-            addOpenVinoGelu(target, Reader(bytes));
-        else if (openVino && pack == RoformerPack::Rhythm && type == "Clip")
+            addStandardAttention(target, source, Reader(bytes));
+        else if (standardOps && pack == RoformerPack::Vocals && type == "FastGelu")
+            addStandardGelu(target, Reader(bytes));
+        else if (standardOps && pack == RoformerPack::Rhythm && type == "Clip")
             addNode(target, "Clip", nodeOutput(Reader(bytes)), {nodeInputs(Reader(bytes)).at(0), "sd_min_norm"});
-        else if (!openVino && pack == RoformerPack::Vocals && type == "MultiHeadAttention" && vocalAttentionIndex++ % 2 == 0)
+        else if (!standardOps && pack == RoformerPack::Vocals && type == "MultiHeadAttention" && vocalAttentionIndex++ % 2 == 0)
             addGroupedAttention(target, source, bytes, pack);
-        else if (!openVino && pack == RoformerPack::Rhythm && type == "Einsum")
+        else if (!standardOps && pack == RoformerPack::Rhythm && type == "Einsum")
         {
             Reader named(bytes);
             if (named.next(nodeName) && named.get_string().find(".0/layers.0.0/attend/Einsum") != std::string::npos)
@@ -314,7 +314,7 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
     if (pack != RoformerPack::Vocals)
     {
         // Keep both the L2 denominator and its reciprocal representable in FP16.
-        if (openVino) addFloat(target, "sd_min_norm", 0x1p-14f);
+        if (standardOps) addFloat(target, "sd_min_norm", 0x1p-14f);
         return;
     }
     {
@@ -325,7 +325,7 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
         axis.add_int64(int64Data, -1);
     }
     addFloat(target, "sd_epsilon", 1.0e-12f);
-    if (openVino)
+    if (standardOps)
     {
         Writer scale(target, initializer);
         scale.add_string(tensorName, "sd_scale");
@@ -334,6 +334,14 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
     }
 }
 } // namespace
+
+std::optional<RoformerPack> roformerPackCandidate(const juce::File& file)
+{
+    const auto size = file.getSize();
+    if (size == vocalExport.bytes) return RoformerPack::Vocals;
+    if (size == rhythmExport.bytes) return RoformerPack::Rhythm;
+    return std::nullopt;
+}
 
 std::string detail::optimiseRoformerGraph(std::string_view model, RoformerPack pack, RoformerGpu gpu,
                                           const StemCancelFn& shouldCancel)
@@ -410,8 +418,9 @@ std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::Se
                                                    const juce::String& jobId)
 {
     const auto& spec = pack == RoformerPack::Vocals ? vocalExport : rhythmExport;
-    const bool openVino = gpu == RoformerGpu::OpenVINO;
-    const auto label = (openVino ? "OpenVINO " : "DirectML ") + juce::String(spec.name) + " graph";
+    const bool directML = gpu == RoformerGpu::DirectML;
+    const auto* provider = directML ? "DirectML" : (gpu == RoformerGpu::AMD ? "AMD" : "OpenVINO");
+    const auto label = juce::String(provider) + " " + spec.name + " graph";
     const auto model = [&]
     {
         const StemStepTimer timer(jobId, "gpu-graph",
@@ -423,7 +432,7 @@ std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::Se
     throwIfStemCancelled(shouldCancel);
     if (model.empty())
     {
-        if (openVino) throw Ort::Exception("No verified low-memory OpenVINO graph for this pack", ORT_EP_FAIL);
+        if (!directML) throw Ort::Exception("Could not verify the Windows ML RoFormer graph", ORT_EP_FAIL);
         log::warn("stems", label + " could not be verified; using the original graph.");
         return {};
     }
@@ -431,18 +440,20 @@ std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::Se
     try
     {
         auto local = options.Clone();
+        // Keep ORT from fusing the standard operations back into vendor extensions.
+        if (gpu == RoformerGpu::AMD) local.SetGraphOptimizationLevel(ORT_DISABLE_ALL);
         if (pack == RoformerPack::Vocals)
             local.AddConfigEntry(kOrtSessionOptionsModelExternalInitializersFileFolderPath,
                                  file.getParentDirectory().getFullPathName().toRawUTF8());
         auto session = loadCancellable(env, local, shouldCancel, model.data(), model.size());
         log::info("stems", label + " loaded: opset=" + (pack == RoformerPack::Vocals ? "21" : "17") +
-                               (openVino ? juce::String{} : " attentionGroups=" + juce::String(attentionGroups)));
+                               (directML ? " attentionGroups=" + juce::String(attentionGroups) : juce::String{}));
         return session;
     }
     catch (const Ort::Exception& error)
     {
         // Device loss and memory pressure belong to the normal chunk retry path.
-        if (openVino) throw Ort::Exception(error.what(), ORT_EP_FAIL);
+        if (!directML) throw Ort::Exception(error.what(), ORT_EP_FAIL);
         if (classifyStemGpuFault(error.what()) != StemGpuFault::Other)
             throw;
         log::warn("stems", label + " conversion rejected; loading the original: " + juce::String(error.what()));

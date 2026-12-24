@@ -48,15 +48,15 @@ std::unique_ptr<Ort::Session> StemOnnxSessions::createStemSession(const StemMode
             return session;
     }
 #endif
-    const auto path = pass.file.getFullPathName();
-    auto local = options.Clone();
 #ifdef SILVERDAW_WINDOWS_ML
     if (provider.windowsML == stems::amdProvider)
     {
         const auto cache = stems::stemGpuCache(stems::stemGpuCacheRoot(), pass.file, provider.cacheDevice);
-        cache.requireReady(local);
+        return cache.loadReady(env, options, pass.shouldCancel, pass.jobId);
     }
 #endif
+    const auto path = pass.file.getFullPathName();
+    auto local = options.Clone();
     if (!provider.usesGpu && pass.roformer)
     {
         // RoFormer memory patterns can allocate a second multi-GiB workspace on chunk two.

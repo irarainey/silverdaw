@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rm } from 'node:fs/promises'
-import { logMain } from '../log'
+import { getSessionDir, logMain } from '../log'
 import type { StemGpuPreference } from '../../shared/bridge-protocol'
 
 const COMPILE_LIMIT_MS = 20 * 60_000
@@ -78,6 +78,7 @@ export class StemModelPreparation {
 
   private run(graph: string, provider: StemGpuPreference, signal: AbortSignal, verify: boolean): Promise<number | null> {
     return new Promise((resolve, reject) => {
+      const sessionDir = getSessionDir()
       const child = spawn(this.executable, [verify ? '--verify-stem-model' : '--prepare-stem-model'], {
         cwd: tmpdir(),
         windowsHide: true,
@@ -85,6 +86,7 @@ export class StemModelPreparation {
         timeout: verify ? VERIFY_LIMIT_MS : COMPILE_LIMIT_MS,
         env: {
           ...process.env,
+          SILVERDAW_LOG_DIR: sessionDir ? join(sessionDir, 'stem-preparation') : '',
           SILVERDAW_STEM_CACHE: this.root,
           SILVERDAW_STEM_GRAPH: graph,
           SILVERDAW_STEM_PROVIDER: provider
