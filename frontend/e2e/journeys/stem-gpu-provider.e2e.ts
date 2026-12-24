@@ -62,9 +62,29 @@ test('Stems recommends Windows ML above DirectML on a new machine', async ({ sil
   expect(installBounds.y + installBounds.height).toBeLessThan(automaticBounds.y)
   await install.click()
   await expect(gpu).toContainText('Prefers AMD GPU')
-  await expect(automatic).toBeChecked()
+  await expect(gpu.getByRole('radio', { name: 'AMD GPU' })).toBeChecked()
   await expect(gpu.getByText('Recommended')).toHaveCount(0)
-  await expect(gpu.getByRole('radio', { name: 'AMD GPU' })).toBeEnabled()
+})
+
+test('Installing a provider with acceleration already enabled stages a cancellable choice', async ({ silverdaw }) => {
+  const { dialog, open, gpu } = await openGpuPreferences(silverdaw, [
+    { name: 'OpenVINOExecutionProvider', installed: false }
+  ])
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
+  const intel = gpu.getByRole('radio', { name: 'Intel OpenVINO' })
+  await save.click()
+  await expect(dialog).toBeHidden()
+  await open()
+  await expect(save).toBeDisabled()
+  await gpu.getByRole('button', { name: 'Install Intel OpenVINO' }).click()
+  await expect(intel).toBeChecked()
+  await expect(save).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await open()
+  await expect(intel).toBeEnabled()
+  await expect(gpu.getByRole('radio', { name: 'Automatic' })).toBeChecked()
+  await expect(save).toBeDisabled()
 })
 
 test('Stems offers DirectML without an install prompt when Windows ML has no match', async ({ silverdaw }) => {
@@ -118,8 +138,9 @@ test('Stems can install another provider and save a choice without changing the 
   await acceleration.uncheck()
   await gpu.getByRole('button', { name: 'Cancel Download' }).click()
   await acceleration.check()
+  await expect(gpu.getByRole('radio', { name: 'Intel OpenVINO' })).toBeChecked()
   await install.click()
-  await nvidia.check()
+  await expect(nvidia).toBeChecked()
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toBeHidden()
   await open()

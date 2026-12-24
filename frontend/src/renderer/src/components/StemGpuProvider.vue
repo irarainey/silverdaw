@@ -11,6 +11,7 @@ import type { StemGpuPreference, StemProviderName } from '@shared/bridge-protoco
 import type { StemGpuStatus } from '@shared/types'
 
 const props = defineProps<{ gpu: StemGpuStatus; busy: boolean }>()
+const emit = defineEmits<{ installing: [name?: StemProviderName] }>()
 const enabled = defineModel<boolean>('enabled', { required: true })
 const provider = defineModel<StemGpuPreference>('provider', { required: true })
 const transport = useTransportStore()
@@ -42,7 +43,7 @@ function disconnected(): void {
 }
 
 function check(): void {
-  status.value = undefined
+  if (!transport.connected || !status.value?.downloading) status.value = undefined
   if (transport.connected && props.gpu.available && !send('STEM_PROVIDER_QUERY')) disconnected()
 }
 
@@ -50,11 +51,13 @@ function install(name: StemProviderName): void {
   const current = status.value
   if (!enabled.value || props.busy || !current || current.downloading ||
     !current.providers.some(row => row.name === name && !row.installed)) return
-  if (send('STEM_PROVIDER_INSTALL', { name })) status.value = { providers: current.providers, downloading: name }
-  else disconnected()
+  if (!send('STEM_PROVIDER_INSTALL', { name })) return disconnected()
+  emit('installing', name)
+  status.value = { providers: current.providers, downloading: name }
 }
 
 function cancel(): void {
+  emit('installing')
   if (!send('STEM_PROVIDER_CANCEL')) disconnected()
 }
 
@@ -232,7 +235,7 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
             {{ compilationHint }} You can separate stems once it's finished.
           </template>
           <template v-else-if="available.length">
-            Install downloads a provider now. Save applies your choice.
+            Install selects the provider. Save applies your choice. Cancel keeps downloads.
           </template>
           <template v-else-if="installed.length">
             Save applies your choice. Separation starts only when the provider is ready.

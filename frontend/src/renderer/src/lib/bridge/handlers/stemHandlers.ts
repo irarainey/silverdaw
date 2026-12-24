@@ -17,7 +17,7 @@ import { createTracksFromStems, createTrackFromStem, finishPublishedStems, forge
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import { log } from '@/lib/log'
 import type { BridgeInboundHandlers } from '@/lib/bridge/handlerTypes'
-import { stemProviderStatus } from '@/lib/stems/stemProviderStatus'
+import { completedProviderInstall, stemProviderStatus } from '@/lib/stems/stemProviderStatus'
 import { prepareStemModels } from '@/lib/stems/stemModelPreparation'
 
 const FINALISING_PAINT_TIMEOUT_MS = 100
@@ -43,9 +43,7 @@ export const stemBridgeHandlers: BridgeInboundHandlers<
   STEM_PROVIDER_STATUS: (payload) => {
     const installing = stemProviderStatus.value?.downloading
     stemProviderStatus.value = payload
-    if (installing && payload.providers.some(row => row.name === installing && row.installed)) {
-      prepareStemModels()
-    }
+    if (completedProviderInstall(payload, installing)) prepareStemModels()
   },
 
   STEM_PROGRESS: (payload) => {

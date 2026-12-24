@@ -3258,8 +3258,10 @@ automatic selection order (NVIDIA TensorRT RTX, AMD GPU, Intel OpenVINO).
 It includes versions when available, the current download and any error.
 Only **Install** sends `STEM_PROVIDER_INSTALL` with an offered name. The
 worker checks it against the catalogue again before asking Windows to
-install it. `STEM_PROVIDER_CANCEL` requests cancellation. Installation
-is immediate; **Save** applies the choice without removing any provider.
+install it. `STEM_PROVIDER_CANCEL` requests cancellation. A successful install
+selects that provider in the open form unless the user changed their choice
+during the download. **Save** applies the choice. **Cancel** keeps downloads
+and the previous setting, so **Automatic** can still use the new provider.
 Disabling acceleration disables provider selection and installation without
 forgetting the selection. An active download can still be cancelled.
 
