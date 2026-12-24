@@ -1026,11 +1026,10 @@ installation, certificate-trust changes, commits or tags.
 ## 1. Product Scope
 
 A Windows desktop DAW with an Electron frontend and a JUCE audio backend, aimed
-at bedroom DJs, producers, and mixers who want to create mixes and mashups
-easily. It is a studio creation tool, not a live-performance instrument. Focused
-on:
+at bedroom DJs, producers, and mixers. It is a studio creation tool, not a
+live-performance instrument. Focused on:
 
-- Remixing and mashup production
+- Remixes, mashups, and sample-based music
 - Sample and loop-based workflows
 - Stem separation and harmonic matching
 - Fast import-to-arrangement pipeline
