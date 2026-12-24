@@ -12,16 +12,22 @@ const enabled = defineModel<boolean>('enabled', { required: true })
 const provider = defineModel<StemGpuPreference>('provider', { required: true })
 const transport = useTransportStore()
 
-const choices = computed(() => {
-  const installed = status.value?.providers.filter(row => row.installed) ?? []
-  const preferred = installed[0]?.name ?? 'directml'
-  return [
-    { name: 'auto', hint: status.value?.error ? '' : `Prefers ${labels[preferred]}` },
-    ...installed.map(row => ({ name: row.name, hint: `Installed${row.version ? ` · ${row.version}` : ''}` })),
-    { name: 'directml', hint: 'Built in' }
-  ] as const
-})
+const installed = computed(() => status.value?.providers.filter(row => row.installed) ?? [])
 const available = computed(() => status.value?.providers.filter(row => !row.installed) ?? [])
+const recommended = computed(() => installed.value.length ? undefined : available.value[0])
+const automaticHint = computed(() => {
+  if (status.value?.error) return ''
+  if (installed.value[0]) return `Prefers ${labels[installed.value[0].name]}`
+  return recommended.value ? 'Uses DirectML until you install a provider' : 'Uses DirectML'
+})
+const choices = computed(() => [
+  { name: 'auto', hint: automaticHint.value },
+  ...installed.value.map(row => ({
+    name: row.name,
+    hint: `Windows ML · Installed${row.version ? ` · ${row.version}` : ''}`
+  })),
+  { name: 'directml', hint: 'Built in' }
+] as const)
 const unavailable = computed(() => !choices.value.some(row => row.name === provider.value))
 
 function disconnected(): void {
@@ -99,38 +105,22 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
       </p>
       <template v-else>
         <div
-          class="radio-group"
-          :class="{ 'opacity-50': !enabled }"
-        >
-          <label
-            v-for="choice in choices"
-            :key="choice.name"
-          >
-            <input
-              v-model="provider"
-              type="radio"
-              name="stem-gpu-provider"
-              :disabled="!enabled"
-              :value="choice.name"
-              :aria-label="labels[choice.name]"
-            >
-            <span class="shrink-0 font-medium text-zinc-200">{{ labels[choice.name] }}</span>
-            <span class="ml-auto truncate text-[11px]">{{ choice.hint }}</span>
-          </label>
-        </div>
-        <div
           v-if="available.length"
-          class="space-y-2 border-t border-zinc-800 pt-2"
+          class="space-y-2"
         >
-          <p class="text-[11px]">
-            Available from Windows ML
-          </p>
           <div
             v-for="row in available"
             :key="row.name"
             class="flex items-center gap-2"
           >
-            <span class="mr-auto truncate font-medium text-zinc-200">{{ labels[row.name] }}</span>
+            <span class="min-w-0 flex-1">
+              <span class="font-medium text-zinc-200">{{ labels[row.name] }}</span>
+              <span class="ml-2 text-[11px]">Windows ML</span>
+              <span
+                v-if="row.name === recommended?.name"
+                class="ml-2 rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-200"
+              >Recommended</span>
+            </span>
             <template v-if="status.downloading === row.name">
               <span
                 role="status"
@@ -157,6 +147,26 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
           </div>
         </div>
         <div
+          class="radio-group"
+          :class="{ 'opacity-50': !enabled }"
+        >
+          <label
+            v-for="choice in choices"
+            :key="choice.name"
+          >
+            <input
+              v-model="provider"
+              type="radio"
+              name="stem-gpu-provider"
+              :disabled="!enabled"
+              :value="choice.name"
+              :aria-label="labels[choice.name]"
+            >
+            <span class="shrink-0 font-medium text-zinc-200">{{ labels[choice.name] }}</span>
+            <span class="ml-auto truncate text-[11px]">{{ choice.hint }}</span>
+          </label>
+        </div>
+        <div
           v-if="status.error"
           role="alert"
           class="flex items-center gap-2"
@@ -181,14 +191,17 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
           v-if="enabled"
           class="text-[11px] text-zinc-500"
         >
-          <template v-if="available.length">
-            Install downloads a provider now. Save applies your choice.
-          </template>
-          <template v-else-if="provider === 'directml'">
+          <template v-if="provider === 'directml'">
             DirectML skips Windows ML. If needed, Silverdaw uses the CPU.
           </template>
-          <template v-else>
+          <template v-else-if="available.length">
+            Install downloads a provider now. Save applies your choice.
+          </template>
+          <template v-else-if="installed.length">
             If Windows ML can't run, Silverdaw tries DirectML, then the CPU.
+          </template>
+          <template v-else>
+            If DirectML can't run, Silverdaw uses the CPU.
           </template>
         </p>
       </template>

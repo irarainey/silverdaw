@@ -1,11 +1,14 @@
 import { IPC } from '../../src/shared/ipc-channels'
-import { expect, test } from '../fixtures/silverdaw'
+import type { StemProviderStatus } from '../../src/shared/bridge-protocol'
+import { expect, test, type SilverdawApp } from '../fixtures/silverdaw'
 import { invokeMenuItem } from '../helpers/menu'
 import { startNewProject } from '../helpers/startup'
 
-test('Stems can install another provider and save a choice without changing the Windows installation', async ({
-  silverdaw: { page, electronApp }
-}) => {
+async function openGpuPreferences(
+  { page, electronApp }: SilverdawApp,
+  providers: StemProviderStatus['providers'],
+  holdFirstDownload = false
+) {
   await startNewProject(page)
   await electronApp.evaluate(({ ipcMain }, channel) => {
     ipcMain.removeHandler(channel)
@@ -13,27 +16,22 @@ test('Stems can install another provider and save a choice without changing the 
   }, IPC.stems.getGpuStatus)
 
   // A provider install affects Windows outside the test profile. Only simulate catalogue messages.
-  await page.evaluate(() => {
+  await page.evaluate(({ providers, holdFirstDownload }) => {
     const send = WebSocket.prototype.send
-    const providers = [
-      { name: 'OpenVINOExecutionProvider', installed: true },
-      { name: 'NvTensorRtRtxExecutionProvider', installed: false },
-      { name: 'AMDGPUExecutionProvider', installed: false }
-    ]
-    let cancelled = false
+    let holdDownload = holdFirstDownload
     WebSocket.prototype.send = function (data) {
       if (typeof data !== 'string' || !data.includes('"STEM_PROVIDER_')) return send.call(this, data)
       const { type, payload } = JSON.parse(data)
       if (type === 'STEM_PROVIDER_INSTALL') {
-        if (!cancelled) return
+        if (holdDownload) return
         const row = providers.find(entry => entry.name === payload.name)
         if (row) row.installed = true
       }
-      if (type === 'STEM_PROVIDER_CANCEL') cancelled = true
+      if (type === 'STEM_PROVIDER_CANCEL') holdDownload = false
       const response = JSON.stringify({ type: 'STEM_PROVIDER_STATUS', payload: { providers } })
       queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: response })))
     }
-  })
+  }, { providers, holdFirstDownload })
 
   const dialog = page.getByRole('dialog', { name: 'Preferences' })
   const open = async () => {
@@ -44,11 +42,53 @@ test('Stems can install another provider and save a choice without changing the 
   const acceleration = dialog.getByRole('checkbox', { name: /Use GPU acceleration/ })
   await acceleration.check()
   const gpu = dialog.getByRole('group', { name: 'GPU provider' })
+  return { dialog, open, acceleration, gpu }
+}
+
+test('Stems recommends Windows ML above DirectML on a new machine', async ({ silverdaw }) => {
+  await silverdaw.page.emulateMedia({ colorScheme: 'light' })
+  const { gpu } = await openGpuPreferences(silverdaw, [{ name: 'AMDGPUExecutionProvider', installed: false }])
+  const install = gpu.getByRole('button', { name: 'Install AMD GPU' })
+  const automatic = gpu.getByRole('radio', { name: 'Automatic' })
+  await expect(automatic).toBeChecked()
+  await expect(gpu.getByText('Windows ML', { exact: true })).toBeVisible()
+  await expect(gpu.getByText('Recommended')).toBeVisible()
+  await expect(gpu).toContainText('Uses DirectML until you install a provider')
+  await expect(install).toBeEnabled()
+  const installBounds = await install.boundingBox()
+  const automaticBounds = await automatic.boundingBox()
+  if (!installBounds || !automaticBounds) throw new Error('Expected both GPU controls to be visible')
+  expect(installBounds.y + installBounds.height).toBeLessThan(automaticBounds.y)
+  await install.click()
+  await expect(gpu).toContainText('Prefers AMD GPU')
+  await expect(automatic).toBeChecked()
+  await expect(gpu.getByText('Recommended')).toHaveCount(0)
+  await expect(gpu.getByRole('radio', { name: 'AMD GPU' })).toBeEnabled()
+})
+
+test('Stems offers DirectML without an install prompt when Windows ML has no match', async ({ silverdaw }) => {
+  const { gpu } = await openGpuPreferences(silverdaw, [])
+  await expect(gpu.getByRole('radio', { name: 'Automatic' })).toBeChecked()
+  await expect(gpu.getByText('Uses DirectML', { exact: true })).toBeVisible()
+  await expect(gpu.getByRole('radio', { name: 'DirectML' })).toBeEnabled()
+  await expect(gpu.getByRole('button', { name: /Install/ })).toHaveCount(0)
+  await expect(gpu.getByText('Recommended')).toHaveCount(0)
+})
+
+test('Stems can install another provider and save a choice without changing the Windows installation', async ({
+  silverdaw
+}) => {
+  const { dialog, open, acceleration, gpu } = await openGpuPreferences(silverdaw, [
+    { name: 'OpenVINOExecutionProvider', installed: true },
+    { name: 'NvTensorRtRtxExecutionProvider', installed: false },
+    { name: 'AMDGPUExecutionProvider', installed: false }
+  ], true)
   const install = gpu.getByRole('button', { name: 'Install NVIDIA TensorRT RTX' })
   const nvidia = gpu.getByRole('radio', { name: 'NVIDIA TensorRT RTX' })
   const automatic = gpu.getByRole('radio', { name: 'Automatic' })
   await expect(automatic).toBeChecked()
   await expect(gpu).toContainText('Prefers Intel OpenVINO')
+  await expect(gpu.getByText('Recommended')).toHaveCount(0)
   const options = gpu.locator('.radio-group')
   await expect(options.getByRole('radio')).toHaveCount(3)
   const layout = await options.evaluate(box => {

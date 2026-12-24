@@ -11,8 +11,8 @@
 - In **Files**, you can combine filters for BPM, key, track name, artist and
   file name.
 - The Library reuses saved BPM and key results across projects.
-- In **Preferences ▸ Stems**, you can install and select a GPU provider for
-  stem separation.
+- **Preferences ▸ Stems** recommends a compatible Windows ML provider
+  to install for GPU stem separation.
 - In **Preferences ▸ Stems**, you can free up disk space by removing individual
   stem model downloads, including incomplete ones.
 - Silverdaw can load installed models while you choose which stems to separate.
