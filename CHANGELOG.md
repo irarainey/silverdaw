@@ -13,6 +13,7 @@
 - The Library reuses saved BPM and key results across projects.
 - **Preferences ▸ Stems** recommends a compatible Windows ML provider
   to install for GPU stem separation.
+- You can choose **Microsoft WebGPU** for stem separation on supported GPUs.
 - In **Preferences ▸ Stems**, you can free up disk space by removing individual
   stem model downloads, including incomplete ones.
 - Silverdaw can load installed models while you choose which stems to separate.
@@ -22,8 +23,8 @@
 
 ### Changed
 
-- With GPU acceleration set to **Automatic**, stem separation tries an
-  installed Windows ML provider before DirectML.
+- With GPU acceleration set to **Automatic**, stem separation tries the GPU
+  manufacturer's installed Windows ML provider before DirectML.
 - Silverdaw now includes the Windows ML runtime for stem separation.
 - The **Fast** and **Balanced** presets speed up stem separation by reducing
   the overlap between sections of audio.

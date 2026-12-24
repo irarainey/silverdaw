@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <WinMLEpCatalog.h>
+#include <string>
 
 namespace silverdaw::stems::winml
 {
@@ -35,4 +36,5 @@ struct CatalogApi
 };
 
 const CatalogApi& api();
+std::wstring trustedPackageDirectory(const wchar_t* family);
 }

@@ -8,6 +8,7 @@ import type { StemGpuPreference } from '../../shared/bridge-protocol'
 const COMPILE_LIMIT_MS = 20 * 60_000
 const VERIFY_LIMIT_MS = 30_000
 const NEEDS_VERIFICATION = 10
+const MAX_STDERR_CHARS = 16 * 1024
 
 export function stemCacheRoot(userData: string): string {
   return join(userData, 'stem-gpu-cache')
@@ -82,7 +83,7 @@ export class StemModelPreparation {
       const child = spawn(this.executable, [verify ? '--verify-stem-model' : '--prepare-stem-model'], {
         cwd: tmpdir(),
         windowsHide: true,
-        stdio: ['ignore', 'pipe', 'ignore'],
+        stdio: ['ignore', 'pipe', sessionDir ? 'pipe' : 'ignore'],
         timeout: verify ? VERIFY_LIMIT_MS : COMPILE_LIMIT_MS,
         env: {
           ...process.env,
@@ -92,18 +93,28 @@ export class StemModelPreparation {
           SILVERDAW_STEM_PROVIDER: provider
         }
       })
-      child.stdout.setEncoding('utf8')
       let output = ''
-      child.stdout.on('data', (chunk: string) => {
+      child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
         if (signal.aborted || output.includes('compiling')) return
         output = output.slice(-16) + chunk
         if (output.includes('compiling')) this.onCompile()
       })
+      // MIGraphX can print the cause here before returning only "Failed to call function" to ONNX.
+      let stderr = ''
+      child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+        stderr = (stderr + chunk).slice(-MAX_STDERR_CHARS)
+      })
       const stop = (): void => { child.kill() }
       signal.addEventListener('abort', stop, { once: true })
       child.once('error', reject)
-      child.once('close', (code) => {
+      child.once('close', (code, exitSignal) => {
         signal.removeEventListener('abort', stop)
+        if (sessionDir && !signal.aborted && code !== 0 && (verify || code !== NEEDS_VERIFICATION)) {
+          const phase = verify ? 'verify' : 'compile'
+          logMain('WARN ', 'stem-worker',
+            `model=${basename(graph)} provider=${provider} phase=${phase} exit=${code ?? exitSignal} ` +
+            `stderr=${stderr.trim().replace(/[\r\n]+/g, ' | ') || '(empty)'}`)
+        }
         resolve(code)
       })
     })

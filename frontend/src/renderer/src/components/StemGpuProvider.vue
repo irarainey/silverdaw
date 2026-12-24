@@ -2,12 +2,12 @@
 import { computed, watch } from 'vue'
 import BusySpinner from '@/components/BusySpinner.vue'
 import { send } from '@/lib/bridgeService'
-import { GPU_PROVIDER_LABELS as labels, stemProviderStatus as status } from '@/lib/stems/stemProviderStatus'
+import { automaticProvider, GPU_PROVIDER_LABELS as labels, stemProviderStatus as status } from '@/lib/stems/stemProviderStatus'
 import {
   cancelStemPreparation, compilationHint, prepareStemModels, preparingModels, preparationMessage
 } from '@/lib/stems/stemModelPreparation'
 import { useTransportStore } from '@/stores/transportStore'
-import type { StemGpuPreference, StemProviderName } from '@shared/bridge-protocol'
+import { WEBGPU_PROVIDER, type StemGpuPreference, type StemProviderName } from '@shared/bridge-protocol'
 import type { StemGpuStatus } from '@shared/types'
 
 const props = defineProps<{ gpu: StemGpuStatus; busy: boolean }>()
@@ -18,11 +18,11 @@ const transport = useTransportStore()
 
 const installed = computed(() => status.value?.providers.filter(row => row.installed) ?? [])
 const available = computed(() => status.value?.providers.filter(row => !row.installed) ?? [])
-const recommended = computed(() => installed.value.length ? undefined : available.value[0])
-const preferred = computed(() => installed.value[0] ?? recommended.value)
+const preferred = computed(() => automaticProvider(status.value?.providers ?? []))
+const recommended = computed(() => preferred.value?.installed ? undefined : preferred.value)
 const automaticHint = computed(() => {
   if (status.value?.error) return ''
-  if (installed.value[0]) return `Prefers ${labels[installed.value[0].name]}`
+  if (preferred.value?.installed) return `Prefers ${labels[preferred.value.name]}`
   return recommended.value ? `Uses DirectML until you install ${labels[recommended.value.name]}` : 'Uses DirectML'
 })
 const choices = computed(() => [
@@ -65,16 +65,9 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
 
 <template>
   <div>
-    <div class="mb-2 flex items-center justify-between gap-3">
-      <h2 class="shrink-0 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
-        Hardware acceleration
-      </h2>
-      <span
-        v-if="gpu.available && gpu.name"
-        class="truncate text-[11px] text-zinc-400"
-        :title="gpu.name"
-      >{{ gpu.name }}</span>
-    </div>
+    <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      Hardware acceleration
+    </h2>
     <label
       class="flex items-start gap-3"
       :class="gpu.available || enabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'"
@@ -95,6 +88,13 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
         </span>
       </span>
     </label>
+    <p
+      v-if="gpu.available && gpu.name"
+      class="mt-1 ml-7 truncate text-[11px] text-zinc-400"
+      :title="gpu.name"
+    >
+      Detected: {{ gpu.name }}
+    </p>
     <fieldset
       v-if="gpu.available"
       class="mt-3 min-w-0 space-y-2 text-xs text-zinc-400"
@@ -191,7 +191,7 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
           </button>
         </div>
         <div
-          v-if="enabled && provider !== 'directml' && !status.downloading && preparationMessage"
+          v-if="enabled && provider !== 'directml' && provider !== WEBGPU_PROVIDER && !status.downloading && preparationMessage"
           class="flex items-center gap-2 text-[11px] text-zinc-400"
           role="status"
         >
@@ -223,6 +223,9 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
         >
           <template v-if="provider === 'directml'">
             DirectML skips Windows ML. If needed, Silverdaw uses the CPU.
+          </template>
+          <template v-else-if="provider === WEBGPU_PROVIDER">
+            Save to use Microsoft WebGPU instead of your GPU manufacturer’s provider.
           </template>
           <template v-else-if="provider === 'AMDGPUExecutionProvider' || (provider === 'auto' && preferred?.name === 'AMDGPUExecutionProvider')">
             {{ compilationHint }} You can separate stems once it's finished.

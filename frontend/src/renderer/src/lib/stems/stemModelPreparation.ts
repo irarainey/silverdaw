@@ -1,10 +1,10 @@
 import { computed, ref, shallowRef } from 'vue'
 import { log } from '@/lib/log'
 import { useNotificationsStore } from '@/stores/notificationsStore'
-import type { StemGpuPreference, StemProviderStatus } from '@shared/bridge-protocol'
+import { WEBGPU_PROVIDER, type StemGpuPreference, type StemProviderStatus } from '@shared/bridge-protocol'
 import type { StemPrefsDto } from '@shared/types'
 import {
-  completedProviderInstall, GPU_PROVIDER_LABELS, isWindowsMLProvider, missingStemProvider, stemProviderStatus
+  automaticProvider, completedProviderInstall, GPU_PROVIDER_LABELS, isWindowsMLProvider, missingStemProvider, stemProviderStatus
 } from './stemProviderStatus'
 
 const PROVIDER_CHECK_TIMEOUT_MS = 15_000
@@ -15,7 +15,7 @@ const saved = shallowRef<ProviderSettings>({ useGpu: false, gpuProvider: 'auto' 
 const installingProvider = computed(() => {
   const installing = stemProviderStatus.value?.downloading
   const { useGpu, gpuProvider } = saved.value
-  return useGpu && !!installing && (gpuProvider === 'auto' || gpuProvider === installing)
+  return useGpu && !!installing && (gpuProvider === installing || (gpuProvider === 'auto' && installing !== WEBGPU_PROVIDER))
 })
 export const stemModelsReady = computed(() => !providerCheck.value && !installingProvider.value && stemPreparation.value === 'ready')
 export const compilationHint = 'Silverdaw compiles each model once on this PC for your AMD GPU. This can take several minutes. Changes to the model, driver or GPU may require another compile.'
@@ -65,8 +65,8 @@ export function handleStemProviderStatus(status: StemProviderStatus): void {
     if (preparingModels.value) window.silverdaw.cancelStemPreparation()
     saved.value = { useGpu, gpuProvider: 'auto' }
     stemPreparation.value = 'checking'
-    pending = resetMissingProvider(++generation, gpuProvider, useGpu && status.providers.some(row => row.installed))
-  } else if ((restoring && useGpu) || completedProviderInstall(status, installing)) {
+    pending = resetMissingProvider(++generation, gpuProvider, useGpu && !!automaticProvider(status.providers)?.installed)
+  } else if ((restoring && useGpu) || (installing !== WEBGPU_PROVIDER && completedProviderInstall(status, installing))) {
     prepareStemModels()
   }
 }

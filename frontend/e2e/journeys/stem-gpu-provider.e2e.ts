@@ -82,7 +82,13 @@ test('A removed GPU provider switches to Automatic once without making Preferenc
 
 test('Stems recommends Windows ML above DirectML on a new machine', async ({ silverdaw }) => {
   await silverdaw.page.emulateMedia({ colorScheme: 'light' })
-  const { gpu } = await openGpuPreferences(silverdaw, [{ name: 'AMDGPUExecutionProvider', installed: false }])
+  const { dialog, acceleration, gpu } = await openGpuPreferences(silverdaw, [{ name: 'AMDGPUExecutionProvider', installed: false }])
+  const detected = dialog.getByText('Detected: Test graphics', { exact: true })
+  await expect(detected).toBeVisible()
+  const checkboxBounds = await acceleration.boundingBox()
+  const detectedBounds = await detected.boundingBox()
+  if (!checkboxBounds || !detectedBounds) throw new Error('Expected the acceleration checkbox and detected GPU')
+  expect(detectedBounds.y).toBeGreaterThan(checkboxBounds.y + checkboxBounds.height)
   const install = gpu.getByRole('button', { name: 'Install AMD GPU' })
   const automatic = gpu.getByRole('radio', { name: 'Automatic' })
   await expect(automatic).toBeChecked()
@@ -144,6 +150,25 @@ test('Installing a provider with acceleration already enabled stages a cancellab
   await expect(intel).toBeEnabled()
   await expect(gpu.getByRole('radio', { name: 'Automatic' })).toBeChecked()
   await expect(save).toBeDisabled()
+})
+
+test('Microsoft WebGPU is opt-in even when it is the only Windows ML provider', async ({ silverdaw }) => {
+  const { dialog, open, gpu, catalogue } = await openGpuPreferences(silverdaw, [
+    { name: 'WebGpuExecutionProvider', installed: false }
+  ])
+  await expect(gpu.getByText('Recommended')).toHaveCount(0)
+  await gpu.getByRole('button', { name: 'Install Microsoft WebGPU' }).click()
+  const webGpu = gpu.getByRole('radio', { name: 'Microsoft WebGPU' })
+  await expect(webGpu).toBeChecked()
+  await expect(gpu.getByText('Uses DirectML', { exact: true })).toBeVisible()
+  await expect(gpu).not.toContainText('Usually slower')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await catalogue.evaluate(rows => { rows.push({ name: 'AMDGPUExecutionProvider', installed: true }) })
+  await open()
+  await expect(webGpu).toBeChecked()
+  await expect(gpu).toContainText('Prefers AMD GPU')
+  await expect(gpu).not.toContainText('compiles each model')
 })
 
 test('Stems offers DirectML without an install prompt when Windows ML has no match', async ({ silverdaw }) => {

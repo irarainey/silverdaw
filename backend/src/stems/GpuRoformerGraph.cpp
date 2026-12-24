@@ -79,14 +79,32 @@ enum OpsetField
     version = 2
 };
 
+void addIntegerAttribute(Writer& operation, const char* name, int value)
+{
+    Writer attr(operation, attribute);
+    attr.add_string(attributeName, name);
+    attr.add_int64(integerValue, value);
+    attr.add_int32(attributeType, 2); // AttributeProto::INT
+}
+
 void addNode(Writer& target, const char* type, const std::string& result,
-             std::initializer_list<std::string> inputs)
+             std::initializer_list<std::string> inputs, const char* attr = nullptr, int value = 0)
 {
     Writer operation(target, node);
     for (const auto& name : inputs) operation.add_string(input, name);
     operation.add_string(output, result);
     operation.add_string(nodeName, "sd_" + result);
     operation.add_string(opType, type);
+    if (attr) addIntegerAttribute(operation, attr, value);
+}
+
+void addIntVector(Writer& target, const char* name, std::initializer_list<int64_t> values)
+{
+    Writer tensor(target, initializer);
+    tensor.add_string(tensorName, name);
+    tensor.add_int32(dataType, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64);
+    tensor.add_int64(dims, static_cast<int64_t>(values.size()));
+    for (const auto value : values) tensor.add_int64(int64Data, value);
 }
 
 void addFloat(Writer& target, const char* name, float value)
@@ -118,14 +136,6 @@ void addNormalisation(Writer& target, Reader source)
     addNode(target, "Sqrt", result + "_rms", {result + "_offset"});
     addNode(target, "Div", result + "_unit", {x, result + "_rms"});
     addNode(target, "Mul", result, {result + "_unit", inputs.at(1)});
-}
-
-void addIntegerAttribute(Writer& operation, const char* name, int value)
-{
-    Writer attr(operation, attribute);
-    attr.add_string(attributeName, name);
-    attr.add_int64(integerValue, value);
-    attr.add_int32(attributeType, 2); // AttributeProto::INT
 }
 
 std::string groupName(const std::string& tensor, int group)
@@ -217,20 +227,20 @@ std::string nodeOutput(Reader op)
     return op.get_string();
 }
 
-// The export flattens Q/K/V for com.microsoft.MultiHeadAttention and then
-// undoes the flattening. Express attention directly on [batch, heads, frames, 64]
-// so the provider can compile a single graph without Microsoft-only operators.
+Reader nextNode(Reader& source, const char* expected)
+{
+    if (!source.next(node)) throw std::logic_error("Incomplete vocal graph");
+    const auto bytes = source.get_view();
+    Reader op(bytes);
+    if (!op.next(opType) || op.get_string() != expected)
+        throw std::logic_error("Unexpected vocal graph operator");
+    return Reader(bytes);
+}
+
+// Use [batch, heads, frames, 64] directly instead of flattening for Microsoft attention.
 void addStandardAttention(Writer& target, Reader& source, Reader first)
 {
-    const auto next = [&](const char* expected)
-    {
-        if (!source.next(node)) throw std::logic_error("Incomplete vocal attention");
-        const auto bytes = source.get_view();
-        Reader op(bytes);
-        if (!op.next(opType) || op.get_string() != expected)
-            throw std::logic_error("Unexpected vocal attention operator");
-        return Reader(bytes);
-    };
+    const auto next = [&](const char* expected) { return nextNode(source, expected); };
     const auto q = nodeInputs(first).at(0);
     next("Reshape");
     const auto k = nodeInputs(next("Transpose")).at(0);
@@ -256,6 +266,33 @@ void addStandardAttention(Writer& target, Reader& source, Reader first)
     addNode(target, "MatMul", result, {result + "_weights", v});
 }
 
+void addAmdVocalMasks(Writer& target, Reader& source, Reader first)
+{
+    const auto inputs = nodeInputs(first);
+    const auto second = nodeInputs(nextNode(source, "Gather"));
+    for (const auto* type : {"Mul", "Mul", "Add", "Cast", "Cast"}) nextNode(source, type);
+    const auto result = nodeOutput(nextNode(source, "Div"));
+
+    // In this pinned export the second index is either larger or zero (no overlap).
+    // Repeat a lone prediction so no per-bin weights have to broadcast over the output.
+    addNode(target, "Max", "sd_second", {inputs.at(1), second.at(1)});
+    addNode(target, "Concat", "sd_indices", {inputs.at(1), "sd_second"}, "axis", 0);
+    addIntVector(target, "sd_pair_shape", {2, -1});
+    addNode(target, "Reshape", "sd_pairs", {"sd_indices", "sd_pair_shape"});
+    addNode(target, "Gather", "sd_predictions", {inputs.at(0), "sd_pairs"}, "axis", 1);
+    addNode(target, "Cast", "sd_predictions_fp32", {"sd_predictions"}, "to", ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
+    addIntVector(target, "sd_pair_axis", {1});
+    addNode(target, "ReduceMean", result, {"sd_predictions_fp32", "sd_pair_axis"}, "keepdims", 0);
+    // The original FP16 rounding and final FP32 output casts follow the replaced division.
+}
+
+bool isMaskWeight(Reader tensor)
+{
+    if (!tensor.next(tensorName)) return false;
+    const auto name = tensor.get_string();
+    return name == "valid0" || name == "valid1" || name == "denom";
+}
+
 void addStandardGelu(Writer& target, Reader op)
 {
     Writer gelu(target, node);
@@ -273,6 +310,7 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
 {
     Writer target(model, graph);
     const bool standardOps = gpu != RoformerGpu::DirectML;
+    const bool amdVocals = gpu == RoformerGpu::AMD && pack == RoformerPack::Vocals;
     // The pinned vocal export alternates temporal and frequency attention.
     int vocalAttentionIndex = 0;
     while (source.next())
@@ -282,6 +320,7 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
         const auto tag = source.tag();
         const auto bytes = source.get_view();
         if (standardOps && pack == RoformerPack::Vocals && tag == valueInfo) continue;
+        if (amdVocals && tag == initializer && isMaskWeight(Reader(bytes))) continue;
         if (tag != node)
         {
             target.add_bytes(tag, bytes);
@@ -296,6 +335,8 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
             addStandardAttention(target, source, Reader(bytes));
         else if (standardOps && pack == RoformerPack::Vocals && type == "FastGelu")
             addStandardGelu(target, Reader(bytes));
+        else if (amdVocals && type == "Gather" && nodeOutput(Reader(bytes)) == "index_select")
+            addAmdVocalMasks(target, source, Reader(bytes));
         else if (standardOps && pack == RoformerPack::Rhythm && type == "Clip")
             addNode(target, "Clip", nodeOutput(Reader(bytes)), {nodeInputs(Reader(bytes)).at(0), "sd_min_norm"});
         else if (!standardOps && pack == RoformerPack::Vocals && type == "MultiHeadAttention" && vocalAttentionIndex++ % 2 == 0)
@@ -317,13 +358,7 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
         if (standardOps) addFloat(target, "sd_min_norm", 0x1p-14f);
         return;
     }
-    {
-        Writer axis(target, initializer);
-        axis.add_string(tensorName, "sd_axis");
-        axis.add_int32(dataType, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64);
-        axis.add_int64(dims, 1);
-        axis.add_int64(int64Data, -1);
-    }
+    addIntVector(target, "sd_axis", {-1});
     addFloat(target, "sd_epsilon", 1.0e-12f);
     if (standardOps)
     {

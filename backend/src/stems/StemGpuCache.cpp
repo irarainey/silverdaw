@@ -55,7 +55,9 @@ StemGpuCache stemGpuCache(const juce::File& root, const juce::File& graph, const
     const auto weights = graph.getSiblingFile(graph.getFileName() + ".data");
     const auto pack = roformerPackCandidate(graph);
     // Rewritten graphs cannot consume a cache compiled from the original export.
-    const auto key = (pack ? "roformer-standard-v1:" : "v1:") + juce::String(Ort::GetVersionString()) +
+    const auto* version = pack == RoformerPack::Vocals ? "roformer-amd-vocals-v2:" :
+                          pack == RoformerPack::Rhythm ? "roformer-standard-v1:" : "v1:";
+    const auto key = version + juce::String(Ort::GetVersionString()) +
                      ":" + device + ":" + identity(graph) +
                      (weights.existsAsFile() ? ":" + identity(weights) : juce::String{});
     return {root.getChildFile(graph.getFileName()).getChildFile(juce::String::toHexString(key.hashCode64())), graph, pack};

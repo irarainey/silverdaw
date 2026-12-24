@@ -3220,14 +3220,22 @@ another decoded copy.
 ### Stem GPU providers
 
 The CPU is the default (`stems.useGpu` off). With GPU acceleration on,
-**Automatic** prefers an installed Windows ML provider and uses DirectML
-if none is installed. Choosing **DirectML** bypasses Windows ML. If the
+**Automatic** prefers an installed GPU manufacturer's Windows ML provider
+and otherwise uses DirectML. Choosing **DirectML** bypasses Windows ML. If the
 Windows ML catalogue confirms a saved provider is no longer installed,
 Silverdaw resets the choice to **Automatic** before preparing models
 and shows a one-time notification naming the missing provider.
 A failed catalogue check doesn't change the preference. If an installed
 provider can't load a model, separation doesn't start on another provider.
 An inference retry changes the provider or its settings, not the model.
+
+**Microsoft WebGPU** is an explicit alternative on any hardware Direct3D 12
+adapter where Windows ML offers it. It loads the original ONNX models without
+the AMD compilation worker. Installing it does not change **Automatic**.
+Windows ML 2.5 can list WebGPU as uncertified with an empty package family.
+Silverdaw checks the installed Microsoft Store or inbox package
+`Microsoft.WinML.ONNX.WebGPU.EP.2_8wekyb3d8bbwe` and requires the provider
+library to be inside it before registration.
 
 For **AMD GPU**, Silverdaw checks installed models at startup, after a model
 download or location change, after provider installation and when saving a
@@ -3256,15 +3264,16 @@ beside the executable. Neither path bundles vendor GPU providers.
 
 With a GPU available and the engine connected, **Preferences ▸ Stems**
 sends `STEM_PROVIDER_QUERY`. `STEM_PROVIDER_STATUS`
-lists certified providers matching a hardware adapter, installed first in
-automatic selection order (NVIDIA TensorRT RTX, AMD GPU, Intel OpenVINO).
+lists compatible providers, installed first. Each group lists certified
+vendor providers in automatic selection order (NVIDIA TensorRT RTX, AMD GPU,
+Intel OpenVINO), followed by Microsoft WebGPU when available.
 It includes versions when available, the current download and any error.
 Only **Install** sends `STEM_PROVIDER_INSTALL` with an offered name. The
 worker checks it against the catalogue again before asking Windows to
 install it. `STEM_PROVIDER_CANCEL` requests cancellation. A successful install
 selects that provider in the open form unless the user changed their choice
 during the download. **Save** applies the choice. **Cancel** keeps downloads
-and the previous setting, so **Automatic** can still use the new provider.
+and the previous setting, so **Automatic** can still use a new vendor provider.
 Disabling acceleration disables provider selection and installation without
 forgetting the selection. An active download can still be cancelled.
 
@@ -3388,10 +3397,16 @@ If a Windows ML provider rejects the rewritten graph, loading fails rather
 than silently switching providers.
 
 AMD compilation, cache verification and separation use the same in-memory
-rewrite. The cache key separates these graphs from the original exports.
+rewrite. Only AMD replaces the vocal output's broadcast weights with a
+paired gather and mean. A bin with one prediction uses it twice. The final
+FP16 rounding and FP32 output casts are unchanged. The vocal cache has its
+own revision so this change does not invalidate the rhythm cache.
 Backup models still load from disk unchanged. With diagnostic logging enabled,
 `stem-preparation/backend.log` in the session folder records graph conversion,
 AMD session creation and GPU partition counts for compilation and verification.
+For a failed worker, `main.log` also records the model, phase, exit status
+and the last 16,384 characters of standard error under `stem-worker`. MIGraphX can
+write the underlying error there before ONNX reports a generic failure.
 
 On DirectML the largest temporal attention calculations run in four groups
 of independent bands for vocals or independent heads for rhythm. Each group

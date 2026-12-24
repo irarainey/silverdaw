@@ -279,6 +279,26 @@ afterEach(() => {
 })
 
 describe('stem selection dialog', () => {
+  it('keeps WebGPU installs separate from AMD preparation and passes the saved choice to both stages', async () => {
+    const gpuProvider = 'WebGpuExecutionProvider'
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ downloading: gpuProvider, providers: [
+      { name: PREFS.gpuProvider, installed: true }, { name: gpuProvider, installed: false }
+    ] })
+    const providers = [{ name: PREFS.gpuProvider, installed: true }, { name: gpuProvider, installed: true }] as const
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [...providers] })
+    expect(api.prepareStemModels).not.toHaveBeenCalled()
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
+    await loadStemQualityPreference()
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [...providers] })
+    await waitForStemPreparation()
+    await requestStemSeparationForClip('c1')
+    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', expect.objectContaining({ gpuProvider })))
+    toggleStemSelection('vocals')
+    toggleStemSelection('drums')
+    await confirmStemSelection()
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ gpuProvider, useGpu: true }))
+  })
+
   it('resets a removed provider before preload and separation, and notifies only once', async () => {
     const gpuProvider = 'AMDGPUExecutionProvider'
     api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })

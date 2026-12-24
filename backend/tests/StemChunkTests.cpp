@@ -13,7 +13,6 @@
 #endif
 #ifdef SILVERDAW_WINDOWS_ML
 #include "StemGpuCache.h"
-#include "WindowsMLProviders.h"
 #include <onnxruntime_session_options_config_keys.h>
 #endif
 
@@ -153,31 +152,6 @@ void testStemPreloadCancellation()
 }
 
 #if defined(SILVERDAW_STEM_SEPARATION)
-void testStemGpuSessionRetention()
-{
-    StemOnnxProvider provider;
-    provider.usesGpu = true;
-    require(provider.singleGpuModel(true), "DirectML memory pressure limits retention");
-    provider.windowsML = "OpenVINOExecutionProvider";
-    require(!provider.singleGpuModel(true), "a different discrete GPU does not inherit DirectML pressure");
-    provider.unifiedMemory = true;
-    require(!provider.canPreloadRhythm(false), "unknown headroom cannot authorise a second GPU session");
-    StemGpuHeadroom budget{13000, 18000, 9000};
-    provider.sharedHeadroom = [&] { return budget; };
-    require(provider.canPreloadRhythm(false) && provider.singleGpuModel(false),
-            "shared GPU can warm rhythm but still releases each completed pass");
-    budget.localMiB = 1000;
-    require(!provider.canPreloadRhythm(false), "a shrinking GPU budget overrides ample RAM");
-    budget = {2000, 18000, 9000};
-    require(!provider.canPreloadRhythm(false), "shared memory pressure defers rhythm");
-    budget = {13000, 2000, 9000};
-    require(!provider.canPreloadRhythm(false), "commit pressure defers rhythm");
-    provider.windowsML.clear();
-    budget = {13000, 18000, 9000};
-    require(provider.canPreloadRhythm(false) && !provider.canPreloadRhythm(true),
-            "DirectML never speculates during a low-memory retry");
-}
-
 void testStemCancellationWatcher()
 {
     juce::WaitableEvent polling, interrupted;
@@ -405,26 +379,6 @@ void testStemGpuCache()
     require(artifact.replaceWithText("changed artifact") && !cache.ready(), "reject a changed cache file");
 }
 
-void testWindowsMLProviderSelection()
-{
-    const stems::WindowsMLProvider npu{"QNNExecutionProvider", {}, true, {}};
-    const stems::WindowsMLProvider generic{"WebGpuExecutionProvider", {}, true, {}};
-    const stems::WindowsMLProvider missing{"NvTensorRtRtxExecutionProvider", {}, false, {}};
-    const stems::WindowsMLProvider ready{"OpenVINOExecutionProvider", {}, true, {}};
-    const stems::WindowsMLProvider amd{"AMDGPUExecutionProvider", {}, true, {}};
-    const stems::WindowsMLProvider duplicate{"OpenVINOExecutionProvider", {}, false, {}};
-    const auto rows = stems::orderWindowsMLProviders({npu, missing, generic, duplicate, ready, amd});
-    require(rows.size() == 3 && rows.front().name == amd.name, "list compatible providers once in priority order");
-    const auto offer = stems::selectWindowsMLProvider(rows, missing.name);
-    require(offer && !offer->installed, "offer a download even when another provider is installed");
-    const auto chosen = stems::selectWindowsMLProvider(rows, ready.name);
-    require(chosen && chosen->name == ready.name && chosen->installed, "use an installed provider before a download");
-    const auto automatic = stems::selectWindowsMLProvider(rows, "auto");
-    require(automatic && automatic->name == amd.name, "automatic prefers installed providers");
-    require(!stems::selectWindowsMLProvider({missing}, "auto") &&
-            !stems::selectWindowsMLProvider({amd}, ready.name) && !stems::selectWindowsMLProvider(rows, "directml"),
-            "do not substitute another Windows ML provider or trigger a download");
-}
 #endif
 
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
@@ -530,7 +484,7 @@ std::string standardGpuGraph(stems::RoformerPack pack, const char* fixture)
     const std::string_view source{static_cast<const char*>(graph.getData()), graph.getDataSize()};
     auto model = stems::detail::optimiseRoformerGraph(source, pack, stems::RoformerGpu::AMD);
     require(model == stems::detail::optimiseRoformerGraph(source, pack, stems::RoformerGpu::OpenVINO),
-            "AMD and OpenVINO must receive the same standard ONNX graph");
+            "AMD and OpenVINO share the attention and normalisation rewrites");
     return model;
 }
 
@@ -795,7 +749,6 @@ void addStemChunkTests(std::vector<TestCase>& tests)
     tests.push_back({"stem preload cancellation only releases the matching picker", testStemPreloadCancellation});
 #ifdef SILVERDAW_WINDOWS_ML
     tests.push_back({"stem AMD GPU cache requires verified matching artifacts", testStemGpuCache});
-    tests.push_back({"stem Windows ML selects an installed GPU provider before offering downloads", testWindowsMLProviderSelection});
 #endif
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
     tests.push_back({"stem graph rewrite honours cancellation", testStemGraphCancellation});
@@ -806,7 +759,6 @@ void addStemChunkTests(std::vector<TestCase>& tests)
     tests.push_back({"stem DirectML grouped attention preserves vocal and rhythm outputs", testGroupedAttention});
 #endif
 #if defined(SILVERDAW_STEM_SEPARATION)
-    tests.push_back({"stem GPU session retention follows the active adapter", testStemGpuSessionRetention});
     tests.push_back({"stem watcher interrupts active ONNX work", testStemCancellationWatcher});
     tests.push_back({"stem GPU fallback retries only the failed chunk", testFailedChunkOnly});
     tests.push_back({"stem GPU memory retry can stay on the GPU", testGpuMemoryRetry});

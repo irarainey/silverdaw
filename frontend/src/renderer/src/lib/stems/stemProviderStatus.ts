@@ -1,15 +1,20 @@
 import { shallowRef, watch, type Ref } from 'vue'
-import type { StemGpuPreference, StemProviderName, StemProviderStatus } from '@shared/bridge-protocol'
+import { WEBGPU_PROVIDER, type StemGpuPreference, type StemProviderName, type StemProviderStatus } from '@shared/bridge-protocol'
 
 export const GPU_PROVIDER_LABELS: Record<StemGpuPreference, string> = {
   auto: 'Automatic',
   directml: 'DirectML',
   OpenVINOExecutionProvider: 'Intel OpenVINO',
   AMDGPUExecutionProvider: 'AMD GPU',
-  NvTensorRtRtxExecutionProvider: 'NVIDIA TensorRT RTX'
+  NvTensorRtRtxExecutionProvider: 'NVIDIA TensorRT RTX',
+  [WEBGPU_PROVIDER]: 'Microsoft WebGPU'
 }
 
 export const stemProviderStatus = shallowRef<StemProviderStatus>()
+
+export function automaticProvider(rows: StemProviderStatus['providers']) {
+  return rows.find(row => row.name !== WEBGPU_PROVIDER)
+}
 
 export function isWindowsMLProvider(provider: StemGpuPreference): provider is StemProviderName {
   return provider !== 'auto' && provider !== 'directml'

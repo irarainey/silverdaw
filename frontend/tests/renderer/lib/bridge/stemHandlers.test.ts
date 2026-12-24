@@ -42,7 +42,9 @@ it('routes only recognised GPU providers to Preferences without changing a separ
   const name = 'OpenVINOExecutionProvider'
   const providers = [
     { name: 'AMDGPUExecutionProvider', installed: true, version: '2.1' },
-    { name, installed: false }
+    { name, installed: false },
+    { name: 'NvTensorRtRtxExecutionProvider', installed: false },
+    { name: 'WebGpuExecutionProvider', installed: false }
   ]
   for (const payload of [{ providers }, { providers, downloading: name },
     { providers: [{ name, installed: true }] }, { providers: [], error: 'Check again' }]) {

@@ -11,13 +11,15 @@ namespace silverdaw::stems
 struct GpuProviderSpec
 {
     const char* name;
-    unsigned vendor;
+    std::optional<unsigned> vendor;
 };
 
 inline constexpr auto amdProvider = "AMDGPUExecutionProvider";
+inline constexpr auto webGpuProvider = "WebGpuExecutionProvider";
 inline constexpr std::array gpuProviders{GpuProviderSpec{"NvTensorRtRtxExecutionProvider", 0x10de},
                                          GpuProviderSpec{amdProvider, 0x1002},
-                                         GpuProviderSpec{"OpenVINOExecutionProvider", 0x8086}};
+                                         GpuProviderSpec{"OpenVINOExecutionProvider", 0x8086},
+                                         GpuProviderSpec{webGpuProvider, std::nullopt}};
 
 inline const GpuProviderSpec* windowsMLGpuSpec(const juce::String& name)
 {

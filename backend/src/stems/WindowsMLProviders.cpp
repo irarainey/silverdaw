@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "WindowsMLRuntime.h"
 #include <algorithm>
+#include <d3d12.h>
 #include <dxgi1_2.h>
 #include <roapi.h>
 #include <wrl/client.h>
@@ -14,6 +15,7 @@ namespace
 std::atomic<unsigned> generation{0};
 
 using winml::api;
+constexpr auto webGpuFamily = L"Microsoft.WinML.ONNX.WebGPU.EP.2_8wekyb3d8bbwe";
 
 bool succeeded(HRESULT result, const char* action)
 {
@@ -24,18 +26,27 @@ bool succeeded(HRESULT result, const char* action)
 
 BOOL CALLBACK collect(WinMLEpHandle /*provider*/, const WinMLEpInfo* info, void* context)
 {
-    if (info && info->name && info->packageFamilyName && info->certification == WinMLEpCertification_Certified)
+    if (!info || !info->name || !info->packageFamilyName || info->certification == WinMLEpCertification_Unknown)
+        return TRUE;
+    const auto name = juce::String::fromUTF8(info->name);
+    const auto family = juce::String::fromUTF8(info->packageFamilyName);
+    const bool installed = info->readyState != WinMLEpReadyState_NotPresent;
+    // Windows ML 2.5 lists Microsoft's WebGPU package as uncertified and can omit its family.
+    if (name == webGpuProvider)
     {
-        auto& providers = *static_cast<std::vector<WindowsMLProvider>*>(context);
-        providers.push_back({juce::String::fromUTF8(info->name), {}, info->readyState != WinMLEpReadyState_NotPresent,
-                             juce::String::fromUTF8(info->packageFamilyName),
-                             info->version ? juce::String::fromUTF8(info->version) : juce::String{}});
+        if (family.isNotEmpty() && family != webGpuFamily) return TRUE;
+        if (installed && winml::trustedPackageDirectory(webGpuFamily).empty()) return TRUE;
     }
+    else if (info->certification != WinMLEpCertification_Certified) return TRUE;
+
+    auto& providers = *static_cast<std::vector<WindowsMLProvider>*>(context);
+    providers.push_back({name, {}, installed, family,
+                         info->version ? juce::String::fromUTF8(info->version) : juce::String{}});
     return TRUE;
 }
 
 // OpenVINO can appear for just an Intel CPU or NPU. Only offer a matching GPU download.
-bool hasAdapter(unsigned vendor)
+bool hasAdapter(std::optional<unsigned> vendor)
 {
     Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
     if (!succeeded(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())), "adapter enumeration")) return false;
@@ -43,7 +54,10 @@ bool hasAdapter(unsigned vendor)
     for (UINT index = 0; SUCCEEDED(factory->EnumAdapters1(index, adapter.ReleaseAndGetAddressOf())); ++index)
     {
         DXGI_ADAPTER_DESC1 desc{};
-        if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && desc.VendorId == vendor)
+        if (FAILED(adapter->GetDesc1(&desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
+        // WebGPU requires a hardware Direct3D 12 adapter, regardless of vendor.
+        if (vendor ? desc.VendorId == *vendor
+                   : SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr)))
             return true;
     }
     return false;
@@ -108,6 +122,15 @@ public:
                 log::warn("stems", "Windows ML provider library unavailable: " + selected->name);
                 return {};
             }
+            if (selected->name == webGpuProvider)
+            {
+                const auto root = winml::trustedPackageDirectory(webGpuFamily);
+                if (root.empty() || !juce::File(selected->library).isAChildOf(juce::File(root.c_str())))
+                {
+                    log::warn("stems", "WebGPU library is outside its Microsoft Store package.");
+                    return {};
+                }
+            }
         }
         return selected;
     }
@@ -143,7 +166,7 @@ std::optional<WindowsMLProvider> selectWindowsMLProvider(const std::vector<Windo
                                                        const juce::String& requested)
 {
     for (const auto& row : providers)
-        if (requested == row.name || (requested == "auto" && row.installed)) return row;
+        if (requested == row.name || (requested == "auto" && row.installed && row.name != webGpuProvider)) return row;
     return {};
 }
 

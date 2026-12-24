@@ -4,6 +4,7 @@ import { app, ipcMain, type BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs'
 import { IPC } from '../../shared/ipc-channels'
+import { WEBGPU_PROVIDER } from '../../shared/bridge/stemProviders'
 import { logMain } from '../log'
 import type {
   EnsureStemModelResult,
@@ -268,7 +269,7 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
     const { preparation } = ctx
     const { useGpu, gpuProvider } = ctx.prefs.get().stems
     if (!preparation) return false
-    if (!useGpu || gpuProvider === 'directml') {
+    if (!useGpu || gpuProvider === 'directml' || gpuProvider === WEBGPU_PROVIDER) {
       preparation.stop()
       return true
     }

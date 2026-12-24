@@ -918,6 +918,7 @@ if(SILVERDAW_BUILD_TESTS)
 tests/MixdownRenderTests.cpp
         tests/StemSeparationTests.cpp
         tests/StemChunkTests.cpp
+        tests/StemGpuTests.cpp
         tests/StemWatchdogTests.cpp
         tests/BpmDetectorTests.cpp
         tests/VocalEnhancerTests.cpp

@@ -6,11 +6,8 @@
 #include <string>
 #include <vector>
 
-namespace
+std::wstring silverdaw::stems::winml::trustedPackageDirectory(const wchar_t* family)
 {
-std::wstring frameworkDirectory()
-{
-    constexpr auto family = L"Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe";
     UINT32 count = 0, length = 0;
     if (GetPackagesByPackageFamily(family, &count, nullptr, &length, nullptr) != ERROR_INSUFFICIENT_BUFFER)
         return {};
@@ -47,6 +44,8 @@ std::wstring frameworkDirectory()
     return directory;
 }
 
+namespace
+{
 std::wstring bundledDirectory()
 {
     // The self-contained runtime requires Windows 10 1903, independent of the exe manifest.
@@ -97,7 +96,8 @@ const Framework& framework()
     // ORT's C++ API caches its function table for the lifetime of the process.
     static const auto selected = []
     {
-        const auto installed = loadFramework(frameworkDirectory(), false);
+        const auto directory = silverdaw::stems::winml::trustedPackageDirectory(L"Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe");
+        const auto installed = loadFramework(directory, false);
         return installed.runtime ? installed : loadFramework(bundledDirectory(), true);
     }();
     return selected;

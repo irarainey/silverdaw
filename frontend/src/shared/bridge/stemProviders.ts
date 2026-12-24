@@ -1,9 +1,11 @@
 import { z } from 'zod'
 
+export const WEBGPU_PROVIDER = 'WebGpuExecutionProvider'
 const stemProviderName = z.enum([
   'OpenVINOExecutionProvider',
   'AMDGPUExecutionProvider',
-  'NvTensorRtRtxExecutionProvider'
+  'NvTensorRtRtxExecutionProvider',
+  WEBGPU_PROVIDER
 ])
 export type StemProviderName = z.infer<typeof stemProviderName>
 export const StemGpuProviderSchema = z.enum([...stemProviderName.options, 'directml'])
@@ -11,7 +13,7 @@ export const StemGpuPreferenceSchema = z.enum([...StemGpuProviderSchema.options,
 export type StemGpuPreference = z.infer<typeof StemGpuPreferenceSchema>
 
 export const StemProviderStatusSchema = z.object({
-  // Installed providers first, in the engine's automatic selection order.
+  // Installed first. WebGPU is offered for explicit selection only.
   providers: z.array(z.object({
     name: stemProviderName,
     installed: z.boolean(),
