@@ -66,6 +66,30 @@ test('Stems recommends Windows ML above DirectML on a new machine', async ({ sil
   await expect(gpu.getByText('Recommended')).toHaveCount(0)
 })
 
+test('The status bar shows compilation after Preferences closes, but not during checks', async ({ silverdaw }) => {
+  const { dialog } = await openGpuPreferences(silverdaw, [{ name: 'AMDGPUExecutionProvider', installed: true }])
+  const { electronApp, page } = silverdaw
+  const preparation = await electronApp.evaluateHandle(({ ipcMain }, channels) => {
+    ipcMain.removeHandler(channels.prepareModels)
+    const job = new Promise<{ compile: () => void; finish: () => void }>(ready => {
+      ipcMain.handle(channels.prepareModels, event => new Promise<boolean>(resolve => {
+        ready({ compile: () => event.sender.send(channels.compiling), finish: () => resolve(true) })
+      }))
+    })
+    return { job }
+  }, IPC.stems)
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  const status = page.getByRole('contentinfo').getByRole('status')
+  await expect(status.locator('.animate-spin')).toHaveCount(0)
+  await preparation.evaluate(async ({ job }) => (await job).compile())
+  await expect(status).toContainText('Compiling stem models')
+  await expect(status.locator('.animate-spin')).toBeVisible()
+  await preparation.evaluate(async ({ job }) => (await job).finish())
+  await expect(status.locator('.animate-spin')).toHaveCount(0)
+  await expect(status).not.toContainText('Compiling stem models')
+})
+
 test('Installing a provider with acceleration already enabled stages a cancellable choice', async ({ silverdaw }) => {
   const { dialog, open, gpu } = await openGpuPreferences(silverdaw, [
     { name: 'OpenVINOExecutionProvider', installed: false }

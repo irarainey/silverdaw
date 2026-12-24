@@ -16,13 +16,14 @@ export const preparationMessage = computed(() => {
   if (installingProvider.value) return 'Installing the Windows ML provider…'
   switch (stemPreparation.value) {
     case 'checking': return 'Checking GPU models…'
-    case 'compiling': return 'Compiling models on this PC for your AMD GPU. This one-time step can take several minutes.'
+    case 'compiling': return 'Compiling models on this PC (one-time setup)…'
     case 'failed': return 'GPU model preparation failed. Try again or choose another provider in Preferences > Stems.'
     case 'cancelled': return 'GPU model preparation was cancelled. Restart it in Preferences > Stems.'
     default: return ''
   }
 })
-export const preparingModels = computed(() => stemPreparation.value === 'checking' || stemPreparation.value === 'compiling')
+export const compilingModels = computed(() => stemPreparation.value === 'compiling')
+export const preparingModels = computed(() => stemPreparation.value === 'checking' || compilingModels.value)
 let generation = 0
 let pending: Promise<void> | undefined
 
@@ -34,19 +35,19 @@ export function applyStemProvider(useGpu: boolean, provider: StemGpuPreference):
 /** Only the most recent scan can declare all installed models ready. */
 export function prepareStemModels(): void {
   const current = ++generation
-  if (stemPreparation.value !== 'compiling') stemPreparation.value = 'checking'
+  if (!compilingModels.value) stemPreparation.value = 'checking'
   pending = prepare(current)
 }
 
 async function prepare(current: number): Promise<void> {
   try {
     const ready = await window.silverdaw.prepareStemModels(() => {
-      if (current !== generation || stemPreparation.value === 'compiling') return
+      if (current !== generation || compilingModels.value) return
       stemPreparation.value = 'compiling'
       useNotificationsStore().pushInfo(preparationMessage.value)
     })
     if (current !== generation) return
-    const compiled = stemPreparation.value === 'compiling'
+    const compiled = compilingModels.value
     stemPreparation.value = ready ? 'ready' : 'failed'
     if (!ready) useNotificationsStore().pushError(preparationMessage.value)
     else if (compiled) useNotificationsStore().pushInfo('GPU models are ready.')

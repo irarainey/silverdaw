@@ -204,7 +204,7 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
         >
           <template v-if="preparingModels">
             <BusySpinner />
-            {{ preparationMessage }} Separation will be available when they're ready.
+            {{ preparationMessage }}
             <button
               type="button"
               class="dialog-btn-cancel ml-auto shrink-0 py-1 text-[11px]"
