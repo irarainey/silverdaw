@@ -21,8 +21,8 @@
 
       2. Frontend — runs `pnpm install` in `frontend/`.
 
-      3. Backend — fetches the required LAME executable/decoder DLL when
-         absent, then configures the Debug CMake cache in `backend/build/`
+      3. Backend — fetches LAME if missing or outdated, then configures
+         the Debug CMake cache in `backend/build/`
          (via scripts/Invoke-DevShell.ps1 so cl.exe is on PATH). CMake
          creates the build directory itself; no manual mkdir needed.
          Pass -BuildBackend to also compile the Debug binary.
@@ -275,14 +275,10 @@ if (-not $SkipFrontend) {
 
 # 3. Backend ---------------------------------------------------------------
 if (-not $SkipBackend) {
-    $lameExe = Join-Path $repoRoot 'backend/third_party/lame/lame.exe'
-    $lameDecoder = Join-Path $repoRoot 'backend/third_party/lame/libmpg123-0.dll'
-    if (-not (Test-Path -LiteralPath $lameExe) -or -not (Test-Path -LiteralPath $lameDecoder)) {
-        Write-Section '3. Fetch bundled LAME and libmpg123'
-        & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'scripts/Fetch-Lame.ps1')
-        if ($LASTEXITCODE -ne 0) {
-            throw "Fetch-Lame.ps1 failed with exit code $LASTEXITCODE. lame.exe and libmpg123-0.dll are required for MP3 import/export and CMake configuration."
-        }
+    Write-Section '3. Check bundled LAME'
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'scripts/Fetch-Lame.ps1')
+    if ($LASTEXITCODE -ne 0) {
+        throw "Fetch-Lame.ps1 failed with exit code $LASTEXITCODE. LAME is required for MP3 import/export and CMake configuration."
     }
 
     Write-Section '3a. Backend CMake configure'

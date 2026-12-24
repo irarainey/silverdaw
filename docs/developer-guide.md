@@ -3461,11 +3461,9 @@ them, discarding up to a twentieth of a second that was quietly accepted as a
 at the same speed (about 330 ms for a five-minute track), and it was already
 shipped for MP3 export.
 
-The current bundle is LAME 4.0 with mpg123 1.33.7. Its sibling
-`libmpg123-0.dll` is required for both import and export. Decode-cache generation
-4 lazily replaces output from the previous decoder without changing saved
-project or preference fields. The earlier speed observation is not a benchmark
-of this new bundle.
+The standalone LAME 4.1 executable includes mpg123 1.34.1 for decoding.
+It reuses generation 4 of the decode cache from LAME 4.0. The earlier speed
+observation is not a benchmark of this bundle.
 
 Two consequences worth knowing:
 
@@ -3478,7 +3476,7 @@ Two consequences worth knowing:
   still runs, so this can only add coverage. The chosen decoder is recorded in
   the `decodedcache` log line for each file.
 
-Both `lame.exe` and `libmpg123-0.dll` are required at configure time
+The standalone `lame.exe` is required at configure time
 (see *Continuous integration*).
 
 Decoding is validated by reading the result back with `WavAudioFormat` directly
@@ -5830,8 +5828,7 @@ Silverdaw is Windows-only. Developed in Visual Studio Code.
   majors may not. Ensure it is available before setup; do not install a
   separate global pnpm or change the project's pin.
 
-JUCE 8.0.17-security and IXWebSocket are fetched automatically by CMake `FetchContent`; nothing to
-install by hand.
+CMake `FetchContent` fetches JUCE 8.0.18-security and IXWebSocket automatically.
 
 CMake applies guarded Windows source patches from `backend/cmake/` to JUCE's
 buffer-preparation wait, exact-unity resampling and IXWebSocket's writer polling.
@@ -5861,7 +5858,7 @@ manual `mkdir` is required).
 
 Install Node 24 first: the helper's older Node presence/version check does not
 enforce all current package-engine requirements. It also fetches the required
-LAME executable and decoder DLL before configuring CMake.
+standalone LAME executable before configuring CMake.
 
 ```powershell
 # Interactive: prompts before each winget install
@@ -5965,7 +5962,7 @@ Previous releases' test and manual sign-offs are not evidence
 for this build.
 
 `scripts/Build-Release.ps1` is the canonical local packaging path. It expects
-the [prerequisites](#prerequisites), including the LAME runtime pair fetched
+the [prerequisites](#prerequisites), including the LAME executable fetched
 during setup, and the [signing setup](#one-time-signing-setup). It:
 
 1. Configures + builds the JUCE backend (`SilverdawBackend.exe`) in **Release**.
@@ -6382,17 +6379,17 @@ reuse a tree configured by a different generator).
 
 Six details are worth knowing before changing it:
 
-- **The LAME runtime files are not in the repository.** Both C++ jobs run
+- **The LAME executable is not in the repository.** Both C++ jobs run
   `.github/actions/setup-lame` after checkout. They share a ZIP cache keyed
   by `scripts/Fetch-Lame.ps1`, which contains the SHA-256 pin. Each runner
   verifies the archive before extraction and checks the staged runtime.
   On a cache miss, a successful download is cached immediately. If a runner
   cannot reach RareWares after retries, it checks once more for the other
   job's cached download. A checksum mismatch fails immediately.
-  The script installs the hash-pinned LAME 4.0 bundle,
-  including `libmpg123-0.dll`; CMake requires and copies both files beside the
-  backend and test executable. The native MP3 regressions exercise the real
-  encoder and decoder, not a JUCE fallback.
+  The script installs standalone LAME 4.1 from the hash-pinned archive.
+  CMake copies it beside the backend and test executables.
+  The native MP3 regressions exercise the real encoder and decoder, not a
+  JUCE fallback.
 - **Two build trees, two generators.** The test job uses the multi-config
   Visual Studio generator; clang-tidy needs `compile_commands.json`, which only
   Ninja emits, so it configures `backend/build-release` separately and through

@@ -28,7 +28,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # JUCE is fetched at configure time. The first configure downloads ~250MB
 # into `backend/build/_deps/juce-src/`; subsequent configures are cached.
 # Bump JUCE_GIT_TAG to update the pinned version.
-set(JUCE_GIT_TAG "8.0.17-security" CACHE STRING "JUCE version to fetch")
+set(JUCE_GIT_TAG "8.0.18-security" CACHE STRING "JUCE version to fetch")
 
 include(FetchContent)
 FetchContent_Declare(JUCE
@@ -839,28 +839,28 @@ endif()
 # unable to export MP3 and would silently fall back to that broken reader, so
 # fail the configure step instead of shipping a crippled binary.
 #
-# LAME 4 requires its sibling libmpg123-0.dll, even for --version.
+# LAME 4.1 includes the decoder in the executable.
 # See third_party/lame/README.md for download links.
 set(SILVERDAW_LAME_EXE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/lame/lame.exe"
     CACHE FILEPATH "Path to bundled lame.exe (Windows MP3 encoder/decoder)")
-get_filename_component(_silverdaw_lame_dir "${SILVERDAW_LAME_EXE}" DIRECTORY)
-set(SILVERDAW_LAME_DECODER_DLL "${_silverdaw_lame_dir}/libmpg123-0.dll")
-foreach(_lame_file IN ITEMS "${SILVERDAW_LAME_EXE}" "${SILVERDAW_LAME_DECODER_DLL}")
-    if(NOT EXISTS "${_lame_file}")
-        message(FATAL_ERROR
-            "Required LAME runtime file not found: ${_lame_file}. "
-            "Run scripts/Fetch-Lame.ps1 before configuring. "
-            "See backend/third_party/lame/README.md.")
-    endif()
-endforeach()
-message(STATUS "MP3 encode/decode: LAME bundle found at ${_silverdaw_lame_dir}")
+execute_process(COMMAND "${SILVERDAW_LAME_EXE}" --version
+    RESULT_VARIABLE _lame_result OUTPUT_VARIABLE _lame_version ERROR_VARIABLE _lame_version
+    TIMEOUT 10)
+if(NOT _lame_result STREQUAL "0" OR NOT _lame_version MATCHES "^LAME .*version 4\\.1([ \r\n]|$)")
+    message(FATAL_ERROR
+        "Expected standalone LAME 4.1 at ${SILVERDAW_LAME_EXE}. "
+        "Run scripts/Fetch-Lame.ps1 before configuring. "
+        "See backend/third_party/lame/README.md.")
+endif()
+message(STATUS "MP3 encode/decode: LAME 4.1 at ${SILVERDAW_LAME_EXE}")
 
 function(copy_lame_runtime_dependencies target)
     add_custom_command(TARGET ${target} POST_BUILD
+        # Drop the obsolete 4.0 sidecar before the release bundling guard runs.
+        COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE_DIR:${target}>/libmpg123-0.dll"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${SILVERDAW_LAME_EXE}" "${SILVERDAW_LAME_DECODER_DLL}"
-            "$<TARGET_FILE_DIR:${target}>"
-        COMMENT "Copying LAME and libmpg123 next to ${target}")
+            "${SILVERDAW_LAME_EXE}" "$<TARGET_FILE_DIR:${target}>/lame.exe"
+        COMMENT "Copying LAME next to ${target}")
 endfunction()
 copy_lame_runtime_dependencies(SilverdawBackend)
 

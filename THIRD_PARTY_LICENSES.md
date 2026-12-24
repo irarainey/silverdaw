@@ -172,7 +172,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - **Licence**: GNU Lesser General Public License v2.1 or later (LGPL-2.1+).
 - **Project**: <https://lame.sourceforge.io/>
 - **Source**: <https://sourceforge.net/projects/lame/files/lame/>
-- **Notice**: Silverdaw bundles the standard Windows x64 LAME 4.0 executable
+- **Notice**: Silverdaw bundles the standalone Windows x64 LAME 4.1 executable
   unchanged from the
   [RareWares LAME bundle](https://www.rarewares.org/mp3-lame-bundle.php)
   next to `SilverdawBackend.exe` in `resources/backend/`. Silverdaw invokes
@@ -187,10 +187,9 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 - **Licence**: GNU Lesser General Public License v2.1 (LGPL-2.1).
 - **Project**: <https://www.mpg123.de/>
-- **Source**: <https://www.mpg123.de/download/mpg123-1.33.7.tar.bz2>
-- **Notice**: The RareWares LAME 4.0 x64 bundle includes libmpg123 1.33.7
-  as `libmpg123-0.dll`. It is redistributed unchanged next to `lame.exe`
-  in `resources/backend/`. LAME dynamically links this decoder; Silverdaw's
+- **Source**: <https://www.mpg123.de/download/mpg123-1.34.1.tar.bz2>
+- **Notice**: The RareWares LAME 4.1 x64 executable statically links
+  libmpg123 1.34.1. Silverdaw redistributes the executable unchanged. Its
   backend invokes LAME as a child process and does not link libmpg123.
   The upstream copyright notices and licence text are included verbatim in
   `licenses/mpg123-COPYING.txt`, from the source archive's `COPYING` file.
