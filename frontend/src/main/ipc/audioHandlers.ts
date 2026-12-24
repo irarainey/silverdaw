@@ -6,9 +6,8 @@ import { readFile, writeFile, mkdir, unlink, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
 import { scheduler } from 'node:timers/promises'
-import { parseFile } from 'music-metadata'
 import { IPC } from '../../shared/ipc-channels'
-import { normalizeMetadata } from '../audioMetadata'
+import { normalizeMetadata, parseAudioTags } from '../audioMetadata'
 import type { AudioMetadata, MediaGeometryOrigin } from '../../shared/types'
 import {
   AUDIO_FILE_EXTENSIONS,
@@ -243,7 +242,7 @@ async function resolveSourceIdentity(
 async function readFileMetadata(filePath: string, origin?: MediaGeometryOrigin): Promise<AudioMetadata> {
   const dir = dirname(filePath)
   const isOutput = isWithinStemsDir(dir) || isWithinSamplesWriteRoot(dir) || isWithinChannelsWriteRoot(dir)
-  const metadata = normalizeMetadata(await parseFile(filePath, { duration: true, skipCovers: false }))
+  const metadata = normalizeMetadata(await parseAudioTags(filePath, { skipCovers: false }))
   return { ...metadata, geometryOrigin: isOutput ? 'output' : origin }
 }
 

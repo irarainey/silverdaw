@@ -50,17 +50,23 @@ extraResources:
       - SilverdawBackend.exe
       - midi-mappings/**
       # onnxruntime.dll is copied next to SilverdawBackend.exe by the CMake
-      # POST_BUILD step (see SILVERDAW_ENABLE_STEM_SEPARATION in
+      # runtime target (see SILVERDAW_ENABLE_STEM_SEPARATION in
       # backend/CMakeLists.txt). It is MIT-licensed, so it ships inside the
       # installer to power stem separation with no extra user download. If
       # stem separation is disabled at build time the DLL is simply absent and
       # this filter entry matches nothing.
       - onnxruntime.dll
       # DirectML.dll is copied next to SilverdawBackend.exe by the CMake
-      # POST_BUILD step only when the GPU build is enabled
+      # runtime target only when the GPU build is enabled
       # (SILVERDAW_ONNXRUNTIME_DIRECTML). When that option is off the file is
       # absent and this filter entry matches nothing.
       - DirectML.dll
+      # Windows ML ships its own matched runtime, separate from the 1809 fallback.
+      - winml/Microsoft.Windows.AI.MachineLearning.dll
+      - winml/onnxruntime.dll
+      - winml/DirectML.dll
+      - winml/license.txt
+      - winml/ThirdPartyNotices.txt
       # lame.exe is copied next to SilverdawBackend.exe by the CMake POST_BUILD
       # step (see `SILVERDAW_LAME_EXE` in backend/CMakeLists.txt). It is a
       # required dependency — CMake configure fails without it — so it is

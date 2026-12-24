@@ -24,6 +24,7 @@
 
 - With GPU acceleration set to **Automatic**, stem separation tries an
   installed Windows ML provider before DirectML.
+- Silverdaw now includes the Windows ML runtime for stem separation.
 - The **Fast** and **Balanced** presets speed up stem separation by reducing
   the overlap between sections of audio.
 - Stem cleanup can now run on several stems at once and process the left
@@ -52,6 +53,7 @@
   box per group to save space.
 - MP3 import and export now use LAME 4.1.
 - Updated JUCE to 8.0.18-security and Electron to 45.8.2.
+- Audio imports and the Files browser now read tags with music-metadata 13.6.4.
 
 ### Fixed
 

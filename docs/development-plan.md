@@ -1310,12 +1310,14 @@ timeline job, places it on a new track.
 `SILVERDAW_ENABLE_STEM_SEPARATION` and `SILVERDAW_ONNXRUNTIME_DIRECTML` by
 default. The second switch enables the GPU build, including Windows ML on
 MSVC. CMake uses `FetchContent` with pinned versions and SHA-256 checks
-for ONNX Runtime, DirectML, Protozero and the Windows ML catalogue headers.
+for ONNX Runtime, DirectML, Protozero and the Windows ML SDK.
 Turning off the GPU switch selects the CPU-only ONNX Runtime instead.
 
 The [packaging configuration](../frontend/electron-builder.yml) includes
-`onnxruntime.dll` and, for GPU builds, `DirectML.dll`. It does not bundle
-model weights, the Windows App Runtime framework or vendor providers.
+`onnxruntime.dll` and, for GPU builds, `DirectML.dll`. MSVC GPU builds also
+include a [self-contained Windows ML runtime](developer-guide.md#stem-gpu-providers)
+with its own DLLs and notices under `backend/winml`. Model weights, the
+full Windows App Runtime framework and vendor providers are not bundled.
 See the [third-party notices](../THIRD_PARTY_LICENSES.md) for their sources
 and licences.
 

@@ -3221,11 +3221,14 @@ then CPU. Choosing a specific Windows ML provider tries only that provider
 before DirectML and CPU. Choosing **DirectML** bypasses Windows ML provider
 selection. A retry changes the provider or its settings, not the model.
 
-The MSVC GPU build can load ONNX Runtime and the Windows ML catalogue
-from the same compatible x64 Windows App Runtime 2 framework installed by
-Windows or the Store. Its ONNX Runtime can be newer than the bundled 1.24.4
-ABI. If the framework is absent or incompatible, the bundled ONNX Runtime
-and `DirectML.dll` still support offline CPU and GPU use on Windows 10.
+The MSVC GPU build prefers a compatible x64 Windows App Runtime 2 installed
+by Windows or the Store. If it cannot load that framework, Windows 10
+1903 and later can use the self-contained `winml` directory beside the
+backend. It holds the Windows ML catalogue, ONNX Runtime 1.28.3 and its
+matching DirectML DLL. The backend selects one runtime per process before
+ONNX caches its API. Windows 10 1809 and machines without a usable Windows
+ML runtime retain the separate ONNX Runtime 1.24.4 and DirectML fallback
+beside the executable. Neither path bundles vendor GPU providers.
 
 With a GPU available and the engine connected, **Preferences ▸ Stems**
 sends `STEM_PROVIDER_QUERY`. `STEM_PROVIDER_STATUS`
@@ -5966,9 +5969,8 @@ the [prerequisites](#prerequisites), including the LAME executable fetched
 during setup, and the [signing setup](#one-time-signing-setup). It:
 
 1. Configures + builds the JUCE backend (`SilverdawBackend.exe`) in **Release**.
-2. Runs a **bundling guard** that fails early if any runtime binary the backend
-   drops next to `SilverdawBackend.exe` is missing from the `extraResources`
-   allowlist in `electron-builder.yml`.
+2. Runs a **bundling guard** that checks backend runtime binaries and Windows ML
+   notices against the `extraResources` allowlist in `electron-builder.yml`.
 3. Runs a **version guard** that fails if `frontend/package.json`, the
    `project()` version in `backend/CMakeLists.txt`, and the version the built
    `SilverdawBackend.exe` actually reports are not all identical.
@@ -5979,6 +5981,11 @@ during setup, and the [signing setup](#one-time-signing-setup). It:
 6. Packages those files into the portable ZIP and Inno Setup installer.
    Setup and its uninstaller use the same signer. The script checks the final
    installer signature before moving either direct download into `dist/`.
+
+The interactive installer presents Microsoft's terms for the bundled Windows
+ML runtime separately from Silverdaw's AGPL licence. Before distribution,
+check the [Windows ML runtime terms](../THIRD_PARTY_LICENSES.md),
+including section 3's distributor and end-user requirements, for each channel.
 
 Close any app instance running from `dist/win-unpacked/` before packaging.
 The script reports its process IDs and stops the build if that output is in

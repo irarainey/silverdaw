@@ -47,15 +47,32 @@ std::wstring frameworkDirectory()
     return directory;
 }
 
+std::wstring bundledDirectory()
+{
+    // The self-contained runtime requires Windows 10 1903, independent of the exe manifest.
+    using GetVersion = LONG(WINAPI*)(OSVERSIONINFOW*);
+    const auto version = reinterpret_cast<GetVersion>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
+    OSVERSIONINFOW os{};
+    os.dwOSVersionInfoSize = sizeof(os);
+    if (!version || version(&os) != 0 || os.dwBuildNumber < 18362) return {};
+
+    std::wstring path(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (length == 0 || length >= path.size()) return {};
+    path.resize(length);
+    const auto slash = path.rfind(L'\\');
+    if (slash == std::wstring::npos) return {};
+    return path.substr(0, slash) + L"\\winml";
+}
+
 struct Framework
 {
     HMODULE runtime = nullptr;
-    HMODULE catalog = nullptr;
+    silverdaw::stems::winml::CatalogApi catalog;
 };
 
-Framework loadFramework()
+Framework loadFramework(const std::wstring& directory, bool bundled)
 {
-    const auto directory = frameworkDirectory();
     if (directory.empty()) return {};
     constexpr DWORD flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
     auto* const runtime = LoadLibraryExW((directory + L"\\onnxruntime.dll").c_str(), nullptr, flags);
@@ -63,11 +80,13 @@ Framework loadFramework()
     const auto api = reinterpret_cast<decltype(&OrtGetApiBase)>(GetProcAddress(runtime, "OrtGetApiBase"));
     if (api && api()->GetApi(ORT_API_VERSION))
     {
-        auto* const catalog = LoadLibraryExW((directory + L"\\Microsoft.Windows.AI.MachineLearning.dll").c_str(),
-                                            nullptr, flags);
-        if (catalog && GetProcAddress(catalog, "WinMLEpCatalogCreate"))
+        const silverdaw::stems::winml::CatalogApi catalog{
+            LoadLibraryExW((directory + L"\\Microsoft.Windows.AI.MachineLearning.dll").c_str(), nullptr, flags)};
+        // ORT delay-loads DirectML by name. Pin the matching copy before the
+        // loader can pick up the legacy DLL beside the executable.
+        if (catalog.available() && (!bundled || LoadLibraryExW((directory + L"\\DirectML.dll").c_str(), nullptr, flags)))
             return {runtime, catalog};
-        if (catalog) FreeLibrary(catalog);
+        if (catalog.module) FreeLibrary(catalog.module);
     }
     FreeLibrary(runtime);
     return {};
@@ -76,7 +95,11 @@ Framework loadFramework()
 const Framework& framework()
 {
     // ORT's C++ API caches its function table for the lifetime of the process.
-    static const auto selected = loadFramework();
+    static const auto selected = []
+    {
+        const auto installed = loadFramework(frameworkDirectory(), false);
+        return installed.runtime ? installed : loadFramework(bundledDirectory(), true);
+    }();
     return selected;
 }
 
@@ -90,7 +113,7 @@ FARPROC WINAPI selectRuntime(unsigned event, PDelayLoadInfo info)
 
 extern "C" const PfnDliHook __pfnDliNotifyHook2 = selectRuntime;
 
-HMODULE silverdaw::stems::windowsMLCatalogModule()
+const silverdaw::stems::winml::CatalogApi& silverdaw::stems::winml::api()
 {
     return framework().catalog;
 }

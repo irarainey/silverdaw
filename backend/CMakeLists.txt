@@ -343,8 +343,8 @@ if(SILVERDAW_ENABLE_STEM_SEPARATION)
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
         FetchContent_MakeAvailable(onnxruntime_dml)
 
-        # Only the catalogue C headers are used. Windows services the optional
-        # framework; the app-local ORT remains the Windows 10/offline fallback.
+        # Keep the self-contained Windows ML runtime separate from the older
+        # DirectML/ORT pair needed on Windows 10 1809.
         FetchContent_Declare(winml_sdk
             URL https://api.nuget.org/v3-flatcontainer/microsoft.windows.ai.machinelearning/2.5.103/microsoft.windows.ai.machinelearning.2.5.103.nupkg
             URL_HASH SHA256=dabf9237c01a9a4801009ed1a099bc9704ae46ce531a3fc74cada77aebec5097
@@ -770,23 +770,40 @@ endif()
 # ONNX Runtime is a shared library. Every executable that invokes it needs the
 # pinned runtime beside itself so Windows does not resolve a system-installed version.
 if(SILVERDAW_ENABLE_STEM_SEPARATION)
-    function(copy_onnx_runtime_dependencies target)
-        add_custom_command(TARGET ${target} POST_BUILD
+    function(stage_onnx_runtime target)
+        set(stage "${target}Runtime")
+        add_custom_target(${stage}
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target}>"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${SILVERDAW_ONNXRUNTIME_DLL}"
                 "$<TARGET_FILE_DIR:${target}>/onnxruntime.dll"
             COMMENT "Copying onnxruntime.dll next to ${target}")
+        add_dependencies(${target} ${stage})
         # The DirectML build's EP depends on DirectML.dll at runtime; ship it too.
         if(SILVERDAW_ONNXRUNTIME_DIRECTML AND SILVERDAW_DIRECTML_DLL)
-            add_custom_command(TARGET ${target} POST_BUILD
+            add_custom_command(TARGET ${stage} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     "${SILVERDAW_DIRECTML_DLL}"
                     "$<TARGET_FILE_DIR:${target}>/DirectML.dll"
                 COMMENT "Copying DirectML.dll next to ${target}")
+            if(MSVC)
+                set(winml_bin "${winml_sdk_SOURCE_DIR}/runtimes/win-x64/native")
+                set(winml_dest "$<TARGET_FILE_DIR:${target}>/winml")
+                add_custom_command(TARGET ${stage} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E make_directory "${winml_dest}"
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "${winml_bin}/Microsoft.Windows.AI.MachineLearning.dll"
+                        "${winml_bin}/onnxruntime.dll"
+                        "${winml_bin}/DirectML.dll"
+                        "${winml_sdk_SOURCE_DIR}/license.txt"
+                        "${winml_sdk_SOURCE_DIR}/ThirdPartyNotices.txt"
+                        "${winml_dest}"
+                    COMMENT "Copying self-contained Windows ML runtime for ${target}")
+            endif()
         endif()
     endfunction()
 
-    copy_onnx_runtime_dependencies(SilverdawBackend)
+    stage_onnx_runtime(SilverdawBackend)
 
     # onnxruntime.dll (Microsoft-built) dynamically links the VC++ runtime
     # (MSVCP140 / MSVCP140_1 / VCRUNTIME140 / VCRUNTIME140_1). The backend exe
@@ -921,7 +938,7 @@ tests/MixdownRenderTests.cpp
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/BackendStartup.cmake")
     copy_lame_runtime_dependencies(SilverdawBackendTests)
     if(SILVERDAW_ENABLE_STEM_SEPARATION)
-        copy_onnx_runtime_dependencies(SilverdawBackendTests)
+        stage_onnx_runtime(SilverdawBackendTests)
     endif()
 
     # Offline BPM/beat accuracy harness (dev tool, not shipped, not a CTest test).
@@ -967,6 +984,10 @@ tests/MixdownRenderTests.cpp
         # SilverdawRhythmProbe <core.onnx> <inputWav> <outDrumsWav> <outBassWav>
         add_executable(SilverdawRhythmProbe tools/rhythm_probe/RhythmProbe.cpp)
         target_link_libraries(SilverdawRhythmProbe PRIVATE silverdaw_backend_core)
+        # All three probes share the test executable's runtime directory.
+        foreach(probe SilverdawRoformerProbe SilverdawSpecOnnxProbe SilverdawRhythmProbe)
+            add_dependencies(${probe} SilverdawBackendTestsRuntime)
+        endforeach()
     endif()
 
     if(SILVERDAW_ENABLE_COVERAGE)

@@ -36,7 +36,10 @@ vi.mock('node:fs/promises', () => ({
   })
 }))
 
-vi.mock('music-metadata', () => ({ parseFile: parseFileMock }))
+vi.mock(import('music-metadata'), async (importOriginal) => ({
+  ...await importOriginal(),
+  parseFile: parseFileMock
+}))
 
 import {
   INDEX_READ_CONCURRENCY,

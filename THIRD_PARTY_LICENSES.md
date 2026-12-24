@@ -211,16 +211,18 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   These runtimes are not downloaded on first use. Model weights are downloaded
   separately as described below.
 
-### Windows ML (optional Windows component) — © Microsoft
+### Windows ML Runtime — © Microsoft
 
-- **Licence**: Microsoft Windows ML Runtime software licence terms, in
-  `winml_sdk-src/license.txt` under the build's `_deps` directory. See also
-  `ThirdPartyNotices.txt` there and the [provider-specific terms](https://learn.microsoft.com/en-us/windows/ai/new-windows-ml/supported-execution-providers).
-- **Use**: The MSVC GPU build uses the catalogue C declarations from
-  `Microsoft.Windows.AI.MachineLearning` 2.5.103 at compile time. Silverdaw
-  does not redistribute this package, the Windows App Runtime framework or
-  vendor providers. It can use an installed Windows framework and ask Windows
-  to install a compatible provider at the user's request.
+- **Licence**: The Microsoft Windows ML Runtime terms in
+  `backend/winml/license.txt` apply to this component, not Silverdaw.
+  Use of the runtime constitutes acceptance of those terms. Redistributors
+  must comply with section 3. See also `backend/winml/ThirdPartyNotices.txt`
+  and the [provider-specific terms](https://learn.microsoft.com/en-us/windows/ai/new-windows-ml/supported-execution-providers).
+- **Source**: [Microsoft.Windows.AI.MachineLearning 2.5.103](https://www.nuget.org/packages/Microsoft.Windows.AI.MachineLearning/2.5.103).
+- **Use**: The MSVC GPU build includes the unmodified x64 Windows ML catalogue,
+  ONNX Runtime and DirectML binaries for systems without a compatible Windows
+  App Runtime framework. The framework and vendor providers are not bundled.
+  Windows can install a compatible provider at the user's request.
 
 ## Frontend (Electron + Vue)
 

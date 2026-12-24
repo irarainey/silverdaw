@@ -27,7 +27,10 @@ vi.mock('node:fs/promises', () => ({
   unlink: vi.fn().mockResolvedValue(undefined)
 }))
 
-vi.mock('music-metadata', () => ({ parseFile: parseFileMock }))
+vi.mock(import('music-metadata'), async (importOriginal) => ({
+  ...await importOriginal(),
+  parseFile: parseFileMock
+}))
 
 import { registerFileBrowserHandlers, restoreFileBrowserRoots } from '@main/ipc/fileBrowserHandlers'
 import { FileAnalysisCache } from '@main/fileAnalysisCache'
@@ -236,7 +239,7 @@ describe('file browser IPC', () => {
       dir === folder ? [file('a.mp3')] : []
     )
     parseFileMock.mockResolvedValue({
-      common: { title: 'Night Drive', artist: 'The Band', album: 'Neon Roads' },
+      common: { title: 'Night Drive', artist: 'The Band', artists: ['The Band', 'Guest'], album: 'Neon Roads' },
       format: { duration: 12.5 }
     })
 
@@ -244,7 +247,7 @@ describe('file browser IPC', () => {
 
     expect(index.tags[folder + sep + 'a.mp3']).toEqual({
       title: 'Night Drive',
-      artist: 'The Band',
+      artist: 'The Band, Guest',
       album: 'Neon Roads',
       durationMs: 12500
     })
