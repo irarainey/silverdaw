@@ -61,6 +61,8 @@
 - **Files** shows which folders could not be scanned.
 - Failed BPM or key detection stays available to retry.
 - Pending imports no longer follow you into another project.
+- Stem separation switches back to **Automatic** if you remove the saved GPU
+  provider.
 - Fixed crashes and silent output during stem separation on some graphics
   cards.
 - If a stem model you chose with **Locate** is missing, Silverdaw uses

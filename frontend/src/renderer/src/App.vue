@@ -185,8 +185,8 @@ onMounted(() => {
   startBridgeConnectionTimer()
   // Hydrate persisted panel sizes after first paint.
   void ui.hydrate()
-  // Seed the stem-separation quality picker from the persisted preference.
-  void loadStemQualityPreference()
+  // Restoring a named GPU provider needs the engine's Windows ML catalogue.
+  watch(() => transport.bridgeReady, loadStemQualityPreference, { once: true })
   // Start autosave; it stays idle until the project is dirty.
   const pinia = getActivePinia()
   if (pinia) startAutosaveManager(pinia)

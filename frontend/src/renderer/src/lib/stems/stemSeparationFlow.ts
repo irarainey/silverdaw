@@ -23,7 +23,7 @@ import {
 import { MODEL_SOURCES, type StemModelKind, type StemModelSource } from '@/lib/stems/stemModelSources'
 import { resolveStemRuntime, startStemPreload } from '@/lib/stems/stemModelPreload'
 import {
-  applyStemProvider, cancelStemPreparation, preparingModels, preparationMessage, stemModelsReady, waitForStemPreparation
+  restoreStemProvider, cancelStemPreparation, preparingModels, preparationMessage, stemModelsReady, waitForStemPreparation
 } from '@/lib/stems/stemModelPreparation'
 import { useProjectStore } from '@/stores/projectStore'
 import { useLibraryStore, libraryItemDisplayName } from '@/stores/libraryStore'
@@ -79,7 +79,7 @@ export async function loadStemQualityPreference(): Promise<void> {
   try {
     const prefs = await window.silverdaw.getStemPrefs()
     preferredQuality = prefs.quality
-    if (prefs.useGpu) applyStemProvider(true, prefs.gpuProvider)
+    restoreStemProvider(prefs, () => sendBridge('STEM_PROVIDER_QUERY'))
   } catch (err) {
     log.warn(
       'stems',

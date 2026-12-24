@@ -1,19 +1,27 @@
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { log } from '@/lib/log'
 import { useNotificationsStore } from '@/stores/notificationsStore'
-import type { StemGpuPreference } from '@shared/bridge-protocol'
-import { stemProviderStatus } from './stemProviderStatus'
+import type { StemGpuPreference, StemProviderStatus } from '@shared/bridge-protocol'
+import type { StemPrefsDto } from '@shared/types'
+import {
+  completedProviderInstall, GPU_PROVIDER_LABELS, isWindowsMLProvider, missingStemProvider, stemProviderStatus
+} from './stemProviderStatus'
 
+const PROVIDER_CHECK_TIMEOUT_MS = 15_000
+const providerCheck = shallowRef<ReturnType<typeof setTimeout>>()
 const stemPreparation = ref<'ready' | 'checking' | 'compiling' | 'failed' | 'cancelled'>('ready')
-const savedProvider = ref<StemGpuPreference>()
+type ProviderSettings = Pick<StemPrefsDto, 'useGpu' | 'gpuProvider'>
+const saved = shallowRef<ProviderSettings>({ useGpu: false, gpuProvider: 'auto' })
 const installingProvider = computed(() => {
   const installing = stemProviderStatus.value?.downloading
-  return !!installing && (savedProvider.value === 'auto' || savedProvider.value === installing)
+  const { useGpu, gpuProvider } = saved.value
+  return useGpu && !!installing && (gpuProvider === 'auto' || gpuProvider === installing)
 })
-export const stemModelsReady = computed(() => !installingProvider.value && stemPreparation.value === 'ready')
+export const stemModelsReady = computed(() => !providerCheck.value && !installingProvider.value && stemPreparation.value === 'ready')
 export const compilationHint = 'Silverdaw compiles each model once on this PC for your AMD GPU. This can take several minutes. Changes to the model, driver or GPU may require another compile.'
 export const preparationMessage = computed(() => {
   if (installingProvider.value) return 'Installing the Windows ML provider…'
+  if (providerCheck.value) return 'Checking for Windows ML providers…'
   switch (stemPreparation.value) {
     case 'checking': return 'Checking GPU models…'
     case 'compiling': return 'Compiling models on this PC (one-time setup)…'
@@ -27,13 +35,69 @@ export const preparingModels = computed(() => stemPreparation.value === 'checkin
 let generation = 0
 let pending: Promise<void> | undefined
 
+function endProviderCheck(): void {
+  clearTimeout(providerCheck.value)
+  providerCheck.value = undefined
+}
+
+/** Check saved Windows ML choices before asking the worker to load any models. */
+export function restoreStemProvider({ useGpu, gpuProvider }: ProviderSettings, query: () => boolean): void {
+  endProviderCheck()
+  saved.value = { useGpu, gpuProvider }
+  if (!isWindowsMLProvider(gpuProvider)) {
+    if (useGpu) prepareStemModels()
+    return
+  }
+  // A lost reply must neither erase the preference nor leave Start disabled.
+  if (useGpu) providerCheck.value = setTimeout(endProviderCheck, PROVIDER_CHECK_TIMEOUT_MS)
+  if (!query()) endProviderCheck()
+}
+
+export function handleStemProviderStatus(status: StemProviderStatus): void {
+  const installing = stemProviderStatus.value?.downloading
+  stemProviderStatus.value = status
+  if (status.downloading) return
+  const restoring = !!providerCheck.value
+  endProviderCheck()
+  if (status.error) return
+  const { useGpu, gpuProvider } = saved.value
+  if (missingStemProvider(gpuProvider, status)) {
+    if (preparingModels.value) window.silverdaw.cancelStemPreparation()
+    saved.value = { useGpu, gpuProvider: 'auto' }
+    stemPreparation.value = 'checking'
+    pending = resetMissingProvider(++generation, gpuProvider, useGpu && status.providers.some(row => row.installed))
+  } else if ((restoring && useGpu) || completedProviderInstall(status, installing)) {
+    prepareStemModels()
+  }
+}
+
+async function resetMissingProvider(current: number, previous: StemGpuPreference, needsPreparation: boolean): Promise<void> {
+  try {
+    // The worker and picker both read the persisted preference.
+    await window.silverdaw.setStemPrefs({ gpuProvider: 'auto' })
+    if (current !== generation) return
+    useNotificationsStore().pushInfo(
+      `Silverdaw couldn’t find ${GPU_PROVIDER_LABELS[previous]}. Stem separation has switched to Automatic.`
+    )
+    if (needsPreparation) await prepare(current)
+    else stemPreparation.value = 'ready'
+  } catch (error) {
+    if (current !== generation) return
+    saved.value = { ...saved.value, gpuProvider: previous }
+    stemPreparation.value = 'failed'
+    log.warn('stems', `Could not reset missing GPU provider: ${String(error)}`)
+  }
+}
+
 export function applyStemProvider(useGpu: boolean, provider: StemGpuPreference): void {
-  savedProvider.value = useGpu ? provider : undefined
+  endProviderCheck()
+  saved.value = { useGpu, gpuProvider: provider }
   prepareStemModels()
 }
 
 /** Only the most recent scan can declare all installed models ready. */
 export function prepareStemModels(): void {
+  if (providerCheck.value) return
   const current = ++generation
   if (!compilingModels.value) stemPreparation.value = 'checking'
   pending = prepare(current)

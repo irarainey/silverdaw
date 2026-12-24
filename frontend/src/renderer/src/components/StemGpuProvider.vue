@@ -36,7 +36,6 @@ const choices = computed(() => [
     hint: preferred.value ? `Built in · Usually slower than ${labels[preferred.value.name]}` : 'Built in'
   }
 ] as const)
-const unavailable = computed(() => !choices.value.some(row => row.name === provider.value))
 
 function disconnected(): void {
   status.value = { providers: [], error: 'Could not reach the audio engine.' }
@@ -191,12 +190,6 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
             Check Again
           </button>
         </div>
-        <p
-          v-else-if="enabled && unavailable"
-          class="text-amber-300"
-        >
-          {{ labels[provider] }} is unavailable. Install it or choose another provider.
-        </p>
         <div
           v-if="enabled && provider !== 'directml' && !status.downloading && preparationMessage"
           class="flex items-center gap-2 text-[11px] text-zinc-400"

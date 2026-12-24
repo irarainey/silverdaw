@@ -11,6 +11,23 @@ export const GPU_PROVIDER_LABELS: Record<StemGpuPreference, string> = {
 
 export const stemProviderStatus = shallowRef<StemProviderStatus>()
 
+export function isWindowsMLProvider(provider: StemGpuPreference): provider is StemProviderName {
+  return provider !== 'auto' && provider !== 'directml'
+}
+
+export function missingStemProvider(provider: StemGpuPreference, status?: StemProviderStatus): boolean {
+  return isWindowsMLProvider(provider) && !!status && !status.error && !status.downloading &&
+    !status.providers.some(row => row.name === provider && row.installed)
+}
+
+/** A removed provider changes the saved baseline, not an unrelated edit in the open dialog. */
+export function useStemProviderFallback(initial: Ref<StemGpuPreference>, draft: Ref<StemGpuPreference>): void {
+  watch([stemProviderStatus, initial], ([status, provider]) => {
+    if (missingStemProvider(provider, status)) initial.value = 'auto'
+    if (missingStemProvider(draft.value, status)) draft.value = 'auto'
+  })
+}
+
 export function completedProviderInstall(status: StemProviderStatus, name?: StemProviderName): boolean {
   return !!name && !status.downloading && !status.error &&
     status.providers.some(row => row.name === name && row.installed)

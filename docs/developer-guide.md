@@ -3222,9 +3222,12 @@ another decoded copy.
 The CPU is the default (`stems.useGpu` off). With GPU acceleration on,
 **Automatic** prefers an installed Windows ML provider and uses DirectML
 if none is installed. Choosing **DirectML** bypasses Windows ML. If the
-selected Windows ML provider is unavailable or can't load a model, separation
-doesn't start on another provider. An inference retry changes the provider
-or its settings, not the model.
+Windows ML catalogue confirms a saved provider is no longer installed,
+Silverdaw resets the choice to **Automatic** before preparing models
+and shows a one-time notification naming the missing provider.
+A failed catalogue check doesn't change the preference. If an installed
+provider can't load a model, separation doesn't start on another provider.
+An inference retry changes the provider or its settings, not the model.
 
 For **AMD GPU**, Silverdaw checks installed models at startup, after a model
 download or location change, after provider installation and when saving a

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { IPC } from '../../src/shared/ipc-channels'
 import type { StemProviderStatus } from '../../src/shared/bridge-protocol'
 import { expect, test, type SilverdawApp } from '../fixtures/silverdaw'
@@ -16,7 +18,7 @@ async function openGpuPreferences(
   }, IPC.stems.getGpuStatus)
 
   // A provider install affects Windows outside the test profile. Only simulate catalogue messages.
-  await page.evaluate(({ providers, holdFirstDownload }) => {
+  const catalogue = await page.evaluateHandle(({ providers, holdFirstDownload }) => {
     const send = WebSocket.prototype.send
     let holdDownload = holdFirstDownload
     WebSocket.prototype.send = function (data) {
@@ -31,6 +33,7 @@ async function openGpuPreferences(
       const response = JSON.stringify({ type: 'STEM_PROVIDER_STATUS', payload: { providers } })
       queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: response })))
     }
+    return providers
   }, { providers, holdFirstDownload })
 
   const dialog = page.getByRole('dialog', { name: 'Preferences' })
@@ -42,8 +45,40 @@ async function openGpuPreferences(
   const acceleration = dialog.getByRole('checkbox', { name: /Use GPU acceleration/ })
   await acceleration.check()
   const gpu = dialog.getByRole('group', { name: 'GPU provider' })
-  return { dialog, open, acceleration, gpu }
+  return { dialog, open, acceleration, gpu, catalogue }
 }
+
+test('A removed GPU provider switches to Automatic once without making Preferences dirty', async ({ silverdaw }) => {
+  const { page, electronApp } = silverdaw
+  await electronApp.evaluate(({ ipcMain }, channel) => {
+    ipcMain.removeHandler(channel)
+    ipcMain.handle(channel, () => true)
+  }, IPC.stems.prepareModels)
+  const { dialog, open, gpu, catalogue } = await openGpuPreferences(silverdaw, [
+    { name: 'AMDGPUExecutionProvider', installed: true }
+  ])
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
+  await gpu.getByRole('radio', { name: 'AMD GPU' }).check()
+  await save.click()
+  await expect(dialog).toBeHidden()
+  await catalogue.evaluate(rows => { rows[0].installed = false })
+  await open()
+  const notice = page.getByRole('status').filter({ hasText: 'couldn’t find AMD GPU' })
+  await expect(notice).toContainText('Stem separation has switched to Automatic.')
+  await expect(gpu.getByRole('radio', { name: 'Automatic' })).toBeChecked()
+  await expect(gpu.getByRole('button', { name: 'Install AMD GPU' })).toBeEnabled()
+  await expect(gpu).not.toContainText('is unavailable')
+  await expect(save).toBeDisabled()
+  await notice.getByTitle('Dismiss').click()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  expect(JSON.parse(readFileSync(join(silverdaw.userDataDir, 'preferences.json'), 'utf8'))).toMatchObject({
+    stems: { useGpu: true, gpuProvider: 'auto' }
+  })
+  await open()
+  await expect(gpu.getByRole('radio', { name: 'Automatic' })).toBeChecked()
+  await expect(notice).toHaveCount(0)
+})
 
 test('Stems recommends Windows ML above DirectML on a new machine', async ({ silverdaw }) => {
   await silverdaw.page.emulateMedia({ colorScheme: 'light' })
