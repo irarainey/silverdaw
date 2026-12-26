@@ -4,7 +4,7 @@ import { useNotificationsStore } from '@/stores/notificationsStore'
 import { WEBGPU_PROVIDER, type StemGpuPreference, type StemProviderStatus } from '@shared/bridge-protocol'
 import type { StemPrefsDto } from '@shared/types'
 import {
-  automaticProvider, GPU_PROVIDER_LABELS, isWindowsMLProvider, missingStemProvider, stemProviderStatus
+  automaticProvider, GPU_PROVIDER_LABELS, isWindowsMLProvider, missingStemProvider, providerCheckFailed, stemProviderStatus
 } from './stemProviderStatus'
 
 const PROVIDER_CHECK_TIMEOUT_MS = 15_000
@@ -69,8 +69,8 @@ export function handleStemProviderStatus(status: StemProviderStatus): void {
   if (installingProvider.value) return
   const restoring = !!providerCheck.value
   endProviderCheck()
-  if (status.error) return
   const { useGpu, gpuProvider } = saved.value
+  if (providerCheckFailed(gpuProvider, status)) return
   if (missingStemProvider(gpuProvider, status)) {
     if (preparingModels.value) window.silverdaw.cancelStemPreparation()
     saved.value = { useGpu, gpuProvider: 'auto' }

@@ -29,7 +29,8 @@ struct InferenceTensors
 {
     const Ort::Value* inputs;
     const Ort::Value* outputs;
-    size_t count;
+    size_t inputCount;
+    size_t outputCount = inputCount;
 };
 
 std::optional<size_t> inspectStemTensors(const Ort::Value* tensors, size_t count,
@@ -128,7 +129,7 @@ void runCancellable(const InferenceChunk& chunk, const std::function<bool()>& sh
     };
 
     // Flush the start before entering ONNX so a stalled call leaves a trace.
-    if (inspectStemTensors(tensors.inputs, tensors.count, fields, true))
+    if (inspectStemTensors(tensors.inputs, tensors.inputCount, fields, true))
         throw StemSeparationError(StemFailureCode::Inference, "The input audio contains invalid values.");
     log::info("stem-perf", "inference-start" + fields);
     if (memorySample) sample("before");
@@ -155,7 +156,7 @@ void runCancellable(const InferenceChunk& chunk, const std::function<bool()>& sh
         throw;
     }
     // DirectML can report success with NaNs that would poison the residual and later passes.
-    if (const auto invalid = inspectStemTensors(tensors.outputs, tensors.count, fields, false))
+    if (const auto invalid = inspectStemTensors(tensors.outputs, tensors.outputCount, fields, false))
     {
         finish("invalid-output");
         throwIfStemCancelled(shouldCancel);

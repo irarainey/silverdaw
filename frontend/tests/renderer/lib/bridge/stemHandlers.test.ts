@@ -53,7 +53,8 @@ it('routes only recognised GPU providers to Preferences without changing a separ
     { name: 'WebGpuExecutionProvider', installed: false, download: 'installing' },
     { name: 'AMDGPUExecutionProvider', installed: false, download: 'failed' }
   ] },
-    { providers: [{ name, installed: true }] }, { providers: [], error: 'Check again' }]) {
+    { providers: [{ name, installed: true }], webGpuError: 'Check WebGPU again' },
+    { providers: [], error: 'Check again' }]) {
     const message = validateInbound({ type, payload })
     if (message?.type !== type) throw new Error('Missing provider status')
     stemBridgeHandlers.STEM_PROVIDER_STATUS(message.payload)

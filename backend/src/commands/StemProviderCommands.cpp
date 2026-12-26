@@ -84,6 +84,12 @@ void report(BridgeServer& bridge, const juce::String& error = {})
         if (provider.version.isNotEmpty()) row->setProperty("version", provider.version);
         rows.add(juce::var(row));
     }
+    if (downloads.providers.discoveryIncomplete)
+        status->setProperty("error", "Could not verify all Windows ML providers. Try again.");
+    else if (downloads.providers.webGpuUnverified)
+        status->setProperty("webGpuError", "Could not verify Microsoft WebGPU. Try again.");
+#else
+    status->setProperty("error", "Windows ML is unavailable in this build.");
 #endif
     status->setProperty("providers", rows);
     if (error.isNotEmpty()) status->setProperty("error", error);
@@ -94,11 +100,15 @@ void report(BridgeServer& bridge, const juce::String& error = {})
 void queryProviders(BridgeServer& bridge)
 {
     auto providers = stems::findWindowsMLProviders();
-    const auto* error = providers ? "" : "Could not check Windows ML providers. Try again.";
     const std::scoped_lock lock(requestMutex);
     querying = false;
-    downloads.refresh(std::move(providers).value_or(stems::WindowsMLProviderList{}));
-    report(bridge, error);
+    if (!providers)
+    {
+        providers.emplace();
+        providers->discoveryIncomplete = true;
+    }
+    downloads.refresh(std::move(*providers));
+    report(bridge);
 }
 
 void installProvider(BridgeServer& bridge, const juce::String& name, const StemProviderDownloads::Cancellation& cancelled)
@@ -108,6 +118,10 @@ void installProvider(BridgeServer& bridge, const juce::String& name, const StemP
     stems::installWindowsMLProvider(name, stopped);
     const auto providers = stems::findWindowsMLProviders();
     const std::scoped_lock lock(requestMutex);
+    if (!providers || providers->discoveryIncomplete)
+        downloads.providers.discoveryIncomplete = true;
+    else if (name == stems::webGpuProvider)
+        downloads.providers.webGpuUnverified = providers->webGpuUnverified;
     downloads.finish(name, providers ? providers->select(name) : std::nullopt);
     report(bridge);
 }

@@ -17,9 +17,6 @@ namespace silverdaw
 namespace
 {
 using Spec = BsRoformerSpectral;
-// The 4-stem model emits [drums, bass, other, vocals]; we keep drums + bass.
-constexpr int kDrumsIndex = 0;
-constexpr int kBassIndex = 1;
 } // namespace
 
 struct BsRoformerRhythm::Impl
@@ -77,13 +74,28 @@ struct BsRoformerRhythm::Impl
                                             outShape.data(), outShape.size()),
             Ort::Value::CreateTensor<float>(memInfo, outImag.data(), outImag.size(),
                                             outShape.data(), outShape.size())};
+        // Alias the normal output buffers so a retry can still use the original four-stem graph.
+        auto partShape = outShape;
+        partShape[1] = 1;
+        std::vector<Ort::Value> parts;
+        const auto addPart = [&](int index)
+        {
+            const auto offset = static_cast<size_t>(index) * Spec::kSpecFloats;
+            for (auto* data : {outReal.data(), outImag.data()})
+                parts.push_back(Ort::Value::CreateTensor<float>(memInfo, data + offset, Spec::kSpecFloats,
+                                                                partShape.data(), partShape.size()));
+        };
+        if (selection.drums)
+            addPart(Spec::kDrumsIndex);
+        if (selection.bass)
+            addPart(Spec::kBassIndex);
+        const StemOutputSlice selected{parts.data(), selection.drums ? 0 : inputs.size(), parts.size()};
         const auto starts = roformerChunkStarts(numSamples, Spec::kChunkSamples, overlap);
         const StemModelPass pass{performanceJobId, "rhythm", modelFile, static_cast<int>(starts.size()),
                                  shouldCancel, onModelState, true};
         const int clen = std::min(numSamples, Spec::kChunkSamples);
         performance.setupMs = elapsedMs(setupStarted);
 
-        // The model output is fixed, but only selected stems need full-track accumulators.
         const auto reconstruct = [&](juce::AudioBuffer<float>& acc, int index, int cstart)
         {
             const auto synthesisStarted = Clock::now();
@@ -112,11 +124,13 @@ struct BsRoformerRhythm::Impl
             spectral.analyze(chunk.data(), specReal.data(), specImag.data());
             performance.hostPrepareMs += elapsedMs(hostPrepareStarted);
 
-            performance.inferenceMs += sessions.run(pass, performance.chunks + 1,
-                                                     inputs.data(), outputs.data(), inputs.size());
+            performance.inferenceMs +=
+                sessions.run(pass, performance.chunks + 1, inputs.data(), outputs.data(), inputs.size(), selected);
 
-            if (selection.drums) reconstruct(out.drums, kDrumsIndex, cstart);
-            if (selection.bass) reconstruct(out.bass, kBassIndex, cstart);
+            if (selection.drums)
+                reconstruct(out.drums, Spec::kDrumsIndex, cstart);
+            if (selection.bass)
+                reconstruct(out.bass, Spec::kBassIndex, cstart);
 
             const auto overlapAddStarted = Clock::now();
             for (int i = 0; i < clen; ++i)

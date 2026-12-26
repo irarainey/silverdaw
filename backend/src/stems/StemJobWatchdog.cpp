@@ -31,13 +31,14 @@ std::unique_lock<std::mutex> StemJobWatchdog::beforeUpdate(const StemProgress* p
     return lock;
 }
 
-void StemJobWatchdog::beginDirectMLRun()
+void StemJobWatchdog::beginGpuRun(const juce::String& provider)
 {
     const auto guard = beforeUpdate();
+    inferenceProvider = provider;
     inferenceDeadline = Clock::now() + inferenceTimeout;
 }
 
-bool StemJobWatchdog::endDirectMLRun()
+bool StemJobWatchdog::endGpuRun()
 {
     const std::scoped_lock lock(mutex);
     inferenceDeadline = Clock::time_point::max();
@@ -77,8 +78,8 @@ void StemJobWatchdog::watch()
             fail(StemFailureCode::Cancelled, "Cancelled");
         else if (inferring)
             fail(StemFailureCode::Inference,
-                 "DirectML stopped responding during stem separation. Turn off GPU acceleration in "
-                 "Preferences > Stems. If separation is still busy, restart Silverdaw.");
+                 inferenceProvider + " stopped responding during stem separation. Turn off GPU acceleration in "
+                                     "Preferences > Stems. If separation is still busy, restart Silverdaw.");
         else
             fail(StemFailureCode::Model,
                  "Loading the stem models took too long. If this keeps happening, restart Silverdaw "

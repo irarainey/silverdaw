@@ -23,8 +23,8 @@ class StemJobWatchdog
     ~StemJobWatchdog();
 
     std::unique_lock<std::mutex> beforeUpdate(const StemProgress* progress = nullptr);
-    void beginDirectMLRun();
-    bool endDirectMLRun();
+    void beginGpuRun(const juce::String& provider);
+    bool endGpuRun();
     bool finish();
 
   private:
@@ -37,6 +37,7 @@ class StemJobWatchdog
     std::mutex mutex;
     Clock::time_point loadDeadline = Clock::time_point::max();
     Clock::time_point inferenceDeadline = Clock::time_point::max();
+    juce::String inferenceProvider;
     bool stalled = false;
     bool inferenceTimedOut = false;
     std::thread worker;

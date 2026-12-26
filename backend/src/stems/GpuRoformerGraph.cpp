@@ -1,5 +1,6 @@
 #include "GpuRoformerGraph.h"
 
+#include "BsRoformerSpectral.h"
 #include "Log.h"
 #include "StemGpuFallback.h"
 #include "StemRunCancellation.h"
@@ -10,6 +11,7 @@
 #include <protozero/pbf_reader.hpp>
 #include <protozero/pbf_writer.hpp>
 #include <stdexcept>
+#include <unordered_set>
 #include <windows.h>
 // bcrypt.h needs the Windows SDK types above.
 #include <bcrypt.h>
@@ -46,6 +48,7 @@ enum GraphField
 {
     node = 1,
     initializer = 5,
+    graphOutput = 12,
     valueInfo = 13
 };
 enum NodeField
@@ -305,10 +308,118 @@ void addStandardGelu(Writer& target, Reader op)
     attr.add_int32(attributeType, 3); // AttributeProto::STRING
 }
 
+void addWebGpuRhythmOutputs(Writer& target)
+{
+    using Spec = BsRoformerSpectral;
+    // Keep one preloadable graph and fetch the selected real/imaginary pairs in stem order.
+    constexpr std::array stems{"sd_drums_", "sd_bass_"};
+    constexpr std::array parts{"real", "imag"};
+    for (const auto* part : parts)
+    {
+        Writer split(target, node);
+        split.add_string(opType, "Split");
+        split.add_string(input, std::string("out_spec_") + part);
+        for (const auto* stem : stems)
+            split.add_string(output, std::string(stem) + part);
+        addIntegerAttribute(split, "axis", 1);
+    }
+    for (const auto* stem : stems)
+    {
+        for (const auto* part : parts)
+        {
+            Writer info(target, graphOutput);
+            info.add_string(1, std::string(stem) + part);
+            Writer type(info, 2);
+            Writer tensor(type, 1);
+            tensor.add_int32(1, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
+            Writer shape(tensor, 2);
+            for (const auto size : {1, 1, Spec::kChannels, Spec::kBins, Spec::kFrames})
+            {
+                Writer dimension(shape, 1);
+                dimension.add_int64(1, size);
+            }
+        }
+    }
+}
+
+void writeWebGpuRhythm(Writer& target, Reader source, const StemCancelFn& shouldCancel)
+{
+    using Spec = BsRoformerSpectral;
+    constexpr auto masks = "/Concat_17_output_0";
+    constexpr int64_t stereoBins = static_cast<int64_t>(Spec::kChannels) * Spec::kBins;
+    constexpr int keptStems = 2;
+    std::array<std::string, keptStems> maskInputs;
+    std::vector<protozero::data_view> nodes;
+    auto scan = source;
+    while (scan.next(node))
+        nodes.push_back(scan.get_view());
+
+    // Walk backwards from the two spectra, stopping at the first two mask heads.
+    std::unordered_set<std::string> needed{"out_spec_real", "out_spec_imag"};
+    for (auto it = nodes.rbegin(); it != nodes.rend(); ++it)
+    {
+        throwIfStemCancelled(shouldCancel);
+        Reader op(*it);
+        bool live = false;
+        while (op.next(output))
+            if (needed.count(op.get_string()))
+                live = true;
+        if (!live)
+        {
+            *it = {};
+            continue;
+        }
+        const auto inputs = nodeInputs(Reader(*it));
+        if (nodeOutput(Reader(*it)) == masks)
+        {
+            maskInputs = {inputs.at(Spec::kDrumsIndex), inputs.at(Spec::kBassIndex)};
+            needed.insert(maskInputs.begin(), maskInputs.end());
+        }
+        else
+            needed.insert(inputs.begin(), inputs.end());
+    }
+    for (const auto& bytes : nodes)
+    {
+        if (bytes.empty())
+            continue;
+        const auto name = nodeOutput(Reader(bytes));
+        if (name == masks)
+            addNode(target, "Concat", name, {maskInputs[0], maskInputs[1]}, "axis", 1);
+        else if (name == "/Constant_106_output_0")
+            addIntVector(target, name.c_str(), {1, keptStems, Spec::kFrames, stereoBins, 2});
+        else if (name == "/Constant_108_output_0" || name == "/Constant_109_output_0")
+            addIntVector(target, name.c_str(), {1, keptStems, Spec::kBins, Spec::kChannels, Spec::kFrames});
+        else
+            target.add_message(node, bytes);
+    }
+    while (source.next())
+    {
+        throwIfStemCancelled(shouldCancel);
+        const auto tag = source.tag();
+        const auto bytes = source.get_view();
+        if (tag == node || tag == graphOutput)
+            continue;
+        if (tag == initializer)
+        {
+            Reader tensor(bytes);
+            if (tensor.next(tensorName) && !needed.count(tensor.get_string()))
+                continue;
+        }
+        target.add_bytes(tag, bytes);
+    }
+
+    addWebGpuRhythmOutputs(target);
+}
+
 void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu gpu,
                    const StemCancelFn& shouldCancel)
 {
     Writer target(model, graph);
+    if (gpu == RoformerGpu::WebGpu)
+    {
+        writeWebGpuRhythm(target, source, shouldCancel);
+        return;
+    }
     const bool standardOps = gpu != RoformerGpu::DirectML;
     const bool amdVocals = gpu == RoformerGpu::AMD && pack == RoformerPack::Vocals;
     // The pinned vocal export alternates temporal and frequency attention.
@@ -424,7 +535,9 @@ const char* graphProviderName(RoformerGpu gpu)
         case RoformerGpu::OpenVINO: return "OpenVINO";
         case RoformerGpu::AMD: return "AMD";
         case RoformerGpu::TensorRT: return "TensorRT RTX";
-    }
+        case RoformerGpu::WebGpu:
+            return "WebGPU";
+        }
     throw std::logic_error("Unknown RoFormer GPU provider");
 }
 
@@ -466,6 +579,7 @@ std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::Se
 {
     const auto& spec = pack == RoformerPack::Vocals ? vocalExport : rhythmExport;
     const bool directML = gpu == RoformerGpu::DirectML;
+    const bool allowOriginal = directML || gpu == RoformerGpu::WebGpu;
     const auto label = juce::String(graphProviderName(gpu)) + " " + spec.name + " graph";
     const auto model = [&]
     {
@@ -478,7 +592,8 @@ std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::Se
     throwIfStemCancelled(shouldCancel);
     if (model.empty())
     {
-        if (!directML) throw Ort::Exception("Could not verify the Windows ML RoFormer graph", ORT_EP_FAIL);
+        if (!allowOriginal)
+            throw Ort::Exception("Could not verify the Windows ML RoFormer graph", ORT_EP_FAIL);
         log::warn("stems", label + " could not be verified; using the original graph.");
         return {};
     }
@@ -499,7 +614,8 @@ std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::Se
     catch (const Ort::Exception& error)
     {
         // Device loss and memory pressure belong to the normal chunk retry path.
-        if (!directML) throw Ort::Exception(error.what(), ORT_EP_FAIL);
+        if (!allowOriginal)
+            throw Ort::Exception(error.what(), ORT_EP_FAIL);
         if (classifyStemGpuFault(error.what()) != StemGpuFault::Other)
             throw;
         log::warn("stems", label + " conversion rejected; loading the original: " + juce::String(error.what()));

@@ -25,6 +25,7 @@ const adapters = computed(() => {
   })).sort((a, b) => Number(b.recommended) - Number(a.recommended))
 })
 const preferred = computed(() => automaticProvider(status.value))
+const providerError = computed(() => status.value?.error ?? status.value?.webGpuError)
 const providers = computed(() => [...(status.value?.providers ?? [])].sort((a, b) =>
   Number(b === preferred.value) - Number(a === preferred.value)
 ))
@@ -208,11 +209,11 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
           </label>
         </div>
         <div
-          v-if="status.error"
+          v-if="providerError"
           role="alert"
           class="flex items-center gap-2"
         >
-          <span class="text-red-400">{{ status.error }}</span>
+          <span class="text-red-400">{{ providerError }}</span>
           <button
             type="button"
             class="dialog-btn-cancel ml-auto shrink-0 py-1 text-[11px] outline-none focus:border-sky-500"

@@ -22,8 +22,12 @@ export function isWindowsMLProvider(provider: StemGpuPreference): provider is St
   return provider !== 'auto' && provider !== 'directml'
 }
 
+export function providerCheckFailed(provider: StemGpuPreference, status: StemProviderStatus): boolean {
+  return !!status.error || (provider === WEBGPU_PROVIDER && !!status.webGpuError)
+}
+
 export function missingStemProvider(provider: StemGpuPreference, status?: StemProviderStatus): boolean {
-  return isWindowsMLProvider(provider) && !!status && !status.error &&
+  return isWindowsMLProvider(provider) && !!status && !providerCheckFailed(provider, status) &&
     !status.providers.some(row => row.name === provider && (row.installed || row.download === 'installing'))
 }
 

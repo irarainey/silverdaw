@@ -31,8 +31,16 @@ void configureCpuOptions(Ort::SessionOptions& options)
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
 constexpr auto mib = 1024ULL * 1024ULL;
 
+juce::String sampleMemory(IDXGIAdapter3* adapter);
+
 void inspectGpuMemory(StemOnnxProvider& provider, ID3D12Device& device, IDXGIAdapter1& adapter)
 {
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> budget;
+    if (FAILED(adapter.QueryInterface(IID_PPV_ARGS(budget.GetAddressOf()))))
+        log::warn("stem-perf", "Selected adapter does not expose DXGI memory budgets");
+    else if (log::isEnabled(log::Level::Debug))
+        provider.memorySample = [budget] { return sampleMemory(budget.Get()); };
+
     provider.unifiedMemory = true;
     D3D12_FEATURE_DATA_ARCHITECTURE architecture{};
     if (FAILED(device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture))))
@@ -41,13 +49,10 @@ void inspectGpuMemory(StemOnnxProvider& provider, ID3D12Device& device, IDXGIAda
         return;
     }
     provider.unifiedMemory = architecture.UMA != FALSE;
-    if (!provider.unifiedMemory || provider.isDirectML())
+    if (!budget || !provider.releaseAfterPass() || provider.isDirectML())
         return;
 
-    Microsoft::WRL::ComPtr<IDXGIAdapter3> budget;
-    if (FAILED(adapter.QueryInterface(IID_PPV_ARGS(budget.GetAddressOf()))))
-        return;
-    provider.sharedHeadroom = [budget]() -> StemGpuHeadroom
+    provider.memoryHeadroom = [budget]() -> StemGpuHeadroom
     {
         MEMORYSTATUSEX memory{};
         memory.dwLength = sizeof(memory);
@@ -145,15 +150,6 @@ bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options,
     }
     inspectGpuMemory(provider, *device.Get(), *adapter.Get());
 
-    if (log::isEnabled(log::Level::Debug))
-    {
-        Microsoft::WRL::ComPtr<IDXGIAdapter3> budget;
-        if (FAILED(adapter.As(&budget)))
-            log::warn("stem-perf", "Selected adapter does not expose DXGI memory budgets");
-        else
-            provider.memorySample = [budget] { return sampleMemory(budget.Get()); };
-    }
-
     LARGE_INTEGER version{};
     juce::String driverVersion;
     if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version)))
@@ -179,6 +175,8 @@ std::optional<stems::RoformerGpu> StemOnnxProvider::roformerRewrite(stems::Rofor
     if (isDirectML()) return stems::RoformerGpu::DirectML;
 #ifdef SILVERDAW_WINDOWS_ML
     if (windowsML == "OpenVINOExecutionProvider") return stems::RoformerGpu::OpenVINO;
+    if (isWebGpu() && pack == stems::RoformerPack::Rhythm)
+        return stems::RoformerGpu::WebGpu;
     // TensorRT RTX cannot import the vocal export's Microsoft FastGelu nodes.
     if (windowsML == stems::nvidiaProvider && pack == stems::RoformerPack::Vocals) return stems::RoformerGpu::TensorRT;
 #else
@@ -188,15 +186,24 @@ std::optional<stems::RoformerGpu> StemOnnxProvider::roformerRewrite(stems::Rofor
 }
 #endif
 
+bool StemOnnxProvider::isWebGpu() const noexcept
+{
+#ifdef SILVERDAW_WINDOWS_ML
+    return usesGpu && windowsML == stems::webGpuProvider;
+#else
+    return false;
+#endif
+}
+
 bool StemOnnxProvider::canPreloadRhythm() const
 {
     if (!releaseAfterPass())
         return true;
-    if (isDirectML() || !sharedHeadroom)
+    if (isDirectML() || !memoryHeadroom)
         return false;
     // Leave room for the active model's workspace and the desktop, not just the weights.
     constexpr auto systemReserveMiB = 8ULL * 1024, gpuReserveMiB = 4ULL * 1024;
-    const auto free = sharedHeadroom();
+    const auto free = memoryHeadroom();
     return free.physicalMiB >= systemReserveMiB && free.commitMiB >= systemReserveMiB && free.localMiB >= gpuReserveMiB;
 }
 
@@ -273,7 +280,7 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
         log::info("stems", "Windows ML GPU provider=" + name + " vendorId=" + juce::String(device.Device().VendorId()) +
                                " deviceId=" + juce::String(device.Device().DeviceId()) +
                                " unifiedMemory=" + (provider.unifiedMemory ? "1" : "0"));
-        if (log::isEnabled(log::Level::Debug))
+        if (!provider.memorySample && log::isEnabled(log::Level::Debug))
             provider.memorySample = [] { return sampleMemory(nullptr); };
         return provider;
     }

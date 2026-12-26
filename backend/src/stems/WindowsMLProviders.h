@@ -52,7 +52,10 @@ struct WindowsMLProviderList
     std::vector<WindowsMLProvider> rows;
     juce::String preferredProvider;
     juce::String preferredAdapterName;
+    bool discoveryIncomplete = false;
+    bool webGpuUnverified = false;
 
+    void verifyWebGpuPackage(bool trustedPackagePresent);
     std::optional<WindowsMLProvider> select(const juce::String& requested) const;
 };
 

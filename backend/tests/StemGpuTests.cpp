@@ -25,7 +25,7 @@ void testStemGpuSessionRetention()
     provider.unifiedMemory = true;
     require(!provider.canPreloadRhythm(), "unknown headroom cannot authorise a second GPU session");
     StemGpuHeadroom budget{13000, 18000, 9000};
-    provider.sharedHeadroom = [&] { return budget; };
+    provider.memoryHeadroom = [&] { return budget; };
     require(provider.canPreloadRhythm() && provider.releaseAfterPass(),
             "shared GPU can warm rhythm but still releases each completed pass");
     budget.localMiB = 1000;
@@ -81,6 +81,148 @@ void testDirectMLMemoryRecovery()
 }
 
 #ifdef SILVERDAW_WINDOWS_ML
+void testWebGpuRetention()
+{
+    StemOnnxProvider provider;
+    provider.usesGpu = true;
+    provider.windowsML = stems::webGpuProvider;
+    require(provider.releaseAfterPass() && !provider.canPreloadRhythm(),
+            "unknown discrete WebGPU budgets must keep only one model");
+    StemGpuHeadroom available{12000, 12000, 6000};
+    provider.memoryHeadroom = [&] { return available; };
+    require(provider.canPreloadRhythm(), "ample discrete WebGPU headroom permits speculative rhythm loading");
+    available.localMiB = 512;
+    require(!provider.canPreloadRhythm(), "shrinking VRAM budget overrides ample physical RAM");
+    require(!provider.roformerRewrite(stems::RoformerPack::Vocals) &&
+                provider.roformerRewrite(stems::RoformerPack::Rhythm) == stems::RoformerGpu::WebGpu,
+            "only the rhythm pack needs selectable WebGPU outputs");
+}
+
+StemOnnxProvider simulateWebGpu(Ort::SessionOptions& options, bool gpu)
+{
+    options = Ort::SessionOptions{};
+    StemOnnxProvider provider;
+    provider.usesGpu = gpu;
+    if (gpu)
+        provider.windowsML = stems::webGpuProvider;
+    return provider;
+}
+
+void testWebGpuDeviceLoss()
+{
+    StemOnnxSessions sessions(simulateWebGpu);
+    StemSeparationRequest request;
+    request.useGpu = true;
+    request.gpuProvider = "directml"; // Inject the simulated provider without probing the Windows ML catalogue.
+    require(sessions.configure(request), "start on simulated WebGPU");
+    const StemModelStateFn lost = [](StemModelState, const juce::String&)
+    { throw Ort::Exception("WGPUDeviceLostReason_Unknown", ORT_EP_FAIL); };
+    try
+    {
+        sessions.preload({"picker", "vocals", {}, 0, {}, lost, true}, 1);
+        require(false, "a lost WebGPU device must stop preload");
+    }
+    catch (const Ort::Exception&)
+    {
+        require(sessions.gpuProvider().isEmpty(), "drop the lost provider before the next job");
+    }
+    for (const auto* choice : {"directml", "auto", stems::webGpuProvider})
+    {
+        request.gpuProvider = choice;
+        require(!sessions.configure(request), "do not reopen the lost GPU under another provider");
+    }
+    require(classifyStemGpuFault("DXGI_ERROR_INVALID_CALL 0x887A0001") == StemGpuFault::Other,
+            "a generic DXGI error is not device loss");
+}
+
+void testWebGpuChunkRecovery()
+{
+    juce::MemoryOutputStream graph;
+    require(
+        juce::Base64::convertFromBase64(
+            graph, "CAg6PgoQCgF4EgF5IghJZGVudGl0eRIIaWRlbnRpdHlaDwoBeBIKCggIARIECgIIBGIPCgF5EgoKCAgBEgQKAggEQgQKABAR"),
+        "decode identity model");
+    const auto file = makeTempDir("webgpu-retry").getChildFile("original.onnx");
+    require(file.replaceWithData(graph.getData(), graph.getDataSize()), "write original model");
+    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "webgpu-fallback");
+    require(!stems::tryGpuRoformerSession(env, Ort::SessionOptions{}, file, stems::RoformerPack::Rhythm,
+                                          stems::RoformerGpu::WebGpu, {}, "unrecognised"),
+            "unknown revisions must use the original output layout");
+    StemOnnxSessions sessions(simulateWebGpu);
+    StemSeparationRequest request;
+    request.useGpu = true;
+    request.gpuProvider = "directml";
+    require(sessions.configure(request), "simulate WebGPU");
+    int retries = 0;
+    const StemModelStateFn fail = [&](StemModelState state, const juce::String& provider)
+    {
+        if (state == StemModelState::Loading && provider == stems::webGpuProvider)
+            throw Ort::Exception("GPU device lost", ORT_EP_FAIL);
+        if (state == StemModelState::CpuFallback)
+            ++retries;
+    };
+    const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    const int64_t shape[]{4};
+    std::array<float, 4> data{1, 2, 3, 4}, output{};
+    auto input = Ort::Value::CreateTensor<float>(memory, data.data(), data.size(), shape, 1);
+    auto result = Ort::Value::CreateTensor<float>(memory, output.data(), output.size(), shape, 1);
+    sessions.run({"retry", "rhythm", file, 1, {}, fail, true}, 1, &input, &result, 1, {nullptr, 2, 2});
+    require(retries == 1 && data == output, "retry on CPU using the original graph's complete output");
+    request.gpuProvider = stems::webGpuProvider;
+    require(!sessions.configure(request), "manual WebGPU selection cannot revive a lost device");
+}
+
+void testWebGpuRhythmOutputs()
+{
+    // Four mask heads, the export's final reshapes, then Abs and Neg for distinguishable spectra.
+    juce::MemoryOutputStream graph;
+    require(juce::Base64::convertFromBase64(
+                graph,
+                "CAg62QUKLwoEZGF0YRIBZBIBYhIFb3RoZXISBnZvY2FscyIFU3BsaXQqCwoEYXhpcxgBoAECChUKBnZvY2FscxIGdW51c2VkIgNB"
+                "YnMKPwoBZAoBYgoFb3RoZXIKBnVudXNlZBITL0NvbmNhdF8xN19vdXRwdXRfMCIGQ29uY2F0KgsKBGF4aXMYAaABAgpDEhYvQ29u"
+                "c3RhbnRfMTA4X291dHB1dF8wIghDb25zdGFudCofCgV2YWx1ZSoTCAUQBzoHAQSBCAKhBkIEZGltc6ABBApBChMvQ29uY2F0XzE3"
+                "X291dHB1dF8wChYvQ29uc3RhbnRfMTA4X291dHB1dF8wEglyZXNoYXBlZDAiB1Jlc2hhcGUKNwoJcmVzaGFwZWQwEgpyZXNoYXBl"
+                "ZDB0IglUcmFuc3Bvc2UqEwoEcGVybUAAQAFAA0ACQASgAQcKIAoKcmVzaGFwZWQwdBINb3V0X3NwZWNfcmVhbCIDQWJzCkMSFi9D"
+                "b25zdGFudF8xMDlfb3V0cHV0XzAiCENvbnN0YW50Kh8KBXZhbHVlKhMIBRAHOgcBBIEIAqEGQgRkaW1zoAEECkEKEy9Db25jYXRf"
+                "MTdfb3V0cHV0XzAKFi9Db25zdGFudF8xMDlfb3V0cHV0XzASCXJlc2hhcGVkMSIHUmVzaGFwZQo3CglyZXNoYXBlZDESCnJlc2hh"
+                "cGVkMXQiCVRyYW5zcG9zZSoTCgRwZXJtQABAAUADQAJABKABBwogCgpyZXNoYXBlZDF0Eg1vdXRfc3BlY19pbWFnIgNOZWcSBHRl"
+                "c3RaJAoEZGF0YRIcChoIARIWCgIIAQoCCAQKAggCCgMIgQgKAwihBmItCg1vdXRfc3BlY19yZWFsEhwKGggBEhYKAggBCgIIBAoC"
+                "CAIKAwiBCAoDCKEGYi0KDW91dF9zcGVjX2ltYWcSHAoaCAESFgoCCAEKAggECgIIAgoDCIEICgMIoQZCBAoAEBE="),
+            "decode WebGPU rhythm fixture");
+    const std::string_view source{static_cast<const char*>(graph.getData()), graph.getDataSize()};
+    const auto model =
+        stems::detail::optimiseRoformerGraph(source, stems::RoformerPack::Rhythm, stems::RoformerGpu::WebGpu);
+    require(model.find("unused") == std::string::npos, "drop operations reachable only from discarded masks");
+    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "webgpu-rhythm");
+    Ort::SessionOptions options;
+    Ort::Session session(env, model.data(), model.size(), options);
+    const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    const int64_t shape[]{1, 4, 2, 1025, 801};
+    constexpr size_t samples = 2 * 1025 * 801;
+    std::vector<float> data(samples * 4);
+    data[0] = 1;
+    data[samples] = 2;
+    data[2 * samples - 1] = 3;
+    const auto input = Ort::Value::CreateTensor<float>(memory, data.data(), data.size(), shape, 5);
+    const char* x = "data";
+    const char* names[]{"sd_drums_real", "sd_drums_imag", "sd_bass_real", "sd_bass_imag"};
+    Ort::AllocatorWithDefaultOptions allocator;
+    for (size_t i = 0; i < std::size(names); ++i)
+        require(std::string_view(session.GetOutputNameAllocated(i, allocator).get()) == names[i],
+                "session output order must match the rhythm fetch ranges");
+    const auto drums = session.Run(Ort::RunOptions{}, &x, &input, 1, names, 2);
+    require(drums[0].GetTensorData<float>()[0] == 1 && drums[1].GetTensorData<float>()[0] == -1,
+            "drums-only fetch returns the first pair");
+    const auto bass = session.Run(Ort::RunOptions{}, &x, &input, 1, names + 2, 2);
+    require(bass[0].GetTensorTypeAndShapeInfo().GetElementCount() == samples &&
+                bass[0].GetTensorData<float>()[0] == 2 && bass[1].GetTensorData<float>()[samples - 1] == -3,
+            "bass-only fetch returns one real and imaginary pair without the other three stems");
+    const auto both = session.Run(Ort::RunOptions{}, &x, &input, 1, names, 4);
+    require(both[0].GetTensorData<float>()[0] == 1 && both[1].GetTensorData<float>()[0] == -1 &&
+                both[2].GetTensorData<float>()[0] == 2 && both[3].GetTensorData<float>()[samples - 1] == -3,
+            "shared rhythm keeps both pairs aligned");
+}
+
 void testTensorRtVocalGraph()
 {
     StemOnnxProvider provider;
@@ -162,6 +304,26 @@ void testParallelProviderDownloads()
     amd.installed = true;
     downloads.refresh({{amd}});
     require(downloads.providers.rows.front().version.isEmpty(), "do not carry versions across uninstall");
+}
+
+void testWebGpuDiscovery()
+{
+    const stems::WindowsMLProvider vendor{stems::amdProvider, {}, true};
+    stems::WindowsMLProvider webGpu{stems::webGpuProvider, {}, true};
+    stems::WindowsMLProviderList missingPackage{{vendor, webGpu}};
+    missingPackage.verifyWebGpuPackage(false);
+    require(missingPackage.webGpuUnverified && !missingPackage.select(webGpu.name) && missingPackage.select("auto"),
+            "an unverified package cannot be used or invalidate vendor discovery");
+    stems::WindowsMLProviderList missingRow{{vendor}};
+    missingRow.verifyWebGpuPackage(true);
+    require(missingRow.webGpuUnverified, "a missing catalogue row alone cannot confirm removal");
+    webGpu.installed = false;
+    stems::WindowsMLProviderList removed{{vendor, webGpu}};
+    removed.verifyWebGpuPackage(false);
+    require(!removed.webGpuUnverified && removed.select(webGpu.name) && !removed.select(webGpu.name)->installed,
+            "a confirmed uninstall keeps the download available");
+    require(stems::matchWindowsMLProviders({webGpu}, {}).discoveryIncomplete,
+            "missing adapter information cannot confirm removal");
 }
 
 void testWindowsMLProviderSelection()
@@ -277,6 +439,11 @@ void addStemGpuTests(std::vector<TestCase>& tests)
     tests.push_back(
         {"stem DirectML memory pressure permits only one reduced-memory attempt", testDirectMLMemoryRecovery});
 #ifdef SILVERDAW_WINDOWS_ML
+    tests.push_back({"stem WebGPU checks dedicated GPU headroom", testWebGpuRetention});
+    tests.push_back({"stem WebGPU device loss blocks GPU retries", testWebGpuDeviceLoss});
+    tests.push_back({"stem WebGPU chunk recovery uses the original CPU model", testWebGpuChunkRecovery});
+    tests.push_back({"stem WebGPU discovery distinguishes package errors from removal", testWebGpuDiscovery});
+    tests.push_back({"stem WebGPU rhythm fetches only requested output pairs", testWebGpuRhythmOutputs});
     tests.push_back({"stem TensorRT vocal graph preserves FastGelu without a plugin", testTensorRtVocalGraph});
     tests.push_back({"stem Windows ML downloads finish and cancel independently", testParallelProviderDownloads});
     tests.push_back({"stem Windows ML selects an installed GPU provider before offering downloads", testWindowsMLProviderSelection});

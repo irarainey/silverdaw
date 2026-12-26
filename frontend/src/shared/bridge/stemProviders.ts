@@ -24,6 +24,7 @@ export const StemProviderStatusSchema = z.object({
     version: z.string().optional()
   }).refine(row => !row.installed || !row.download))
     .max(stemProviderName.options.length).refine(rows => new Set(rows.map(row => row.name)).size === rows.length),
+  webGpuError: z.string().min(1).optional(),
   error: z.string().min(1).optional()
 })
 export type StemProviderStatus = z.infer<typeof StemProviderStatusSchema>

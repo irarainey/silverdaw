@@ -25,6 +25,13 @@ struct StemModelPass
     bool roformer;
 };
 
+struct StemOutputSlice
+{
+    Ort::Value* tensors = nullptr;
+    size_t first = 0;
+    size_t count = 0;
+};
+
 void runWithStemRetry(bool usingGpu, StemGpuFallbackState& fallback, const StemCancelFn& shouldCancel,
                       const std::function<void()>& attempt,
                       const std::function<bool(bool, const juce::String&)>& reconfigure);
@@ -49,10 +56,10 @@ public:
     void invalidate(const juce::String& kind) noexcept;
 
     // Returns inference time in milliseconds, excluding model loading.
-    double run(const StemModelPass& pass, int chunk, const Ort::Value* inputs,
-               Ort::Value* outputs, size_t tensorCount);
+    double run(const StemModelPass& pass, int chunk, const Ort::Value* inputs, Ort::Value* outputs, size_t tensorCount,
+               StemOutputSlice selected = {});
 
-private:
+  private:
     using FileStamp = std::tuple<juce::uint64, juce::int64, juce::int64>;
     struct Model
     {
@@ -60,12 +67,13 @@ private:
         FileStamp graph, weights;
         bool matches(const StemModelPass& pass) const;
         bool speculative = false;
+        bool splitRhythm = false;
         std::unique_ptr<Ort::Session> session;
         std::vector<Ort::AllocatedStringPtr> names;
         std::vector<const char*> inputs, outputs;
     };
 
-    std::unique_ptr<Ort::Session> createStemSession(const StemModelPass& pass);
+    std::unique_ptr<Ort::Session> createStemSession(const StemModelPass& pass, Model& model);
     Model& load(const StemModelPass& pass, int chunk, size_t tensorCount, bool retry);
     bool trimRhythmPreload(const juce::String& jobId);
     bool configure(bool requestGpu);

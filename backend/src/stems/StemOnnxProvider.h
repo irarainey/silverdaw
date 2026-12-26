@@ -24,15 +24,16 @@ struct StemOnnxProvider
     std::function<juce::String()> memorySample;
     juce::String windowsML;
     juce::String cacheDevice;
-    std::function<StemGpuHeadroom()> sharedHeadroom;
+    std::function<StemGpuHeadroom()> memoryHeadroom;
 
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
     std::optional<stems::RoformerGpu> roformerRewrite(stems::RoformerPack pack) const;
 #endif
     bool isDirectML() const noexcept { return usesGpu && windowsML.isEmpty(); }
+    bool isWebGpu() const noexcept;
     bool releaseAfterPass() const noexcept
     {
-        return isDirectML() || (usesGpu && unifiedMemory);
+        return isDirectML() || isWebGpu() || (usesGpu && unifiedMemory);
     }
     bool canPreloadRhythm() const;
     juce::String name() const { return windowsML.isNotEmpty() ? windowsML : juce::String(usesGpu ? "directml" : "cpu"); }

@@ -300,6 +300,29 @@ describe('stem selection dialog', () => {
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ gpuProvider, useGpu: true }))
   })
 
+  it('keeps WebGPU on inconclusive package checks but resets it on confirmed removal', async () => {
+    const gpuProvider = 'WebGpuExecutionProvider'
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
+    await loadStemQualityPreference()
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [], webGpuError: 'Check WebGPU again' })
+    expect(configuredGpuProvider.value).toBe(gpuProvider)
+    expect(api.setStemPrefs).not.toHaveBeenCalled()
+    expect(api.prepareStemModels).not.toHaveBeenCalled()
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: gpuProvider, installed: false }] })
+    await waitForStemPreparation()
+    expect(api.setStemPrefs).toHaveBeenCalledExactlyOnceWith({ gpuProvider: 'auto' })
+  })
+
+  it('still prepares the selected vendor when only WebGPU verification failed', async () => {
+    await loadStemQualityPreference()
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({
+      providers: [{ name: PREFS.gpuProvider, installed: true }], webGpuError: 'Check WebGPU again'
+    })
+    await waitForStemPreparation()
+    expect(api.prepareStemModels).toHaveBeenCalledOnce()
+    expect(api.setStemPrefs).not.toHaveBeenCalled()
+  })
+
   it('resets a removed provider before preload and separation, and notifies only once', async () => {
     const gpuProvider = 'AMDGPUExecutionProvider'
     api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })

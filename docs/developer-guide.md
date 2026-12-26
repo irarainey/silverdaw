@@ -3083,12 +3083,13 @@ located and managed folders are the same, removal is unavailable.
 (`stems.preloadModels`). Opening the picker sends `STEM_PRELOAD` for installed
 packs only, or for the vocal specialist when the backup is forced. A worker
 creates ONNX sessions without running inference. DirectML preloads only one
-model, preferring vocals when both packs are present. Windows ML on a
-shared-memory GPU can preload rhythm alongside vocals if Windows reports
+model, preferring vocals when both packs are present. WebGPU on any adapter
+and other Windows ML providers on shared-memory GPUs can preload rhythm
+alongside vocals if Windows reports
 at least 8 GiB each of available RAM and commit and 4 GiB of unused local
 GPU budget. The worker rechecks after loading rhythm and before each vocal
 inference. If headroom falls it releases the speculative rhythm session.
-Unknown budgets keep the one-model limit on shared-memory GPUs.
+Unknown budgets keep these providers to one model at a time.
 
 **Start** checks for missing models. Once the worker receives the job,
 it won't start another preload. If a model the job needs is still loading,
@@ -3169,12 +3170,14 @@ inference, `runCancellable()` checks every 50 ms and calls `SetTerminate()`
 on cancellation. The current operator can take longer to return. The preload
 wait also checks for cancellation every 50 ms. If a driver blocks, a watchdog
 reports cancellation after a two-second grace period. Model loading and
-each DirectML inference attempt have separate 90-second deadlines. The
-inference deadline does not cover CPU or Windows ML work. A timeout requests
+each DirectML or WebGPU inference attempt have separate 90-second deadlines.
+Other providers have no inference deadline. A timeout requests
 cancellation and reports failure without waiting for the driver. The worker
 retains its sessions until it returns. Late results are discarded, and the
 engine rejects overlapping jobs. If DirectML inference times out, subsequent
-jobs bypass DirectML for the rest of the engine process.
+jobs bypass DirectML for the rest of the engine process. A WebGPU timeout
+blocks all GPU retries for that process because another provider may select
+the same adapter.
 
 Closing the app during active processing asks for confirmation. During
 **Adding stems…**, cancellation is disabled. The renderer waits for the
@@ -3252,12 +3255,15 @@ provider can't load a model, separation doesn't start on another provider.
 An inference retry changes the provider or its settings, not the model.
 
 **Microsoft WebGPU** is an explicit alternative on any hardware Direct3D 12
-adapter where Windows ML offers it. It loads the original ONNX models without
-the AMD compilation worker. Installing it does not change **Automatic**.
+adapter where Windows ML offers it. It doesn't need the AMD compilation
+worker. Installing it does not change **Automatic**.
 Windows ML 2.5 can list WebGPU as uncertified with an empty package family.
 Silverdaw checks the installed Microsoft Store or inbox package
 `Microsoft.WinML.ONNX.WebGPU.EP.2_8wekyb3d8bbwe` and requires the provider
-library to be inside it before registration.
+library to be inside it before registration. If package verification and the
+catalogue disagree, `STEM_PROVIDER_STATUS.webGpuError` keeps the saved WebGPU
+choice without offering the unverified provider or blocking other providers.
+An unavailable catalogue or adapter list sets `error` for the whole query.
 
 For **AMD GPU**, Silverdaw checks installed models at startup, after a model
 download or location change, after provider installation and when saving a
@@ -3324,10 +3330,10 @@ on CPU. Installing or switching providers invalidates cached GPU settings
 at the next configuration, not mid-inference.
 
 WebGPU requests `NCHW` so ONNX Runtime reports GPU assignments for both
-models. The rhythm model's two 62-way splits and five joins exceed the
-per-shader storage buffer limit on some GPUs. `forceCpuNodeNames` runs
-just those operations on the CPU. Recheck the node names and GPU assignments
-when replacing the rhythm model.
+models. The original rhythm model's two 62-way splits and five joins exceed
+the per-shader storage buffer limit on some GPUs. `forceCpuNodeNames` runs
+those operations on the CPU where present. Recheck the node names and GPU
+assignments when replacing the rhythm model.
 
 The Preferences ▸ Stems toggle is enabled unless a GPU probe
 positively reports software-only rendering (`detectGpuFromInfo`). An integrated
@@ -3358,9 +3364,10 @@ retries only the current chunk with the same input. Completed chunks, vocal
 subtraction, cleanup and published stems are not repeated.
 
 DirectML keeps one model loaded at a time on both dedicated and shared-memory
-GPUs. It releases the session after the last chunk of each pass. Windows ML
-also releases each completed session on shared-memory GPUs or when Direct3D
-12 cannot identify the memory architecture. The Windows ML
+GPUs. DirectML and WebGPU release the session after the last chunk of each
+pass. Other Windows ML providers also release each completed session on
+shared-memory GPUs or when Direct3D 12 cannot identify the memory
+architecture. The Windows ML
 [preload budget](#model-preloading) permits a second session in memory, not
 two concurrent inference passes.
 
@@ -3368,8 +3375,7 @@ On a DirectML memory error, the backend drops all sessions and provider
 options. It retries once with a fresh DirectML provider and disables arena
 caching for that provider's CPU operators. If the first failure occurred
 during preload, the next load uses those settings. Another memory error in
-that mode disables DirectML for the rest of the process. Losing the device
-during preload disables DirectML immediately, before separation starts.
+that mode disables DirectML for the rest of the process.
 
 Every input and output tensor is checked for non-finite values. Invalid
 input fails before inference rather than retrying the same corrupt input. A
@@ -3377,10 +3383,11 @@ successful GPU call can still return invalid numbers, which would otherwise
 spread from the vocal estimate into the rhythm input and residual. Silence is
 valid. Invalid CPU output fails the job.
 
-DirectML device loss or non-finite DirectML output sends the chunk to the CPU.
-If the low-memory retry also fails with a recoverable error, the same chunk
-runs on CPU. DirectML stays disabled for the rest of the process, including
-later jobs. A newly selected or installed Windows ML provider can still run.
+If DirectML or WebGPU loses the device during preload or separation, the
+engine uses the CPU for the affected chunk and all later jobs until restart.
+Non-finite DirectML output or a repeated memory failure also sends the
+chunk to the CPU but disables only DirectML. In those cases a newly selected
+or installed Windows ML provider can still run.
 Cancellation, invalid models and unrelated errors don't trigger a DirectML
 memory retry.
 
@@ -3435,8 +3442,16 @@ TensorRT RTX loads the original rhythm graph. On OpenVINO and AMD GPU the
 rhythm graph floors L2 denominators at the smallest normal FP16 number (2⁻¹⁴)
 instead of 1e-12. This keeps the reciprocal finite for quiet bands after
 vocal subtraction. It can slightly change the output near silence.
-If a Windows ML provider rejects the rewritten graph, loading fails rather
+If one of these vendor providers rejects the rewritten graph, loading fails rather
 than silently switching providers.
+
+WebGPU uses the original vocal graph. For the verified rhythm export it keeps
+only the drums and bass inputs of `/Concat_17`, removes the other two mask
+branches and their weights, and adjusts the three downstream reshape sizes.
+The session exposes a real and imaginary pair per stem. Each window returns
+only the requested pairs (about 12.5 MiB per stem instead of 50 MiB for all
+four). An unknown revision or a rejected conversion uses the original
+four-stem graph. CPU retries always use the original graph and buffers.
 
 AMD compilation, cache verification and separation use the same in-memory
 rewrite. Only AMD replaces the vocal output's broadcast weights with a
@@ -3525,8 +3540,9 @@ infinities, the first invalid index (zero-based) and the peak and RMS of
 finite values. They don't include the tensor contents.
 
 `gpu-sample` records RAM and commit headroom before and after successful
-GPU inference and roughly every 500 ms during the call. DirectML can also
-report DXGI usage and budget. On unified memory, local usage can be shared
+GPU inference and roughly every 500 ms during the call. DirectML and Windows
+ML can also report DXGI usage and budget for an identified adapter. On
+unified memory, local usage can be shared
 system RAM. Samples can miss brief peaks.
 
 Compare those timings with `frame-gap` entries in `renderer.log`. The job

@@ -212,9 +212,9 @@ void testChunkRetryLimits()
     const auto check = [](bool gpu, const char* error, int expectedAttempts)
     {
         int attempts = 0;
+        StemGpuFallbackState fallback;
         try
         {
-            StemGpuFallbackState fallback;
             runWithStemRetry(
                 gpu, fallback, {},
                 [&]
@@ -227,6 +227,8 @@ void testChunkRetryLimits()
         catch (const Ort::Exception&)
         {
             require(attempts == expectedAttempts, "retry only recoverable GPU faults, exactly once");
+            if (classifyStemGpuFault(error) == StemGpuFault::DeviceLost)
+                require(!fallback.shouldUseGpu(true, true), "a later Windows ML choice must not reopen a lost device");
             return;
         }
         require(false, "a failed CPU retry must surface");

@@ -54,30 +54,33 @@ void testCompletedLoad()
             "the model deadline must not limit normal inference");
 }
 
-void testBlockedDirectMLRun(bool userCancel)
+void testBlockedGpuRun(const juce::String& provider, bool userCancel)
 {
     std::atomic<bool> cancel{false};
     juce::WaitableEvent notified;
     StemFailureCode failure = StemFailureCode::Invalid;
     int notifications = 0;
+    juce::String detail;
     const auto immediate = StemJobWatchdog::Clock::duration::zero();
     StemJobWatchdog watchdog(
         cancel,
-        [&](StemFailureCode code, const juce::String&)
+        [&](StemFailureCode code, const juce::String& message)
         {
+            detail = message;
             failure = code;
             ++notifications;
             notified.signal();
         },
         std::chrono::minutes(1), immediate, userCancel ? std::chrono::minutes(1) : immediate);
-    watchdog.beginDirectMLRun();
+    watchdog.beginGpuRun(provider);
     if (userCancel)
         cancel.store(true);
     require(notified.wait(5000) && cancel.load(), "a blocked run must request ONNX termination and report failure");
-    require(watchdog.endDirectMLRun() == userCancel, "only an inference timeout retires the device");
+    require(watchdog.endGpuRun() == userCancel, "only an inference timeout retires the device");
     require(!watchdog.finish() && notifications == 1, "a late return must not complete a timed-out job");
     require(failure == (userCancel ? StemFailureCode::Cancelled : StemFailureCode::Inference),
             "report a stalled run separately from cancellation and model loading");
+    require(userCancel || detail.contains(provider), "the timeout identifies the stalled provider");
 }
 
 void testCompletedDirectMLRun()
@@ -87,8 +90,8 @@ void testCompletedDirectMLRun()
     StemJobWatchdog watchdog(
         cancel, [&](StemFailureCode, const juce::String&) { notified.signal(); }, std::chrono::minutes(1),
         std::chrono::seconds(2), std::chrono::milliseconds(100));
-    watchdog.beginDirectMLRun();
-    require(watchdog.endDirectMLRun(), "a completed run keeps the device");
+    watchdog.beginGpuRun("DirectML");
+    require(watchdog.endGpuRun(), "a completed run keeps the device");
     require(!notified.wait(250) && watchdog.finish() && !cancel.load(),
             "a completed DirectML chunk cannot time out subsequent CPU work");
 }
@@ -99,8 +102,11 @@ void addStemWatchdogTests(std::vector<TestCase>& tests)
     tests.push_back({"stem stalled session load times out", [] { testBlockedModelLoad(false); }});
     tests.push_back({"stem cancel can finish before the driver returns", [] { testBlockedModelLoad(true); }});
     tests.push_back({"stem completed loads disarm the deadline", testCompletedLoad});
-    tests.push_back({"stem DirectML inference timeout ends a blocked job", [] { testBlockedDirectMLRun(false); }});
-    tests.push_back({"stem DirectML cancellation takes precedence", [] { testBlockedDirectMLRun(true); }});
+    tests.push_back(
+        {"stem DirectML inference timeout ends a blocked job", [] { testBlockedGpuRun("DirectML", false); }});
+    tests.push_back({"stem DirectML cancellation takes precedence", [] { testBlockedGpuRun("DirectML", true); }});
+    tests.push_back({"stem WebGPU inference timeout ends a blocked job", [] { testBlockedGpuRun("WebGPU", false); }});
+    tests.push_back({"stem WebGPU cancellation takes precedence", [] { testBlockedGpuRun("WebGPU", true); }});
     tests.push_back({"stem DirectML inference deadline ends with the chunk", testCompletedDirectMLRun});
 }
 } // namespace silverdaw::tests

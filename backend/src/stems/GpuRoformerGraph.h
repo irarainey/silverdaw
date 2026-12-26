@@ -13,12 +13,19 @@ enum class RoformerPack
     Rhythm
 };
 
-enum class RoformerGpu { DirectML, OpenVINO, AMD, TensorRT };
+enum class RoformerGpu
+{
+    DirectML,
+    OpenVINO,
+    AMD,
+    TensorRT,
+    WebGpu
+};
 
 // Size only identifies a candidate. The session loader verifies the full graph before rewriting.
 std::optional<RoformerPack> roformerPackCandidate(const juce::File& file);
 
-// Only DirectML can retry the original graph at session creation.
+// DirectML and the optional WebGPU output projection can use the original graph.
 std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::SessionOptions& options,
                                                    const juce::File& file, RoformerPack pack, RoformerGpu gpu,
                                                    const std::function<bool()>& shouldCancel,

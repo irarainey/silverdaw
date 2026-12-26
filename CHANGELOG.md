@@ -30,7 +30,8 @@
 
 ### Changed
 
-- DirectML stem separation uses less GPU memory between models.
+- DirectML and WebGPU stem separation use less GPU memory between models.
+- WebGPU transfers less data when separating drums and bass.
 - **Export Mixdown** now defaults to **Trim to end of last clip**.
 - **Preferences ▸ Stems** lists the recommended GPU first and highlights
   its Windows ML provider even after installation.
@@ -67,8 +68,9 @@
 
 ### Fixed
 
-- Stem separation reports when DirectML stops responding.
-- Stem separation switches to the CPU if DirectML loses the GPU while loading models.
+- Stem separation reports when DirectML or WebGPU stops responding.
+- Stem separation switches to the CPU if DirectML or WebGPU loses the GPU.
+- Silverdaw keeps your WebGPU choice if Windows can't verify the installation.
 - Installed Windows ML provider versions stay visible when you reopen **Preferences**.
 - Duplicated clips now keep **Brake** or **Backspin**.
 - Fixed AIFF imports failing in **Files**.

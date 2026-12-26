@@ -45,19 +45,28 @@ BOOL CALLBACK collect(WinMLEpHandle provider, const WinMLEpInfo* info, void* con
     log::debug("stems", "Windows ML catalogue provider=" + name + " certification=" +
                             juce::String(static_cast<int>(info->certification)) +
                             " readyState=" + juce::String(static_cast<int>(info->readyState)));
-    if (!info->packageFamilyName || info->certification == WinMLEpCertification_Unknown) return TRUE;
-    const auto family = juce::String::fromUTF8(info->packageFamilyName);
+    auto& catalogue = *static_cast<WindowsMLProviderList*>(context);
     const bool installed = info->readyState != WinMLEpReadyState_NotPresent;
+    if (!info->packageFamilyName || info->certification == WinMLEpCertification_Unknown)
+    {
+        if (installed && name == webGpuProvider)
+            catalogue.webGpuUnverified = true;
+        return TRUE;
+    }
+    const auto family = juce::String::fromUTF8(info->packageFamilyName);
     // Windows ML 2.5 lists Microsoft's WebGPU package as uncertified and can omit its family.
     if (name == webGpuProvider)
     {
-        if (family.isNotEmpty() && family != webGpuFamily) return TRUE;
-        if (installed && winml::trustedPackageDirectory(webGpuFamily).empty()) return TRUE;
+        if (family.isNotEmpty() && family != webGpuFamily)
+        {
+            if (installed)
+                catalogue.webGpuUnverified = true;
+            return TRUE;
+        }
     }
     else if (info->certification != WinMLEpCertification_Certified) return TRUE;
 
-    auto& providers = *static_cast<std::vector<WindowsMLProvider>*>(context);
-    providers.push_back({name, {}, installed, family, providerVersion(provider, *info)});
+    catalogue.rows.push_back({name, {}, installed, family, providerVersion(provider, *info)});
     return TRUE;
 }
 
@@ -80,11 +89,15 @@ public:
 
     std::optional<WindowsMLProviderList> list() const
     {
-        std::vector<WindowsMLProvider> providers;
-        if (!handle || !succeeded(api().enumerate(handle, collect, &providers), "discovery")) return {};
+        WindowsMLProviderList catalogue;
+        if (!handle || !succeeded(api().enumerate(handle, collect, &catalogue), "discovery"))
+            return {};
         const auto adapters = windowsMLAdapters();
         if (!adapters) return {};
-        return matchWindowsMLProviders(providers, *adapters);
+        auto result = matchWindowsMLProviders(catalogue.rows, *adapters);
+        result.webGpuUnverified = catalogue.webGpuUnverified;
+        result.verifyWebGpuPackage(!winml::trustedPackageDirectory(webGpuFamily).empty());
+        return result;
     }
 
     std::optional<WindowsMLProvider> lookup(const juce::String& requested, bool activateInstalled = false)
@@ -173,7 +186,11 @@ WindowsMLProviderList matchWindowsMLProviders(const std::vector<WindowsMLProvide
                                              const std::vector<WindowsMLAdapter>& adapters)
 {
     WindowsMLProviderList result;
-    if (adapters.empty()) return result;
+    if (adapters.empty())
+    {
+        result.discoveryIncomplete = true;
+        return result;
+    }
     result.preferredAdapterName = adapters.front().description;
     // On hybrid laptops prefer DirectML on the fast GPU over a different vendor's installed provider.
     if (adapters.size() > 1)
@@ -220,6 +237,17 @@ std::vector<WindowsMLProvider> orderWindowsMLProviders(const std::vector<Windows
     return result;
 }
 
+void WindowsMLProviderList::verifyWebGpuPackage(bool trustedPackagePresent)
+{
+    const auto row =
+        std::find_if(rows.begin(), rows.end(), [](const auto& item) { return item.name == webGpuProvider; });
+    // A catalogue/package mismatch is not proof of removal in either direction.
+    if ((row != rows.end() && row->installed) != trustedPackagePresent)
+        webGpuUnverified = true;
+    if (webGpuUnverified && row != rows.end())
+        rows.erase(row);
+}
+
 std::optional<WindowsMLProvider> WindowsMLProviderList::select(const juce::String& requested) const
 {
     for (const auto& row : rows)
@@ -233,7 +261,13 @@ std::optional<WindowsMLProvider> WindowsMLProviderList::select(const juce::Strin
 
 std::optional<WindowsMLProviderList> findWindowsMLProviders()
 {
-    if (!api().available()) return WindowsMLProviderList{};
+    if (!api().available())
+    {
+        // Automatic may still use DirectML, but this is not evidence of an uninstall.
+        WindowsMLProviderList unavailable;
+        unavailable.discoveryIncomplete = true;
+        return unavailable;
+    }
     return Catalog{}.list();
 }
 
