@@ -89,8 +89,8 @@ test('A removed GPU provider switches to Automatic once without making Preferenc
   await expect(notice).toHaveCount(0)
 })
 
-test('Stems recommends Windows ML above DirectML on a new machine', async ({ silverdaw }) => {
-  await silverdaw.page.emulateMedia({ colorScheme: 'light' })
+test('Stems recommends Windows ML above DirectML on a new machine', async ({ launchApp }) => {
+  const silverdaw = await launchApp({ preferences: { ui: { theme: 'light' } } })
   const { dialog, acceleration, gpu } = await openGpuPreferences(silverdaw, [{ name: 'AMDGPUExecutionProvider', installed: false }])
   const detected = dialog.getByText('Detected: Test graphics', { exact: true })
   await expect(detected).toBeVisible()

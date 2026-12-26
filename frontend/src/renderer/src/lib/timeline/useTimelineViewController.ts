@@ -328,6 +328,7 @@ export function useTimelineViewController(
   // Each watcher sources a distinct reactive input; details live in the composable.
   useTimelineRepaintWatches({
     redraw: () => redraw(),
+    flushRedraw: redrawScheduler.flush,
     updatePlayhead: () => updatePlayhead(),
     clampScroll,
     applyScroll,

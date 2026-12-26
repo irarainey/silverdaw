@@ -76,8 +76,10 @@ keeps the tier honest: it cannot pass by agreeing with the implementation.
 
 `preferences-persist-restart.e2e.ts` switches from the default Dark theme to
 Light, checks the startup screen and Preferences after a restart, then
-checks Cancel and switching back to Dark. The launch fixture sets
-`colorScheme: null` so Playwright doesn't override Electron's theme.
+checks Cancel and switching back to Dark. It also emulates the opposite
+browser colour scheme to check that the app keeps its own theme. For Light
+screenshots, choose Light in Preferences or seed `ui.theme` with `light` in
+the test profile rather than changing Playwright's colour scheme.
 
 [`file-browser-audition.e2e.ts`](journeys/file-browser-audition.e2e.ts) checks
 selection and playback without importing. The

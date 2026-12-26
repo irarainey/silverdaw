@@ -12,6 +12,7 @@ import { useBackspinSettingsStore } from '@/stores/backspinSettingsStore'
 
 export interface TimelineRepaintWatchesDeps {
   redraw: () => void
+  flushRedraw: () => void
   updatePlayhead: () => void
   clampScroll: () => boolean
   applyScroll: () => void
@@ -64,7 +65,11 @@ export function useTimelineRepaintWatches(deps: TimelineRepaintWatchesDeps): voi
 
   watch(
     [() => ui.theme, () => ui.waveformDisplayMode],
-    () => redraw()
+    ([theme], [previousTheme]) => {
+      redraw()
+      // Pixi's ticker may already be queued ahead of the next scheduled redraw.
+      if (theme !== previousTheme) deps.flushRedraw()
+    }
   )
 
   // Track pan affects stereo waveform lane height/opacity.

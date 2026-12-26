@@ -54,6 +54,7 @@ describe('useTimelineRepaintWatches', () => {
     scope = effectScope()
     deps = {
       redraw: vi.fn(),
+      flushRedraw: vi.fn(),
       updatePlayhead: vi.fn(),
       clampScroll: vi.fn(() => false),
       applyScroll: vi.fn(),
@@ -70,10 +71,11 @@ describe('useTimelineRepaintWatches', () => {
     vi.unstubAllGlobals()
   })
 
-  it('repaints a stationary timeline when the app theme changes', async () => {
+  it('rebuilds a stationary timeline before the next Pixi frame when the theme changes', async () => {
     useUiStore().theme = 'light'
     await nextTick()
     expect(deps.redraw).toHaveBeenCalledTimes(1)
+    expect(deps.redraw).toHaveBeenCalledBefore(vi.mocked(deps.flushRedraw))
   })
 
   it('rebuilds the timeline and playhead from the scalar timeline revision', async () => {
