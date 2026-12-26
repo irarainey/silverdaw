@@ -332,7 +332,10 @@ void runStemSeparationJob(StemSeparationRequest request, StemSeparator& separato
         StemJobWatchdog watchdog(cancelFlag, [&](StemFailureCode code, const juce::String& message)
         {
             stalled = true;
-            outcome = code == StemFailureCode::Cancelled ? "cancelled" : "load-timeout";
+            if (code == StemFailureCode::Cancelled)
+                outcome = "cancelled";
+            else
+                outcome = code == StemFailureCode::Inference ? "inference-timeout" : "load-timeout";
             log::error("stems", "STEM_FAILED job=" + jobId + " outcome=" + outcome + " awaiting worker shutdown");
             stem_bridge::broadcastFailed(bridge, jobId, clipId, code, message);
         });
@@ -366,7 +369,7 @@ void runStemSeparationJob(StemSeparationRequest request, StemSeparator& separato
                 throw StemSeparationError(StemFailureCode::Decode, "Could not decode the source MP3.");
             request.sourceFile = decoded;
         }
-        auto result = separator.separate(request, onProgress, onStemReady, shouldCancel);
+        auto result = separator.separate(request, onProgress, onStemReady, shouldCancel, &watchdog);
         if (!watchdog.finish()) return;
         throwIfStemCancelled(shouldCancel);
         stem_bridge::broadcastReady(bridge, jobId, clipId, sourceName, result.stems, request.attribution);

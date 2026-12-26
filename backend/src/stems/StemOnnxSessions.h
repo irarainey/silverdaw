@@ -25,7 +25,7 @@ struct StemModelPass
     bool roformer;
 };
 
-void runWithStemRetry(bool usingGpu, const StemCancelFn& shouldCancel,
+void runWithStemRetry(bool usingGpu, StemGpuFallbackState& fallback, const StemCancelFn& shouldCancel,
                       const std::function<void()>& attempt,
                       const std::function<bool(bool, const juce::String&)>& reconfigure);
 
@@ -33,7 +33,12 @@ void runWithStemRetry(bool usingGpu, const StemCancelFn& shouldCancel,
 class StemOnnxSessions
 {
 public:
-    StemOnnxSessions();
+  using ProviderSetup = decltype(&configureStemOnnxProvider);
+  explicit StemOnnxSessions(ProviderSetup setup = configureStemOnnxProvider);
+  [[nodiscard]] auto monitorJob(StemJobWatchdog* job)
+  {
+      return juce::ScopedValueSetter<StemJobWatchdog*>(watchdog, job);
+  }
     bool configure(const StemSeparationRequest& request);
     juce::String gpuProvider() const { return provider.usesGpu ? provider.name() : juce::String{}; }
     void clear() noexcept;
@@ -66,9 +71,11 @@ private:
     bool configure(bool requestGpu);
     bool tryWindowsML(const StemModelPass& pass, const std::function<void()>& attempt);
 
+    const ProviderSetup setupProvider;
     Ort::Env env;
     Ort::SessionOptions options;
     StemGpuFallbackState fallback;
+    StemJobWatchdog* watchdog = nullptr;
     StemChunkTimings timings;
     bool passRetried = false;
     bool configured = false;
@@ -79,7 +86,6 @@ private:
     unsigned providerGeneration = 0;
     bool skipWindowsML = false;
 #endif
-    bool lowMemoryRetry = false;
     std::map<juce::String, Model> models;
 };
 

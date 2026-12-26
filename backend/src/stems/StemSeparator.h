@@ -208,6 +208,8 @@ inline void throwIfStemCancelled(const StemCancelFn& shouldCancel)
         throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
 }
 
+class StemJobWatchdog;
+
 class StemSeparator
 {
   public:
@@ -230,10 +232,9 @@ class StemSeparator
     // stems on success or throws StemSeparationError. Implementations must poll
     // `shouldCancel` and throw StemSeparationError{Cancelled, ...} when set, and
     // call `onStemReady` immediately after each stem's file is written.
-    virtual StemSeparationResult separate(const StemSeparationRequest& request,
-                                          const StemProgressFn& onProgress,
-                                          const StemReadyFn& onStemReady,
-                                          const StemCancelFn& shouldCancel) = 0;
+    virtual StemSeparationResult separate(const StemSeparationRequest& request, const StemProgressFn& onProgress,
+                                          const StemReadyFn& onStemReady, const StemCancelFn& shouldCancel,
+                                          StemJobWatchdog* watchdog = nullptr) = 0;
 
   protected:
     virtual int preloadModels(const StemSeparationRequest& /*request*/, const StemPreloadStopFn& /*stop*/) { return 0; }

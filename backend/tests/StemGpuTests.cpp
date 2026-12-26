@@ -1,7 +1,7 @@
 #include "TestRegistry.h"
 
 #if defined(SILVERDAW_STEM_SEPARATION)
-#include "StemOnnxProvider.h"
+#include "StemOnnxSessions.h"
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
 #include "GpuRoformerGraph.h"
 #endif
@@ -18,25 +18,66 @@ void testStemGpuSessionRetention()
 {
     StemOnnxProvider provider;
     provider.usesGpu = true;
-    require(provider.singleGpuModel(true), "DirectML memory pressure limits retention");
+    require(provider.releaseAfterPass() && !provider.canPreloadRhythm(),
+            "discrete DirectML must not retain a completed pass or warm a second model");
     provider.windowsML = "OpenVINOExecutionProvider";
-    require(!provider.singleGpuModel(true), "a different discrete GPU does not inherit DirectML pressure");
+    require(!provider.releaseAfterPass() && provider.canPreloadRhythm(), "discrete Windows ML keeps its cache");
     provider.unifiedMemory = true;
-    require(!provider.canPreloadRhythm(false), "unknown headroom cannot authorise a second GPU session");
+    require(!provider.canPreloadRhythm(), "unknown headroom cannot authorise a second GPU session");
     StemGpuHeadroom budget{13000, 18000, 9000};
     provider.sharedHeadroom = [&] { return budget; };
-    require(provider.canPreloadRhythm(false) && provider.singleGpuModel(false),
+    require(provider.canPreloadRhythm() && provider.releaseAfterPass(),
             "shared GPU can warm rhythm but still releases each completed pass");
     budget.localMiB = 1000;
-    require(!provider.canPreloadRhythm(false), "a shrinking GPU budget overrides ample RAM");
+    require(!provider.canPreloadRhythm(), "a shrinking GPU budget overrides ample RAM");
     budget = {2000, 18000, 9000};
-    require(!provider.canPreloadRhythm(false), "shared memory pressure defers rhythm");
+    require(!provider.canPreloadRhythm(), "shared memory pressure defers rhythm");
     budget = {13000, 2000, 9000};
-    require(!provider.canPreloadRhythm(false), "commit pressure defers rhythm");
+    require(!provider.canPreloadRhythm(), "commit pressure defers rhythm");
     provider.windowsML.clear();
     budget = {13000, 18000, 9000};
-    require(provider.canPreloadRhythm(false) && !provider.canPreloadRhythm(true),
-            "DirectML never speculates during a low-memory retry");
+    require(!provider.canPreloadRhythm() && provider.releaseAfterPass(),
+            "ample shared memory does not override the DirectML limit");
+}
+
+void testDirectMLPreloadRecovery()
+{
+    StemOnnxSessions sessions(
+        [](Ort::SessionOptions& options, bool useGpu)
+        {
+            options = Ort::SessionOptions{};
+            StemOnnxProvider provider;
+            provider.usesGpu = useGpu;
+            return provider;
+        });
+    StemSeparationRequest request;
+    request.useGpu = true;
+    request.gpuProvider = "directml";
+    require(sessions.configure(request), "simulate a DirectML picker without touching a real GPU");
+    const StemModelStateFn loseDevice = [](StemModelState, const juce::String&)
+    { throw Ort::Exception("DXGI_ERROR_DEVICE_REMOVED", ORT_EP_FAIL); };
+    try
+    {
+        sessions.preload({"picker", "vocals", {}, 0, {}, loseDevice, true}, 1);
+        require(false, "device loss must stop the speculative preload");
+    }
+    catch (const Ort::Exception&)
+    {
+        sessions.releasePreloaded();
+    }
+    require(!sessions.configure(request) && sessions.gpuProvider().isEmpty(),
+            "Start must bypass a DirectML device lost during preload");
+}
+
+void testDirectMLMemoryRecovery()
+{
+    StemGpuFallbackState pressure;
+    pressure.recordFault(classifyStemGpuFault("Invalid model"));
+    require(pressure.shouldUseGpu(true) && !pressure.lowMemoryMode(), "model errors are not GPU failures");
+    pressure.recordFault(classifyStemGpuFault("E_OUTOFMEMORY"));
+    require(pressure.shouldUseGpu(true) && pressure.lowMemoryMode(), "Start gets one reduced-memory attempt");
+    pressure.recordFault(classifyStemGpuFault("E_OUTOFMEMORY"));
+    require(!pressure.shouldUseGpu(true), "a failed low-memory attempt must not restart the GPU retry cycle");
 }
 
 #ifdef SILVERDAW_WINDOWS_ML
@@ -232,6 +273,9 @@ void testAmdVocalMasks()
 void addStemGpuTests(std::vector<TestCase>& tests)
 {
     tests.push_back({"stem GPU session retention follows the active adapter", testStemGpuSessionRetention});
+    tests.push_back({"stem DirectML preload failures affect the next job", testDirectMLPreloadRecovery});
+    tests.push_back(
+        {"stem DirectML memory pressure permits only one reduced-memory attempt", testDirectMLMemoryRecovery});
 #ifdef SILVERDAW_WINDOWS_ML
     tests.push_back({"stem TensorRT vocal graph preserves FastGelu without a plugin", testTensorRtVocalGraph});
     tests.push_back({"stem Windows ML downloads finish and cancel independently", testParallelProviderDownloads});

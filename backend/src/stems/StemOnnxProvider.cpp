@@ -41,7 +41,7 @@ void inspectGpuMemory(StemOnnxProvider& provider, ID3D12Device& device, IDXGIAda
         return;
     }
     provider.unifiedMemory = architecture.UMA != FALSE;
-    if (!provider.unifiedMemory)
+    if (!provider.unifiedMemory || provider.isDirectML())
         return;
 
     Microsoft::WRL::ComPtr<IDXGIAdapter3> budget;
@@ -188,11 +188,11 @@ std::optional<stems::RoformerGpu> StemOnnxProvider::roformerRewrite(stems::Rofor
 }
 #endif
 
-bool StemOnnxProvider::canPreloadRhythm(bool directMLMemoryRetry) const
+bool StemOnnxProvider::canPreloadRhythm() const
 {
-    if (!singleGpuModel(directMLMemoryRetry))
+    if (!releaseAfterPass())
         return true;
-    if (directMLMemoryRetry || !sharedHeadroom)
+    if (isDirectML() || !sharedHeadroom)
         return false;
     // Leave room for the active model's workspace and the desktop, not just the weights.
     constexpr auto systemReserveMiB = 8ULL * 1024, gpuReserveMiB = 4ULL * 1024;

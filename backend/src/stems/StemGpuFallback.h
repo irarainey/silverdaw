@@ -20,9 +20,15 @@ public:
     bool shouldUseGpu(bool requested, bool windowsMLCandidate = false) const noexcept;
     bool isQuarantined() const noexcept;
     void quarantine() noexcept;
+    void recordFault(StemGpuFault fault) noexcept;
+    bool lowMemoryMode() const noexcept
+    {
+        return lowMemory;
+    }
 
 private:
     bool quarantined = false;
+    bool lowMemory = false;
 };
 
 } // namespace silverdaw

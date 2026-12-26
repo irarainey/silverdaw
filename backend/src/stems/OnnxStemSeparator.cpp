@@ -160,11 +160,11 @@ class OnnxStemSeparator : public StemSeparator
     void releasePreloadedModels() noexcept override { sessions.releasePreloaded(); }
     void invalidateModel(const juce::String& kind) noexcept override { sessions.invalidate(kind); }
 
-    StemSeparationResult separate(const StemSeparationRequest& request,
-                                  const StemProgressFn& report,
-                                  const StemReadyFn& onStemReady,
-                                  const StemCancelFn& shouldCancel) override
+    StemSeparationResult separate(const StemSeparationRequest& request, const StemProgressFn& report,
+                                  const StemReadyFn& onStemReady, const StemCancelFn& shouldCancel,
+                                  StemJobWatchdog* watchdog) override
     {
+        const auto monitor = sessions.monitorJob(watchdog);
         bool completed = false;
         const juce::ScopeGuard releaseOnFailure{[&]
         {

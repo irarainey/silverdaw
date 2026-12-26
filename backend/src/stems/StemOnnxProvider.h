@@ -30,11 +30,11 @@ struct StemOnnxProvider
     std::optional<stems::RoformerGpu> roformerRewrite(stems::RoformerPack pack) const;
 #endif
     bool isDirectML() const noexcept { return usesGpu && windowsML.isEmpty(); }
-    bool singleGpuModel(bool directMLMemoryRetry) const noexcept
+    bool releaseAfterPass() const noexcept
     {
-        return (usesGpu && unifiedMemory) || (isDirectML() && directMLMemoryRetry);
+        return isDirectML() || (usesGpu && unifiedMemory);
     }
-    bool canPreloadRhythm(bool directMLMemoryRetry) const;
+    bool canPreloadRhythm() const;
     juce::String name() const { return windowsML.isNotEmpty() ? windowsML : juce::String(usesGpu ? "directml" : "cpu"); }
 };
 

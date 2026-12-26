@@ -36,4 +36,12 @@ void StemGpuFallbackState::quarantine() noexcept
     quarantined = true;
 }
 
+void StemGpuFallbackState::recordFault(StemGpuFault fault) noexcept
+{
+    if (fault == StemGpuFault::DeviceLost || (fault == StemGpuFault::OutOfMemory && lowMemory))
+        quarantine();
+    else if (fault == StemGpuFault::OutOfMemory)
+        lowMemory = true;
+}
+
 } // namespace silverdaw

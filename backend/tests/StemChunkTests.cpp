@@ -49,8 +49,8 @@ class PreloadProbe final : public StemSeparator
         released.signal();
     }
 
-    StemSeparationResult separate(const StemSeparationRequest&, const StemProgressFn&,
-                                  const StemReadyFn&, const StemCancelFn&) override
+    StemSeparationResult separate(const StemSeparationRequest&, const StemProgressFn&, const StemReadyFn&,
+                                  const StemCancelFn&, StemJobWatchdog*) override
     {
         throw std::logic_error("preloading must not run inference");
     }
@@ -172,16 +172,16 @@ void testFailedChunkOnly()
     std::vector<int> attempts;
     for (int chunk = 1; chunk <= 3; ++chunk)
     {
-        runWithStemRetry(fallback.shouldUseGpu(true), {}, [&]
-        {
-            const bool gpu = fallback.shouldUseGpu(true);
-            attempts.push_back(gpu ? chunk : -chunk);
-            if (gpu && chunk == 2) throw Ort::Exception("8007000E Not enough memory", ORT_FAIL);
-        }, [&](bool retryGpu, const juce::String&)
-        {
-            if (!retryGpu) fallback.quarantine();
-            return retryGpu;
-        });
+        runWithStemRetry(
+            fallback.shouldUseGpu(true), fallback, {},
+            [&]
+            {
+                const bool gpu = fallback.shouldUseGpu(true);
+                attempts.push_back(gpu ? chunk : -chunk);
+                if (gpu && chunk == 2)
+                    throw Ort::Exception("8007000E Not enough memory", ORT_FAIL);
+            },
+            [](bool retryGpu, const juce::String&) { return retryGpu; });
     }
 
     require(attempts == std::vector<int>{1, 2, 2, -2, -3}, "only the failed chunk repeats, then CPU stays selected");
@@ -190,17 +190,20 @@ void testFailedChunkOnly()
 void testGpuMemoryRetry()
 {
     int attempts = 0;
-    bool reducedMemory = false;
-    runWithStemRetry(true, {}, [&]
-    {
-        ++attempts;
-        if (!reducedMemory) throw Ort::Exception("8007000E Not enough memory", ORT_FAIL);
-    }, [&](bool retryGpu, const juce::String&)
-    {
-        require(retryGpu, "the first memory failure should keep the GPU");
-        reducedMemory = true;
-        return true;
-    });
+    StemGpuFallbackState fallback;
+    runWithStemRetry(
+        true, fallback, {},
+        [&]
+        {
+            ++attempts;
+            if (!fallback.lowMemoryMode())
+                throw Ort::Exception("8007000E Not enough memory", ORT_FAIL);
+        },
+        [](bool retryGpu, const juce::String&)
+        {
+            require(retryGpu, "the first memory failure should keep the GPU");
+            return true;
+        });
     require(attempts == 2, "a successful lower-memory attempt needs no CPU run");
 }
 
@@ -211,11 +214,15 @@ void testChunkRetryLimits()
         int attempts = 0;
         try
         {
-            runWithStemRetry(gpu, {}, [&]
-            {
-                ++attempts;
-                throw Ort::Exception(error, ORT_FAIL);
-            }, [](bool retryGpu, const juce::String&) { return retryGpu; });
+            StemGpuFallbackState fallback;
+            runWithStemRetry(
+                gpu, fallback, {},
+                [&]
+                {
+                    ++attempts;
+                    throw Ort::Exception(error, ORT_FAIL);
+                },
+                [](bool retryGpu, const juce::String&) { return retryGpu; });
         }
         catch (const Ort::Exception&)
         {
@@ -232,15 +239,19 @@ void testChunkRetryLimits()
     bool cancelled = false;
     try
     {
-        runWithStemRetry(true, [&] { return cancelled; }, [&]
-        {
-            cancelled = true;
-            throw Ort::Exception("E_OUTOFMEMORY", ORT_FAIL);
-        }, [](bool, const juce::String&)
-        {
-            require(false, "cancelled jobs must not retry");
-            return false;
-        });
+        StemGpuFallbackState fallback;
+        runWithStemRetry(
+            true, fallback, [&] { return cancelled; },
+            [&]
+            {
+                cancelled = true;
+                throw Ort::Exception("E_OUTOFMEMORY", ORT_FAIL);
+            },
+            [](bool, const juce::String&)
+            {
+                require(false, "cancelled jobs must not retry");
+                return false;
+            });
     }
     catch (const StemSeparationError& error)
     {
@@ -315,24 +326,28 @@ void testInvalidChunkOutput()
         Ort::Value::CreateTensor<float>(memory, real.data(), real.size(), &shape, 1)};
     const juce::String jobId{"job-invalid"};
     bool gpu = true;
+    StemGpuFallbackState fallback;
     int attempts = 0;
     const auto run = [&](float cpuSample)
     {
-        runWithStemRetry(gpu, {}, [&]
-        {
-            stems::runCancellable({jobId, "rhythm", gpu, 2, 3}, {}, {inputs.data(), outputs.data(), outputs.size()},
-                [&](Ort::RunOptions&)
-                {
-                    ++attempts;
-                    imaginary.back() = gpu ? std::numeric_limits<float>::quiet_NaN() : cpuSample;
-                });
-        }, [&](bool retryGpu, const juce::String& reason)
-        {
-            require(!retryGpu && reason.contains("output 2") && reason.contains("chunk 2"),
-                    "a bad second tensor must go straight to CPU with diagnostics");
-            gpu = false;
-            return false;
-        });
+        runWithStemRetry(
+            gpu, fallback, {},
+            [&]
+            {
+                stems::runCancellable({jobId, "rhythm", gpu, 2, 3}, {}, {inputs.data(), outputs.data(), outputs.size()},
+                                      [&](Ort::RunOptions&)
+                                      {
+                                          ++attempts;
+                                          imaginary.back() = gpu ? std::numeric_limits<float>::quiet_NaN() : cpuSample;
+                                      });
+            },
+            [&](bool retryGpu, const juce::String& reason)
+            {
+                require(!retryGpu && reason.contains("output 2") && reason.contains("chunk 2"),
+                        "a bad second tensor must go straight to CPU with diagnostics");
+                gpu = false;
+                return false;
+            });
     };
     run(0.0f);
     require(!gpu && attempts == 2 && imaginary.back() == 0.0f, "a silent CPU result is valid");

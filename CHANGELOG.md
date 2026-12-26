@@ -30,6 +30,7 @@
 
 ### Changed
 
+- DirectML stem separation uses less GPU memory between models.
 - **Export Mixdown** now defaults to **Trim to end of last clip**.
 - **Preferences ▸ Stems** lists the recommended GPU first and highlights
   its Windows ML provider even after installation.
@@ -66,6 +67,8 @@
 
 ### Fixed
 
+- Stem separation reports when DirectML stops responding.
+- Stem separation switches to the CPU if DirectML loses the GPU while loading models.
 - Installed Windows ML provider versions stay visible when you reopen **Preferences**.
 - Duplicated clips now keep **Brake** or **Backspin**.
 - Fixed AIFF imports failing in **Files**.

@@ -3082,12 +3082,13 @@ located and managed folders are the same, removal is unavailable.
 **Preferences ▸ Stems ▸ Preload models when choosing stems** is on by default
 (`stems.preloadModels`). Opening the picker sends `STEM_PRELOAD` for installed
 packs only, or for the vocal specialist when the backup is forced. A worker
-creates ONNX sessions without running inference. On a shared-memory GPU it
-can preload rhythm alongside vocals if Windows reports at least 8 GiB each
-of available RAM and commit and 4 GiB of unused local GPU budget. The worker
-rechecks after loading rhythm and before each vocal inference. If headroom
-falls it releases the speculative rhythm session. Unknown budgets and
-low-memory retries keep the one-model limit.
+creates ONNX sessions without running inference. DirectML preloads only one
+model, preferring vocals when both packs are present. Windows ML on a
+shared-memory GPU can preload rhythm alongside vocals if Windows reports
+at least 8 GiB each of available RAM and commit and 4 GiB of unused local
+GPU budget. The worker rechecks after loading rhythm and before each vocal
+inference. If headroom falls it releases the speculative rhythm session.
+Unknown budgets keep the one-model limit on shared-memory GPUs.
 
 **Start** checks for missing models. Once the worker receives the job,
 it won't start another preload. If a model the job needs is still loading,
@@ -3167,9 +3168,13 @@ cleanup and WAV writes check for cancellation between blocks. During ONNX
 inference, `runCancellable()` checks every 50 ms and calls `SetTerminate()`
 on cancellation. The current operator can take longer to return. The preload
 wait also checks for cancellation every 50 ms. If a driver blocks, a watchdog
-reports cancellation after a two-second grace period or fails a model load
-after 90 seconds. The worker keeps ownership of its sessions until it returns.
-Late results are discarded, and the engine rejects overlapping jobs.
+reports cancellation after a two-second grace period. Model loading and
+each DirectML inference attempt have separate 90-second deadlines. The
+inference deadline does not cover CPU or Windows ML work. A timeout requests
+cancellation and reports failure without waiting for the driver. The worker
+retains its sessions until it returns. Late results are discarded, and the
+engine rejects overlapping jobs. If DirectML inference times out, subsequent
+jobs bypass DirectML for the rest of the engine process.
 
 Closing the app during active processing asks for confirmation. During
 **Adding stems…**, cancellation is disabled. The renderer waits for the
@@ -3352,14 +3357,19 @@ Recovery happens before synthesis or overlap-add, so a failed load or run
 retries only the current chunk with the same input. Completed chunks, vocal
 subtraction, cleanup and published stems are not repeated.
 
-On a DirectML memory error, the backend drops all sessions and provider options
-and retries once with a fresh DirectML provider. It disables CPU arena
-caching for that provider's CPU operators and releases each model after its
-last chunk. On unified-memory GPUs, Windows ML and DirectML release each
-model after its last chunk even before a failure. The engine checks memory
-architecture through Direct3D 12 and keeps the one-model limit if it cannot
-identify the adapter or its memory type. The [preload budget](#model-preloading)
-permits a second session in memory, not two concurrent inference passes.
+DirectML keeps one model loaded at a time on both dedicated and shared-memory
+GPUs. It releases the session after the last chunk of each pass. Windows ML
+also releases each completed session on shared-memory GPUs or when Direct3D
+12 cannot identify the memory architecture. The Windows ML
+[preload budget](#model-preloading) permits a second session in memory, not
+two concurrent inference passes.
+
+On a DirectML memory error, the backend drops all sessions and provider
+options. It retries once with a fresh DirectML provider and disables arena
+caching for that provider's CPU operators. If the first failure occurred
+during preload, the next load uses those settings. Another memory error in
+that mode disables DirectML for the rest of the process. Losing the device
+during preload disables DirectML immediately, before separation starts.
 
 Every input and output tensor is checked for non-finite values. Invalid
 input fails before inference rather than retrying the same corrupt input. A

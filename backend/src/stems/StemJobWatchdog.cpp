@@ -5,10 +5,10 @@
 namespace silverdaw
 {
 
-StemJobWatchdog::StemJobWatchdog(std::atomic<bool>& cancelFlag, FailureFn onStall,
-                                 Clock::duration loadLimit, Clock::duration cancelGrace)
+StemJobWatchdog::StemJobWatchdog(std::atomic<bool>& cancelFlag, FailureFn onStall, Clock::duration loadLimit,
+                                 Clock::duration cancelGrace, Clock::duration inferenceLimit)
     : cancel(cancelFlag), fail(std::move(onStall)), loadTimeout(loadLimit), cancelTimeout(cancelGrace),
-      worker([this] { watch(); })
+      inferenceTimeout(inferenceLimit), worker([this] { watch(); })
 {
 }
 
@@ -31,6 +31,19 @@ std::unique_lock<std::mutex> StemJobWatchdog::beforeUpdate(const StemProgress* p
     return lock;
 }
 
+void StemJobWatchdog::beginDirectMLRun()
+{
+    const auto guard = beforeUpdate();
+    inferenceDeadline = Clock::now() + inferenceTimeout;
+}
+
+bool StemJobWatchdog::endDirectMLRun()
+{
+    const std::scoped_lock lock(mutex);
+    inferenceDeadline = Clock::time_point::max();
+    return !inferenceTimedOut;
+}
+
 bool StemJobWatchdog::finish()
 {
     if (worker.joinable())
@@ -51,13 +64,21 @@ void StemJobWatchdog::watch()
         const bool cancelling = cancel.load();
         if (cancelling && cancelDeadline == Clock::time_point::max())
             cancelDeadline = now + cancelTimeout;
-        if (now < (cancelling ? cancelDeadline : loadDeadline)) continue;
+        const bool inferring = inferenceDeadline != Clock::time_point::max();
+        const auto deadline = inferring ? inferenceDeadline : loadDeadline;
+        if (now < (cancelling ? cancelDeadline : deadline))
+            continue;
 
         stalled = true;
+        inferenceTimedOut = inferring && !cancelling;
         cancel.store(true);
         lock.unlock();
         if (cancelling)
             fail(StemFailureCode::Cancelled, "Cancelled");
+        else if (inferring)
+            fail(StemFailureCode::Inference,
+                 "DirectML stopped responding during stem separation. Turn off GPU acceleration in "
+                 "Preferences > Stems. If separation is still busy, restart Silverdaw.");
         else
             fail(StemFailureCode::Model,
                  "Loading the stem models took too long. If this keeps happening, restart Silverdaw "

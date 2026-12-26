@@ -1,16 +1,16 @@
 #pragma once
 
+#include "Log.h"
+#include "StemGpuFallback.h"
+#include "StemSeparator.h"
+
 #include <chrono>
 #include <functional>
+#include <onnxruntime_cxx_api.h>
+#include <onnxruntime_run_options_config_keys.h>
 #include <optional>
 #include <thread>
 #include <utility>
-
-#include <onnxruntime_cxx_api.h>
-#include <onnxruntime_run_options_config_keys.h>
-
-#include "Log.h"
-#include "StemSeparator.h"
 
 namespace silverdaw::stems
 {
@@ -101,9 +101,11 @@ std::unique_ptr<Ort::Session> loadCancellable(Ort::Env& env, Ort::SessionOptions
         throwIfStemCancelled(shouldCancel);
         return session;
     }
-    catch (const Ort::Exception&)
+    catch (const Ort::Exception& error)
     {
-        throwIfStemCancelled(shouldCancel);
+        // Closing the picker must not hide a lost device from the session cache.
+        if (classifyStemGpuFault(error.what()) != StemGpuFault::DeviceLost)
+            throwIfStemCancelled(shouldCancel);
         throw;
     }
 }
@@ -144,11 +146,11 @@ void runCancellable(const InferenceChunk& chunk, const std::function<bool()>& sh
         runFn(runOptions);
         if (memorySample) sample("after");
     }
-    catch (const Ort::Exception&)
+    catch (const Ort::Exception& error)
     {
         const bool cancelled = shouldCancel && shouldCancel();
         finish(cancelled ? "cancelled" : "failed");
-        if (cancelled)
+        if (cancelled && classifyStemGpuFault(error.what()) != StemGpuFault::DeviceLost)
             throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
         throw;
     }
