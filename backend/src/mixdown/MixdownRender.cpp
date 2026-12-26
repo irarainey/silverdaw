@@ -78,6 +78,22 @@ OfflineFileResult renderOfflineFile(const MixdownSnapshot& snapshot, MixdownOpti
                      "Unsupported output sample rate " + juce::String(options.outputSampleRate));
         }
 
+        if (options.fadeOutSeconds)
+        {
+            const auto seconds = *options.fadeOutSeconds;
+            if (!std::isfinite(seconds) || seconds <= 0.0)
+                return failWith(MixdownFailureCode::Invalid, "Enter a fade duration greater than zero.");
+            if (!options.outputFrameRange)
+            {
+                const auto range = options.setOutputRange(options.startMs, options.lengthMs);
+                if (range.failed()) return failWith(MixdownFailureCode::Invalid, range.getErrorMessage());
+            }
+            // Independently rounded endpoints can differ from the timeline duration by less than a frame.
+            if (seconds > maxMixdownFadeSeconds(snapshot, options.startMs, options.lengthMs)
+                || seconds * options.outputSampleRate >= static_cast<double>(options.outputFrameRange->getLength()) + 1.0)
+                return failWith(MixdownFailureCode::Invalid, "The fade cannot be longer than the final clip or the export range.");
+        }
+
         // Shared TPDF dither keeps 16-bit output identical across render paths.
         const bool mp3 = options.format == MixdownOptions::Format::Mp3;
         juce::File lameApp;

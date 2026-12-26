@@ -35,6 +35,8 @@ public:
     static constexpr int kFrames = 801;          // ~8 s window (DirectML VRAM-safe)
     static constexpr int kChannels = 2;
     static constexpr int kNumStems = 4;          // drums, bass, other, vocals
+    static constexpr int kDrumsIndex = 0;
+    static constexpr int kBassIndex = 1;
     static constexpr int kPad = kNFft / 2;                    // 1024 (centre pad)
     static constexpr int kBins = kNFft / 2 + 1;              // 1025
     static constexpr int kChunkSamples = kHop * (kFrames - 1); // 352800 (~8 s)

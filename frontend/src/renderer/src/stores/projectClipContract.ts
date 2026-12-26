@@ -60,6 +60,10 @@ export type ProjectClipThis = ProjectState & {
 
   moveClip(clipId: string, startMs: number, targetTrackId?: string): void
 
+  setClipBrake(clipId: string, on: boolean): void
+
+  setClipBackspin(clipId: string, on: boolean): void
+
   setClipWarp(
     clipId: string,
     patch: {

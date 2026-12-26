@@ -9,6 +9,7 @@
 // The SFC keeps the watch that forwards `ui.timelineZoomRequest` here.
 import type { Ref } from 'vue'
 import type { TimelineZoomRequest } from '@/stores/uiStore'
+import { clampPxPerSecond, timelineContentWidth } from './timelineWindow'
 import {
   DEFAULT_PX_PER_SECOND,
   SCROLLBAR_WIDTH,
@@ -24,7 +25,7 @@ export interface TimelineZoomDeps {
   getHostRect: () => DOMRect | null
   headerWidth: () => number
   pxPerSecond: () => number
-  /** Whole project length in ms; used to compute "zoom to fit". */
+  /** Whole project length in ms for zoom-to-fit and intermediate scroll limits. */
   getProjectDurationMs: () => number
   // Horizontal scroll offset — read and written during a re-pin.
   scrollX: Ref<number>
@@ -39,12 +40,14 @@ export interface TimelineZoomDeps {
   getTrackCount: () => number
   applyScroll: () => void
   redraw: () => void
+  scheduleRedraw: () => void
   updatePlayhead: () => void
 }
 
 export interface TimelineZoom {
   applyZoomRequest: (request: TimelineZoomRequest) => void
   onWheel: (e: WheelEvent) => void
+  flushWheelZoom: () => void
 }
 
 /**
@@ -72,7 +75,27 @@ function zoomTargetForDelta(pxPerSecond: number, deltaY: number): number {
 }
 
 export function useTimelineZoom(deps: TimelineZoomDeps): TimelineZoom {
+  let pending: { zoom: number; scrollX: number } | undefined
+
+  // Commit once, just before rebuilding hit regions. Intermediate scroll writes
+  // would also trigger synchronous view-state persistence for every pinch event.
+  function flushWheelZoom(): void {
+    if (!pending) return
+    const { zoom, scrollX } = pending
+    pending = undefined
+    if (!deps.getTrackCount()) return
+    deps.setPxPerSecond(zoom)
+    deps.scrollX.value = Math.min(deps.maxScrollX(), scrollX)
+    deps.updatePlayhead()
+  }
+
+  function repin(scrollX: number, trackLocalX: number, prev: number, next: number, limit: number): number {
+    const timeAtAnchorSec = (scrollX + trackLocalX) / prev
+    return Math.max(0, Math.min(limit, timeAtAnchorSec * next - trackLocalX))
+  }
+
   function applyZoomRequest(request: TimelineZoomRequest): void {
+    flushWheelZoom()
     const prev = deps.pxPerSecond()
     // Zoom-to-fit: size the whole project to the track area and jump the view to
     // the start, so the entire arrangement is visible at once.
@@ -82,12 +105,11 @@ export function useTimelineZoom(deps: TimelineZoomDeps): TimelineZoom {
       if (!(durationMs > 0) || !(areaWidth > 0)) return
       // Leave a small right-hand margin so the last clip edge isn't flush.
       const target = (areaWidth * 0.98) / (durationMs / 1000)
-      const next = deps.setPxPerSecond(target)
+      deps.setPxPerSecond(target)
       deps.scrollX.value = 0
       deps.applyScroll()
       deps.redraw()
       deps.updatePlayhead()
-      if (next === prev) return
       return
     }
     const target =
@@ -113,10 +135,7 @@ export function useTimelineZoom(deps: TimelineZoomDeps): TimelineZoom {
       viewportPlayheadX >= headerWidth && viewportPlayheadX <= width
         ? viewportPlayheadX
         : headerWidth + (width - headerWidth) / 2
-    const trackLocalX = anchorX - headerWidth
-    const timeAtAnchorSec = (deps.scrollX.value + trackLocalX) / prev
-    const newScroll = timeAtAnchorSec * next - trackLocalX
-    deps.scrollX.value = Math.max(0, Math.min(deps.maxScrollX(), newScroll))
+    deps.scrollX.value = repin(deps.scrollX.value, anchorX - headerWidth, prev, next, deps.maxScrollX())
 
     deps.redraw()
     deps.updatePlayhead()
@@ -130,9 +149,21 @@ export function useTimelineZoom(deps: TimelineZoomDeps): TimelineZoom {
 
     // Ctrl-wheel = zoom, anchored under the pointer.
     if (e.ctrlKey) {
-      zoomAtPointer(e, hostRect)
+      if (!e.deltaY) return
+      const prev = pending?.zoom ?? deps.pxPerSecond()
+      const zoom = clampPxPerSecond(zoomTargetForDelta(prev, e.deltaY))
+      if (prev === zoom) return
+      const localX = e.clientX - hostRect.left - deps.headerWidth()
+      const width = deps.trackAreaWidth()
+      const anchor = Math.max(0, Math.min(width, localX))
+      const limit = timelineContentWidth(deps.getProjectDurationMs(), zoom) - width
+      const scrollX = repin(pending?.scrollX ?? deps.scrollX.value, anchor, prev, zoom, limit)
+      const first = !pending
+      pending = { zoom, scrollX }
+      if (first) deps.scheduleRedraw()
       return
     }
+    flushWheelZoom()
 
     // Treat as a horizontal pan when the dominant axis is horizontal OR the
     // user is holding Shift. Both branches consume the event so the OS-level
@@ -160,30 +191,5 @@ export function useTimelineZoom(deps: TimelineZoomDeps): TimelineZoom {
     deps.applyScroll()
   }
 
-  function zoomAtPointer(e: WheelEvent, hostRect: DOMRect): void {
-    const delta = e.deltaY
-    if (delta === 0) return
-
-    const prev = deps.pxPerSecond()
-    const next = deps.setPxPerSecond(zoomTargetForDelta(prev, delta))
-    if (next === prev) return
-
-    // Determine the anchor (in track-area-local pixels) and the time it
-    // currently sits at, so we can re-pin the same time under the pointer
-    // after applying the new zoom.
-    const pointerXInHost = e.clientX - hostRect.left
-    const trackLocalX = Math.max(0, Math.min(deps.trackAreaWidth(), pointerXInHost - deps.headerWidth()))
-    const timeAtAnchorSec = (deps.scrollX.value + trackLocalX) / prev
-
-    // Re-anchor: solve for scrollX so the same time sits at the same
-    // pointer-local x. `maxScrollX` is reactive on `pxPerSecond`, so by the
-    // time we read it here it reflects the new zoom.
-    const newScroll = timeAtAnchorSec * next - trackLocalX
-    deps.scrollX.value = Math.max(0, Math.min(deps.maxScrollX(), newScroll))
-
-    deps.redraw()
-    deps.updatePlayhead()
-  }
-
-  return { applyZoomRequest, onWheel }
+  return { applyZoomRequest, onWheel, flushWheelZoom }
 }

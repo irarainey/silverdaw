@@ -718,7 +718,7 @@ export interface BridgeOutboundMap {
   MIXDOWN_CANCEL: undefined
   STEM_PROVIDER_QUERY: undefined
   STEM_PROVIDER_INSTALL: { name: StemProviderName }
-  STEM_PROVIDER_CANCEL: undefined
+  STEM_PROVIDER_CANCEL: BridgeOutboundMap['STEM_PROVIDER_INSTALL']
   STEM_PRELOAD: StemPreloadPayload
   STEM_PRELOAD_CANCEL: StemSeparateCancelPayload
   STEM_MODEL_INVALIDATE: { kind: StemModelKind }
@@ -995,6 +995,8 @@ export interface MixdownStartPayload {
   dither?: boolean
   /** Extra silence-tail after the timeline (s), range [0,60]. Default 0. */
   tailSeconds?: number
+  /** Positive seconds fading to silence at the export endpoint, replacing any tail. */
+  fadeOutSeconds?: number
   /** BS.1770-4 loudness. 'off' = no analysis; 'analyze' = measure LUFS+true-peak (reported on
    *  MIXDOWN_DONE); 'normalize' = two-pass gain to `targetLufs`, capped at `ceilingDbtp - 0.2 dB`.
    *  `targetLufs` required for 'normalize'; fields clamped to [-30,-6] and [-9,0]. */
@@ -1441,7 +1443,7 @@ export const bridgeOutboundPayloadKinds: {
   MIXDOWN_CANCEL: 'none',
   STEM_PROVIDER_QUERY: 'none',
   STEM_PROVIDER_INSTALL: 'payload',
-  STEM_PROVIDER_CANCEL: 'none',
+  STEM_PROVIDER_CANCEL: 'payload',
   STEM_PRELOAD: 'payload',
   STEM_PRELOAD_CANCEL: 'payload',
   STEM_MODEL_INVALIDATE: 'payload',

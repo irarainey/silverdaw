@@ -155,6 +155,18 @@ let unsubscribeOpenFromPath: (() => void) | null = null
 let unsubscribeBackendStatus: (() => void) | null = null
 let unregisterShortcuts: (() => void) | null = null
 
+// Carry the splash choice through mount and include dialogs teleported outside #app.
+const root = document.documentElement
+if (root.dataset.theme === 'light') ui.theme = 'light'
+watch(() => ui.theme, (theme) => {
+  if (root.dataset.theme === theme) return
+  root.classList.add('switching-theme')
+  root.dataset.theme = theme
+  // Commit the new palette before restoring hover transitions.
+  void getComputedStyle(root).colorScheme
+  root.classList.remove('switching-theme')
+}, { immediate: true, flush: 'sync' })
+
 // One body class covers all long-running jobs so the busy cursor cannot clear early.
 const stopBusyCursorWatcher = watch(
   () => library.isImporting || mixdownState.value !== null || project.undoRedoPending,
@@ -185,8 +197,8 @@ onMounted(() => {
   startBridgeConnectionTimer()
   // Hydrate persisted panel sizes after first paint.
   void ui.hydrate()
-  // Seed the stem-separation quality picker from the persisted preference.
-  void loadStemQualityPreference()
+  // Restoring a named GPU provider needs the engine's Windows ML catalogue.
+  watch(() => transport.bridgeReady, loadStemQualityPreference, { once: true })
   // Start autosave; it stays idle until the project is dirty.
   const pinia = getActivePinia()
   if (pinia) startAutosaveManager(pinia)

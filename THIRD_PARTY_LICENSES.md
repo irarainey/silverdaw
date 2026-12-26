@@ -172,7 +172,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - **Licence**: GNU Lesser General Public License v2.1 or later (LGPL-2.1+).
 - **Project**: <https://lame.sourceforge.io/>
 - **Source**: <https://sourceforge.net/projects/lame/files/lame/>
-- **Notice**: Silverdaw bundles the standard Windows x64 LAME 4.0 executable
+- **Notice**: Silverdaw bundles the standalone Windows x64 LAME 4.1 executable
   unchanged from the
   [RareWares LAME bundle](https://www.rarewares.org/mp3-lame-bundle.php)
   next to `SilverdawBackend.exe` in `resources/backend/`. Silverdaw invokes
@@ -187,10 +187,9 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 - **Licence**: GNU Lesser General Public License v2.1 (LGPL-2.1).
 - **Project**: <https://www.mpg123.de/>
-- **Source**: <https://www.mpg123.de/download/mpg123-1.33.7.tar.bz2>
-- **Notice**: The RareWares LAME 4.0 x64 bundle includes libmpg123 1.33.7
-  as `libmpg123-0.dll`. It is redistributed unchanged next to `lame.exe`
-  in `resources/backend/`. LAME dynamically links this decoder; Silverdaw's
+- **Source**: <https://www.mpg123.de/download/mpg123-1.34.1.tar.bz2>
+- **Notice**: The RareWares LAME 4.1 x64 executable statically links
+  libmpg123 1.34.1. Silverdaw redistributes the executable unchanged. Its
   backend invokes LAME as a child process and does not link libmpg123.
   The upstream copyright notices and licence text are included verbatim in
   `licenses/mpg123-COPYING.txt`, from the source archive's `COPYING` file.
@@ -212,16 +211,18 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   These runtimes are not downloaded on first use. Model weights are downloaded
   separately as described below.
 
-### Windows ML (optional Windows component) — © Microsoft
+### Windows ML Runtime — © Microsoft
 
-- **Licence**: Microsoft Windows ML Runtime software licence terms, in
-  `winml_sdk-src/license.txt` under the build's `_deps` directory. See also
-  `ThirdPartyNotices.txt` there and the [provider-specific terms](https://learn.microsoft.com/en-us/windows/ai/new-windows-ml/supported-execution-providers).
-- **Use**: The MSVC GPU build uses the catalogue C declarations from
-  `Microsoft.Windows.AI.MachineLearning` 2.5.103 at compile time. Silverdaw
-  does not redistribute this package, the Windows App Runtime framework or
-  vendor providers. It can use an installed Windows framework and ask Windows
-  to install a compatible provider at the user's request.
+- **Licence**: The Microsoft Windows ML Runtime terms in
+  `backend/winml/license.txt` apply to this component, not Silverdaw.
+  Use of the runtime constitutes acceptance of those terms. Redistributors
+  must comply with section 3. See also `backend/winml/ThirdPartyNotices.txt`
+  and the [provider-specific terms](https://learn.microsoft.com/en-us/windows/ai/new-windows-ml/supported-execution-providers).
+- **Source**: [Microsoft.Windows.AI.MachineLearning 2.5.103](https://www.nuget.org/packages/Microsoft.Windows.AI.MachineLearning/2.5.103).
+- **Use**: The MSVC GPU build includes the unmodified x64 Windows ML catalogue,
+  ONNX Runtime and DirectML binaries for systems without a compatible Windows
+  App Runtime framework. The framework and vendor providers are not bundled.
+  Windows can install a compatible provider at the user's request.
 
 ## Frontend (Electron + Vue)
 

@@ -25,7 +25,14 @@ struct StemModelPass
     bool roformer;
 };
 
-void runWithStemRetry(bool usingGpu, const StemCancelFn& shouldCancel,
+struct StemOutputSlice
+{
+    Ort::Value* tensors = nullptr;
+    size_t first = 0;
+    size_t count = 0;
+};
+
+void runWithStemRetry(bool usingGpu, StemGpuFallbackState& fallback, const StemCancelFn& shouldCancel,
                       const std::function<void()>& attempt,
                       const std::function<bool(bool, const juce::String&)>& reconfigure);
 
@@ -33,7 +40,12 @@ void runWithStemRetry(bool usingGpu, const StemCancelFn& shouldCancel,
 class StemOnnxSessions
 {
 public:
-    StemOnnxSessions();
+  using ProviderSetup = decltype(&configureStemOnnxProvider);
+  explicit StemOnnxSessions(ProviderSetup setup = configureStemOnnxProvider);
+  [[nodiscard]] auto monitorJob(StemJobWatchdog* job)
+  {
+      return juce::ScopedValueSetter<StemJobWatchdog*>(watchdog, job);
+  }
     bool configure(const StemSeparationRequest& request);
     juce::String gpuProvider() const { return provider.usesGpu ? provider.name() : juce::String{}; }
     void clear() noexcept;
@@ -44,10 +56,10 @@ public:
     void invalidate(const juce::String& kind) noexcept;
 
     // Returns inference time in milliseconds, excluding model loading.
-    double run(const StemModelPass& pass, int chunk, const Ort::Value* inputs,
-               Ort::Value* outputs, size_t tensorCount);
+    double run(const StemModelPass& pass, int chunk, const Ort::Value* inputs, Ort::Value* outputs, size_t tensorCount,
+               StemOutputSlice selected = {});
 
-private:
+  private:
     using FileStamp = std::tuple<juce::uint64, juce::int64, juce::int64>;
     struct Model
     {
@@ -55,19 +67,23 @@ private:
         FileStamp graph, weights;
         bool matches(const StemModelPass& pass) const;
         bool speculative = false;
+        bool splitRhythm = false;
         std::unique_ptr<Ort::Session> session;
         std::vector<Ort::AllocatedStringPtr> names;
         std::vector<const char*> inputs, outputs;
     };
 
+    std::unique_ptr<Ort::Session> createStemSession(const StemModelPass& pass, Model& model);
     Model& load(const StemModelPass& pass, int chunk, size_t tensorCount, bool retry);
     bool trimRhythmPreload(const juce::String& jobId);
     bool configure(bool requestGpu);
     bool tryWindowsML(const StemModelPass& pass, const std::function<void()>& attempt);
 
+    const ProviderSetup setupProvider;
     Ort::Env env;
     Ort::SessionOptions options;
     StemGpuFallbackState fallback;
+    StemJobWatchdog* watchdog = nullptr;
     StemChunkTimings timings;
     bool passRetried = false;
     bool configured = false;
@@ -78,7 +94,6 @@ private:
     unsigned providerGeneration = 0;
     bool skipWindowsML = false;
 #endif
-    bool lowMemoryRetry = false;
     std::map<juce::String, Model> models;
 };
 

@@ -208,6 +208,8 @@ inline void throwIfStemCancelled(const StemCancelFn& shouldCancel)
         throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
 }
 
+class StemJobWatchdog;
+
 class StemSeparator
 {
   public:
@@ -217,18 +219,12 @@ class StemSeparator
     void preloadAsync(StemSeparationRequest request, juce::ThreadPool& pool);
     void cancelPreload(const juce::String& jobId, juce::ThreadPool& pool);
     void invalidateModelAsync(const juce::String& kind, juce::ThreadPool& pool);
-    void claimPreload(const StemSeparationRequest& request, const std::atomic<bool>& cancelFlag);
+    void claimPreload(const StemSeparationRequest& request);
 
-    // Worker only: hand over the session cache, including on an early decode failure.
-    auto acquirePreload(const StemProgressFn& report = {})
+    // Keep queued removals off the session cache until the worker finishes.
+    auto acquirePreload(const StemProgressFn& report = {}, const StemCancelFn& shouldCancel = {})
     {
-        std::unique_lock lock(preloadMutex, std::try_to_lock);
-        if (!lock.owns_lock())
-        {
-            if (report) report({"load-model", 0.0, "preload"});
-            lock.lock();
-        }
-        // A queued model removal must not destroy sessions during inference.
+        auto lock = waitForPreload(report, shouldCancel);
         return juce::ScopeGuard{[this, held = std::move(lock)] { releasePreloadedModels(); }};
     }
 
@@ -236,10 +232,9 @@ class StemSeparator
     // stems on success or throws StemSeparationError. Implementations must poll
     // `shouldCancel` and throw StemSeparationError{Cancelled, ...} when set, and
     // call `onStemReady` immediately after each stem's file is written.
-    virtual StemSeparationResult separate(const StemSeparationRequest& request,
-                                          const StemProgressFn& onProgress,
-                                          const StemReadyFn& onStemReady,
-                                          const StemCancelFn& shouldCancel) = 0;
+    virtual StemSeparationResult separate(const StemSeparationRequest& request, const StemProgressFn& onProgress,
+                                          const StemReadyFn& onStemReady, const StemCancelFn& shouldCancel,
+                                          StemJobWatchdog* watchdog = nullptr) = 0;
 
   protected:
     virtual int preloadModels(const StemSeparationRequest& /*request*/, const StemPreloadStopFn& /*stop*/) { return 0; }
@@ -247,11 +242,13 @@ class StemSeparator
     virtual void invalidateModel(const juce::String& /*kind*/) noexcept {}
 
   private:
+    std::unique_lock<std::timed_mutex> waitForPreload(const StemProgressFn& report, const StemCancelFn& shouldCancel);
     juce::String pickerJobId;
     struct PreloadSelection;
     std::shared_ptr<PreloadSelection> pickerSelection;
+    std::shared_ptr<PreloadSelection> claimedSelection;
     std::atomic<unsigned> preloadGeneration{0};
-    std::mutex preloadMutex;
+    std::timed_mutex preloadMutex;
 };
 
 // Returns the ONNX-backed separator when built with stem separation enabled,

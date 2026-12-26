@@ -33,6 +33,10 @@ const project = useProjectStore()
 const ui = useUiStore()
 const transport = useTransportStore()
 const lanes = computed(() => ui.automationLanes[track.id] ?? [])
+const laneHeaders = computed(() => lanes.value.map((lane) => {
+  const d = AUTOMATION_PARAMS[lane.paramId]
+  return { ...lane, min: d.format(d.min), max: d.format(d.max), format: d.format }
+}))
 
 function laneSelectionBorderStyle(laneIndex: number): Record<string, string> | undefined {
   if (project.selectedTrackId !== track.id) return undefined
@@ -57,19 +61,17 @@ function onLaneParamChange(fromParamId: AutomationParamId, ev: Event): void {
   select.blur()
 }
 
-function laneScale(param: AutomationParamId): { min: string; cur: string; max: string; curVal: number } {
-  const d = AUTOMATION_PARAMS[param]
+function laneValue(param: AutomationParamId): number {
   const points = track.automation?.[param]
-  const value = points && points.length >= 2
+  return points && points.length >= 2
     ? sampleBreakpoints(points, transport.positionMs)
     : trackStaticAutomationValue(track, param)
-  return { min: d.format(d.min), cur: d.format(value), max: d.format(d.max), curVal: value }
 }
 
 function nudgeLane(param: AutomationParamId, dir: 1 | -1): void {
   const d = AUTOMATION_PARAMS[param]
   const step = automationStep(param) * dir
-  const current = laneScale(param).curVal
+  const current = laneValue(param)
   const delta = (current - d.defaultValue) * (current + step - d.defaultValue) < 0
     ? d.defaultValue - current
     : step
@@ -87,7 +89,7 @@ const editValue = ref('')
 
 function startEditValue(paramId: AutomationParamId): void {
   editingParamId.value = paramId
-  editValue.value = String(Number(laneScale(paramId).curVal.toFixed(2)))
+  editValue.value = String(Number(laneValue(paramId).toFixed(2)))
 }
 
 function commitEditValue(param: AutomationParamId): void {
@@ -212,7 +214,7 @@ const HANDLE_PX = 5
 
 <template>
   <template
-    v-for="(lane, laneIndex) in lanes"
+    v-for="(lane, laneIndex) in laneHeaders"
     :key="lane.paramId"
   >
     <div
@@ -364,7 +366,7 @@ const HANDLE_PX = 5
       </div>
       <div class="flex items-start justify-between text-[9px] leading-none text-zinc-400">
         <div class="flex flex-col gap-1">
-          <span>{{ laneScale(lane.paramId).max }}</span>
+          <span>{{ lane.max }}</span>
           <input
             v-if="editingParamId === lane.paramId"
             v-model="editValue"
@@ -383,8 +385,8 @@ const HANDLE_PX = 5
             class="relative top-px cursor-text text-sky-300"
             :title="'Double-click to set the value at the playhead. ' + editHint(lane.paramId)"
             @dblclick="startEditValue(lane.paramId)"
-          >{{ laneScale(lane.paramId).cur }}</span>
-          <span class="relative top-0.5">{{ laneScale(lane.paramId).min }}</span>
+          >{{ lane.format(laneValue(lane.paramId)) }}</span>
+          <span class="relative top-0.5">{{ lane.min }}</span>
         </div>
         <div class="relative top-0.5 flex self-end gap-1">
           <button

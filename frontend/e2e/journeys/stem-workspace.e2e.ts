@@ -43,6 +43,7 @@ test('a blocked stem workspace is isolated and a later write failure stays visib
   await source.click({ button: 'right' })
   await page.getByText('Separate Stems', { exact: true }).click()
   const picker = page.getByRole('dialog', { name: 'Separate Stems' })
+  await expect(picker.getByRole('status')).toHaveText('Configured for CPU')
   const start = picker.getByRole('button', { name: 'Start', exact: true })
   const vocals = picker.getByRole('checkbox', { name: 'Vocals', exact: true })
   const cleanup = picker.getByRole('checkbox', { name: 'Remove Reverb & Echo' })

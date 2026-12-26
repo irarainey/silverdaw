@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
 @layer components {
   /* The headings and file rows share the same widths, regardless of folder depth. */
@@ -29,11 +30,14 @@
   }
 }
 
-/* Electron pins prefers-color-scheme to the saved app choice, independent of
- * Windows. Keep the same utility roles for normal, hover and focus states.
+:root.switching-theme * {
+  transition-property: none;
+}
+
+/* Follow the same app preference as the canvases, not browser media emulation.
  * Zinc 50 and white stay pale for labels on solid action colours. */
-@media (prefers-color-scheme: light) {
-  :root {
+@layer theme {
+  :root[data-theme='light'] {
     --color-zinc-950: #d2d6dd;
     --color-zinc-900: #e3e5e9;
     --color-zinc-800: #c5cbd3;
@@ -86,7 +90,9 @@
     --color-teal-900: #a5d6d2;
     --color-fuchsia-400: #852792;
   }
+}
 
+:root[data-theme='light'] {
   .dialog-card {
     box-shadow:
       0 0 0 1px rgb(24 24 27 / 18%),

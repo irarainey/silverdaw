@@ -71,7 +71,7 @@ function isSoftwareDevice(device: GpuDevice): boolean {
  * machine (the failure mode this replaces).
  */
 export function detectGpuFromInfo(info: unknown): StemGpuStatus {
-  if (!info || typeof info !== 'object') return { available: false, name: null }
+  if (!info || typeof info !== 'object') return { available: false, names: [] }
   const raw = info as RawGpuInfo
 
   const glRenderer = readString(raw.auxAttributes, 'glRenderer')
@@ -93,9 +93,9 @@ export function detectGpuFromInfo(info: unknown): StemGpuStatus {
     !anyRealHardware &&
     ((glRenderer && isSoftwareRenderer(glRenderer)) || (glVendor && isSoftwareRenderer(glVendor)))
   )
-    return { available: false, name: null }
+    return { available: false, names: [] }
   if (devices.length > 0 && devices.every(isSoftwareDevice)) {
-    return { available: false, name: null }
+    return { available: false, names: [] }
   }
 
   // A real hardware GPU is present, or detection is inconclusive (an iGPU
@@ -105,9 +105,6 @@ export function detectGpuFromInfo(info: unknown): StemGpuStatus {
     .filter((d) => !isSoftwareDevice(d))
     .map(deviceName)
     .filter((name) => name.length > 0)
-  // These are detected adapters, not a claim about the backend's selected device.
-  const name =
-    [...new Set(names)].join(', ') ||
-    (glRenderer && !isSoftwareRenderer(glRenderer) ? glRenderer : null)
-  return { available: true, name }
+  if (!names.length && glRenderer && !isSoftwareRenderer(glRenderer)) names.push(glRenderer)
+  return { available: true, names: [...new Set(names)] }
 }

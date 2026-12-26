@@ -7,6 +7,7 @@ import { useAudioDeviceStore } from '@/stores/audioDeviceStore'
 import { useMidiDeviceStore } from '@/stores/midiDeviceStore'
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import { usePreferencesForm } from '@/lib/preferences/usePreferencesForm'
+import { useStemProviderDraft } from '@/lib/stems/stemProviderStatus'
 import { log } from '@/lib/log'
 import PreferencesAudioTab from './PreferencesAudioTab.vue'
 import PreferencesMidiTab from './PreferencesMidiTab.vue'
@@ -89,6 +90,7 @@ const {
   save
 } = usePreferencesForm()
 
+const setPendingProvider = useStemProviderDraft(useGpuForStems, gpuProvider)
 const dialogEl = ref<HTMLDivElement | null>(null)
 const saving = ref(false)
 
@@ -299,6 +301,7 @@ function onMidiInputEnabled(identifier: string, enabled: boolean): void {
               v-model:bass-enhance-strength="bassEnhanceStrength"
               v-model:enhance-other="enhanceOther"
               v-model:other-enhance-strength="otherEnhanceStrength"
+              @installing="setPendingProvider"
             />
             <PreferencesDeveloperTab
               v-else

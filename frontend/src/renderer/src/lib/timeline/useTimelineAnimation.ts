@@ -4,7 +4,7 @@ import type { Application } from 'pixi.js'
 type Scene = Pick<Application, 'render'> & { ticker: Pick<Application['ticker'], 'start' | 'stop' | 'started'> }
 
 /** Pause both frame loops together, without restarting a lost or replaced WebGL context. */
-export function useTimelineAnimation(scene: () => Scene | null, paused: Readonly<Ref<boolean>>, tick: () => void): void {
+export function useTimelineAnimation(scene: () => Scene | null, paused: Readonly<Ref<boolean>>, tick: FrameRequestCallback): void {
   let suspended: Scene | null = null
   watch([scene, paused], ([app, pause], _, onCleanup) => {
     if (!app) {
@@ -21,9 +21,9 @@ export function useTimelineAnimation(scene: () => Scene | null, paused: Readonly
     }
     if (app === suspended) app.ticker.start()
     suspended = null
-    const animate = (): void => {
+    const animate = (now: number): void => {
       frame = requestAnimationFrame(animate)
-      tick()
+      tick(now)
     }
     let frame = requestAnimationFrame(animate)
     onCleanup(() => cancelAnimationFrame(frame))

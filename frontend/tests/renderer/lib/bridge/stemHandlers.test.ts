@@ -42,10 +42,19 @@ it('routes only recognised GPU providers to Preferences without changing a separ
   const name = 'OpenVINOExecutionProvider'
   const providers = [
     { name: 'AMDGPUExecutionProvider', installed: true, version: '2.1' },
-    { name, installed: false }
+    { name, installed: false },
+    { name: 'NvTensorRtRtxExecutionProvider', installed: false },
+    { name: 'WebGpuExecutionProvider', installed: false }
   ]
-  for (const payload of [{ providers }, { providers, downloading: name },
-    { providers: [{ name, installed: true }] }, { providers: [], error: 'Check again' }]) {
+  for (const payload of [{ providers }, {
+    providers, preferredProvider: 'NvTensorRtRtxExecutionProvider', preferredAdapterName: 'NVIDIA GPU'
+  }, { providers: [
+    { name, installed: false, download: 'installing' },
+    { name: 'WebGpuExecutionProvider', installed: false, download: 'installing' },
+    { name: 'AMDGPUExecutionProvider', installed: false, download: 'failed' }
+  ] },
+    { providers: [{ name, installed: true }], webGpuError: 'Check WebGPU again' },
+    { providers: [], error: 'Check again' }]) {
     const message = validateInbound({ type, payload })
     if (message?.type !== type) throw new Error('Missing provider status')
     stemBridgeHandlers.STEM_PROVIDER_STATUS(message.payload)
@@ -53,7 +62,9 @@ it('routes only recognised GPU providers to Preferences without changing a separ
   }
   expect(snapshotStemSeparationState()?.jobId).toBe('job')
   expect(validateInbound({ type, payload: { providers: [{ name: 'QNNExecutionProvider', installed: true }] } })).toBeNull()
+  expect(validateInbound({ type, payload: { providers, preferredProvider: 'WebGpuExecutionProvider' } })).toBeNull()
   expect(validateInbound({ type, payload: { providers: [{ name }] } })).toBeNull()
+  expect(validateInbound({ type, payload: { providers: [{ name, installed: true, download: 'installing' }] } })).toBeNull()
   expect(validateInbound({ type, payload: { providers: [providers[0], providers[0]] } })).toBeNull()
 })
 

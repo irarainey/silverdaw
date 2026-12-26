@@ -1,33 +1,47 @@
 # Changelog
 
-**Latest version: [2.0.0](#200)** (not yet released).
-
 ## 2.0.0
 
 ### Added
 
+- **Export Mixdown** can fade the mix to silence over the last few seconds.
 - You can switch between **Dark** and **Light** in **Preferences ▸ General ▸ Theme**.
 - In **Files**, you can detect BPM and key for selected tracks or entire
   folders without importing them.
+- You can retry failed analyses individually or by folder in **Files**.
 - Folders in **Files** show their file count and analysis progress.
+- **Files** lists subfolders it couldn't scan.
 - In **Files**, you can combine filters for BPM, key, track name, artist and
   file name.
 - The Library reuses saved BPM and key results across projects.
-- **Preferences ▸ Developer** can clear Files caches and unused temporary
-  stems, tags and cover art from unsaved projects.
-- In **Preferences ▸ Stems**, you can install and select a GPU provider for
-  stem separation.
+- Silverdaw now includes the Windows ML runtime for stem separation.
+- In **Preferences ▸ Stems**, you can install and choose a compatible Windows ML
+  provider for GPU stem separation.
+- You can choose **Microsoft WebGPU** for stem separation on supported GPUs.
+- You can download multiple GPU providers at once in **Preferences ▸ Stems**.
+- You can cancel or retry AMD GPU model preparation in **Preferences ▸ Stems**.
+- **Automatic** prefers your GPU manufacturer's installed Windows ML provider
+  over DirectML.
 - In **Preferences ▸ Stems**, you can free up disk space by removing individual
   stem model downloads, including incomplete ones.
 - Silverdaw can load installed models while you choose which stems to separate.
-- The **New Project** button shows a spinner while the project opens.
+- **Preferences ▸ Developer** can clear Files caches and unused temporary
+  stems, tags and cover art from unsaved projects.
 
 ### Changed
 
-- With GPU acceleration set to **Automatic**, stem separation tries an
-  installed Windows ML provider before DirectML.
-- The **Fast** and **Balanced** presets speed up stem separation by reducing
-  the overlap between sections of audio.
+- The timeline scrolls more smoothly during playback, especially when zoomed in.
+- Scrolling through tracks and zooming the timeline need fewer redraws.
+- Off-screen track meters pause until they come back into view.
+- Pending warp indicators animate without redrawing the timeline.
+- DirectML and WebGPU stem separation use less GPU memory between models.
+- WebGPU transfers less data when separating drums and bass.
+- **Export Mixdown** now defaults to **Trim to end of last clip**.
+- **Preferences ▸ Stems** lists the recommended GPU first and highlights
+  its Windows ML provider even after installation.
+- **Separate Stems** shows the configured CPU or GPU provider before you start.
+- The **New Project** button shows a spinner while the project opens.
+- The **Fast** and **Balanced** presets separate stems faster.
 - Stem cleanup can now run on several stems at once and process the left
   and right vocal channels together.
 - Stem separation uses less memory on long recordings and when separating
@@ -41,26 +55,34 @@
   for your selection.
 - **Separating Stems** shows the audio length, elapsed time, progress for
   each stem and whether the CPU or a named GPU provider is doing the work.
-- The **Separating Stems** progress bar now moves while models load and
-  accounts for stem cleanup.
-- Cancelling stem separation stops processing sooner and keeps finished
-  stems in the library.
+- The **Separating Stems** progress bar now advances while models load.
+- Cancelling stem separation stops cleanup sooner and keeps finished
+  stems in the Library.
 - If you close Silverdaw during stem separation, it asks you to confirm
   cancellation before exiting.
 - Stem separation errors stay on screen until you dismiss them.
-- Stem separation logs show how long each step takes and the input and
-  output levels for each model.
+- Silverdaw tells you which stems it couldn't import or place on the timeline.
+- Stem separation logs now include per-chunk timings and each model's input
+  and output levels.
 - Radio buttons in **Preferences** and other dialogs now share a single
   box per group to save space.
+- MP3 import and export now use LAME 4.1.
+- Updated JUCE to 8.0.18-security and Electron to 45.8.2.
+- Audio imports and the Files browser now read tags with music-metadata 13.6.4.
 
 ### Fixed
 
-- AIFF files can be analysed and imported from **Files**.
-- **Files** shows which folders could not be scanned.
-- Failed BPM or key detection stays available to retry.
+- Imported MP3 clips and their stems no longer extend past the end of the audio.
+- Stem separation reports when DirectML or WebGPU stops responding.
+- Stem separation switches to the CPU if DirectML or WebGPU loses the GPU.
+- Silverdaw keeps your WebGPU choice if Windows can't verify the installation.
+- Installed Windows ML provider versions stay visible when you reopen **Preferences**.
+- Duplicated clips now keep **Brake** or **Backspin**.
+- Fixed AIFF imports failing in **Files**.
+- **Files** no longer replaces a saved folder listing with an incomplete scan.
 - Pending imports no longer follow you into another project.
-- Fixed crashes and silent output during stem separation on some graphics
-  cards.
+- Fixed crashes and silent output during DirectML stem separation on some
+  graphics cards.
 - If a stem model you chose with **Locate** is missing, Silverdaw uses
   the downloaded copy when available.
 - New stem tracks appear on the timeline in the order shown in
@@ -70,10 +92,9 @@
 - In older projects, new stems stay aligned with the source clip's beats.
 - Stems from trimmed clips stay in sync and inherit the source clip's
   pitch, warp and reverse settings.
-- Stem separation no longer cuts off audio at the start or end of a clip.
+- Stem separation preserves the start and end of clips when resampling.
 - If you replace an MP3, stem separation uses the new audio instead of
   the old copy.
-- Silverdaw tells you which stems it couldn't import or place on the timeline.
 - Long track names no longer cause stem files to overwrite one another.
 - Minimising Silverdaw or opening a project from File Explorer no longer
   interrupts stem separation.

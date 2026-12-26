@@ -10,6 +10,7 @@ import {
 } from './constants'
 import type { AutomationParamId, AutomationPoint } from '@shared/bridge-protocol'
 import { valueToFraction, fractionToValue } from '@/lib/automation/automationParams'
+import { breakpointBound } from '@/lib/automation/breakpoints'
 
 export const LANE_PX = AUTOMATION_LANE_HEIGHT
 
@@ -53,7 +54,11 @@ export function automationHandleAt(
 ): number {
   let nearest = -1
   let best = (2 * AUTOMATION_HANDLE_RADIUS_PX) ** 2
-  for (const [i, p] of points.entries()) {
+  const reachMs = (2 * AUTOMATION_HANDLE_RADIUS_PX * 1000) / pxPerSecond
+  const first = breakpointBound(points, timeMs - reachMs, 'lower')
+  const end = breakpointBound(points, timeMs + reachMs, 'upper')
+  for (let i = first; i < end; i++) {
+    const p = points[i]!
     const dx = (p.timeMs - timeMs) * pxPerSecond / 1000
     const dy = valueToLaneY(paramId, p.value, top, height) - worldY
     const distance = dx * dx + dy * dy
@@ -86,56 +91,58 @@ export function drawAutomationLane(
   laneHeight: number,
   headerWidth: number,
   pxPerSecond: number,
-  rightEdgePx: number,
+  leftMs: number,
+  rightMs: number,
   baselineValue: number,
   selectedIndex: number | undefined
 ): void {
-  const { top, bottom } = laneRegion(worldY, clipHeight, laneOffset, laneHeight)
+  const { top } = laneRegion(worldY, clipHeight, laneOffset, laneHeight)
+  const xAt = (ms: number): number => headerWidth + (ms / 1000) * pxPerSecond
+  const leftEdgePx = xAt(Math.max(0, leftMs))
+  const rightEdgePx = xAt(rightMs)
   // Draw every lane boundary so stacked lanes remain visually distinct.
   const chrome = new G()
   chrome
-    .moveTo(headerWidth, top)
+    .moveTo(leftEdgePx, top)
     .lineTo(rightEdgePx, top)
     .stroke({ color: theme.divider, width: 1, alpha: 0.95 })
   // Faint guide line at the parameter's resting (static FX) value, so a lane
   // with no curve reflects the live track value rather than a fixed default.
   const restY = valueToLaneY(paramId, baselineValue, top, laneHeight)
-  chrome.moveTo(headerWidth, restY).lineTo(rightEdgePx, restY).stroke({ color: theme.accent, width: 1, alpha: 0.2 })
+  chrome.moveTo(leftEdgePx, restY).lineTo(rightEdgePx, restY).stroke({ color: theme.accent, width: 1, alpha: 0.2 })
   layer.addChild(chrome)
 
-  const xAt = (ms: number): number => headerWidth + (ms / 1000) * pxPerSecond
   const curve = new G()
   layer.addChild(curve)
   if (points && points.length >= 2) {
-    curve.moveTo(headerWidth, valueToLaneY(paramId, points[0]!.value, top, laneHeight))
-    for (const p of points) {
-      curve.lineTo(xAt(p.timeMs), valueToLaneY(paramId, p.value, top, laneHeight))
+    const first = breakpointBound(points, leftMs, 'lower')
+    const end = breakpointBound(points, rightMs, 'upper')
+    const yAt = (point: AutomationPoint): number => valueToLaneY(paramId, point.value, top, laneHeight)
+    // Include the adjoining segments, even when neither endpoint is in the band.
+    const previous = points[first - 1]
+    const next = points[end]
+    curve.moveTo(previous ? xAt(previous.timeMs) : leftEdgePx, yAt(previous ?? points[0]!))
+    const handles = new G()
+    for (let i = first; i < end; i++) {
+      const p = points[i]!
+      const x = xAt(p.timeMs)
+      const y = yAt(p)
+      curve.lineTo(x, y)
+      if (i !== selectedIndex) handles.circle(x, y, AUTOMATION_HANDLE_RADIUS_PX)
     }
-    curve.lineTo(
-      rightEdgePx,
-      valueToLaneY(paramId, points[points.length - 1]!.value, top, laneHeight)
-    )
+    curve.lineTo(next ? xAt(next.timeMs) : rightEdgePx, yAt(next ?? points[points.length - 1]!))
     curve.stroke({ color: theme.accent, width: 2, alpha: 0.95 })
-    for (const [i, p] of points.entries()) {
-      if (i === selectedIndex) continue
-      const h = new G()
-      h.circle(
-        xAt(p.timeMs),
-        valueToLaneY(paramId, p.value, top, laneHeight),
-        AUTOMATION_HANDLE_RADIUS_PX
-      ).fill(theme.handle)
-      layer.addChild(h)
-    }
-    const selected = selectedIndex === undefined ? undefined : points[selectedIndex]
+    layer.addChild(handles.fill(theme.handle))
+    const selected = selectedIndex !== undefined && selectedIndex >= first && selectedIndex < end
+      ? points[selectedIndex] : undefined
     if (selected) {
       const h = new G()
-      h.circle(xAt(selected.timeMs), valueToLaneY(paramId, selected.value, top, laneHeight),
+      h.circle(xAt(selected.timeMs), yAt(selected),
         AUTOMATION_HANDLE_RADIUS_PX + 1).fill(theme.selectedHandle)
         .stroke({ color: theme.handle, width: 1.5 })
       layer.addChild(h)
     }
   } else {
-    curve.moveTo(headerWidth, restY).lineTo(rightEdgePx, restY).stroke({ color: theme.accent, width: 1.5, alpha: 0.5 })
+    curve.moveTo(leftEdgePx, restY).lineTo(rightEdgePx, restY).stroke({ color: theme.accent, width: 1.5, alpha: 0.5 })
   }
-  void bottom
 }

@@ -3,6 +3,9 @@
 #include <functional>
 #include <juce_core/juce_core.h>
 #include <onnxruntime_cxx_api.h>
+#ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+#include "GpuRoformerGraph.h"
+#endif
 
 namespace silverdaw
 {
@@ -20,15 +23,19 @@ struct StemOnnxProvider
     bool unifiedMemory = false;
     std::function<juce::String()> memorySample;
     juce::String windowsML;
-    std::function<StemGpuHeadroom()> sharedHeadroom;
+    juce::String cacheDevice;
+    std::function<StemGpuHeadroom()> memoryHeadroom;
 
-    bool isOpenVino() const { return windowsML == "OpenVINOExecutionProvider"; }
+#ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+    std::optional<stems::RoformerGpu> roformerRewrite(stems::RoformerPack pack) const;
+#endif
     bool isDirectML() const noexcept { return usesGpu && windowsML.isEmpty(); }
-    bool singleGpuModel(bool directMLMemoryRetry) const noexcept
+    bool isWebGpu() const noexcept;
+    bool releaseAfterPass() const noexcept
     {
-        return (usesGpu && unifiedMemory) || (isDirectML() && directMLMemoryRetry);
+        return isDirectML() || isWebGpu() || (usesGpu && unifiedMemory);
     }
-    bool canPreloadRhythm(bool directMLMemoryRetry) const;
+    bool canPreloadRhythm() const;
     juce::String name() const { return windowsML.isNotEmpty() ? windowsML : juce::String(usesGpu ? "directml" : "cpu"); }
 };
 

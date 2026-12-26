@@ -209,8 +209,9 @@ export const useUiStore = defineStore('ui', {
     async hydrate(): Promise<void> {
       if (this.hydrated) return
       try {
+        const initialTheme = this.theme
         const saved = await window.silverdaw.getUiPreferences()
-        this.theme = saved.theme ?? DEFAULT_THEME
+        if (this.theme === initialTheme) this.theme = saved.theme ?? DEFAULT_THEME
         this.trackHeaderWidth = clampTrackHeaderWidth(saved.trackHeaderWidth)
         this.libraryPanelHeight = clampLibraryHeight(saved.libraryPanelHeight)
         this.followPlayback =
@@ -263,7 +264,7 @@ export const useUiStore = defineStore('ui', {
     setTheme(theme: AppTheme): void {
       if (this.theme === theme) return
       this.theme = theme
-      // Native controls and CSS follow Electron's theme, not the resize debounce.
+      // Keep Electron's native controls in sync without waiting for the resize debounce.
       window.silverdaw.setUiPreferences({ theme })
     },
 

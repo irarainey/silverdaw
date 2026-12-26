@@ -4,6 +4,7 @@ import { app, ipcMain, type BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs'
 import { IPC } from '../../shared/ipc-channels'
+import { WEBGPU_PROVIDER } from '../../shared/bridge/stemProviders'
 import { logMain } from '../log'
 import type {
   EnsureStemModelResult,
@@ -21,10 +22,12 @@ import { ModelStore, ModelDownloadError } from '../stems/modelStore'
 import { detectGpuFromInfo } from '../stems/gpuDetect'
 import { sanitiseStemModelDir, getManagedModelsRoot } from '../preferences'
 import type { PrefsService } from '../prefsService'
+import type { StemModelPreparation } from '../stems/stemModelPreparation'
 
 export interface StemHandlersContext {
   getMainWindow(): BrowserWindow | null
   prefs: PrefsService
+  preparation?: StemModelPreparation
 }
 
 // One-time, best-effort move of app-managed model downloads from the legacy
@@ -107,6 +110,7 @@ function registerModel(
 ) {
   const { prefs } = ctx
   const managed = new ModelStore({ manifest, modelDir: join(root, manifest.id) })
+  const graphs = manifest.files.map(file => file.fileName).filter(name => name.endsWith('.onnx'))
   const override = (): string | undefined => sanitiseStemModelDir(prefs.get().paths[pathKey])
   let download: { controller: AbortController; settled: Promise<void> } | null = null
   let changing = false
@@ -211,6 +215,7 @@ function registerModel(
       if (located && !(await managed.removableBytesBeside(located))) {
         return { ok: false, error: 'Silverdaw cannot remove a model you located.' }
       }
+      await ctx.preparation?.remove(graphs)
       await ModelStore.removeDownload(root, manifest)
       return { ok: true }
     } catch (err) {
@@ -222,7 +227,11 @@ function registerModel(
   })
 
   const effectiveDir = async (): Promise<string> => (await resolveModel()).store.directory
-  return { getInfo, effectiveDir, corePath, remove }
+  const installedGraphs = async (): Promise<string[]> => {
+    const { store, state } = await resolveModel()
+    return state.installed ? graphs.map(name => join(store.directory, name)) : []
+  }
+  return { getInfo, effectiveDir, corePath, remove, installedGraphs }
 }
 
 export function registerStemHandlers(ctx: StemHandlersContext): void {
@@ -256,6 +265,19 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
     })
   } satisfies Record<StemModelKind, ReturnType<typeof registerModel>>
 
+  ipcMain.handle(channels.prepareModels, async () => {
+    const { preparation } = ctx
+    const { useGpu, gpuProvider } = ctx.prefs.get().stems
+    if (!preparation) return false
+    if (!useGpu || gpuProvider === 'directml' || gpuProvider === WEBGPU_PROVIDER) {
+      preparation.stop()
+      return true
+    }
+    return preparation.prepareInstalled(gpuProvider, Promise.all(
+      Object.values(models).map(model => model.installedGraphs())
+    ))
+  })
+  ipcMain.on(channels.cancelPreparation, () => ctx.preparation?.stop())
   ipcMain.handle(channels.removeModel, async (_evt, kind: unknown): Promise<RemoveStemModelResult> => {
     if (kind !== 'htdemucs' && kind !== 'vocalPack' && kind !== 'rhythmPack') {
       return { ok: false, error: 'Unknown separation model.' }
@@ -282,13 +304,13 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
       logMain(
         'INFO ',
         'stems',
-        `GPU probe: available=${status.available} name=${status.name ?? '-'} count=${Array.isArray(devices) ? devices.length : 0} ` +
+        `GPU probe: available=${status.available} name=${status.names.join(', ') || '-'} count=${Array.isArray(devices) ? devices.length : 0} ` +
           `durationMs=${(performance.now() - started).toFixed(1)} devices=${JSON.stringify(devices ?? [])}`
       )
       return status
     } catch (err) {
       logMain('WARN ', 'stems', `GPU probe failed durationMs=${(performance.now() - started).toFixed(1)}`, err)
-      return { available: false, name: null }
+      return { available: false, names: [] }
     }
   })
 }

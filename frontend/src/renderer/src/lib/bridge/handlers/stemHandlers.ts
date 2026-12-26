@@ -17,7 +17,7 @@ import { createTracksFromStems, createTrackFromStem, finishPublishedStems, forge
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import { log } from '@/lib/log'
 import type { BridgeInboundHandlers } from '@/lib/bridge/handlerTypes'
-import { stemProviderStatus } from '@/lib/stems/stemProviderStatus'
+import { handleStemProviderStatus } from '@/lib/stems/stemModelPreparation'
 
 const FINALISING_PAINT_TIMEOUT_MS = 100
 
@@ -39,9 +39,7 @@ function nextPaint(): Promise<void> {
 export const stemBridgeHandlers: BridgeInboundHandlers<
   'STEM_PROVIDER_STATUS' | 'STEM_PROGRESS' | 'STEM_PARTIAL' | 'STEM_READY' | 'STEM_FAILED'
 > = {
-  STEM_PROVIDER_STATUS: (payload) => {
-    stemProviderStatus.value = payload
-  },
+  STEM_PROVIDER_STATUS: handleStemProviderStatus,
 
   STEM_PROGRESS: (payload) => {
     applyStemProgress(payload)

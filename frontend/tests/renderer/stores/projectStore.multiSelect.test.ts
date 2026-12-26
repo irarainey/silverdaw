@@ -209,11 +209,21 @@ describe('projectStore — multi-clip selection', () => {
     const project = useProjectStore()
     const track = project.addTrack()
     const [a, b] = addClips(project, track, 2)
+    project.setClipBrake(a!, true)
+    project.setClipBackspin(b!, true)
     project.selectClip(a!)
     project.toggleClipSelection(b!)
     const before = Object.keys(project.clips).length
 
+    sendMock.mockClear()
     project.duplicateSelectedClips()
+    const [first, second] = [...project.selectedClipIds]
+    expect(project.clips[first!]!.brake).toBe(true)
+    expect(project.clips[second!]!.backspin).toBe(true)
+    expect(sendMock.mock.calls[0]).toEqual(['EDIT_GROUP_BEGIN', { label: 'Duplicate clips' }])
+    expect(sendMock).toHaveBeenCalledWith('CLIP_SET_BRAKE', { clipId: first, on: true })
+    expect(sendMock).toHaveBeenCalledWith('CLIP_SET_BACKSPIN', { clipId: second, on: true })
+    expect(sendMock.mock.calls.at(-1)).toEqual(['EDIT_GROUP_END'])
     expect(Object.keys(project.clips).length).toBe(before + 2)
     // The new copies become the selection.
     expect(project.selectedClipCount).toBe(2)

@@ -30,6 +30,7 @@ export interface TimelineQueriesContext {
   maxScrollX: ComputedRef<number>
   geometry: GridGeometry
   getClipHitRegions: () => readonly ClipHitRegion[]
+  getDisplayPositionMs?: () => number
 }
 
 export function createTimelineQueries(ctx: TimelineQueriesContext) {
@@ -190,8 +191,7 @@ export function createTimelineQueries(ctx: TimelineQueriesContext) {
    * True when the pointer sits within a few px of the playhead line, so the
    * timeline can show a grab cursor signalling it can be dragged. The playhead
    * spans the ruler and the track area; x is compared in viewport space against
-   * the playhead's on-screen position. Uses the transport position (the drawn
-   * value while paused, the common hover-drag case).
+   * the playhead's on-screen position, including visual playback smoothing.
    */
   function hitTestPlayhead(clientX: number, clientY: number): boolean {
     const a = app.value
@@ -204,7 +204,7 @@ export function createTimelineQueries(ctx: TimelineQueriesContext) {
     if (y < 0 || y > a.renderer.screen.height) return false
     const viewportX =
       geometry.headerWidth() +
-      (transport.positionMs / 1000) * geometry.pxPerSecond.value -
+      ((ctx.getDisplayPositionMs?.() ?? transport.positionMs) / 1000) * geometry.pxPerSecond.value -
       scrollX.value
     const hitHalfWidth = 5
     return Math.abs(x - viewportX) <= hitHalfWidth

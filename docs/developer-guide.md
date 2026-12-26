@@ -442,8 +442,16 @@ Silverdaw currently supports the core arrangement workflow:
   loudness analysis with optional two-pass normalisation to a target LUFS with
   true-peak ceiling. A **Start from bar** field renders only from a chosen bar
   onward (the displayed bar number, defaulting to `1`); earlier bars are skipped
-  from the output. Dialog choices (format, sample rate, bit depth or MP3 bitrate,
-  dither, length, tail, loudness mode and target, tags, output path) are
+  from the output. **End time** defaults to **Trim to end of last clip**
+  unless the project has a saved **Fixed time** choice.
+  **Fade out** fades the final stereo mix to silence over
+  a positive number of seconds, including fractions. It ends at the last
+  audible clip, the fixed endpoint or the end of the selected range. The
+  fade cannot exceed the export range or the final audible clip's duration
+  after trimming and warping. It disables **Tail** without
+  discarding its value and runs before loudness analysis and normalisation.
+  Dialog choices (format, sample rate, bit depth or MP3 bitrate,
+  dither, length, tail, fade, loudness mode and target, tags, output path) are
   persisted at the *project* level via `PROJECT_SET_EXPORT_SETTINGS`, while the
   start bar persists separately as `PROJECT.mixdownStartBar`
   (`PROJECT_SET_MIXDOWN_START_BAR`), so a reopened project remembers how it was
@@ -764,7 +772,7 @@ The two export modes share one render slot and cancellation path:
 
 | Renderer → backend | Backend → renderer |
 | --- | --- |
-| `MIXDOWN_START` specifies the output file, encoding, length and optional loudness settings. | `MIXDOWN_DONE { filePath, durationMs, warning?, loudness? }` identifies the finished file. |
+| `MIXDOWN_START` specifies the output file, encoding, length, optional `fadeOutSeconds` instead of `tailSeconds`, and loudness settings. | `MIXDOWN_DONE { filePath, durationMs, warning?, loudness? }` identifies the finished file. |
 | `TRACK_EXPORT_START` specifies selected track IDs mapped to display names (`trackLabels`), encoding, tail, `includeEffects` and optional `outputFolder`. | `TRACK_EXPORT_READY { folder, trackCount }` identifies the completed batch, not each file. |
 | `MIXDOWN_CANCEL` cancels either render. | Both send `MIXDOWN_PROGRESS { percent, stage, track? }` and use `MIXDOWN_FAILED { code, error }` for failure or cancellation (`code: "cancelled"`). |
 
@@ -3023,8 +3031,11 @@ For setup, see [Stem separation models](../README.md#stem-separation-models).
 For the build switches and bundled files, see the
 [development plan](development-plan.md#6-stem-separation).
 
-**Separate Stems** opens with nothing selected. **Start** requires at least
-one part. The renderer uses `requiredModelKinds` in
+**Separate Stems** opens with nothing selected. The header shows the configured
+CPU or GPU provider. **Automatic** shows the preferred installed provider or
+DirectML once the catalogue is available. The progress dialog reports the
+actual provider, including any fallback. **Start** requires at least one part.
+The renderer uses `requiredModelKinds` in
 [`stemSeparationFlow.ts`](../frontend/src/renderer/src/lib/stems/stemSeparationFlow.ts)
 to combine the following requirements and prompt only for missing models:
 
@@ -3071,16 +3082,18 @@ located and managed folders are the same, removal is unavailable.
 **Preferences ▸ Stems ▸ Preload models when choosing stems** is on by default
 (`stems.preloadModels`). Opening the picker sends `STEM_PRELOAD` for installed
 packs only, or for the vocal specialist when the backup is forced. A worker
-creates ONNX sessions without running inference. On a shared-memory GPU it
-can preload rhythm alongside vocals if Windows reports at least 8 GiB each
-of available RAM and commit and 4 GiB of unused local GPU budget. The worker
-rechecks after loading rhythm and before each vocal inference. If headroom
-falls it releases the speculative rhythm session. Unknown budgets and
-low-memory retries keep the one-model limit.
+creates ONNX sessions without running inference. DirectML preloads only one
+model, preferring vocals when both packs are present. WebGPU on any adapter
+and other Windows ML providers on shared-memory GPUs can preload rhythm
+alongside vocals if Windows reports
+at least 8 GiB each of available RAM and commit and 4 GiB of unused local
+GPU budget. The worker rechecks after loading rhythm and before each vocal
+inference. If headroom falls it releases the speculative rhythm session.
+Unknown budgets keep these providers to one model at a time.
 
 **Start** checks for missing models. Once the worker receives the job,
 it won't start another preload. If a model the job needs is still loading,
-the dialog shows **Finishing model preload…**.
+the dialog shows **Waiting for models to load…**.
 The job reuses matching sessions and loads any remaining models when it
 needs them. An in-flight load that the job doesn't need gets a cancellation
 request. Closing the picker or opening a download prompt sends
@@ -3147,13 +3160,24 @@ placed stems. Playback or closing the dialog resumes continuous animation.
 **Separating Stems** shows the trimmed clip length or full library item
 length, elapsed time since preparation began, and the processor in use.
 The CPU/GPU badge follows the engine, not the saved preference. A GPU
-retry or a switch to CPU appears as a notice. The dialog stays open during
+retry shows a footer notice. On CPU fallback, the badge turns amber and
+its tooltip explains the change. The dialog stays open during
 **Adding stems…** until imports and placement requests settle.
 
 `STEM_SEPARATE_CANCEL` asks the worker to stop. Source reads, resampling,
 cleanup and WAV writes check for cancellation between blocks. During ONNX
 inference, `runCancellable()` checks every 50 ms and calls `SetTerminate()`
-on cancellation. The current operator can take longer to return.
+on cancellation. The current operator can take longer to return. The preload
+wait also checks for cancellation every 50 ms. If a driver blocks, a watchdog
+reports cancellation after a two-second grace period. Model loading and
+each DirectML or WebGPU inference attempt have separate 90-second deadlines.
+Other providers have no inference deadline. A timeout requests
+cancellation and reports failure without waiting for the driver. The worker
+retains its sessions until it returns. Late results are discarded, and the
+engine rejects overlapping jobs. If DirectML inference times out, subsequent
+jobs bypass DirectML for the rest of the engine process. A WebGPU timeout
+blocks all GPU retries for that process because another provider may select
+the same adapter.
 
 Closing the app during active processing asks for confirmation. During
 **Adding stems…**, cancellation is disabled. The renderer waits for the
@@ -3216,26 +3240,75 @@ another decoded copy.
 ### Stem GPU providers
 
 The CPU is the default (`stems.useGpu` off). With GPU acceleration on,
-**Automatic** prefers an installed Windows ML provider, then DirectML,
-then CPU. Choosing a specific Windows ML provider tries only that provider
-before DirectML and CPU. Choosing **DirectML** bypasses Windows ML provider
-selection. A retry changes the provider or its settings, not the model.
+**Automatic** prefers an installed GPU manufacturer's Windows ML provider
+and otherwise uses DirectML. On hybrid systems it follows the first hardware
+Direct3D 12 adapter in Windows' high-performance order, not the order of
+the detected names in Preferences. If that vendor's provider isn't installed,
+Automatic uses DirectML rather than another GPU's provider. Other compatible
+providers remain available for manual selection.
+Choosing **DirectML** bypasses Windows ML. If the
+Windows ML catalogue confirms a saved provider is no longer installed,
+Silverdaw resets the choice to **Automatic** before preparing models
+and shows a one-time notification naming the missing provider.
+A failed catalogue check doesn't change the preference. If an installed
+provider can't load a model, separation doesn't start on another provider.
+An inference retry changes the provider or its settings, not the model.
 
-The MSVC GPU build can load ONNX Runtime and the Windows ML catalogue
-from the same compatible x64 Windows App Runtime 2 framework installed by
-Windows or the Store. Its ONNX Runtime can be newer than the bundled 1.24.4
-ABI. If the framework is absent or incompatible, the bundled ONNX Runtime
-and `DirectML.dll` still support offline CPU and GPU use on Windows 10.
+**Microsoft WebGPU** is an explicit alternative on any hardware Direct3D 12
+adapter where Windows ML offers it. It doesn't need the AMD compilation
+worker. Installing it does not change **Automatic**.
+Windows ML 2.5 can list WebGPU as uncertified with an empty package family.
+Silverdaw checks the installed Microsoft Store or inbox package
+`Microsoft.WinML.ONNX.WebGPU.EP.2_8wekyb3d8bbwe` and requires the provider
+library to be inside it before registration. If package verification and the
+catalogue disagree, `STEM_PROVIDER_STATUS.webGpuError` keeps the saved WebGPU
+choice without offering the unverified provider or blocking other providers.
+An unavailable catalogue or adapter list sets `error` for the whole query.
+
+For **AMD GPU**, Silverdaw checks installed models at startup, after a model
+download or location change, after provider installation and when saving a
+GPU choice. The first local compile can take several minutes. **Start** and
+picker preloading wait for preparation. **Preferences ▸ Stems** shows the
+status and lets the user cancel or retry. A download started from the picker
+continues to separation only after preparation succeeds.
+
+Electron runs `--prepare-stem-model` in a separate backend process for each
+graph, one at a time. A fresh `--verify-stem-model` process must load the
+model with GPU assignments and unchanged, non-empty `.mxr` files before
+marking the cache ready. Each compile has a 20-minute limit and verification
+has a 30-second limit. Cancelling stops the worker, not the audio engine.
+The cache under `userData\stem-gpu-cache` is specific to the graph, external
+weights, GPU, driver, provider and ONNX Runtime. Changes to those inputs or
+removing the cache can require recompilation.
+
+The MSVC GPU build prefers a compatible x64 Windows App Runtime 2 installed
+by Windows or the Store. If it cannot load that framework, Windows 10
+1903 and later can use the self-contained `winml` directory beside the
+backend. It holds the Windows ML catalogue, ONNX Runtime 1.28.3 and its
+matching DirectML DLL. The backend selects one runtime per process before
+ONNX caches its API. Windows 10 1809 and machines without a usable Windows
+ML runtime retain the separate ONNX Runtime 1.24.4 and DirectML fallback
+beside the executable. Neither path bundles vendor GPU providers.
 
 With a GPU available and the engine connected, **Preferences ▸ Stems**
 sends `STEM_PROVIDER_QUERY`. `STEM_PROVIDER_STATUS`
-lists certified providers matching a hardware adapter, installed first in
-automatic selection order (NVIDIA TensorRT RTX, AMD GPU, Intel OpenVINO).
-It includes versions when available, the current download and any error.
-Only **Install** sends `STEM_PROVIDER_INSTALL` with an offered name. The
-worker checks it against the catalogue again before asking Windows to
-install it. `STEM_PROVIDER_CANCEL` requests cancellation. Installation
-is immediate; **Save** applies the choice without removing any provider.
+lists compatible providers, installed first. Each group lists certified
+vendor providers (NVIDIA TensorRT RTX, AMD GPU, Intel OpenVINO), followed by
+Microsoft WebGPU when available. On hybrid systems `preferredProvider`
+identifies the preferred vendor even if Windows ML has no matching download.
+Preferences puts the adapter matching `preferredAdapterName` first and
+keeps the matching Windows ML provider marked **Recommended** before and
+after installation, independently of the saved choice.
+Each row includes the version when available and a `download` state while
+installing or after a failure. If a refresh omits the version, the engine
+keeps the last reported version for the same installed package.
+**Install** sends `STEM_PROVIDER_INSTALL`
+with an offered name. Each worker checks the catalogue again before asking
+Windows to install it. Providers can download concurrently, once per name.
+`STEM_PROVIDER_CANCEL` targets only the named download. The last provider
+requested is selected in the open form when it finishes unless the user
+changed their choice. **Save** applies the choice. **Cancel** keeps downloads
+and the previous setting, so **Automatic** can still use a new vendor provider.
 Disabling acceleration disables provider selection and installation without
 forgetting the selection. An active download can still be cancelled.
 
@@ -3251,10 +3324,16 @@ a GPU device, not a CPU or NPU, and logs the vendor and device IDs, assigned
 node counts and partitions. Check the **backend** process's GPU engines;
 OpenVINO work can appear on Compute instead of 3D. For OpenVINO, Silverdaw
 requests one low-priority GPU stream with kernel reuse to leave room for
-desktop rendering. A Windows ML provider failure, no assigned GPU nodes
-or non-finite output triggers a retry via DirectML if available, otherwise
+desktop rendering. Once a model is loaded, a Windows ML inference failure
+or non-finite output can trigger a retry via DirectML if available, otherwise
 on CPU. Installing or switching providers invalidates cached GPU settings
 at the next configuration, not mid-inference.
+
+WebGPU requests `NCHW` so ONNX Runtime reports GPU assignments for both
+models. The original rhythm model's two 62-way splits and five joins exceed
+the per-shader storage buffer limit on some GPUs. `forceCpuNodeNames` runs
+those operations on the CPU where present. Recheck the node names and GPU
+assignments when replacing the rhythm model.
 
 The Preferences ▸ Stems toggle is enabled unless a GPU probe
 positively reports software-only rendering (`detectGpuFromInfo`). An integrated
@@ -3284,14 +3363,19 @@ Recovery happens before synthesis or overlap-add, so a failed load or run
 retries only the current chunk with the same input. Completed chunks, vocal
 subtraction, cleanup and published stems are not repeated.
 
-On a DirectML memory error, the backend drops all sessions and provider options
-and retries once with a fresh DirectML provider. It disables CPU arena
-caching for that provider's CPU operators and releases each model after its
-last chunk. On unified-memory GPUs, Windows ML and DirectML release each
-model after its last chunk even before a failure. The engine checks memory
-architecture through Direct3D 12 and keeps the one-model limit if it cannot
-identify the adapter or its memory type. The [preload budget](#model-preloading)
-permits a second session in memory, not two concurrent inference passes.
+DirectML keeps one model loaded at a time on both dedicated and shared-memory
+GPUs. DirectML and WebGPU release the session after the last chunk of each
+pass. Other Windows ML providers also release each completed session on
+shared-memory GPUs or when Direct3D 12 cannot identify the memory
+architecture. The Windows ML
+[preload budget](#model-preloading) permits a second session in memory, not
+two concurrent inference passes.
+
+On a DirectML memory error, the backend drops all sessions and provider
+options. It retries once with a fresh DirectML provider and disables arena
+caching for that provider's CPU operators. If the first failure occurred
+during preload, the next load uses those settings. Another memory error in
+that mode disables DirectML for the rest of the process.
 
 Every input and output tensor is checked for non-finite values. Invalid
 input fails before inference rather than retrying the same corrupt input. A
@@ -3299,10 +3383,11 @@ successful GPU call can still return invalid numbers, which would otherwise
 spread from the vocal estimate into the rhythm input and residual. Silence is
 valid. Invalid CPU output fails the job.
 
-DirectML device loss or non-finite DirectML output sends the chunk to the CPU.
-If the low-memory retry also fails with a recoverable error, the same chunk
-runs on CPU. DirectML stays disabled for the rest of the process, including
-later jobs. A newly selected or installed Windows ML provider can still run.
+If DirectML or WebGPU loses the device during preload or separation, the
+engine uses the CPU for the affected chunk and all later jobs until restart.
+Non-finite DirectML output or a repeated memory failure also sends the
+chunk to the CPU but disables only DirectML. In those cases a newly selected
+or installed Windows ML provider can still run.
 Cancellation, invalid models and unrelated errors don't trigger a DirectML
 memory retry.
 
@@ -3340,7 +3425,7 @@ They disable idle thread spinning so workers sleep while waiting for work.
 
 ### GPU graph optimisations
 
-DirectML and OpenVINO use provider-specific
+DirectML, OpenVINO, AMD GPU and NVIDIA TensorRT RTX use provider-specific
 [graph optimisations](../backend/src/stems/GpuRoformerGraph.cpp)
 at session creation, including preload. The engine converts the pinned
 Mel-Band graph from ONNX opset 23 to 21 in memory.
@@ -3349,14 +3434,36 @@ The 96 `RMSNormalization` nodes use equivalent FP32 operations with the
 original last-axis reduction, epsilon and learned scales. The external weights
 still load from the model folder. Neither file is rewritten.
 
-OpenVINO uses standard attention operations on the original four-dimensional
-tensors and tanh-approximated `Gelu` instead of the Microsoft extensions.
-This lets the GPU compile the vocal network as one partition. The rhythm
-graph floors L2 denominators at the smallest normal FP16 number (2⁻¹⁴)
+OpenVINO, AMD GPU and TensorRT RTX use standard attention operations on the
+four-dimensional vocal tensors and tanh-approximated `Gelu` instead of the
+Microsoft extensions. This lets OpenVINO compile the vocal network as one
+partition and avoids the `FastGelu` plugin TensorRT RTX could not find.
+TensorRT RTX loads the original rhythm graph. On OpenVINO and AMD GPU the
+rhythm graph floors L2 denominators at the smallest normal FP16 number (2⁻¹⁴)
 instead of 1e-12. This keeps the reciprocal finite for quiet bands after
 vocal subtraction. It can slightly change the output near silence.
-Unverified packs or rejected conversions go to DirectML rather than compiling
-the high-memory original vocal graph with OpenVINO.
+If one of these vendor providers rejects the rewritten graph, loading fails rather
+than silently switching providers.
+
+WebGPU uses the original vocal graph. For the verified rhythm export it keeps
+only the drums and bass inputs of `/Concat_17`, removes the other two mask
+branches and their weights, and adjusts the three downstream reshape sizes.
+The session exposes a real and imaginary pair per stem. Each window returns
+only the requested pairs (about 12.5 MiB per stem instead of 50 MiB for all
+four). An unknown revision or a rejected conversion uses the original
+four-stem graph. CPU retries always use the original graph and buffers.
+
+AMD compilation, cache verification and separation use the same in-memory
+rewrite. Only AMD replaces the vocal output's broadcast weights with a
+paired gather and mean. A bin with one prediction uses it twice. The final
+FP16 rounding and FP32 output casts are unchanged. The vocal cache has its
+own revision so this change does not invalidate the rhythm cache.
+Backup models still load from disk unchanged. With diagnostic logging enabled,
+`stem-preparation/backend.log` in the session folder records graph conversion,
+AMD session creation and GPU partition counts for compilation and verification.
+For a failed worker, `main.log` also records the model, phase, exit status
+and the last 16,384 characters of standard error under `stem-worker`. MIGraphX can
+write the underlying error there before ONNX reports a generic failure.
 
 On DirectML the largest temporal attention calculations run in four groups
 of independent bands for vocals or independent heads for rhythm. Each group
@@ -3433,8 +3540,9 @@ infinities, the first invalid index (zero-based) and the peak and RMS of
 finite values. They don't include the tensor contents.
 
 `gpu-sample` records RAM and commit headroom before and after successful
-GPU inference and roughly every 500 ms during the call. DirectML can also
-report DXGI usage and budget. On unified memory, local usage can be shared
+GPU inference and roughly every 500 ms during the call. DirectML and Windows
+ML can also report DXGI usage and budget for an identified adapter. On
+unified memory, local usage can be shared
 system RAM. Samples can miss brief peaks.
 
 Compare those timings with `frame-gap` entries in `renderer.log`. The job
@@ -3461,11 +3569,9 @@ them, discarding up to a twentieth of a second that was quietly accepted as a
 at the same speed (about 330 ms for a five-minute track), and it was already
 shipped for MP3 export.
 
-The current bundle is LAME 4.0 with mpg123 1.33.7. Its sibling
-`libmpg123-0.dll` is required for both import and export. Decode-cache generation
-4 lazily replaces output from the previous decoder without changing saved
-project or preference fields. The earlier speed observation is not a benchmark
-of this new bundle.
+The standalone LAME 4.1 executable includes mpg123 1.34.1 for decoding.
+It reuses generation 4 of the decode cache from LAME 4.0. The earlier speed
+observation is not a benchmark of this bundle.
 
 Two consequences worth knowing:
 
@@ -3478,7 +3584,7 @@ Two consequences worth knowing:
   still runs, so this can only add coverage. The chosen decoder is recorded in
   the `decodedcache` log line for each file.
 
-Both `lame.exe` and `libmpg123-0.dll` are required at configure time
+The standalone `lame.exe` is required at configure time
 (see *Continuous integration*).
 
 Decoding is validated by reading the result back with `WavAudioFormat` directly
@@ -5699,13 +5805,28 @@ parent-level visibility gates. Their component code is requested only when the
 corresponding dialog or progress state becomes active, keeping it out of the
 initial renderer module graph.
 
-The timeline canvas is PixiJS. World-space content is built only for the visible
-rows and a horizontal viewport band with overscan, not the whole arrangement.
-Horizontal scrolling and playback auto-follow translate the existing layers
-in O(1) until `horizontalRebuildNeeded()` requests a coalesced rebuild of that
-band. Vertical scrolling rebuilds the visible rows. Content changes, zoom,
-peaks arrival, BPM, project length and header-column resize also request a
-repaint (`useTimelineRepaintWatches.ts`).
+The PixiJS timeline builds a band around the viewport with extra space on both
+axes. Scrolling and playback follow translate the existing layers until
+`scrollRebuildNeeded()` requests a rebuild. Horizontal rebuilds favour the
+direction of travel. Vertical scrolling moves the row dividers with the tracks
+while the ruler stays fixed. A jump past either margin forces an immediate
+rebuild so the next frame has no empty strip.
+
+`useTimelineZoom.ts` applies each Ctrl-wheel or pinch delta to a pending zoom
+and scroll position, preserving the pointer anchor and limits at each step.
+The redraw scheduler commits the result once before rebuilding the scene and
+its hit regions. Keyboard and menu zoom requests first apply any pending input.
+
+`waveformTiles.ts` builds meshes on clip-local column boundaries. Scrolling
+reuses overlapping tiles from the previous band without resampling or
+uploading their buffers. Any content repaint in the same frame takes precedence
+and rebuilds the geometry. Automation lanes draw the points in the band plus
+the adjoining segments. Binary searches retain both sides of equal-time steps;
+the value at the step itself is the last point at that time.
+
+`warpSpinners.ts` rotates the dots of visible pending warp badges without
+rebuilding the tracks. An `IntersectionObserver` pauses each off-screen track
+meter's animation loop. The shared level source and master meter stay active.
 
 `timeline-scene-resources.ts` separates transient layer children from retained
 clip-renderer pools. Rebuilding destroys frame-owned children and graphics
@@ -5757,10 +5878,13 @@ library changes). `drawClip` resolves the parent library item and source BPM onc
 and threads them into `drawClipHeader`, so the per-clip per-redraw cost is two
 O(1) lookups rather than four O(n) array scans.
 
-The playhead Graphics is built once (vertical line + two triangular heads at local x = 0)
-and re-positioned via `.x = viewportX` on every `requestAnimationFrame` tick. The visual
-position mirrors `transport.positionMs` directly (no client-side interpolation), so the audio
-engine's authoritative position is always what the user sees — no jumps on seek + play.
+The animation frame advances the cached playhead and follow scroll once.
+Repainting after a scroll never advances follow. `playheadPresentation.ts`
+spreads confirmed movement over display frames, at most one nominal 60 Hz
+update behind the latest engine position. It never predicts future audio.
+Seeks, loop wraps, dragging, holds and stops reset the display. Playhead hit
+testing and zoom use the displayed line, while edits and playback boundaries
+still use `transport.positionMs`.
 
 Auto-follow during playback uses a smooth catch-up:
 
@@ -5830,8 +5954,7 @@ Silverdaw is Windows-only. Developed in Visual Studio Code.
   majors may not. Ensure it is available before setup; do not install a
   separate global pnpm or change the project's pin.
 
-JUCE 8.0.17-security and IXWebSocket are fetched automatically by CMake `FetchContent`; nothing to
-install by hand.
+CMake `FetchContent` fetches JUCE 8.0.18-security and IXWebSocket automatically.
 
 CMake applies guarded Windows source patches from `backend/cmake/` to JUCE's
 buffer-preparation wait, exact-unity resampling and IXWebSocket's writer polling.
@@ -5861,7 +5984,7 @@ manual `mkdir` is required).
 
 Install Node 24 first: the helper's older Node presence/version check does not
 enforce all current package-engine requirements. It also fetches the required
-LAME executable and decoder DLL before configuring CMake.
+standalone LAME executable before configuring CMake.
 
 ```powershell
 # Interactive: prompts before each winget install
@@ -5965,13 +6088,12 @@ Previous releases' test and manual sign-offs are not evidence
 for this build.
 
 `scripts/Build-Release.ps1` is the canonical local packaging path. It expects
-the [prerequisites](#prerequisites), including the LAME runtime pair fetched
+the [prerequisites](#prerequisites), including the LAME executable fetched
 during setup, and the [signing setup](#one-time-signing-setup). It:
 
 1. Configures + builds the JUCE backend (`SilverdawBackend.exe`) in **Release**.
-2. Runs a **bundling guard** that fails early if any runtime binary the backend
-   drops next to `SilverdawBackend.exe` is missing from the `extraResources`
-   allowlist in `electron-builder.yml`.
+2. Runs a **bundling guard** that checks backend runtime binaries and Windows ML
+   notices against the `extraResources` allowlist in `electron-builder.yml`.
 3. Runs a **version guard** that fails if `frontend/package.json`, the
    `project()` version in `backend/CMakeLists.txt`, and the version the built
    `SilverdawBackend.exe` actually reports are not all identical.
@@ -5982,6 +6104,11 @@ during setup, and the [signing setup](#one-time-signing-setup). It:
 6. Packages those files into the portable ZIP and Inno Setup installer.
    Setup and its uninstaller use the same signer. The script checks the final
    installer signature before moving either direct download into `dist/`.
+
+The interactive installer presents Microsoft's terms for the bundled Windows
+ML runtime separately from Silverdaw's AGPL licence. Before distribution,
+check the [Windows ML runtime terms](../THIRD_PARTY_LICENSES.md),
+including section 3's distributor and end-user requirements, for each channel.
 
 Close any app instance running from `dist/win-unpacked/` before packaging.
 The script reports its process IDs and stops the build if that output is in
@@ -6382,17 +6509,17 @@ reuse a tree configured by a different generator).
 
 Six details are worth knowing before changing it:
 
-- **The LAME runtime files are not in the repository.** Both C++ jobs run
+- **The LAME executable is not in the repository.** Both C++ jobs run
   `.github/actions/setup-lame` after checkout. They share a ZIP cache keyed
   by `scripts/Fetch-Lame.ps1`, which contains the SHA-256 pin. Each runner
   verifies the archive before extraction and checks the staged runtime.
   On a cache miss, a successful download is cached immediately. If a runner
   cannot reach RareWares after retries, it checks once more for the other
   job's cached download. A checksum mismatch fails immediately.
-  The script installs the hash-pinned LAME 4.0 bundle,
-  including `libmpg123-0.dll`; CMake requires and copies both files beside the
-  backend and test executable. The native MP3 regressions exercise the real
-  encoder and decoder, not a JUCE fallback.
+  The script installs standalone LAME 4.1 from the hash-pinned archive.
+  CMake copies it beside the backend and test executables.
+  The native MP3 regressions exercise the real encoder and decoder, not a
+  JUCE fallback.
 - **Two build trees, two generators.** The test job uses the multi-config
   Visual Studio generator; clang-tidy needs `compile_commands.json`, which only
   Ninja emits, so it configures `backend/build-release` separately and through

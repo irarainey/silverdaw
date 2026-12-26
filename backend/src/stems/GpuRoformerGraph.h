@@ -3,6 +3,7 @@
 #include <functional>
 #include <juce_core/juce_core.h>
 #include <onnxruntime_cxx_api.h>
+#include <optional>
 
 namespace silverdaw::stems
 {
@@ -12,9 +13,19 @@ enum class RoformerPack
     Rhythm
 };
 
-enum class RoformerGpu { DirectML, OpenVINO };
+enum class RoformerGpu
+{
+    DirectML,
+    OpenVINO,
+    AMD,
+    TensorRT,
+    WebGpu
+};
 
-// DirectML can retry the original file; OpenVINO must fall back to DirectML.
+// Size only identifies a candidate. The session loader verifies the full graph before rewriting.
+std::optional<RoformerPack> roformerPackCandidate(const juce::File& file);
+
+// DirectML and the optional WebGPU output projection can use the original graph.
 std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::SessionOptions& options,
                                                    const juce::File& file, RoformerPack pack, RoformerGpu gpu,
                                                    const std::function<bool()>& shouldCancel,

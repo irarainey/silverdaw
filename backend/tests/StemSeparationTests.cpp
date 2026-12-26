@@ -63,7 +63,8 @@ class FakeSeparator : public silverdaw::StemSeparator
     silverdaw::StemSeparationResult separate(const silverdaw::StemSeparationRequest& request,
                                              const silverdaw::StemProgressFn& onProgress,
                                              const silverdaw::StemReadyFn& onStemReady,
-                                             const silverdaw::StemCancelFn& shouldCancel) override
+                                             const silverdaw::StemCancelFn& shouldCancel,
+                                             silverdaw::StemJobWatchdog*) override
     {
         ++calls;
         sourceFile = request.sourceFile;

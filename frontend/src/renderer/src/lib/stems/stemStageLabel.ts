@@ -67,7 +67,8 @@ export function stemStageLabel(
   detail?: string
 ): string {
   if (!stage) return ''
-  if (stage === 'load-model' && detail === 'preload') return 'Finishing model preload…'
+  if (stage === 'load-model' && detail === 'preload') return 'Waiting for models to load…'
+  if (stage === 'load-model' && detail === 'provider') return 'Setting up stem processing…'
   if (stage === 'separate' && chunks) {
     if (chunks.completed >= chunks.total) return STAGE_LABELS.cleanup
     return `Chunks processed: ${chunks.completed}/${chunks.total}`

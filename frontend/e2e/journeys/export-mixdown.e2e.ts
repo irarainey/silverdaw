@@ -31,6 +31,7 @@ const SOURCE_SECONDS = 2
 interface WavSummary {
   readonly byteRate: number
   readonly dataBytes: number
+  readonly dataOffset: number
   readonly seconds: number
 }
 
@@ -46,17 +47,21 @@ function readWav(path: string): WavSummary {
 
   let byteRate = 0
   let dataBytes = 0
+  let dataOffset = 0
   let offset = 12
   while (offset + 8 <= buf.length) {
     const id = buf.subarray(offset, offset + 4).toString('ascii')
     const size = buf.readUInt32LE(offset + 4)
     if (id === 'fmt ') byteRate = buf.readUInt32LE(offset + 16)
-    if (id === 'data') dataBytes = size
+    if (id === 'data') {
+      dataBytes = size
+      dataOffset = offset + 8
+    }
     offset += 8 + size + (size % 2)
   }
 
   expect(byteRate).toBeGreaterThan(0)
-  return { byteRate, dataBytes, seconds: dataBytes / byteRate }
+  return { byteRate, dataBytes, dataOffset, seconds: dataBytes / byteRate }
 }
 
 test('exporting a mixdown writes a playable audio file', async ({ silverdaw }) => {
@@ -84,17 +89,45 @@ test('exporting a mixdown writes a playable audio file', async ({ silverdaw }) =
   await expect(dialog).toBeVisible()
   await dialog.getByRole('textbox').first().fill(outputPath)
 
-  // Export defaults to "Clip at duration", which renders the full 5-minute default
-  // project length regardless of content. Choosing "Trim to end of last clip" ties
-  // the artefact's length to the clip, which is what makes the duration assertion
-  // below mean something rather than just restating a default.
-  await dialog.getByRole('radio', { name: 'Trim to end of last clip' }).check()
+  const firstEndOption = dialog.getByRole('group', { name: 'End time' }).getByRole('radio').first()
+  await expect(firstEndOption).toHaveAccessibleName(/Trim to end of last clip/)
+  await expect(firstEndOption).toBeChecked()
+  await expect(dialog.getByRole('group', { name: 'Tail or fade' }).locator('p')).toHaveCount(0)
 
   const loudness = dialog.getByRole('combobox', { name: 'Loudness' })
   await loudness.selectOption('custom')
   const target = dialog.getByRole('spinbutton', { name: 'Target LUFS' })
   const ceiling = dialog.getByRole('spinbutton', { name: 'Ceiling dBTP' })
   const start = dialog.getByRole('button', { name: 'Export', exact: true })
+  const fade = dialog.getByRole('radio', { name: 'Fade out' })
+  const noFade = dialog.getByRole('radio', { name: 'No fade' })
+  const seconds = dialog.getByLabel('Fade duration (seconds)')
+  const tail = dialog.getByLabel('Tail (seconds)')
+  await expect(noFade).toBeChecked()
+  await expect(seconds).toBeDisabled()
+  const endTime = dialog.getByLabel('Fixed end time')
+  await expect(endTime).toBeDisabled()
+  const endBox = await endTime.boundingBox()
+  const tailBox = await tail.boundingBox()
+  const fadeBox = await seconds.boundingBox()
+  expect(fadeBox?.y).toBe(endBox?.y)
+  expect(tailBox?.x).toBe(fadeBox?.x)
+  await tail.fill('61')
+  await expect(start).toBeDisabled()
+  await expect(tail).toHaveAttribute('aria-invalid', 'true')
+  await tail.fill('3')
+  await fade.check()
+  await expect(tail).toBeDisabled()
+  await seconds.fill('2.5')
+  await expect(start).toBeDisabled()
+  await dialog.getByRole('radio', { name: 'Fixed time' }).check()
+  await endTime.fill('0:30')
+  await expect(start).toBeDisabled()
+  await expect(dialog.getByText('Enter a fade longer than zero and no more than 2 seconds.')).toBeVisible()
+  await seconds.fill('2')
+  await expect(start).toBeEnabled()
+  await dialog.getByRole('radio', { name: 'Trim to end of last clip' }).check()
+  await seconds.fill('0.5')
   await target.fill('-10')
   await expect(dialog).toBeVisible()
   await ceiling.clear()
@@ -134,13 +167,26 @@ test('exporting a mixdown writes a playable audio file', async ({ silverdaw }) =
   // The render covers the clip and nothing more. With "Trim to end of last clip"
   // selected the artefact's length is the clip's length, so this is a real check on
   // what was rendered rather than a restatement of the default project duration.
-  expect(wav.seconds).toBeGreaterThan(SOURCE_SECONDS * 0.75)
-  expect(wav.seconds).toBeLessThan(SOURCE_SECONDS * 1.5)
+  expect(wav.seconds).toBeCloseTo(SOURCE_SECONDS, 4)
+  const pcm = readFileSync(outputPath)
+  const peak = (fromSeconds: number): number => {
+    const offset = wav.dataOffset + Math.round(fromSeconds * wav.byteRate / 4) * 4
+    let max = 0
+    for (let i = 0; i < wav.byteRate * 0.01; i += 4) max = Math.max(max, Math.abs(pcm.readInt16LE(offset + i)))
+    return max
+  }
+  expect(peak(1.75) / peak(1)).toBeCloseTo(0.5, 1)
+  expect(peak(1.98)).toBeLessThan(peak(1) * 0.05)
 
   await invokeMenuItem(page, 'File', 'Export Mixdown')
   await expect(loudness).toHaveValue('custom')
   await expect(target).toHaveValue('-10')
   await expect(ceiling).toHaveValue('-1.1')
+  await expect(fade).toBeChecked()
+  await expect(seconds).toHaveValue('0.5')
+  await noFade.check()
+  await expect(tail).toBeEnabled()
+  await expect(tail).toHaveValue('3')
 })
 
 async function publishedBatch(parent: string): Promise<string> {
@@ -190,8 +236,16 @@ test('both export dialogs opt in to exactly the selected ruler range', async ({ 
     const mixFile = join(root, 'mix.wav')
     if (command === 'Export Mixdown') {
       await expect(dialog.getByRole('radio', { name: 'Trim to end of last clip' })).toBeDisabled()
+      await expect(dialog.getByLabel('Start from bar')).toBeDisabled()
+      const fade = dialog.getByRole('radio', { name: 'Fade out' })
+      await fade.check()
+      await dialog.getByRole('radio', { name: 'No fade' }).check()
+      await expect(dialog.getByLabel('Tail (seconds)')).toBeDisabled()
+      await fade.check()
+      await dialog.getByLabel('Fade duration (seconds)').fill('0.25')
       await dialog.getByRole('textbox').first().fill(mixFile)
     } else {
+      await expect(dialog.getByRole('radio', { name: 'Fade out' })).toHaveCount(0)
       await expect(dialog.getByLabel('Tail (seconds)', { exact: true })).toBeDisabled()
     }
     await dialog.getByRole('button', { name: 'Export', exact: true }).click()

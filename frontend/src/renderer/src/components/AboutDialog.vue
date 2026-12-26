@@ -109,7 +109,8 @@ function openExternal(url: string): void {
             Licensed under the
             <button
               type="button"
-              class="text-sky-400 underline-offset-2 hover:underline"
+              data-borderless-button="true"
+              class="cursor-pointer text-sky-400 underline-offset-2 hover:underline focus-visible:underline"
               @click="openExternal('https://www.gnu.org/licenses/agpl-3.0.html')"
             >
               GNU Affero GPL v3.0 or later
@@ -124,7 +125,8 @@ function openExternal(url: string): void {
             Support:
             <button
               type="button"
-              class="text-sky-400 underline-offset-2 hover:underline"
+              data-borderless-button="true"
+              class="cursor-pointer text-sky-400 underline-offset-2 hover:underline focus-visible:underline"
               @click="openExternal('mailto:support@silverdaw.com')"
             >
               support@silverdaw.com
@@ -133,7 +135,8 @@ function openExternal(url: string): void {
           <p class="mt-3 text-zinc-500">
             <button
               type="button"
-              class="text-sky-400 underline-offset-2 hover:underline"
+              data-borderless-button="true"
+              class="cursor-pointer text-sky-400 underline-offset-2 hover:underline focus-visible:underline"
               @click="openExternal('https://www.silverdaw.com')"
             >
               Website
@@ -141,7 +144,8 @@ function openExternal(url: string): void {
             ·
             <button
               type="button"
-              class="text-sky-400 underline-offset-2 hover:underline"
+              data-borderless-button="true"
+              class="cursor-pointer text-sky-400 underline-offset-2 hover:underline focus-visible:underline"
               @click="openExternal('https://github.com/irarainey/silverdaw')"
             >
               Source code
@@ -149,7 +153,8 @@ function openExternal(url: string): void {
             ·
             <button
               type="button"
-              class="text-sky-400 underline-offset-2 hover:underline"
+              data-borderless-button="true"
+              class="cursor-pointer text-sky-400 underline-offset-2 hover:underline focus-visible:underline"
               @click="openExternal('https://github.com/irarainey/silverdaw/blob/main/THIRD_PARTY_LICENSES.md')"
             >
               Third-party licences

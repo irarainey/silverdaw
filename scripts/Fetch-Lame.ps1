@@ -1,47 +1,30 @@
 <#
 .SYNOPSIS
-    Download and verify the LAME encoder/decoder and its required decoder DLL.
+    Download and verify the standalone LAME MP3 encoder/decoder.
 
 .DESCRIPTION
     Silverdaw ships an unmodified Windows build of the LAME MP3 encoder
-    next to SilverdawBackend.exe for MP3 import and export. LAME 4 also
-    requires libmpg123-0.dll alongside it. Both files live at:
+    next to SilverdawBackend.exe for MP3 import and export. Its decoder
+    is statically linked. The executable is not committed:
 
         backend/third_party/lame/lame.exe
-        backend/third_party/lame/libmpg123-0.dll
 
-    and are deliberately *not* committed, so the repository stays free of
-    vendored binaries. Documentation and licensing notices are tracked; a
-    fresh checkout — a CI runner's included — must run this script before a
-    build that needs MP3 support. `Setup-Dev.ps1` calls it on demand.
-
-    The default upstream is the RareWares LAME bundle — the standard
-    Windows distribution recommended by the LAME project. Because that
-    URL changes when LAME ships a new build, you can override it with
-    `-Url` and `-Sha256`. A ZIP containing both runtime files is required;
-    standalone executable downloads are no longer sufficient.
-
-    The default archive has a pinned SHA-256. Custom URLs require an explicit
-    hash. The staged executable is checked before either runtime file is
-    installed.
-
-    A complete LAME 4.0 installation is retained unless `-Force` is given.
-    Old or incomplete installations are refreshed automatically.
+    Setup-Dev.ps1 and CI run this before configuring the backend. An
+    existing LAME 4.1 is retained unless -Force is given.
 
 .PARAMETER Url
-    ZIP archive containing lame.exe and a sibling libmpg123-0.dll.
-    Default: the standard RareWares LAME 4.0 x64 bundle, not its q4 variant.
+    ZIP archive containing standalone lame.exe. Defaults to RareWares LAME 4.1 x64.
 
 .PARAMETER Sha256
     SHA-256 of the archive. Required for custom URLs; pinned for the default.
 
 .PARAMETER Force
-    Refresh both files even when a complete LAME 4.0 installation is present.
+    Refresh the executable even when LAME 4.1 is present.
 
 .PARAMETER ZipEntry
     When `-Url` points to a `.zip`, the path inside the archive to
     extract. Without this option exactly one lame.exe must exist in the
-    archive. Its decoder DLL must be in the same directory.
+    archive.
 
 .PARAMETER ArchivePath
     Reuse a cached ZIP or save a verified download here. The same SHA-256
@@ -52,21 +35,19 @@
     pwsh scripts\Fetch-Lame.ps1
 
 .EXAMPLE
-    # Refresh with a specific URL + hash pin.
-    pwsh scripts\Fetch-Lame.ps1 `
-        -Url 'https://www.rarewares.org/files/mp3/lame-4.0-x64.zip' `
-        -Sha256 '722f4311e2795d5c852076a579b3183beeb76e9010d9cab1e7f9d2e86d9d0808' -Force
+    # Refresh from a verified archive, downloading it if absent.
+    pwsh scripts\Fetch-Lame.ps1 -ArchivePath "$env:TEMP\lame-4.1.zip" -Force
 
 .NOTES
-    LAME is LGPL-2.1-or-later; libmpg123 is LGPL-2.1. Only LAME links
-    the decoder DLL; Silverdaw invokes LAME as a child process.
+    LAME is LGPL-2.1-or-later; libmpg123 is LGPL-2.1.
+    Silverdaw invokes LAME as a child process.
     See `THIRD_PARTY_LICENSES.md` and
     `backend/third_party/lame/README.md` for the full attribution and
     legal notes.
 #>
 [CmdletBinding()]
 param(
-    [string]$Url = 'https://www.rarewares.org/files/mp3/lame-4.0-x64.zip',
+    [string]$Url,
     [ValidatePattern('^[0-9a-fA-F]{64}$')]
     [string]$Sha256,
     [switch]$Force,
@@ -82,18 +63,18 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot  = Split-Path -Parent $ScriptDir
 $LameDir   = Join-Path $RepoRoot 'backend\third_party\lame'
 $LameExe   = Join-Path $LameDir  'lame.exe'
-$DecoderDll = Join-Path $LameDir 'libmpg123-0.dll'
-$DefaultUrl = 'https://www.rarewares.org/files/mp3/lame-4.0-x64.zip'
-$ExpectedVersionPattern = '^LAME\b.*\bversion 4\.0(?:\s|$)'
+$DefaultUrl = 'https://www.rarewares.org/files/mp3/lame-4.1-static-x64.zip'
+$ExpectedVersionPattern = '^LAME\b.*\bversion 4\.1(?:\s|$)'
 
+if (-not $Url) { $Url = $DefaultUrl }
 if ($Url -notmatch '\.zip(\?|$)') {
-    throw 'LAME 4 requires a ZIP bundle containing lame.exe and libmpg123-0.dll.'
+    throw 'Expected a ZIP bundle containing standalone lame.exe.'
 }
 if (-not $Sha256) {
     if ($Url -ne $DefaultUrl) {
         throw 'A custom -Url requires -Sha256.'
     }
-    $Sha256 = '722f4311e2795d5c852076a579b3183beeb76e9010d9cab1e7f9d2e86d9d0808'
+    $Sha256 = '05d38ffd2c618d398b7055c485c6f6f7c7d94342e42137b83cd439af51c750a8'
 }
 
 function Get-LameVersion([string]$Executable) {
@@ -113,15 +94,18 @@ if (-not (Test-Path -LiteralPath $LameDir)) {
     throw "Expected drop folder not found: $LameDir"
 }
 
-if ((Test-Path -LiteralPath $LameExe -PathType Leaf) -and
-    (Test-Path -LiteralPath $DecoderDll -PathType Leaf) -and -not $Force) {
-    $version = Get-LameVersion $LameExe
+if (-not $Force -and (Test-Path -LiteralPath $LameExe -PathType Leaf)) {
+    try {
+        $version = Get-LameVersion $LameExe
+    } catch {
+        $version = 'unusable installation'
+    }
     if ($version -match $ExpectedVersionPattern) {
         Write-Host "LAME bundle already present at $LameDir - use -Force to refresh." -ForegroundColor Yellow
         Write-Host $version -ForegroundColor Cyan
         return
     }
-    Write-Host "Refreshing old LAME installation: $version" -ForegroundColor Yellow
+    Write-Host "Refreshing LAME: $version" -ForegroundColor Yellow
 }
 
 function Save-LameArchive([string]$Destination) {
@@ -153,7 +137,7 @@ function Save-LameArchive([string]$Destination) {
     }
 }
 
-# Validate both staged files before replacing the installed runtime.
+# Validate the standalone executable before replacing the installed runtime.
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("silverdaw-lame-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tempRoot | Out-Null
 try {
@@ -189,20 +173,17 @@ try {
         $sourceExe = $executables[0].FullName
     }
 
-    $sourceDll = Join-Path (Split-Path -Parent $sourceExe) 'libmpg123-0.dll'
-    if (-not (Test-Path -LiteralPath $sourceDll -PathType Leaf)) {
-        throw 'Archive is missing libmpg123-0.dll next to the selected lame.exe.'
-    }
-    $version = Get-LameVersion $sourceExe
+    $stagedExe = Join-Path $tempRoot 'lame.exe'
+    Copy-Item -LiteralPath $sourceExe -Destination $stagedExe
+    $version = Get-LameVersion $stagedExe
     if ($version -notmatch $ExpectedVersionPattern) {
-        throw "Expected LAME 4.0; got: $version"
+        throw "Expected LAME 4.1; got: $version"
     }
     if ($ArchivePath -and -not $fromCache) {
         Copy-Item -LiteralPath $dlPath -Destination $ArchivePath
     }
-    Copy-Item -LiteralPath $sourceDll -Destination $DecoderDll -Force
-    Copy-Item -LiteralPath $sourceExe -Destination $LameExe -Force
-    Write-Host "Installed LAME and libmpg123 at $LameDir" -ForegroundColor Green
+    Copy-Item -LiteralPath $stagedExe -Destination $LameExe -Force
+    Write-Host "Installed standalone LAME at $LameDir" -ForegroundColor Green
     Write-Host $version -ForegroundColor Cyan
 }
 finally {

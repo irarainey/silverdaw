@@ -1310,12 +1310,14 @@ timeline job, places it on a new track.
 `SILVERDAW_ENABLE_STEM_SEPARATION` and `SILVERDAW_ONNXRUNTIME_DIRECTML` by
 default. The second switch enables the GPU build, including Windows ML on
 MSVC. CMake uses `FetchContent` with pinned versions and SHA-256 checks
-for ONNX Runtime, DirectML, Protozero and the Windows ML catalogue headers.
+for ONNX Runtime, DirectML, Protozero and the Windows ML SDK.
 Turning off the GPU switch selects the CPU-only ONNX Runtime instead.
 
 The [packaging configuration](../frontend/electron-builder.yml) includes
-`onnxruntime.dll` and, for GPU builds, `DirectML.dll`. It does not bundle
-model weights, the Windows App Runtime framework or vendor providers.
+`onnxruntime.dll` and, for GPU builds, `DirectML.dll`. MSVC GPU builds also
+include a [self-contained Windows ML runtime](developer-guide.md#stem-gpu-providers)
+with its own DLLs and notices under `backend/winml`. Model weights, the
+full Windows App Runtime framework and vendor providers are not bundled.
 See the [third-party notices](../THIRD_PARTY_LICENSES.md) for their sources
 and licences.
 
@@ -2213,8 +2215,7 @@ persists the open lane order and heights.
 - **Tile images:** library tiles can show embedded cover art or a fallback icon; this is toggleable via the persisted `uiStore.showLibraryTileImages` preference. The fallback is styled **per kind** when no cover shows (an original source: sky music-note on a sky tint; a stem: teal layers icon on a teal tint; a saved sample: indigo bars icon on an indigo tint), plus the persistent stem / sample corner badge. A tile's right-click menu manages its cover art: **Update Image…** (pick a new image, copied into the project's `covers/` dir as a per-item `coverArtOverride` shown on that tile only), **Remove Image** / **Restore Image** (a per-item `coverArtHidden` display flag that suppresses the cover without deleting the shared media-store image). Both are per-item, persisted in the project, and never mutate the GUID-keyed shared media store. List view is deferred to Phase 8.
 - **Inline rename:** single-click the name on any library tile (or pick **Rename…** from the right-click menu) edits it inline. Saved clips inherit a sensible default name from their source + offset.
 - **Vertical scroll:** Library tiles scroll within the panel.
-- **Future Library browsing:** filtering by user-defined tags and sorting by
-  name, BPM, duration or date added are separate from editing tags in Phase 8.
+- **Future Library browsing:** sorting by name, BPM, duration or date added.
 - **Library item information dialog:** pick **Show information** from a library tile's right-click context menu (double-clicking the tile opens the Clip Editor instead) → opens a non-blocking dialog with file path, decoded cache path, sample rate, channel count, duration, detected BPM / key, embedded metadata (artist / title / cover art), the item type (source / stem / sample / clip), provenance labels (**Separated from** for stems, **Saved from** for samples, **Source** for clips / other items), and a list of every track on the timeline where this file is currently placed.
 - Rendered in Vue (panel) + Pixi (waveform thumbnails); no Pixi for the list cards.
 
@@ -2954,10 +2955,6 @@ reasoning in ADR 0025 (hosting) and ADR 0026 (delay compensation).
    `PLUGIN_NOTICE` naming what is missing. Both inputs are permanently out of
    scope by design — see ADR 0025 §Scope.
 
-Still open, and deliberately so: plugin-parameter automation, which needs a
-dynamic replacement for the fixed `AutomationParam` enum and is a decision of
-its own.
-
 ### 1.7.1 - Clip Timing & Beat-Grid Correctness *(released)*
 
 **Goal:** make a clip's window arithmetic exact, so clips that should be identical
@@ -3666,10 +3663,6 @@ playable at every point):
 - Utility effects.
 - Master Limiter, LUFS / RMS readouts.
 - Live delay-time changes during playback (BPM sweep).
-- Plugin-param envelopes (track-parameter automation — Pan / send / tone /
-  filter / compressor / gain — shipped in §7.11.1; **plugin**-parameter envelopes
-  await a dynamic replacement for the fixed `AutomationParam` enum, which ADR
-  0025 leaves as a decision of its own. VST3 hosting itself shipped in 1.7.0).
 
 ### Phase 6 — Stem Separation, Loop Slicing & Fine-Clip Editor
 
@@ -3865,35 +3858,12 @@ playable at every point):
 reduce memory pressure, and add release-process hardening that improves
 robustness without changing the core editing model.
 
-**Planned work**
-
-- [ ] **Preserve Brake and Backspin on duplicate.** In `duplicateClip`, apply
-  the original's active effect to the new clip with `setClipBrake` or
-  `setClipBackspin` after `CLIP_ADD` and before restoring the lock. Leave the
-  flags unset until the setter runs so it updates both the timeline and the
-  engine. Keep the original unchanged. `duplicateSelectedClips` already uses
-  this path, so no separate group implementation is needed.
-  - Verify single, repeated and group duplicates with each effect, neither
-    effect and Reverse. Include warped and locked clips. Check the overlay
-    and audible tail, one undo/redo per gesture and save/reopen.
-- [ ] **Edit tags in Library Item Info.** Add a **Tags** field to **Show
-  information** for adding, renaming and removing labels such as `vocal` or
-  `intro`. Save the edits together in one undo step; Cancel or Escape discards
-  the draft. Trim whitespace, ignore empty entries and merge duplicates
-  case-insensitively. Keep **Used on tracks** read-only.
-  - Define the optional tag list and update command in the bridge schema first.
-    Validate the list in the backend and store it on the project's Library
-    item, not on a clip or the source file. Mirror it through `PROJECT_STATE`.
-    All placements of the item share its tags; stems and samples have their
-    own. Keep embedded metadata, cover art and export tags unchanged.
-  - Verify clearing the last tag, cancelling, undo/redo, save/reopen and
-    opening older projects without tags. Check that refreshing file metadata
-    cannot overwrite project tags.
-- [ ] **Fade out the project mixdown.** Add an optional duration in seconds
-  to **Export Mixdown**. See §11.4 for timing and acceptance checks.
-
 **Delivered**
 
+- [x] Duplicating one clip or a selection preserves **Brake** and **Backspin**
+  in the same undo step as the copies, including repeated duplicates.
+- [x] **Export Mixdown** can fade the mix to silence at the chosen endpoint
+  (§11.4).
 - [x] `sliceClipToTimeline` maps source-time markers from the end of the
   source window for reversed clips, including when warped.
 - [x] Sample-rate detection, project target rate, mismatch prompt and RATE
@@ -3907,7 +3877,7 @@ robustness without changing the core editing model.
   into the reported playhead and trimming it from the mixdown. See ADR 0026.
   *(implemented in 1.7.0.)*
 - [x] Pan, send-level, tone, filter, compressor and **Gain** track automation
-  (timeline lanes; §7.11.1). Plugin-parameter automation remains for Phase 8.
+  (timeline lanes; §7.11.1).
 
 ### Cross-cutting workstreams (run continuously, not phase-gated)
 
@@ -4012,7 +3982,7 @@ Three independent design critiques converged on the following constraints.
 - **No live performance triggering.** Cue points are **library/song landmarks**
   (intro / verse / chorus / drop / outro) for navigation and drop-alignment, not
   performance hot-cue pads.
-- **No master automation lane and no live sidechain.** The planned ending fade
+- **No master automation lane and no live sidechain.** The ending fade
   affects only the exported mixdown (§11.4). Ducking music under a vocal would
   use non-destructive clip volume shapes (§7.11), not a live detector.
 
@@ -4104,29 +4074,20 @@ Implementation increments (foundations first; each keeps build + tests green):
   project grid follows — while phase is per clip, so correcting one clip cannot move
   the markers on its siblings.
 
-### 11.4 Export Mixdown ending fade — *planned for Phase 8*
+### 11.4 Export Mixdown ending fade — *implemented*
 
-1. **Choose the duration.** Add **Fade out** to **Export Mixdown**, off by
-   default. When enabled, accept positive seconds, including decimals. Remember
-   the choice in the project's export settings. Add an optional `fadeOutSeconds`
-   to the `MIXDOWN_START` bridge contract; omit it when off. Validate in the
-   form and backend against the actual export length after the start offset.
-   Reject a fade longer than the export rather than silently shortening it.
-2. **Use the chosen endpoint.** Fade to silence at the end of the last clip,
-   fixed duration or selected range, whichever defines the export. A 5-second
-   fade on a 30-second selection starts 25 seconds into the file. While fading,
-   disable **Tail** without losing its saved value and use the exact output
-   window so no effect tail plays past the fade.
-3. **Fade the mix once.** In `MixdownRenderPass1`, apply the same linear gain
-   ramp to both channels after effects, resampling and range trimming, before
-   loudness analysis, normalisation, dithering and encoding. Count output
-   frames across blocks, ending at zero gain on the last frame. Do not change
-   playback, clip volume shapes, source files or individual track exports.
-4. **Verify the result.** Check a steady tone before, during and at the end of
-   the fade, including fractional seconds, a full-length fade, a non-zero
-   start bar, resampling and a selection with reverb or delay. Verify exact
-   frame counts, normalisation without a second fade, invalid durations and
-   unchanged output with the option off or absent in an older project.
+**Fade out** is off by default and saved with the project's export settings.
+When enabled, `MIXDOWN_START` carries `fadeOutSeconds` instead of a tail. The
+form and engine reject non-positive durations and fades longer than the
+export range or the final audible clip's effective duration within it.
+A 5-second fade on a 30-second selection starts
+25 seconds into the file.
+
+`MixdownRenderPass1` applies one linear stereo ramp after effects, resampling
+and range trimming, before loudness analysis, normalisation, dithering and
+encoding. The last output frame has zero gain. The exact output window keeps
+effects from extending past the fade. Playback, source files, clip volume
+shapes and individual track exports are unchanged.
 
 ### 11.5 Fast import-to-arrangement — *shipped*
 

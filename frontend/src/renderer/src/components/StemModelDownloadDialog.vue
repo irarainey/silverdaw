@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import BusySpinner from '@/components/BusySpinner.vue'
+import { preparationMessage } from '@/lib/stems/stemModelPreparation'
 import { formatModelSize, MODEL_LABELS } from '@/lib/stems/stemModelSources'
 import {
   useStemModelFlow,
@@ -71,6 +73,9 @@ function onCancel(): void {
             </ul>
             <p class="text-xs text-zinc-400">
               Silverdaw keeps these files on your computer until you remove them in Preferences.
+              <span v-if="flow?.mayCompile">
+                If Windows ML uses your AMD GPU, compiling the models on this PC can take several minutes the first time.
+              </span>
             </p>
           </template>
 
@@ -104,6 +109,13 @@ function onCancel(): void {
             </div>
           </template>
 
+          <div
+            v-else-if="phase === 'preparing'"
+            role="status"
+            class="flex items-center gap-2 text-zinc-300"
+          >
+            <BusySpinner /> {{ preparationMessage }}
+          </div>
           <template v-else>
             <p class="text-sm text-red-400">
               The models download failed: {{ errorText }}
@@ -128,7 +140,7 @@ function onCancel(): void {
               Download
             </button>
           </template>
-          <template v-else-if="phase === 'downloading'">
+          <template v-else-if="phase === 'downloading' || phase === 'preparing'">
             <button
               type="button"
               class="dialog-btn-cancel"

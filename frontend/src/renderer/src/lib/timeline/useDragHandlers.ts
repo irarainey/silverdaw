@@ -57,6 +57,7 @@ export interface DragHandlersOptions {
   showScrollbar: ComputedRef<boolean>
   geometry: GridGeometry
   getClipHitRegions: () => readonly ClipHitRegion[]
+  getDisplayPositionMs: () => number
   /** Fires after clip geometry changes so the component can repaint. */
   onClipMoved: () => void
   /** Fires after marker geometry changes so the component can repaint. */
@@ -113,7 +114,8 @@ export function useDragHandlers(opts: DragHandlersOptions): DragHandlers {
     scrollY,
     maxScrollX,
     geometry,
-    getClipHitRegions
+    getClipHitRegions,
+    getDisplayPositionMs: opts.getDisplayPositionMs
   })
 
   const isDraggingPlayhead = ref(false)

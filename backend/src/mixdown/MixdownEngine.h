@@ -144,6 +144,7 @@ struct MixdownOptions
     // Shared TPDF dither keeps 16-bit output identical across render paths.
     bool dither{true};
     double tailSeconds{0.0};
+    std::optional<double> fadeOutSeconds;
     enum class LoudnessMode { Off, AnalyzeOnly, Normalize };
     LoudnessMode loudnessMode{LoudnessMode::Off};
     double targetLufs{-14.0};
@@ -152,6 +153,7 @@ struct MixdownOptions
     double lengthMs{0.0};
     // Selected half-open output window, after latency compensation and resampling.
     std::optional<juce::Range<int64_t>> outputFrameRange;
+    juce::Result setOutputRange(double fromMs, double toMs);
     bool alignTrackLength{false};
     std::optional<juce::Range<int64_t>> exactOutputWindow() const;
     // Project-time offset to begin rendering from; earlier audio is rendered then
@@ -181,6 +183,7 @@ MixdownSnapshot snapshotProjectForMixdown(
     SnapshotScope scope = SnapshotScope::AudibleMix);
 
 double computeLastClipEndMs(const MixdownSnapshot& snapshot);
+double maxMixdownFadeSeconds(const MixdownSnapshot& snapshot, double startMs, double lengthMs);
 
 // Cancellation is checked at block boundaries and before encoder writes.
 void renderMixdownAsync(MixdownSnapshot snapshot,

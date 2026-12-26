@@ -6,6 +6,7 @@ import type {
   StemModelState
 } from '@shared/types'
 import type { DownloadSource } from './stemModelDownloadRunner'
+import { prepareStemModels } from './stemModelPreparation'
 
 export type { StemModelKind } from '@shared/types'
 
@@ -60,7 +61,9 @@ function shareModelDownload(source: ModelIpc): StemModelSource {
         transfer.latest = progress
         for (const listener of transfer.listeners) listener(progress)
       })
-      return await source.ensure()
+      const result = await source.ensure()
+      if (result.ok) prepareStemModels()
+      return result
     } finally {
       dispose(transfer)
     }
@@ -69,7 +72,11 @@ function shareModelDownload(source: ModelIpc): StemModelSource {
   return {
     kind: source.kind,
     getState: source.getState,
-    locate: source.locate,
+    async locate(dir) {
+      const result = await source.locate(dir)
+      if (result.ok) prepareStemModels()
+      return result
+    },
     download({ totalBytes, presentBytes }) {
       let notify: ((progress: StemModelDownloadProgress) => void) | undefined
       const listener = (progress: StemModelDownloadProgress): void => notify?.(progress)

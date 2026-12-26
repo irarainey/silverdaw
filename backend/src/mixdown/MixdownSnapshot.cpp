@@ -5,6 +5,7 @@
 #include "MixdownTiming.h"
 #include "ProjectState.h"
 
+#include <limits>
 #include <utility>
 
 namespace silverdaw
@@ -204,17 +205,33 @@ MixdownSnapshot snapshotProjectForMixdown(const ProjectState& project,
     return snapshot;
 }
 
-double computeLastClipEndMs(const MixdownSnapshot& snapshot)
+static juce::Range<double> lastClipBefore(const MixdownSnapshot& snapshot, double endMs)
 {
-    double maxEnd = 0.0;
+    juce::Range<double> last;
     for (const auto& track : snapshot.tracks)
     {
         for (const auto& clip : track.clips)
         {
-            maxEnd = juce::jmax(maxEnd, clipTimelineEndMs(clip));
+            if (clip.offsetMs >= endMs) continue;
+            const auto end = juce::jmin(endMs, clipTimelineEndMs(clip));
+            if (end > last.getEnd() || (end == last.getEnd() && clip.offsetMs < last.getStart()))
+                last = {clip.offsetMs, end};
         }
     }
-    return maxEnd;
+    return last;
+}
+
+double computeLastClipEndMs(const MixdownSnapshot& snapshot)
+{
+    return lastClipBefore(snapshot, std::numeric_limits<double>::infinity()).getEnd();
+}
+
+double maxMixdownFadeSeconds(const MixdownSnapshot& snapshot, double startMs, double lengthMs)
+{
+    const auto clip = lastClipBefore(snapshot, startMs + lengthMs);
+    // A selection after the clip can still contain its effects return.
+    const auto from = clip.getEnd() <= startMs ? clip.getStart() : juce::jmax(startMs, clip.getStart());
+    return juce::jmin(lengthMs, clip.getEnd() - from) / 1000.0;
 }
 
 } // namespace silverdaw

@@ -1,106 +1,175 @@
 <script setup lang="ts">
+import { computed, useId } from 'vue'
 import { formatTime } from '@/lib/musicTime'
+import ExportSelectionCheckbox from './ExportSelectionCheckbox.vue'
 
 type ExportLengthMode = 'trim-to-last-clip' | 'fixed-duration'
 
+const id = useId()
+const selectionOnly = defineModel<boolean>('selectionOnly', { required: true })
 const lengthMode = defineModel<ExportLengthMode>('lengthMode', { required: true })
 const durationText = defineModel<string>('durationText', { required: true })
 const tailSecondsText = defineModel<string>('tailSecondsText', { required: true })
 const mixdownStartBar = defineModel<number>('mixdownStartBar', { required: true })
+const fadeOut = defineModel<boolean>('fadeOut', { required: true })
+const fadeOutSecondsText = defineModel<string>('fadeOutSecondsText', { required: true })
 
-defineProps<Readonly<{
+const props = defineProps<Readonly<{
   lastClipEndMs: number
   tailValid: boolean
+  fadeOutValid: boolean
+  maxFadeSeconds: number
   mixdownStartMs: number
 }>>()
+
+const inputClass = 'h-6 w-20 rounded border border-zinc-700 bg-zinc-950 px-2 text-right font-mono text-xs tabular-nums text-zinc-100 outline-none focus:border-sky-500 aria-invalid:border-red-600 disabled:cursor-not-allowed disabled:opacity-50'
+const tailDisabled = computed(() => selectionOnly.value || fadeOut.value)
+const endingError = computed(() => {
+  if (!tailDisabled.value && !props.tailValid) return 'Enter a tail between 0 and 60 seconds.'
+  if (props.fadeOutValid) return ''
+  if (props.maxFadeSeconds <= 0) return 'Choose an export range with audio to fade.'
+  const limit = Math.floor(props.maxFadeSeconds * 1000) / 1000 || props.maxFadeSeconds
+  return `Enter a fade longer than zero and no more than ${limit} ${limit === 1 ? 'second' : 'seconds'}.`
+})
 </script>
 
 <template>
-  <div class="mb-5 flex gap-8">
-    <section class="flex-1">
-      <label class="mb-1 block text-[11px] uppercase tracking-wide text-zinc-500">
-        Start from bar
-      </label>
-      <div class="flex items-center gap-2">
-        <input
-          v-model.number="mixdownStartBar"
-          type="number"
-          min="-64"
-          max="4096"
-          step="1"
-          class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-right font-mono text-xs text-zinc-100 outline-none focus:border-sky-500"
-        >
-        <span class="text-xs text-zinc-400">timeline ruler bar</span>
-      </div>
-      <p class="mt-1 text-[10px] text-zinc-500">
-        {{ mixdownStartMs > 0
-          ? `Skips the first ${formatTime(mixdownStartMs)}.`
-          : 'Renders from the project start.' }}
-      </p>
-    </section>
+  <section class="mb-5 grid items-start gap-3 text-xs sm:grid-cols-2">
+    <div
+      class="flex items-center gap-2"
+      :class="{ 'text-zinc-500': selectionOnly }"
+    >
+      <label :for="`${id}-start`">Start from bar</label>
+      <input
+        :id="`${id}-start`"
+        v-model.number="mixdownStartBar"
+        type="number"
+        min="-64"
+        max="4096"
+        step="1"
+        :disabled="selectionOnly"
+        :class="inputClass"
+        class="no-spinner"
+      >
+      <span
+        v-if="!selectionOnly"
+        class="font-mono tabular-nums text-zinc-400"
+      >({{ formatTime(mixdownStartMs) }})</span>
+    </div>
+    <ExportSelectionCheckbox
+      v-model="selectionOnly"
+      class="min-h-6"
+    />
 
-    <section class="flex-1">
-      <label class="mb-1 block text-[11px] uppercase tracking-wide text-zinc-500">
-        Tail
-      </label>
-      <div class="flex items-center gap-2">
-        <input
-          v-model="tailSecondsText"
-          type="text"
-          spellcheck="false"
-          inputmode="decimal"
-          class="w-20 rounded border px-2 py-0.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-500"
-          :class="tailValid
-            ? 'border-zinc-700 bg-zinc-950'
-            : 'border-rose-600 bg-zinc-950'"
-        >
-        <span class="text-xs text-zinc-400">seconds of silence after the timeline</span>
-      </div>
-      <p class="mt-1 text-[10px] text-zinc-500">
-        Lets reverb / delay clips ring out past the timeline end. Range 0–60 s.
-      </p>
-    </section>
-  </div>
-
-  <fieldset class="mb-5 min-w-0">
-    <legend class="mb-1 block text-[11px] uppercase tracking-wide text-zinc-500">
-      Length
-    </legend>
-    <div class="radio-group radio-group-dense">
-      <div class="radio-row">
-        <label>
+    <fieldset
+      :disabled="selectionOnly"
+      class="min-w-0 disabled:opacity-50"
+    >
+      <legend class="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
+        End time
+      </legend>
+      <div class="radio-group">
+        <label class="h-8">
           <input
             v-model="lengthMode"
             type="radio"
             name="mixdown-length"
-            value="fixed-duration"
+            value="trim-to-last-clip"
           >
-          <span>Clip at duration</span>
+          Trim to end of last clip
+          <span class="ml-auto px-2 font-mono tabular-nums text-zinc-400">
+            {{ formatTime(lastClipEndMs) }}
+          </span>
         </label>
-        <input
-          v-model="durationText"
-          aria-label="Clip duration"
-          type="text"
-          spellcheck="false"
-          :disabled="lengthMode !== 'fixed-duration'"
-          class="ml-2 w-24 rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-        >
+        <div class="radio-row">
+          <label>
+            <input
+              v-model="lengthMode"
+              type="radio"
+              name="mixdown-length"
+              value="fixed-duration"
+            >
+            Fixed time
+          </label>
+          <input
+            v-model="durationText"
+            aria-label="Fixed end time"
+            type="text"
+            spellcheck="false"
+            :disabled="lengthMode !== 'fixed-duration'"
+            :class="inputClass"
+          >
+        </div>
       </div>
-      <label>
-        <input
-          v-model="lengthMode"
-          type="radio"
-          name="mixdown-length"
-          value="trim-to-last-clip"
-        >
-        <span>Trim to end of last clip</span>
-        <span
-          v-if="lengthMode === 'trim-to-last-clip'"
-          class="ml-2 font-mono text-[11px] text-zinc-500"
-        >({{ formatTime(lastClipEndMs) }})</span>
-      </label>
-    </div>
-  </fieldset>
+    </fieldset>
+
+    <fieldset class="min-w-0">
+      <legend class="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
+        Tail or fade
+      </legend>
+      <div class="radio-group">
+        <div class="radio-row">
+          <label>
+            <input
+              v-model="fadeOut"
+              type="radio"
+              name="mixdown-ending"
+              :value="false"
+            >
+            No fade
+          </label>
+          <label
+            :for="`${id}-tail`"
+            :class="tailDisabled ? 'text-zinc-500' : 'text-zinc-400'"
+          >Tail</label>
+          <input
+            :id="`${id}-tail`"
+            v-model="tailSecondsText"
+            aria-label="Tail (seconds)"
+            :aria-describedby="!tailDisabled && !tailValid ? `${id}-ending-error` : undefined"
+            :aria-invalid="!tailDisabled && !tailValid"
+            :disabled="tailDisabled"
+            type="text"
+            spellcheck="false"
+            inputmode="decimal"
+            :class="inputClass"
+          >
+          <span class="text-zinc-400">seconds</span>
+        </div>
+        <div class="radio-row">
+          <label>
+            <input
+              v-model="fadeOut"
+              type="radio"
+              name="mixdown-ending"
+              :value="true"
+            >
+            Fade out
+          </label>
+          <input
+            v-model="fadeOutSecondsText"
+            aria-label="Fade duration (seconds)"
+            :aria-describedby="!fadeOutValid ? `${id}-ending-error` : undefined"
+            :aria-invalid="!fadeOutValid"
+            :disabled="!fadeOut"
+            type="text"
+            inputmode="decimal"
+            spellcheck="false"
+            :class="inputClass"
+          >
+          <span class="text-zinc-400">seconds</span>
+        </div>
+      </div>
+      <p
+        v-if="endingError"
+        :id="`${id}-ending-error`"
+        role="alert"
+        class="mt-1 text-[11px] text-red-400"
+      >
+        {{ endingError }}
+      </p>
+    </fieldset>
+  </section>
 </template>
 
 <style scoped>

@@ -12,7 +12,7 @@
 #include "GpuRoformerGraph.h"
 #endif
 #ifdef SILVERDAW_WINDOWS_ML
-#include "WindowsMLProviders.h"
+#include "StemGpuCache.h"
 #include <onnxruntime_session_options_config_keys.h>
 #endif
 
@@ -49,8 +49,8 @@ class PreloadProbe final : public StemSeparator
         released.signal();
     }
 
-    StemSeparationResult separate(const StemSeparationRequest&, const StemProgressFn&,
-                                  const StemReadyFn&, const StemCancelFn&) override
+    StemSeparationResult separate(const StemSeparationRequest&, const StemProgressFn&, const StemReadyFn&,
+                                  const StemCancelFn&, StemJobWatchdog*) override
     {
         throw std::logic_error("preloading must not run inference");
     }
@@ -73,8 +73,7 @@ void testStemPreloadHandoff()
     StemSeparationRequest selected;
     selected.roformerModelFile = model;
     selected.stems = {"vocals"};
-    std::atomic<bool> cancelled{false};
-    probe.claimPreload(selected, cancelled);
+    probe.claimPreload(selected);
     bool waitingForPreload = false;
     {
         const auto preload = probe.acquirePreload([&](StemProgress progress)
@@ -92,28 +91,42 @@ void testStemPreloadHandoff()
 void testStemPreloadSelection()
 {
     PreloadProbe probe;
-    std::atomic<bool> cancelled{false};
     juce::ThreadPool pool(1);
     StemSeparationRequest request;
     request.jobId = "picker";
     const auto dir = makeTempDir("stem-preload-selection");
     request.roformerModelFile = dir.getChildFile("vocals.onnx");
     request.rhythmModelFile = dir.getChildFile("rhythm.onnx");
-    const auto claim = [&](const char* stem, bool cancel)
+    const auto claim = [&](const char* stem)
     {
         probe.preloadAsync(request, pool);
         require(probe.started.wait(5000), "preload should be active");
         request.stems = {stem};
-        probe.claimPreload(request, cancelled);
-        cancelled.store(cancel);
+        probe.claimPreload(request);
+    };
+    for (const auto* stem : {"vocals", "drums"})
+    {
+        claim(stem);
         probe.resume.signal();
         const auto preload = probe.acquirePreload();
-    };
-    claim("vocals", false);
-    require(!probe.cancelVocal && probe.cancelRhythm, "vocals alone stop an in-flight rhythm load");
-    claim("drums", false);
-    require(!probe.cancelVocal && !probe.cancelRhythm, "drums keep the internal vocal pass");
-    claim("bass", true);
+        require(!probe.cancelVocal && probe.cancelRhythm == request.selects("vocals"),
+                "vocals stop rhythm, drums keep the internal vocal pass");
+    }
+    claim("bass");
+    probe.released.reset();
+    int checks = 0;
+    try
+    {
+        const auto preload = probe.acquirePreload({}, [&] { return ++checks == 2; });
+        require(false, "cancel must return before the blocked model load");
+    }
+    catch (const StemSeparationError& error)
+    {
+        require(error.code == StemFailureCode::Cancelled && !probe.released.wait(0),
+                "the waiter cannot dispose of the preload worker's session");
+    }
+    probe.resume.signal();
+    require(probe.released.wait(5000), "the worker releases an abandoned session when the driver returns");
     require(probe.cancelVocal && probe.cancelRhythm, "job cancellation also interrupts claimed loads");
 }
 
@@ -139,31 +152,6 @@ void testStemPreloadCancellation()
 }
 
 #if defined(SILVERDAW_STEM_SEPARATION)
-void testStemGpuSessionRetention()
-{
-    StemOnnxProvider provider;
-    provider.usesGpu = true;
-    require(provider.singleGpuModel(true), "DirectML memory pressure limits retention");
-    provider.windowsML = "OpenVINOExecutionProvider";
-    require(!provider.singleGpuModel(true), "a different discrete GPU does not inherit DirectML pressure");
-    provider.unifiedMemory = true;
-    require(!provider.canPreloadRhythm(false), "unknown headroom cannot authorise a second GPU session");
-    StemGpuHeadroom budget{13000, 18000, 9000};
-    provider.sharedHeadroom = [&] { return budget; };
-    require(provider.canPreloadRhythm(false) && provider.singleGpuModel(false),
-            "shared GPU can warm rhythm but still releases each completed pass");
-    budget.localMiB = 1000;
-    require(!provider.canPreloadRhythm(false), "a shrinking GPU budget overrides ample RAM");
-    budget = {2000, 18000, 9000};
-    require(!provider.canPreloadRhythm(false), "shared memory pressure defers rhythm");
-    budget = {13000, 2000, 9000};
-    require(!provider.canPreloadRhythm(false), "commit pressure defers rhythm");
-    provider.windowsML.clear();
-    budget = {13000, 18000, 9000};
-    require(provider.canPreloadRhythm(false) && !provider.canPreloadRhythm(true),
-            "DirectML never speculates during a low-memory retry");
-}
-
 void testStemCancellationWatcher()
 {
     juce::WaitableEvent polling, interrupted;
@@ -184,16 +172,16 @@ void testFailedChunkOnly()
     std::vector<int> attempts;
     for (int chunk = 1; chunk <= 3; ++chunk)
     {
-        runWithStemRetry(fallback.shouldUseGpu(true), {}, [&]
-        {
-            const bool gpu = fallback.shouldUseGpu(true);
-            attempts.push_back(gpu ? chunk : -chunk);
-            if (gpu && chunk == 2) throw Ort::Exception("8007000E Not enough memory", ORT_FAIL);
-        }, [&](bool retryGpu, const juce::String&)
-        {
-            if (!retryGpu) fallback.quarantine();
-            return retryGpu;
-        });
+        runWithStemRetry(
+            fallback.shouldUseGpu(true), fallback, {},
+            [&]
+            {
+                const bool gpu = fallback.shouldUseGpu(true);
+                attempts.push_back(gpu ? chunk : -chunk);
+                if (gpu && chunk == 2)
+                    throw Ort::Exception("8007000E Not enough memory", ORT_FAIL);
+            },
+            [](bool retryGpu, const juce::String&) { return retryGpu; });
     }
 
     require(attempts == std::vector<int>{1, 2, 2, -2, -3}, "only the failed chunk repeats, then CPU stays selected");
@@ -202,17 +190,20 @@ void testFailedChunkOnly()
 void testGpuMemoryRetry()
 {
     int attempts = 0;
-    bool reducedMemory = false;
-    runWithStemRetry(true, {}, [&]
-    {
-        ++attempts;
-        if (!reducedMemory) throw Ort::Exception("8007000E Not enough memory", ORT_FAIL);
-    }, [&](bool retryGpu, const juce::String&)
-    {
-        require(retryGpu, "the first memory failure should keep the GPU");
-        reducedMemory = true;
-        return true;
-    });
+    StemGpuFallbackState fallback;
+    runWithStemRetry(
+        true, fallback, {},
+        [&]
+        {
+            ++attempts;
+            if (!fallback.lowMemoryMode())
+                throw Ort::Exception("8007000E Not enough memory", ORT_FAIL);
+        },
+        [](bool retryGpu, const juce::String&)
+        {
+            require(retryGpu, "the first memory failure should keep the GPU");
+            return true;
+        });
     require(attempts == 2, "a successful lower-memory attempt needs no CPU run");
 }
 
@@ -221,17 +212,23 @@ void testChunkRetryLimits()
     const auto check = [](bool gpu, const char* error, int expectedAttempts)
     {
         int attempts = 0;
+        StemGpuFallbackState fallback;
         try
         {
-            runWithStemRetry(gpu, {}, [&]
-            {
-                ++attempts;
-                throw Ort::Exception(error, ORT_FAIL);
-            }, [](bool retryGpu, const juce::String&) { return retryGpu; });
+            runWithStemRetry(
+                gpu, fallback, {},
+                [&]
+                {
+                    ++attempts;
+                    throw Ort::Exception(error, ORT_FAIL);
+                },
+                [](bool retryGpu, const juce::String&) { return retryGpu; });
         }
         catch (const Ort::Exception&)
         {
             require(attempts == expectedAttempts, "retry only recoverable GPU faults, exactly once");
+            if (classifyStemGpuFault(error) == StemGpuFault::DeviceLost)
+                require(!fallback.shouldUseGpu(true, true), "a later Windows ML choice must not reopen a lost device");
             return;
         }
         require(false, "a failed CPU retry must surface");
@@ -244,15 +241,19 @@ void testChunkRetryLimits()
     bool cancelled = false;
     try
     {
-        runWithStemRetry(true, [&] { return cancelled; }, [&]
-        {
-            cancelled = true;
-            throw Ort::Exception("E_OUTOFMEMORY", ORT_FAIL);
-        }, [](bool, const juce::String&)
-        {
-            require(false, "cancelled jobs must not retry");
-            return false;
-        });
+        StemGpuFallbackState fallback;
+        runWithStemRetry(
+            true, fallback, [&] { return cancelled; },
+            [&]
+            {
+                cancelled = true;
+                throw Ort::Exception("E_OUTOFMEMORY", ORT_FAIL);
+            },
+            [](bool, const juce::String&)
+            {
+                require(false, "cancelled jobs must not retry");
+                return false;
+            });
     }
     catch (const StemSeparationError& error)
     {
@@ -327,24 +328,28 @@ void testInvalidChunkOutput()
         Ort::Value::CreateTensor<float>(memory, real.data(), real.size(), &shape, 1)};
     const juce::String jobId{"job-invalid"};
     bool gpu = true;
+    StemGpuFallbackState fallback;
     int attempts = 0;
     const auto run = [&](float cpuSample)
     {
-        runWithStemRetry(gpu, {}, [&]
-        {
-            stems::runCancellable({jobId, "rhythm", gpu, 2, 3}, {}, {inputs.data(), outputs.data(), outputs.size()},
-                [&](Ort::RunOptions&)
-                {
-                    ++attempts;
-                    imaginary.back() = gpu ? std::numeric_limits<float>::quiet_NaN() : cpuSample;
-                });
-        }, [&](bool retryGpu, const juce::String& reason)
-        {
-            require(!retryGpu && reason.contains("output 2") && reason.contains("chunk 2"),
-                    "a bad second tensor must go straight to CPU with diagnostics");
-            gpu = false;
-            return false;
-        });
+        runWithStemRetry(
+            gpu, fallback, {},
+            [&]
+            {
+                stems::runCancellable({jobId, "rhythm", gpu, 2, 3}, {}, {inputs.data(), outputs.data(), outputs.size()},
+                                      [&](Ort::RunOptions&)
+                                      {
+                                          ++attempts;
+                                          imaginary.back() = gpu ? std::numeric_limits<float>::quiet_NaN() : cpuSample;
+                                      });
+            },
+            [&](bool retryGpu, const juce::String& reason)
+            {
+                require(!retryGpu && reason.contains("output 2") && reason.contains("chunk 2"),
+                        "a bad second tensor must go straight to CPU with diagnostics");
+                gpu = false;
+                return false;
+            });
     };
     run(0.0f);
     require(!gpu && attempts == 2 && imaginary.back() == 0.0f, "a silent CPU result is valid");
@@ -362,26 +367,35 @@ void testInvalidChunkOutput()
 #endif
 
 #ifdef SILVERDAW_WINDOWS_ML
-void testWindowsMLProviderSelection()
+std::string vocalGraphFixture();
+
+void testStemGpuCache()
 {
-    const stems::WindowsMLProvider npu{"QNNExecutionProvider", {}, true, {}};
-    const stems::WindowsMLProvider generic{"WebGpuExecutionProvider", {}, true, {}};
-    const stems::WindowsMLProvider missing{"NvTensorRtRtxExecutionProvider", {}, false, {}};
-    const stems::WindowsMLProvider ready{"OpenVINOExecutionProvider", {}, true, {}};
-    const stems::WindowsMLProvider amd{"AMDGPUExecutionProvider", {}, true, {}};
-    const stems::WindowsMLProvider duplicate{"OpenVINOExecutionProvider", {}, false, {}};
-    const auto rows = stems::orderWindowsMLProviders({npu, missing, generic, duplicate, ready, amd});
-    require(rows.size() == 3 && rows.front().name == amd.name, "list compatible providers once in priority order");
-    const auto offer = stems::selectWindowsMLProvider(rows, missing.name);
-    require(offer && !offer->installed, "offer a download even when another provider is installed");
-    const auto chosen = stems::selectWindowsMLProvider(rows, ready.name);
-    require(chosen && chosen->name == ready.name && chosen->installed, "use an installed provider before a download");
-    const auto automatic = stems::selectWindowsMLProvider(rows, "auto");
-    require(automatic && automatic->name == amd.name, "automatic prefers installed providers");
-    require(!stems::selectWindowsMLProvider({missing}, "auto") &&
-            !stems::selectWindowsMLProvider({amd}, ready.name) && !stems::selectWindowsMLProvider(rows, "directml"),
-            "do not substitute another Windows ML provider or trigger a download");
+    const auto root = makeTempDir("stem-gpu-cache");
+    const auto graph = root.getChildFile("test.onnx");
+    const auto model = vocalGraphFixture();
+    require(graph.replaceWithData(model.data(), model.size()), "create test graph");
+    const auto cache = stems::stemGpuCache(root.getChildFile("cache"), graph, "gpu:driver");
+    require(cache.directory.createDirectory().wasOk() && !cache.approve(), "empty caches cannot be approved");
+    const auto artifact = cache.directory.getChildFile("model.mxr");
+    require(artifact.replaceWithText("compiled"), "create test cache");
+    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "cache");
+    Ort::SessionOptions options;
+    bool rejected = false;
+    try { cache.loadReady(env, options, {}, "test"); }
+    catch (const StemSeparationError& error) { rejected = error.code == StemFailureCode::Model; }
+    require(rejected, "unverified AMD caches must block loading, not trigger provider recovery");
+    require(cache.approve() && cache.ready(), "a verified cache survives a new lookup");
+    require(cache.loadReady(env, options, {}, "test")->GetOpset("") == 23,
+            "unrelated models use the original graph, not the quality pack rewrite");
+    require(!stems::stemGpuCache(root.getChildFile("cache"), graph, "gpu:new-driver").ready(),
+            "a new driver needs a separate cache");
+    require(root.getChildFile("test.onnx.data").replaceWithText("weights") &&
+                !stems::stemGpuCache(root.getChildFile("cache"), graph, "gpu:driver").ready(),
+            "external weights are part of the cache key");
+    require(artifact.replaceWithText("changed artifact") && !cache.ready(), "reject a changed cache file");
 }
+
 #endif
 
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
@@ -453,16 +467,19 @@ void testVocalGraphConversion()
 #endif
     Ort::Session session(env, model.data(), model.size(), options);
 #ifdef SILVERDAW_WINDOWS_ML
-    bool rejected = false;
-    try
+    for (const auto* provider : {"OpenVINOExecutionProvider", "WebGpuExecutionProvider"})
     {
-        checkWindowsMLAssignment(session, "vocals", "OpenVINOExecutionProvider");
+        bool rejected = false;
+        try
+        {
+            checkWindowsMLAssignment(session, "vocals", provider);
+        }
+        catch (const Ort::Exception& error)
+        {
+            rejected = error.GetOrtErrorCode() == ORT_EP_FAIL;
+        }
+        require(rejected, "a CPU-only graph must not count as a Windows ML GPU session");
     }
-    catch (const Ort::Exception& error)
-    {
-        rejected = error.GetOrtErrorCode() == ORT_EP_FAIL;
-    }
-    require(rejected, "a CPU-only graph must not count as a Windows ML GPU session");
 #endif
     require(session.GetOpset("") == 21 && session.GetOpset("com.microsoft") == 1,
             "lower the default opset only, preserving the Microsoft domain");
@@ -480,18 +497,21 @@ void testVocalGraphConversion()
     requireNear(values[3], -1.0 / std::sqrt(1.5), 1e-5, "preserve the vocal pack epsilon near silence");
 }
 
-std::string openVinoGraph(stems::RoformerPack pack, const char* fixture)
+std::string standardGpuGraph(stems::RoformerPack pack, const char* fixture)
 {
     juce::MemoryOutputStream graph;
-    require(juce::Base64::convertFromBase64(graph, fixture), "decode OpenVINO graph fixture");
-    return stems::detail::optimiseRoformerGraph(
-        {static_cast<const char*>(graph.getData()), graph.getDataSize()}, pack, stems::RoformerGpu::OpenVINO);
+    require(juce::Base64::convertFromBase64(graph, fixture), "decode GPU graph fixture");
+    const std::string_view source{static_cast<const char*>(graph.getData()), graph.getDataSize()};
+    auto model = stems::detail::optimiseRoformerGraph(source, pack, stems::RoformerGpu::AMD);
+    require(model == stems::detail::optimiseRoformerGraph(source, pack, stems::RoformerGpu::OpenVINO),
+            "AMD and OpenVINO share the attention and normalisation rewrites");
+    return model;
 }
 
-void testOpenVinoRhythmFloor()
+void testStandardGpuRhythmFloor()
 {
     // ReduceL2 -> Clip(min=1e-12) -> Div, two independent vectors.
-    const auto model = openVinoGraph(stems::RoformerPack::Rhythm,
+    const auto model = standardGpuGraph(stems::RoformerPack::Rhythm,
         "CAo6qQEKOgoBeBIEbm9ybSIIUmVkdWNlTDIqFAoEYXhlc0D///////////8BoAEHKg8KCGtlZXBkaW1zGAGgAQIKGAoEbm9ybQoD"
         "ZXBzEgVmbG9vciIEQ2xpcAoSCgF4CgVmbG9vchIBeSIDRGl2EgRub3JtKg0QASIEzLyMK0IDZXBzWhMKAXgSDgoMCAESCAoCCAIK"
         "AggCYhMKAXkSDgoMCAESCAoCCAIKAggCQgQKABAR");
@@ -514,10 +534,10 @@ void testOpenVinoRhythmFloor()
     }
 }
 
-void testOpenVinoVocalAttention()
+void testStandardGpuVocalAttention()
 {
     // Two FP16 heads, two frames, with the export's explicit attention scale.
-    const auto model = openVinoGraph(stems::RoformerPack::Vocals,
+    const auto model = standardGpuGraph(stems::RoformerPack::Vocals,
         "CAo6lgQKKwoBcRIIYV9xX2JuaGQiCVRyYW5zcG9zZSoRCgRwZXJtQABAAkABQAOgAQcKHQoIYV9xX2JuaGQKBGZsYXQSAnFmIgdS"
         "ZXNoYXBlCisKAWsSCGFfa19ibmhkIglUcmFuc3Bvc2UqEQoEcGVybUAAQAJAAUADoAEHCh0KCGFfa19ibmhkCgRmbGF0EgJrZiIH"
         "UmVzaGFwZQorCgF2EghhX3ZfYm5oZCIJVHJhbnNwb3NlKhEKBHBlcm1AAEACQAFAA6ABBwodCghhX3ZfYm5oZAoEZmxhdBICdmYi"
@@ -748,18 +768,17 @@ void addStemChunkTests(std::vector<TestCase>& tests)
     tests.push_back({"stem preload cancels only unneeded sessions at Start", testStemPreloadSelection});
     tests.push_back({"stem preload cancellation only releases the matching picker", testStemPreloadCancellation});
 #ifdef SILVERDAW_WINDOWS_ML
-    tests.push_back({"stem Windows ML selects an installed GPU provider before offering downloads", testWindowsMLProviderSelection});
+    tests.push_back({"stem AMD GPU cache requires verified matching artifacts", testStemGpuCache});
 #endif
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
     tests.push_back({"stem graph rewrite honours cancellation", testStemGraphCancellation});
     tests.push_back({"stem warmed sessions follow model replacement and removal", testStemSessionInvalidation});
     tests.push_back({"stem DirectML vocal graph preserves scaled normalisation", testVocalGraphConversion});
-    tests.push_back({"stem OpenVINO rhythm normalisation protects quiet bands", testOpenVinoRhythmFloor});
-    tests.push_back({"stem OpenVINO vocal attention preserves heads and scale", testOpenVinoVocalAttention});
+    tests.push_back({"stem AMD and OpenVINO rhythm normalisation protects quiet bands", testStandardGpuRhythmFloor});
+    tests.push_back({"stem AMD and OpenVINO vocal attention preserves heads and scale", testStandardGpuVocalAttention});
     tests.push_back({"stem DirectML grouped attention preserves vocal and rhythm outputs", testGroupedAttention});
 #endif
 #if defined(SILVERDAW_STEM_SEPARATION)
-    tests.push_back({"stem GPU session retention follows the active adapter", testStemGpuSessionRetention});
     tests.push_back({"stem watcher interrupts active ONNX work", testStemCancellationWatcher});
     tests.push_back({"stem GPU fallback retries only the failed chunk", testFailedChunkOnly});
     tests.push_back({"stem GPU memory retry can stay on the GPU", testGpuMemoryRetry});

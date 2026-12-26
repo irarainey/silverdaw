@@ -12,6 +12,7 @@ import { libraryItemDisplayName, libraryItemShowsLinkBadge, type LibraryItem } f
 import { useTransportStore } from '@/stores/transportStore'
 import { isWarpPending } from '@/lib/warp'
 import { CLIP_INK } from './constants'
+import { createWarpSpinners } from './warpSpinners'
 
 type PooledGraphics = InstanceType<NonNullable<typeof Graphics>>
 
@@ -26,6 +27,7 @@ export interface ClipHeaderRendererDeps {
 
 export function createClipHeaderRenderer(deps: ClipHeaderRendererDeps) {
   const { tracksLayer, GraphicsCtor, TextCtor, transport, acquireGraphics } = deps
+  const warpSpinners = createWarpSpinners()
 
   function drawClipHeader(
     clip: Clip,
@@ -360,8 +362,6 @@ export function createClipHeaderRenderer(deps: ClipHeaderRendererDeps) {
       const badge = acquireGraphics(G)
       const cx = badgeRight - WARP_BADGE_FULL_W / 2
       const cy = clipInnerY + HEADER_H / 2
-      const phase = Math.floor(Date.now() / 125) % 8
-      const radius = 4.2
       badge
         .roundRect(
           cx - WARP_BADGE_FULL_W / 2,
@@ -372,14 +372,8 @@ export function createClipHeaderRenderer(deps: ClipHeaderRendererDeps) {
         )
         .fill({ color: 0x0f172a, alpha: 0.95 })
         .stroke({ color: 0xffffff, width: 1, alpha: 0.95 })
-      for (let i = 0; i < 8; i++) {
-        const angle = ((i - phase) / 8) * Math.PI * 2
-        const alpha = 0.25 + ((i + 1) / 8) * 0.65
-        badge
-          .circle(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius, 1.1)
-          .fill({ color: 0xffffff, alpha })
-      }
       tracksL.addChild(badge)
+      warpSpinners.draw(tracksL, G, cx, cy)
     } else if (warpIsActive) {
       const bg = acquireGraphics(G)
       const cx = badgeRight - WARP_BADGE_FULL_W / 2
@@ -410,5 +404,5 @@ export function createClipHeaderRenderer(deps: ClipHeaderRendererDeps) {
     }
   }
 
-  return { drawClipHeader }
+  return { drawClipHeader, warpSpinners }
 }

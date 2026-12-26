@@ -287,8 +287,7 @@ export const clipEditActions = {
       const clipEnd = copy.startMs + clipEffDur
       if (clipEnd > track.lengthMs) track.lengthMs = clipEnd
 
-      // One undo step for the duplicate: CLIP_ADD plus its name / warp / reverse /
-      // envelope / lock replay.
+      // Keep the new clip and all its settings in one undo step.
       runInUndoGroup('Duplicate clip', () => {
         sendBridge('CLIP_ADD', {
           trackId: clip.trackId,
@@ -316,7 +315,8 @@ export const clipEditActions = {
         if (copy.envelopePoints && copy.envelopePoints.length >= 2) {
           this.setClipEnvelope(newId, copy.envelopePoints)
         }
-        // Replay the lock so the duplicate inherits the source's lock state.
+        if (clip.brake) this.setClipBrake(newId, true)
+        else if (clip.backspin) this.setClipBackspin(newId, true)
         if (clip.locked === true) {
           sendBridge('CLIP_SET_LOCKED', { clipId: newId, locked: true })
         }

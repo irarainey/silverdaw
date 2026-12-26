@@ -176,7 +176,10 @@ void handleStemSeparate(const juce::var& payload,
         silverdaw::log::error("stems", "STEM_SEPARATE rejected job=" + jobId +
                                            " error=already in progress");
         stem_bridge::broadcastFailed(bridge, jobId, clipId, StemFailureCode::Invalid,
-                                     "A stem separation is already in progress.");
+                                     cancelFlag.load()
+                                         ? "The previous separation is still stopping. Try again shortly. "
+                                           "If it does not stop, restart Silverdaw."
+                                         : "A stem separation is already in progress.");
         return;
     }
 
