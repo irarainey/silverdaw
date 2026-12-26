@@ -94,10 +94,11 @@ void report(BridgeServer& bridge, const juce::String& error = {})
 void queryProviders(BridgeServer& bridge)
 {
     auto providers = stems::findWindowsMLProviders();
+    const auto* error = providers ? "" : "Could not check Windows ML providers. Try again.";
     const std::scoped_lock lock(requestMutex);
     querying = false;
     downloads.refresh(std::move(providers).value_or(stems::WindowsMLProviderList{}));
-    report(bridge, providers ? "" : "Could not check Windows ML providers. Try again.");
+    report(bridge, error);
 }
 
 void installProvider(BridgeServer& bridge, const juce::String& name, const StemProviderDownloads::Cancellation& cancelled)
