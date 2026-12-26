@@ -33,6 +33,7 @@ struct WindowsMLAdapter
 {
     unsigned vendor;
     unsigned device;
+    juce::String description;
 };
 
 struct WindowsMLProvider
@@ -50,6 +51,7 @@ struct WindowsMLProviderList
 {
     std::vector<WindowsMLProvider> rows;
     juce::String preferredProvider;
+    juce::String preferredAdapterName;
 
     std::optional<WindowsMLProvider> select(const juce::String& requested) const;
 };

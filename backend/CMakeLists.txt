@@ -915,7 +915,8 @@ if(SILVERDAW_BUILD_TESTS)
         tests/EnvelopeFadeTests.cpp
         tests/AutomationTests.cpp
         tests/BeatRepeatTests.cpp
-tests/MixdownRenderTests.cpp
+        tests/MixdownRenderTests.cpp
+        tests/MixdownWindowTests.cpp
         tests/StemSeparationTests.cpp
         tests/StemChunkTests.cpp
         tests/StemGpuTests.cpp

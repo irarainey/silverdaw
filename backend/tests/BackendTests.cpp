@@ -51,6 +51,7 @@ constexpr DomainRegistrar kRegistrars[] = {
     {"Automation", addAutomationTests},
     {"BeatRepeat", addBeatRepeatTests},
     {"MixdownRender", addMixdownRenderTests},
+    {"MixdownWindow", addMixdownWindowTests},
     {"StemSeparation", addStemSeparationTests},
     {"StemChunk", addStemChunkTests},
 #if defined(SILVERDAW_STEM_SEPARATION)

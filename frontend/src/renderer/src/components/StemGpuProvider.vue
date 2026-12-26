@@ -16,21 +16,30 @@ const enabled = defineModel<boolean>('enabled', { required: true })
 const provider = defineModel<StemGpuPreference>('provider', { required: true })
 const transport = useTransportStore()
 
-const installed = computed(() => status.value?.providers.filter(row => row.installed) ?? [])
-const available = computed(() => status.value?.providers.filter(row => !row.installed) ?? [])
+const recommendationClass = 'shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-200'
+const adapters = computed(() => {
+  const name = status.value?.preferredAdapterName?.toLowerCase()
+  return props.gpu.names.map(adapter => ({
+    name: adapter,
+    recommended: props.gpu.names.length > 1 && adapter.toLowerCase() === name
+  })).sort((a, b) => Number(b.recommended) - Number(a.recommended))
+})
 const preferred = computed(() => automaticProvider(status.value))
-const recommended = computed(() => preferred.value?.installed ? undefined : preferred.value)
+const providers = computed(() => [...(status.value?.providers ?? [])].sort((a, b) =>
+  Number(b === preferred.value) - Number(a === preferred.value)
+))
+const available = computed(() => providers.value.filter(row => !row.installed))
 const automaticHint = computed(() => {
   if (status.value?.error) return ''
   if (preferred.value?.installed) return `Prefers ${labels[preferred.value.name]}`
-  if (recommended.value) return `Uses DirectML until you install ${labels[recommended.value.name]}`
+  if (preferred.value) return `Uses DirectML until you install ${labels[preferred.value.name]}`
   return status.value?.preferredProvider
     ? `Uses DirectML · ${labels[status.value.preferredProvider]} unavailable`
     : 'Uses DirectML'
 })
 const choices = computed(() => [
   { name: 'auto', hint: automaticHint.value },
-  ...installed.value.map(row => ({
+  ...providers.value.filter(row => row.installed).map(row => ({
     name: row.name,
     hint: `Windows ML · Installed${row.version ? ` · ${row.version}` : ''}`
   })),
@@ -86,12 +95,17 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
       class="mt-2 ml-7 flex items-baseline gap-1 text-xs text-zinc-300"
     >
       Detected:
-      <ul class="min-w-0 text-sm font-semibold text-zinc-100">
+      <ul class="min-w-0 space-y-1">
         <li
-          v-for="name in gpu.names"
-          :key="name"
+          v-for="adapter in adapters"
+          :key="adapter.name"
+          class="flex flex-wrap items-baseline gap-x-2"
         >
-          {{ name }}
+          <span class="text-sm font-semibold text-zinc-100">{{ adapter.name }}</span>
+          <span
+            v-if="adapter.recommended"
+            :class="recommendationClass"
+          >Recommended</span>
         </li>
       </ul>
     </div>
@@ -132,8 +146,9 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
               <span class="font-medium text-zinc-200">{{ labels[row.name] }}</span>
               <span class="ml-2 text-[11px]">Windows ML</span>
               <span
-                v-if="row.name === recommended?.name"
-                class="ml-2 rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-200"
+                v-if="row.name === preferred?.name"
+                class="ml-2"
+                :class="recommendationClass"
               >Recommended</span>
             </span>
             <template v-if="row.download === 'installing'">
@@ -185,7 +200,11 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
               :aria-label="labels[choice.name]"
             >
             <span class="shrink-0 font-medium text-zinc-200">{{ labels[choice.name] }}</span>
-            <span class="ml-auto truncate text-[11px]">{{ choice.hint }}</span>
+            <span
+              v-if="choice.name === preferred?.name"
+              :class="recommendationClass"
+            >Recommended</span>
+            <span class="ml-auto text-right text-[11px]">{{ choice.hint }}</span>
           </label>
         </div>
         <div

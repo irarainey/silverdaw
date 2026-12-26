@@ -995,6 +995,8 @@ export interface MixdownStartPayload {
   dither?: boolean
   /** Extra silence-tail after the timeline (s), range [0,60]. Default 0. */
   tailSeconds?: number
+  /** Positive seconds fading to silence at the export endpoint, replacing any tail. */
+  fadeOutSeconds?: number
   /** BS.1770-4 loudness. 'off' = no analysis; 'analyze' = measure LUFS+true-peak (reported on
    *  MIXDOWN_DONE); 'normalize' = two-pass gain to `targetLufs`, capped at `ceilingDbtp - 0.2 dB`.
    *  `targetLufs` required for 'normalize'; fields clamped to [-30,-6] and [-9,0]. */

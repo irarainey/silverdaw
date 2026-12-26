@@ -10,6 +10,20 @@
 namespace silverdaw
 {
 #ifdef SILVERDAW_WINDOWS_ML
+void StemProviderDownloads::refresh(stems::WindowsMLProviderList catalogue)
+{
+    // A fresh enumeration can omit the version reported immediately after installation.
+    for (auto& row : catalogue.rows)
+    {
+        if (!row.installed || row.version.isNotEmpty()) continue;
+        const auto previous = providers.select(row.name);
+        if (previous && previous->installed && previous->family == row.family)
+            row.version = previous->version;
+    }
+    providers = std::move(catalogue);
+    failed.clear();
+}
+
 StemProviderDownloads::Cancellation StemProviderDownloads::start(const juce::String& name)
 {
     const auto offered = providers.select(name);
@@ -56,6 +70,8 @@ void report(BridgeServer& bridge, const juce::String& error = {})
     auto* status = new juce::DynamicObject();
     juce::Array<juce::var> rows;
 #ifdef SILVERDAW_WINDOWS_ML
+    if (downloads.providers.preferredAdapterName.isNotEmpty())
+        status->setProperty("preferredAdapterName", downloads.providers.preferredAdapterName);
     if (downloads.providers.preferredProvider.isNotEmpty())
         status->setProperty("preferredProvider", downloads.providers.preferredProvider);
     for (const auto& provider : downloads.providers.rows)
@@ -80,9 +96,7 @@ void queryProviders(BridgeServer& bridge)
     auto providers = stems::findWindowsMLProviders();
     const std::scoped_lock lock(requestMutex);
     querying = false;
-    downloads.failed.clear();
-    if (providers) downloads.providers = std::move(*providers);
-    else downloads.providers = {};
+    downloads.refresh(std::move(providers).value_or(stems::WindowsMLProviderList{}));
     report(bridge, providers ? "" : "Could not check Windows ML providers. Try again.");
 }
 

@@ -46,7 +46,9 @@ it('routes only recognised GPU providers to Preferences without changing a separ
     { name: 'NvTensorRtRtxExecutionProvider', installed: false },
     { name: 'WebGpuExecutionProvider', installed: false }
   ]
-  for (const payload of [{ providers }, { providers, preferredProvider: 'NvTensorRtRtxExecutionProvider' }, { providers: [
+  for (const payload of [{ providers }, {
+    providers, preferredProvider: 'NvTensorRtRtxExecutionProvider', preferredAdapterName: 'NVIDIA GPU'
+  }, { providers: [
     { name, installed: false, download: 'installing' },
     { name: 'WebGpuExecutionProvider', installed: false, download: 'installing' },
     { name: 'AMDGPUExecutionProvider', installed: false, download: 'failed' }

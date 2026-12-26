@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
-import { preparationMessage, stemModelsReady } from '@/lib/stems/stemModelPreparation'
+import StemProviderBadge from '@/components/StemProviderBadge.vue'
+import { configuredGpuProvider, preparationMessage, stemModelsReady } from '@/lib/stems/stemModelPreparation'
 import {
   useStemSelection,
   toggleStemSelection,
@@ -52,12 +53,19 @@ function onStart(): void {
         class="dialog-card w-[min(440px,88vw)]"
       >
         <div class="dialog-header">
-          <h1
-            id="stem-selection-title"
-            class="dialog-title"
-          >
-            Separate Stems
-          </h1>
+          <div class="flex items-center justify-between gap-2">
+            <h1
+              id="stem-selection-title"
+              class="dialog-title"
+            >
+              Separate Stems
+            </h1>
+            <StemProviderBadge
+              configured
+              :provider="configuredGpuProvider ? 'gpu' : 'cpu'"
+              :gpu-provider="configuredGpuProvider"
+            />
+          </div>
           <p
             id="stem-selection-source"
             class="mt-1 truncate text-xs text-zinc-400"

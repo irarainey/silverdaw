@@ -13,6 +13,7 @@ export const StemGpuPreferenceSchema = z.enum([...StemGpuProviderSchema.options,
 export type StemGpuPreference = z.infer<typeof StemGpuPreferenceSchema>
 
 export const StemProviderStatusSchema = z.object({
+  preferredAdapterName: z.string().trim().min(1).optional(),
   // A hybrid GPU's vendor may not have a catalogue entry on this machine.
   preferredProvider: stemProviderName.exclude([WEBGPU_PROVIDER]).optional(),
   // Installed first. WebGPU is offered for explicit selection only.

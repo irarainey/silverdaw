@@ -3,6 +3,9 @@ import { join } from 'node:path'
 import { IPC } from '../../src/shared/ipc-channels'
 import type { StemProviderStatus } from '../../src/shared/bridge-protocol'
 import { expect, test, type SilverdawApp } from '../fixtures/silverdaw'
+import { createToneWav } from '../helpers/audioFixtures'
+import { stubOpenDialog } from '../helpers/dialogs'
+import { libraryItem } from '../helpers/library'
 import { invokeMenuItem } from '../helpers/menu'
 import { startNewProject } from '../helpers/startup'
 
@@ -20,11 +23,11 @@ async function openGpuPreferences(
   }, { channel: IPC.stems.getGpuStatus, names })
 
   // A provider install affects Windows outside the test profile. Only simulate catalogue messages.
-  const catalogue = await page.evaluateHandle(({ providers, holdDownloads, preferredProvider }) => {
+  const catalogue = await page.evaluateHandle(({ providers, holdDownloads, preferredProvider, preferredAdapterName }) => {
     const send = WebSocket.prototype.send
     let socket: WebSocket
     function report() {
-      const data = JSON.stringify({ type: 'STEM_PROVIDER_STATUS', payload: { providers, preferredProvider } })
+      const data = JSON.stringify({ type: 'STEM_PROVIDER_STATUS', payload: { providers, preferredProvider, preferredAdapterName } })
       queueMicrotask(() => socket.dispatchEvent(new MessageEvent('message', { data })))
     }
     WebSocket.prototype.send = function (data) {
@@ -40,7 +43,7 @@ async function openGpuPreferences(
       report()
     }
     return { providers, report }
-  }, { providers, holdDownloads, preferredProvider })
+  }, { providers, holdDownloads, preferredProvider, preferredAdapterName: names[1] })
 
   const dialog = page.getByRole('dialog', { name: 'Preferences' })
   const open = async () => {
@@ -112,7 +115,7 @@ test('Stems recommends Windows ML above DirectML on a new machine', async ({ sil
   await install.click()
   await expect(gpu).toContainText('Prefers AMD GPU')
   await expect(gpu.getByRole('radio', { name: 'AMD GPU' })).toBeChecked()
-  await expect(gpu.getByText('Recommended')).toHaveCount(0)
+  await expect(gpu.locator('label').filter({ hasText: 'AMD GPU' }).filter({ hasText: 'Windows ML' })).toContainText('Recommended')
 })
 
 test('Automatic follows the high-performance GPU even when Intel is listed and installed first', async ({ silverdaw }) => {
@@ -123,10 +126,13 @@ test('Automatic follows the high-performance GPU even when Intel is listed and i
   const nvidia = dialog.getByText('NVIDIA GeForce RTX 5070 Ti Laptop GPU', { exact: true })
   await expect(intel).toBeVisible()
   await expect(nvidia).toBeVisible()
-  const first = await intel.boundingBox()
-  const second = await nvidia.boundingBox()
+  await expect(dialog.getByRole('listitem').filter({ hasText: 'NVIDIA' })).toContainText('Recommended')
+  const first = await nvidia.boundingBox()
+  const second = await intel.boundingBox()
   if (!first || !second) throw new Error('Expected both detected GPUs')
   expect(second.y).toBeGreaterThanOrEqual(first.y + first.height)
+  const font = (element: HTMLElement | SVGElement) => getComputedStyle(element).font
+  expect(await nvidia.evaluate(font)).toEqual(await intel.evaluate(font))
   await expect(gpu).toContainText('Uses DirectML · NVIDIA TensorRT RTX unavailable')
   await expect(gpu.getByRole('radio', { name: 'Intel OpenVINO' })).toBeEnabled()
   await expect(gpu.getByRole('button', { name: /Install NVIDIA/ })).toHaveCount(0)
@@ -139,9 +145,14 @@ test('Automatic follows the high-performance GPU even when Intel is listed and i
   await gpu.getByRole('button', { name: 'Install NVIDIA TensorRT RTX' }).click()
   await expect(gpu).toContainText('Prefers NVIDIA TensorRT RTX')
   await expect(gpu.getByRole('radio', { name: 'NVIDIA TensorRT RTX' })).toBeChecked()
+  await gpu.getByRole('radio', { name: 'DirectML' }).check()
+  const recommended = gpu.locator('label').filter({ hasText: 'Recommended' })
+  await expect(recommended).toContainText('NVIDIA TensorRT RTX')
+  await expect(recommended).toContainText('Windows ML')
+  await expect(gpu.getByRole('radio').nth(1)).toHaveAccessibleName('NVIDIA TensorRT RTX')
 })
 
-test('The status bar shows compilation after Preferences closes, but not during checks', async ({ silverdaw }) => {
+test('The status bar shows compilation and the picker shows the prepared Automatic provider', async ({ silverdaw }) => {
   const { dialog } = await openGpuPreferences(silverdaw, [{ name: 'AMDGPUExecutionProvider', installed: true }])
   const { electronApp, page } = silverdaw
   const preparation = await electronApp.evaluateHandle(({ ipcMain }, channels) => {
@@ -153,6 +164,7 @@ test('The status bar shows compilation after Preferences closes, but not during 
     })
     return { job }
   }, IPC.stems)
+  await dialog.getByRole('checkbox', { name: /Preload models/ }).uncheck()
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toBeHidden()
   const status = page.getByRole('contentinfo').getByRole('status')
@@ -163,11 +175,22 @@ test('The status bar shows compilation after Preferences closes, but not during 
   await preparation.evaluate(async ({ job }) => (await job).finish())
   await expect(status.locator('.animate-spin')).toHaveCount(0)
   await expect(status).not.toContainText('Compiling stem models')
+
+  const fileName = 'picker.wav'
+  await page.getByRole('button', { name: 'Add Track' }).click()
+  await stubOpenDialog(electronApp, [createToneWav({ fileName, seconds: 2 })])
+  await page.getByTitle('Import audio file...').click()
+  await libraryItem(page, fileName).click({ button: 'right' })
+  await page.getByText('Separate Stems', { exact: true }).click()
+  const picker = page.getByRole('dialog', { name: 'Separate Stems' })
+  await expect(picker.getByRole('status')).toHaveText('Configured for GPU · AMD GPU')
+  await expect(picker.getByRole('button', { name: 'Start' })).toBeDisabled()
+  await picker.getByRole('button', { name: 'Cancel' }).click()
 })
 
 test('Installing a provider with acceleration already enabled stages a cancellable choice', async ({ silverdaw }) => {
   const { dialog, open, gpu } = await openGpuPreferences(silverdaw, [
-    { name: 'OpenVINOExecutionProvider', installed: false }
+    { name: 'OpenVINOExecutionProvider', installed: false, version: '2026.1.0.1234' }
   ])
   const save = dialog.getByRole('button', { name: 'Save', exact: true })
   const intel = gpu.getByRole('radio', { name: 'Intel OpenVINO' })
@@ -177,11 +200,15 @@ test('Installing a provider with acceleration already enabled stages a cancellab
   await expect(save).toBeDisabled()
   await gpu.getByRole('button', { name: 'Install Intel OpenVINO' }).click()
   await expect(intel).toBeChecked()
+  const installed = gpu.getByText('Windows ML · Installed · 2026.1.0.1234', { exact: true })
+  await expect(installed).toBeVisible()
   await expect(save).toBeEnabled()
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(dialog).toBeHidden()
   await open()
   await expect(intel).toBeEnabled()
+  await expect(installed).toBeVisible()
+  await expect(installed.evaluate(el => el.scrollWidth <= el.clientWidth)).resolves.toBe(true)
   await expect(gpu.getByRole('radio', { name: 'Automatic' })).toBeChecked()
   await expect(save).toBeDisabled()
 })
@@ -254,7 +281,7 @@ test('Stems can install another provider and save a choice without changing the 
   await expect(automatic).toBeChecked()
   await expect(gpu).toContainText('Prefers Intel OpenVINO')
   await expect(gpu.getByText(/Usually slower than Intel OpenVINO/)).toBeVisible()
-  await expect(gpu.getByText('Recommended')).toHaveCount(0)
+  await expect(gpu.locator('label').filter({ hasText: 'Recommended' })).toContainText('Intel OpenVINO')
   const options = gpu.locator('.radio-group')
   await expect(options.getByRole('radio')).toHaveCount(3)
   const layout = await options.evaluate(box => {

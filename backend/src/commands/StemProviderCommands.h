@@ -20,6 +20,7 @@ struct StemProviderDownloads
     std::map<juce::String, Cancellation> active;
     juce::StringArray failed;
 
+    void refresh(stems::WindowsMLProviderList catalogue);
     Cancellation start(const juce::String& name);
     void cancel(const juce::String& name);
     void finish(const juce::String& name, const std::optional<stems::WindowsMLProvider>& result);

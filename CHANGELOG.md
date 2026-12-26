@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Export Mixdown** can fade the mix to silence over the last few seconds.
 - You can switch between **Dark** and **Light** in **Preferences ▸ General ▸ Theme**.
 - In **Files**, you can detect BPM and key for selected tracks or entire
   folders without importing them.
@@ -29,6 +30,10 @@
 
 ### Changed
 
+- **Export Mixdown** now defaults to **Trim to end of last clip**.
+- **Preferences ▸ Stems** lists the recommended GPU first and highlights
+  its Windows ML provider even after installation.
+- **Separate Stems** shows the configured CPU or GPU provider before you start.
 - The **New Project** button shows a spinner while the project opens.
 - The **Fast** and **Balanced** presets separate stems faster.
 - Stem cleanup can now run on several stems at once and process the left
@@ -61,6 +66,8 @@
 
 ### Fixed
 
+- Installed Windows ML provider versions stay visible when you reopen **Preferences**.
+- Duplicated clips now keep **Brake** or **Backspin**.
 - Fixed AIFF imports failing in **Files**.
 - **Files** no longer replaces a saved folder listing with an incomplete scan.
 - Pending imports no longer follow you into another project.

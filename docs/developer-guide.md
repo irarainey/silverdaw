@@ -442,8 +442,16 @@ Silverdaw currently supports the core arrangement workflow:
   loudness analysis with optional two-pass normalisation to a target LUFS with
   true-peak ceiling. A **Start from bar** field renders only from a chosen bar
   onward (the displayed bar number, defaulting to `1`); earlier bars are skipped
-  from the output. Dialog choices (format, sample rate, bit depth or MP3 bitrate,
-  dither, length, tail, loudness mode and target, tags, output path) are
+  from the output. **End time** defaults to **Trim to end of last clip**
+  unless the project has a saved **Fixed time** choice.
+  **Fade out** fades the final stereo mix to silence over
+  a positive number of seconds, including fractions. It ends at the last
+  audible clip, the fixed endpoint or the end of the selected range. The
+  fade cannot exceed the export range or the final audible clip's duration
+  after trimming and warping. It disables **Tail** without
+  discarding its value and runs before loudness analysis and normalisation.
+  Dialog choices (format, sample rate, bit depth or MP3 bitrate,
+  dither, length, tail, fade, loudness mode and target, tags, output path) are
   persisted at the *project* level via `PROJECT_SET_EXPORT_SETTINGS`, while the
   start bar persists separately as `PROJECT.mixdownStartBar`
   (`PROJECT_SET_MIXDOWN_START_BAR`), so a reopened project remembers how it was
@@ -764,7 +772,7 @@ The two export modes share one render slot and cancellation path:
 
 | Renderer → backend | Backend → renderer |
 | --- | --- |
-| `MIXDOWN_START` specifies the output file, encoding, length and optional loudness settings. | `MIXDOWN_DONE { filePath, durationMs, warning?, loudness? }` identifies the finished file. |
+| `MIXDOWN_START` specifies the output file, encoding, length, optional `fadeOutSeconds` instead of `tailSeconds`, and loudness settings. | `MIXDOWN_DONE { filePath, durationMs, warning?, loudness? }` identifies the finished file. |
 | `TRACK_EXPORT_START` specifies selected track IDs mapped to display names (`trackLabels`), encoding, tail, `includeEffects` and optional `outputFolder`. | `TRACK_EXPORT_READY { folder, trackCount }` identifies the completed batch, not each file. |
 | `MIXDOWN_CANCEL` cancels either render. | Both send `MIXDOWN_PROGRESS { percent, stage, track? }` and use `MIXDOWN_FAILED { code, error }` for failure or cancellation (`code: "cancelled"`). |
 
@@ -3023,8 +3031,11 @@ For setup, see [Stem separation models](../README.md#stem-separation-models).
 For the build switches and bundled files, see the
 [development plan](development-plan.md#6-stem-separation).
 
-**Separate Stems** opens with nothing selected. **Start** requires at least
-one part. The renderer uses `requiredModelKinds` in
+**Separate Stems** opens with nothing selected. The header shows the configured
+CPU or GPU provider. **Automatic** shows the preferred installed provider or
+DirectML once the catalogue is available. The progress dialog reports the
+actual provider, including any fallback. **Start** requires at least one part.
+The renderer uses `requiredModelKinds` in
 [`stemSeparationFlow.ts`](../frontend/src/renderer/src/lib/stems/stemSeparationFlow.ts)
 to combine the following requirements and prompt only for missing models:
 
@@ -3274,8 +3285,13 @@ lists compatible providers, installed first. Each group lists certified
 vendor providers (NVIDIA TensorRT RTX, AMD GPU, Intel OpenVINO), followed by
 Microsoft WebGPU when available. On hybrid systems `preferredProvider`
 identifies the preferred vendor even if Windows ML has no matching download.
+Preferences puts the adapter matching `preferredAdapterName` first and
+keeps the matching Windows ML provider marked **Recommended** before and
+after installation, independently of the saved choice.
 Each row includes the version when available and a `download` state while
-installing or after a failure. **Install** sends `STEM_PROVIDER_INSTALL`
+installing or after a failure. If a refresh omits the version, the engine
+keeps the last reported version for the same installed package.
+**Install** sends `STEM_PROVIDER_INSTALL`
 with an offered name. Each worker checks the catalogue again before asking
 Windows to install it. Providers can download concurrently, once per name.
 `STEM_PROVIDER_CANCEL` targets only the named download. The last provider

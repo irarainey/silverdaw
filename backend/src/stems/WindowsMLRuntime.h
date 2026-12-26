@@ -20,6 +20,8 @@ struct CatalogApi
     const decltype(&WinMLEpCatalogEnumProviders) enumerate = resolve<decltype(enumerate)>("WinMLEpCatalogEnumProviders");
     const decltype(&WinMLEpCatalogFindProvider) find = resolve<decltype(find)>("WinMLEpCatalogFindProvider");
     const decltype(&WinMLEpGetReadyState) state = resolve<decltype(state)>("WinMLEpGetReadyState");
+    const decltype(&WinMLEpGetVersionSize) versionSize = resolve<decltype(versionSize)>("WinMLEpGetVersionSize");
+    const decltype(&WinMLEpGetVersion) version = resolve<decltype(version)>("WinMLEpGetVersion");
     const decltype(&WinMLEpEnsureReady) activate = resolve<decltype(activate)>("WinMLEpEnsureReady");
     const decltype(&WinMLEpEnsureReadyAsync) install = resolve<decltype(install)>("WinMLEpEnsureReadyAsync");
     const decltype(&WinMLAsyncGetStatus) status = resolve<decltype(status)>("WinMLAsyncGetStatus");

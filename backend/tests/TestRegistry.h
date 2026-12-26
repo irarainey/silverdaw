@@ -33,6 +33,7 @@ void addEnvelopeFadeTests(std::vector<TestCase>& tests);
 void addAutomationTests(std::vector<TestCase>& tests);
 void addBeatRepeatTests(std::vector<TestCase>& tests);
 void addMixdownRenderTests(std::vector<TestCase>& tests);
+void addMixdownWindowTests(std::vector<TestCase>& tests);
 void addStemSeparationTests(std::vector<TestCase>& tests);
 void addStemChunkTests(std::vector<TestCase>& tests);
 void addStemGpuTests(std::vector<TestCase>& tests);

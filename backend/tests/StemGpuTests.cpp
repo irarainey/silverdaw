@@ -103,9 +103,24 @@ void testParallelProviderDownloads()
             "a later failure does not undo the other installation");
     require(downloads.start(amd.name) && downloads.failed.isEmpty(), "retry clears the row error");
     amd.installed = true;
+    amd.version = "2.1.0";
     downloads.finish(amd.name, amd);
     require(downloads.active.empty() && downloads.providers.rows.front().name == amd.name &&
                 downloads.providers.rows.back().installed, "completion order must not change automatic priority");
+
+    amd.version.clear();
+    downloads.refresh({{amd, webGpu}});
+    require(downloads.providers.rows.front().version == "2.1.0" && downloads.providers.rows.back().version.isEmpty(),
+            "reopening preferences keeps the installed version for that provider alone");
+    amd.version = "2.2.0";
+    downloads.refresh({{amd}});
+    require(downloads.providers.rows.front().version == "2.2.0", "use the newly reported version");
+    amd.installed = false;
+    amd.version.clear();
+    downloads.refresh({{amd}});
+    amd.installed = true;
+    downloads.refresh({{amd}});
+    require(downloads.providers.rows.front().version.isEmpty(), "do not carry versions across uninstall");
 }
 
 void testWindowsMLProviderSelection()
@@ -135,10 +150,13 @@ void testWindowsMLProviderSelection()
 
 void testHybridGpuProviderSelection()
 {
-    const std::vector<stems::WindowsMLAdapter> adapters{{0x10de, 1}, {0x8086, 2}};
+    const std::vector<stems::WindowsMLAdapter> adapters{{0x10de, 1, "NVIDIA GPU"}, {0x8086, 2, "Intel Graphics"}};
     const stems::WindowsMLProvider intel{"OpenVINOExecutionProvider", {}, true};
     stems::WindowsMLProvider nvidia{"NvTensorRTRTXExecutionProvider", {}, false};
     const auto missing = stems::matchWindowsMLProviders({intel}, adapters);
+    require(missing.preferredAdapterName == "NVIDIA GPU", "keep the preferred adapter without a matching download");
+    const auto sameVendor = stems::matchWindowsMLProviders({intel}, {{0x8086, 3, "Intel Arc"}, adapters.back()});
+    require(sameVendor.preferredAdapterName == "Intel Arc", "distinguish two adapters from the same vendor");
     require(missing.preferredProvider == stems::nvidiaProvider && !missing.select("auto") &&
                 !missing.select(stems::nvidiaProvider), "use DirectML without inventing an NVIDIA download");
     const auto available = stems::matchWindowsMLProviders({intel, nvidia}, adapters);

@@ -1,13 +1,28 @@
 import { join } from 'node:path'
+import type { Page } from '@playwright/test'
 import { expect, test } from '../fixtures/silverdaw'
 import { createToneWav } from '../helpers/audioFixtures'
 import { stubOpenDialog, stubSaveDialog } from '../helpers/dialogs'
 import { invokeMenuItem } from '../helpers/menu'
-import { findNode, readProjectDocument } from '../helpers/projectDocument'
+import { findNode, findNodes, readProjectDocument } from '../helpers/projectDocument'
 import { copyProjectFixtureWithClips } from '../helpers/projectFixtures'
 import { startNewProject, waitForStartupReady } from '../helpers/startup'
 import { makeTrackedTempDir } from '../helpers/tempDirs'
 import { firstTrackPoint, openClipEditorOnFirstTrack } from '../helpers/timeline'
+
+async function waitForFirstClipEdge(page: Page): Promise<void> {
+  await expect(page.getByTitle('Track already has a clip')).toBeDisabled()
+  const canvas = page.locator('main canvas')
+  await expect(canvas).toBeVisible()
+  // These fixtures start with a one-second clip at the default 100 px/s zoom.
+  const first = await firstTrackPoint(page, 50)
+  const edge = await firstTrackPoint(page, 100)
+  await expect.poll(async () => {
+    await page.mouse.move(first.x, first.y)
+    await page.mouse.move(edge.x, edge.y)
+    return canvas.evaluate((el) => getComputedStyle(el).cursor)
+  }).toBe('ew-resize')
+}
 
 test('trimming the left part of a reversed waveform saves the source tail', async ({ silverdaw }) => {
   const { page, electronApp } = silverdaw
@@ -44,27 +59,51 @@ test('trimming the left part of a reversed waveform saves the source tail', asyn
   }).toEqual([28, 8])
 })
 
+test('a duplicate keeps its brake through undo, redo and reopen', async ({ silverdaw }) => {
+  const { page, electronApp } = silverdaw
+  const projectFile = copyProjectFixtureWithClips(1, 1000)
+  await waitForStartupReady(page)
+  await stubOpenDialog(electronApp, [projectFile])
+  await page.getByRole('button', { name: 'Open Project…' }).click()
+  await waitForFirstClipEdge(page)
+  await openClipEditorOnFirstTrack(page, 50)
+  const editor = page.getByRole('dialog')
+  const brake = editor.getByRole('button', { name: 'Brake', exact: true })
+  await brake.click()
+  await editor.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(editor).toBeHidden()
+  const first = await firstTrackPoint(page, 50)
+  await page.mouse.click(first.x, first.y)
+  await invokeMenuItem(page, 'Edit', 'Duplicate Clip')
+  const savedBrakes = (): unknown[] => {
+    const doc = readProjectDocument(projectFile)
+    return doc ? findNodes(doc, 'CLIP').map(clip => clip.brake) : []
+  }
+  await invokeMenuItem(page, 'Edit', 'Undo')
+  await invokeMenuItem(page, 'File', 'Save', { exact: true })
+  await expect.poll(savedBrakes).toEqual([true])
+  await invokeMenuItem(page, 'Edit', 'Redo')
+  await invokeMenuItem(page, 'File', 'Save', { exact: true })
+  await expect.poll(savedBrakes).toEqual([true, true])
+  await stubOpenDialog(electronApp, [projectFile])
+  await invokeMenuItem(page, 'File', 'Open Project')
+  await waitForFirstClipEdge(page)
+  await openClipEditorOnFirstTrack(page, 150)
+  await expect(brake).toHaveAttribute('title', /Brake is on/)
+})
+
 test('the status bar counts a clip range and updates as clips are toggled', async ({ silverdaw }) => {
   const { page, electronApp } = silverdaw
   const projectFile = copyProjectFixtureWithClips(3, 1_000)
   await waitForStartupReady(page)
   await stubOpenDialog(electronApp, [projectFile])
   await page.getByRole('button', { name: 'Open Project…' }).click()
-  await expect(page.getByTitle('Track already has a clip')).toBeDisabled()
-  const canvas = page.locator('main canvas')
-  await expect(canvas).toBeVisible()
+  await waitForFirstClipEdge(page)
 
   // At the default zoom each one-second clip spans 100 px.
   const first = await firstTrackPoint(page, 50)
-  const cut = await firstTrackPoint(page, 100)
   const second = await firstTrackPoint(page, 150)
   const third = await firstTrackPoint(page, 250)
-  // The canvas can appear before the clips accept input. Probe the first cut.
-  await expect.poll(async () => {
-    await page.mouse.move(first.x, first.y)
-    await page.mouse.move(cut.x, cut.y)
-    return canvas.evaluate((el) => getComputedStyle(el).cursor)
-  }).toBe('ew-resize')
 
   const count = page.getByRole('contentinfo').getByRole('status')
   await page.mouse.click(first.x, first.y)

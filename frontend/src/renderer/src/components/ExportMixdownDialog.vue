@@ -2,7 +2,6 @@
 import { ref, watch } from 'vue'
 import ExportFormatSettings from './ExportFormatSettings.vue'
 import ExportLengthTailOptions from './ExportLengthTailOptions.vue'
-import ExportSelectionCheckbox from './ExportSelectionCheckbox.vue'
 import ExportLoudnessOptions from './ExportLoudnessOptions.vue'
 import ExportMetadataTags from './ExportMetadataTags.vue'
 import ExportOutputLocation from './ExportOutputLocation.vue'
@@ -21,6 +20,10 @@ const {
   draftBitDepth,
   draftDither,
   draftTailSecondsText,
+  draftFadeOut,
+  draftFadeOutSecondsText,
+  fadeOutValid,
+  maxFadeSeconds,
   draftBitrate,
   draftLoudnessPreset,
   draftCustomTargetText,
@@ -133,24 +136,20 @@ watch(
             :custom-target-valid="customTargetValid"
             :custom-ceiling-valid="customCeilingValid"
           />
-          <ExportSelectionCheckbox
-            v-model="selectionOnly"
-            class="mb-3"
+          <ExportLengthTailOptions
+            v-model:selection-only="selectionOnly"
+            v-model:mixdown-start-bar="draftMixdownStartBar"
+            v-model:length-mode="draftLengthMode"
+            v-model:duration-text="draftDurationText"
+            v-model:tail-seconds-text="draftTailSecondsText"
+            v-model:fade-out="draftFadeOut"
+            v-model:fade-out-seconds-text="draftFadeOutSecondsText"
+            :mixdown-start-ms="mixdownStartMs"
+            :last-clip-end-ms="lastClipEndMs"
+            :tail-valid="tailValid"
+            :fade-out-valid="fadeOutValid"
+            :max-fade-seconds="maxFadeSeconds"
           />
-          <fieldset
-            :disabled="selectionOnly"
-            class="disabled:opacity-50"
-          >
-            <ExportLengthTailOptions
-              v-model:length-mode="draftLengthMode"
-              v-model:duration-text="draftDurationText"
-              v-model:tail-seconds-text="draftTailSecondsText"
-              v-model:mixdown-start-bar="draftMixdownStartBar"
-              :last-clip-end-ms="lastClipEndMs"
-              :tail-valid="tailValid"
-              :mixdown-start-ms="mixdownStartMs"
-            />
-          </fieldset>
           <ExportMetadataTags
             v-model:title="draftTitle"
             v-model:artist="draftArtist"

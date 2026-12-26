@@ -24,7 +24,21 @@ bool succeeded(HRESULT result, const char* action)
     return false;
 }
 
-BOOL CALLBACK collect(WinMLEpHandle /*provider*/, const WinMLEpInfo* info, void* context)
+juce::String providerVersion(WinMLEpHandle provider, const WinMLEpInfo& info)
+{
+    const auto version = juce::String::fromUTF8(info.version).trim();
+    if (version.isNotEmpty() || info.readyState == WinMLEpReadyState_NotPresent ||
+        !provider || !api().versionSize || !api().version)
+        return version;
+
+    size_t size = 0;
+    if (FAILED(api().versionSize(provider, &size)) || size == 0) return {};
+    std::vector<char> buffer(size);
+    if (FAILED(api().version(provider, size, buffer.data(), nullptr))) return {};
+    return juce::String::fromUTF8(buffer.data()).trim();
+}
+
+BOOL CALLBACK collect(WinMLEpHandle provider, const WinMLEpInfo* info, void* context)
 {
     if (!info || !info->name) return TRUE;
     const auto name = juce::String::fromUTF8(info->name);
@@ -43,8 +57,7 @@ BOOL CALLBACK collect(WinMLEpHandle /*provider*/, const WinMLEpInfo* info, void*
     else if (info->certification != WinMLEpCertification_Certified) return TRUE;
 
     auto& providers = *static_cast<std::vector<WindowsMLProvider>*>(context);
-    providers.push_back({name, {}, installed, family,
-                         info->version ? juce::String::fromUTF8(info->version) : juce::String{}});
+    providers.push_back({name, {}, installed, family, providerVersion(provider, *info)});
     return TRUE;
 }
 
@@ -142,9 +155,9 @@ std::optional<std::vector<WindowsMLAdapter>> windowsMLAdapters()
         if (FAILED(adapter->GetDesc1(&desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ||
             FAILED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr)))
             continue;
-        adapters.push_back({desc.VendorId, desc.DeviceId});
+        adapters.push_back({desc.VendorId, desc.DeviceId, juce::String(desc.Description).trim()});
         log::debug("stems", "Windows ML GPU priority=" + juce::String(static_cast<int>(adapters.size())) +
-                                " adapter=" + juce::String(desc.Description));
+                                " adapter=" + adapters.back().description);
     }
     return adapters;
 }
@@ -161,6 +174,7 @@ WindowsMLProviderList matchWindowsMLProviders(const std::vector<WindowsMLProvide
 {
     WindowsMLProviderList result;
     if (adapters.empty()) return result;
+    result.preferredAdapterName = adapters.front().description;
     // On hybrid laptops prefer DirectML on the fast GPU over a different vendor's installed provider.
     if (adapters.size() > 1)
     {

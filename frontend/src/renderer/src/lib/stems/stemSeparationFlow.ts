@@ -23,7 +23,8 @@ import {
 import { MODEL_SOURCES, type StemModelKind, type StemModelSource } from '@/lib/stems/stemModelSources'
 import { resolveStemRuntime, startStemPreload } from '@/lib/stems/stemModelPreload'
 import {
-  restoreStemProvider, cancelStemPreparation, preparingModels, preparationMessage, stemModelsReady, waitForStemPreparation
+  restoreStemProvider, cancelStemPreparation, configuredGpuProvider, preparingModels, preparationMessage,
+  stemModelsReady, waitForStemPreparation
 } from '@/lib/stems/stemModelPreparation'
 import { useProjectStore } from '@/stores/projectStore'
 import { useLibraryStore, libraryItemDisplayName } from '@/stores/libraryStore'
@@ -146,6 +147,7 @@ function openPicker(target: StemSeparationTarget): void {
     dereverbStrength: 'medium'
   }
   logSelection('open')
+  if (configuredGpuProvider.value === 'auto') sendBridge('STEM_PROVIDER_QUERY')
   if (stemModelsReady.value) preload = startStemPreload(selection.value.jobId)
 }
 

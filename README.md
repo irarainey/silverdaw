@@ -6,8 +6,6 @@
   An open-source Digital Audio Workstation (DAW) for remixes, mashups, and sample-based music.
 </div>
 
-**Latest version: [2.0.0](CHANGELOG.md#200)** (not yet released).
-
 ## What is Silverdaw?
 
 Silverdaw is a Windows desktop application for building tracks out of existing

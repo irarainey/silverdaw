@@ -26,7 +26,7 @@ import {
   stemSeparationFailure
 } from '@/lib/stemSeparationState'
 import { stemBridgeHandlers } from '@/lib/bridge/handlers/stemHandlers'
-import { preparationMessage, prepareStemModels, waitForStemPreparation } from '@/lib/stems/stemModelPreparation'
+import { configuredGpuProvider, preparationMessage, prepareStemModels, waitForStemPreparation } from '@/lib/stems/stemModelPreparation'
 import type { StemGpuStatus, StemPrefsDto } from '@shared/types'
 
 // `send` returns false when the bridge is down; the flow now treats that as a
@@ -292,6 +292,7 @@ describe('stem selection dialog', () => {
     stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [...providers] })
     await waitForStemPreparation()
     await requestStemSeparationForClip('c1')
+    expect(configuredGpuProvider.value).toBe(gpuProvider)
     await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', expect.objectContaining({ gpuProvider })))
     toggleStemSelection('vocals')
     toggleStemSelection('drums')
@@ -369,7 +370,12 @@ describe('stem selection dialog', () => {
     })
     expect(preparationMessage.value).toBe('')
     stemBridgeHandlers.STEM_PROVIDER_STATUS({ preferredProvider, providers: [{ name, installed: true }] })
+    expect(configuredGpuProvider.value).toBe('directml')
     expect(api.prepareStemModels).not.toHaveBeenCalled()
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({
+      preferredProvider, providers: [{ name, installed: true }, { name: preferredProvider, installed: true }]
+    })
+    expect(configuredGpuProvider.value).toBe(preferredProvider)
   })
 
   it('Automatic waits for a vendor install but not a concurrent WebGPU download', async () => {

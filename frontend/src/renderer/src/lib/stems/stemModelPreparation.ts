@@ -12,6 +12,14 @@ const providerCheck = shallowRef<ReturnType<typeof setTimeout>>()
 const stemPreparation = ref<'ready' | 'checking' | 'compiling' | 'failed' | 'cancelled'>('ready')
 type ProviderSettings = Pick<StemPrefsDto, 'useGpu' | 'gpuProvider'>
 const saved = shallowRef<ProviderSettings>({ useGpu: false, gpuProvider: 'auto' })
+export const configuredGpuProvider = computed(() => {
+  const { useGpu, gpuProvider } = saved.value
+  if (!useGpu) return undefined
+  const status = stemProviderStatus.value
+  if (gpuProvider !== 'auto' || !status || status.error) return gpuProvider
+  const preferred = automaticProvider(status)
+  return preferred?.installed ? preferred.name : 'directml'
+})
 export const installingProvider = computed(() => {
   const { useGpu, gpuProvider } = saved.value
   const status = stemProviderStatus.value
