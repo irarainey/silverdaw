@@ -58,7 +58,7 @@ describe('useTimelineRepaintWatches', () => {
       updatePlayhead: vi.fn(),
       clampScroll: vi.fn(() => false),
       applyScroll: vi.fn(),
-      horizontalRebuildNeeded: vi.fn(() => false),
+      scrollRebuildNeeded: vi.fn(() => false as const),
       scrollX: ref(0),
       scrollY: ref(0),
       headerWidthRef: ref(0)
@@ -76,6 +76,18 @@ describe('useTimelineRepaintWatches', () => {
     await nextTick()
     expect(deps.redraw).toHaveBeenCalledTimes(1)
     expect(deps.redraw).toHaveBeenCalledBefore(vi.mocked(deps.flushRedraw))
+  })
+
+  it('coalesces normal scrolling but flushes a jump beyond the drawn band', async () => {
+    vi.mocked(deps.scrollRebuildNeeded).mockReturnValueOnce('scheduled').mockReturnValueOnce('immediate')
+    deps.scrollY.value = 150
+    await nextTick()
+    expect(deps.redraw).toHaveBeenCalledExactlyOnceWith('scroll')
+    expect(deps.flushRedraw).not.toHaveBeenCalled()
+    deps.scrollX.value = 9000
+    await nextTick()
+    expect(deps.redraw).toHaveBeenCalledTimes(2)
+    expect(deps.flushRedraw).toHaveBeenCalledOnce()
   })
 
   it('rebuilds the timeline and playhead from the scalar timeline revision', async () => {
@@ -178,6 +190,7 @@ describe('useTimelineRepaintWatches', () => {
       vi.mocked(deps.redraw).mockClear()
 
       deps.scrollX.value = 500
+      deps.scrollY.value = 15
       await nextTick()
       await vi.runAllTimersAsync()
       expect(deps.applyScroll).toHaveBeenCalledTimes(1)

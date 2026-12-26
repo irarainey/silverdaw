@@ -1,21 +1,31 @@
-// Horizontal virtualization geometry shared by the timeline grid, ruler ticks,
-// clip columns, and the scroll-driven rebuild trigger.
-//
-// Building only the visible viewport plus a fixed fraction of overscan each side
-// keeps redraw cost tied to the viewport width instead of project-duration ×
-// zoom. The rebuild threshold then lets horizontal scroll and playback
-// auto-follow translate the already-built band (an O(1) layer move) until it has
-// consumed enough overscan to need re-centring — so most scroll frames do no
-// scene rebuild at all, which is what keeps panning and playback jitter-free.
+import { MAX_PX_PER_SECOND, MIN_PX_PER_SECOND, TRACK_GAP, TRACK_HEIGHT } from './constants'
+
+export function clampPxPerSecond(value: number): number {
+  return Math.min(MAX_PX_PER_SECOND, Math.max(MIN_PX_PER_SECOND, value))
+}
+
+export function timelineContentWidth(durationMs: number, pxPerSecond: number): number {
+  return Math.max(0, (durationMs / 1000) * pxPerSecond)
+}
+
+/** Pixel margins also cover partial rows and tracks with expanded automation lanes. */
+export const VERTICAL_OVERSCAN_PX = 2 * (TRACK_HEIGHT + TRACK_GAP)
 
 /** Overscan built each side of the viewport, as a fraction of viewport width. */
 export const OVERSCAN_FRACTION = 0.5
 /** Rebuild once horizontal scroll has consumed this fraction of the overscan. */
-export const REBUILD_OVERSCAN_FRACTION = 0.5
+export const REBUILD_OVERSCAN_FRACTION = 0.75
 
 /** Overscan in pixels for a given viewport width (never negative). */
 export function horizontalOverscanPx(viewWidth: number): number {
   return Math.round(Math.max(0, viewWidth) * OVERSCAN_FRACTION)
+}
+
+/** Bias a scrolling rebuild ahead of travel, keeping room to reverse without rebuilding. */
+export function horizontalBandOrigin(scrollX: number, previous: number, viewWidth: number): number {
+  if (!Number.isFinite(previous)) return scrollX
+  const lead = horizontalOverscanPx(viewWidth) / 2
+  return Math.max(0, scrollX + Math.sign(scrollX - previous) * lead)
 }
 
 /**
@@ -31,6 +41,20 @@ export function exceedsRebuildThreshold(
   if (Number.isNaN(lastBuiltScrollX)) return true
   const threshold = horizontalOverscanPx(viewWidth) * REBUILD_OVERSCAN_FRACTION
   return Math.abs(scrollX - lastBuiltScrollX) >= threshold
+}
+
+/** A jump past either margin needs fresh geometry before the next Pixi render. */
+export function scrollRebuildNeeded(
+  scrollX: number, scrollY: number, builtX: number, builtY: number, viewWidth: number
+): false | 'scheduled' | 'immediate' {
+  const dy = Math.abs(scrollY - builtY)
+  if (dy >= VERTICAL_OVERSCAN_PX || Math.abs(scrollX - builtX) >= horizontalOverscanPx(viewWidth)) {
+    return 'immediate'
+  }
+  if (dy >= VERTICAL_OVERSCAN_PX / 2 || exceedsRebuildThreshold(scrollX, builtX, viewWidth)) {
+    return 'scheduled'
+  }
+  return false
 }
 
 /**

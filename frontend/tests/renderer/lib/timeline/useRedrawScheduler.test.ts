@@ -28,6 +28,21 @@ function createFakeFrames() {
 }
 
 describe('createRedrawScheduler', () => {
+  it('only allows waveform reuse when every request in the frame was a scroll', () => {
+    const frames = createFakeFrames()
+    const redraw = vi.fn()
+    const scheduler = createRedrawScheduler(redraw, frames)
+    scheduler.schedule('scroll')
+    scheduler.schedule()
+    frames.tick()
+    scheduler.schedule()
+    scheduler.schedule('scroll')
+    scheduler.flush()
+    scheduler.schedule('scroll')
+    frames.tick()
+    expect(redraw.mock.calls).toEqual([['content'], ['content'], ['scroll']])
+  })
+
   it('coalesces multiple schedule() calls into one redraw per frame', () => {
     const frames = createFakeFrames()
     const redraw = vi.fn()

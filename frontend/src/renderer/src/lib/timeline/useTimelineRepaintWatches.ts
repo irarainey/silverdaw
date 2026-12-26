@@ -9,14 +9,16 @@ import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useBrakeSettingsStore } from '@/stores/brakeSettingsStore'
 import { useBackspinSettingsStore } from '@/stores/backspinSettingsStore'
+import type { RedrawScheduler } from './useRedrawScheduler'
+import type { TimelineDrawing } from './useTimelineDrawing'
 
 export interface TimelineRepaintWatchesDeps {
-  redraw: () => void
+  redraw: RedrawScheduler['schedule']
   flushRedraw: () => void
   updatePlayhead: () => void
   clampScroll: () => boolean
   applyScroll: () => void
-  horizontalRebuildNeeded: () => boolean
+  scrollRebuildNeeded: TimelineDrawing['scrollRebuildNeeded']
   scrollX: Ref<number>
   scrollY: Ref<number>
   headerWidthRef: Ref<number>
@@ -28,7 +30,7 @@ export function useTimelineRepaintWatches(deps: TimelineRepaintWatchesDeps): voi
   const ui = useUiStore()
   const brakeSettings = useBrakeSettingsStore()
   const backspinSettings = useBackspinSettingsStore()
-  const { redraw, updatePlayhead, clampScroll, applyScroll, horizontalRebuildNeeded } = deps
+  const { redraw, updatePlayhead, clampScroll, applyScroll, scrollRebuildNeeded } = deps
 
   // Mutation actions bump this scalar instead of forcing Vue to serialize every
   // clip's geometry, warp, appearance, library, and peak state on each change.
@@ -50,17 +52,12 @@ export function useTimelineRepaintWatches(deps: TimelineRepaintWatchesDeps): voi
     }
   )
 
-  // Both scroll axes change which content falls inside the culled draw window
-  // (vertical = which rows; horizontal = which clip/grid/tick band). Vertical
-  // scroll always rebuilds. Horizontal scroll translates the band immediately
-  // (O(1), crisp this frame) and only schedules a coalesced rebuild once it
-  // drifts past the overscan threshold — so panning and playback auto-follow
-  // stay translate-only per frame instead of rebuilding the scene each tick.
-  watch(deps.scrollX, () => {
+  watch([deps.scrollX, deps.scrollY], () => {
     applyScroll()
-    if (horizontalRebuildNeeded()) redraw()
+    const rebuild = scrollRebuildNeeded()
+    if (rebuild) redraw('scroll')
+    if (rebuild === 'immediate') deps.flushRedraw()
   })
-  watch(deps.scrollY, () => redraw())
   watch(() => ui.selectedAutomationPoint, () => redraw())
 
   watch(

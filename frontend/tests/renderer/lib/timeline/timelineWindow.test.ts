@@ -3,6 +3,7 @@ import {
   OVERSCAN_FRACTION,
   REBUILD_OVERSCAN_FRACTION,
   barThinningStep,
+  horizontalBandOrigin,
   horizontalOverscanPx,
   isBarKept,
   exceedsRebuildThreshold,
@@ -27,6 +28,20 @@ describe('exceedsRebuildThreshold', () => {
   const viewWidth = 1000
   const overscan = horizontalOverscanPx(viewWidth)
   const threshold = overscan * REBUILD_OVERSCAN_FRACTION
+
+  it('keeps spare coverage when reversing or jumping near the start', () => {
+    let origin = Number.NaN
+    for (const scroll of [1200, 2100, 1950, 1300, 1500, 20, 0]) {
+      if (exceedsRebuildThreshold(scroll, origin, viewWidth)) {
+        origin = horizontalBandOrigin(scroll, origin, viewWidth)
+      }
+      expect(origin).toBeGreaterThanOrEqual(0)
+      expect(Math.abs(origin - scroll)).toBeLessThan(threshold)
+      const { first, last } = visibleSubRange(origin, viewWidth, 1, 10000)
+      expect(first).toBeLessThanOrEqual(scroll)
+      expect(last).toBeGreaterThanOrEqual(scroll + viewWidth)
+    }
+  })
 
   it('always rebuilds when never built (NaN)', () => {
     expect(exceedsRebuildThreshold(0, Number.NaN, viewWidth)).toBe(true)

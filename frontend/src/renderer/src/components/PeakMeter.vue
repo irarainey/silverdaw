@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// Reusable stereo peak meter; RAF updates SVG attrs without per-frame Vue renders.
+// Reusable stereo peak meter.
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { startMeterAnimation } from '@/lib/audio/meterAnimation'
 import {
   linearToDb,
   MAX_MASTER_DB,
@@ -13,6 +14,7 @@ const props = withDefaults(
   defineProps<{
     /** Pulled once per RAF tick; must be cheap. */
     source: () => { peakL: number; peakR: number }
+    pauseOffscreen?: boolean
     /** `horizontal` fills L→R; `vertical` fills bottom-up. */
     orientation?: 'horizontal' | 'vertical'
     width?: number
@@ -61,13 +63,11 @@ function makeChannel(): ChannelState {
   return { barPos: 0, holdPos: 0, holdSetAtMs: 0, lastLinear: 0, clipped: false }
 }
 
-let raf = 0
-function tick(): void {
-  const now = performance.now()
+const meter = ref<SVGSVGElement>()
+function tick(now: number): void {
   const { peakL, peakR } = props.source()
   advance(left.value, peakL, now)
   advance(right.value, peakR, now)
-  raf = requestAnimationFrame(tick)
 }
 
 function advance(ch: ChannelState, linear: number, nowMs: number): void {
@@ -97,12 +97,11 @@ function advance(ch: ChannelState, linear: number, nowMs: number): void {
   ch.lastLinear = linear
 }
 
+let stopAnimation: (() => void) | undefined
 onMounted(() => {
-  raf = requestAnimationFrame(tick)
+  stopAnimation = startMeterAnimation(tick, props.pauseOffscreen ? meter.value : undefined)
 })
-onBeforeUnmount(() => {
-  if (raf) cancelAnimationFrame(raf)
-})
+onBeforeUnmount(() => stopAnimation?.())
 
 // ─── Geometry (orientation-aware) ────────────────────────────────────
 // Computed geometry keeps per-frame work to reading bar positions.
@@ -217,6 +216,7 @@ function fmt(linear: number): string {
 
 <template>
   <svg
+    ref="meter"
     xmlns="http://www.w3.org/2000/svg"
     :viewBox="`0 0 ${width} ${height}`"
     :width="width"

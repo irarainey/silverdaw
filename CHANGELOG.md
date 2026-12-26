@@ -30,6 +30,10 @@
 
 ### Changed
 
+- The timeline scrolls more smoothly during playback, especially when zoomed in.
+- Scrolling through tracks and zooming the timeline need fewer redraws.
+- Off-screen track meters pause until they come back into view.
+- Pending warp indicators animate without redrawing the timeline.
 - DirectML and WebGPU stem separation use less GPU memory between models.
 - WebGPU transfers less data when separating drums and bass.
 - **Export Mixdown** now defaults to **Trim to end of last clip**.

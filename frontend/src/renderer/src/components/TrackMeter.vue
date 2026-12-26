@@ -41,6 +41,7 @@ function fmt(linear: number): string {
 <template>
   <PeakMeter
     :source="source"
+    pause-offscreen
     orientation="horizontal"
     :width="width"
     :height="height"

@@ -1,6 +1,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { useUiStore } from '@/stores/uiStore'
-import { DEFAULT_PX_PER_SECOND, MAX_PX_PER_SECOND, MIN_PX_PER_SECOND } from './constants'
+import { DEFAULT_PX_PER_SECOND } from './constants'
+import { clampPxPerSecond } from './timelineWindow'
 
 export function useTimelineZoomEditor() {
   const ui = useUiStore()
@@ -27,8 +28,7 @@ export function useTimelineZoomEditor() {
     const parsed = Number.parseFloat(draftPercent.value)
     if (!Number.isFinite(parsed) || parsed <= 0) return
     const requested = (parsed / 100) * DEFAULT_PX_PER_SECOND
-    const clamped = Math.min(MAX_PX_PER_SECOND, Math.max(MIN_PX_PER_SECOND, requested))
-    ui.requestTimelineZoomTo(clamped)
+    ui.requestTimelineZoomTo(clampPxPerSecond(requested))
   }
 
   function cancelEdit(): void {

@@ -2,11 +2,9 @@ import { computed, onBeforeUnmount, onMounted, watch, type Ref } from 'vue'
 // Timeline canvas shell; Pixi drawing, drag/drop, scroll, and dialogs live in composables.
 
 import { useProjectStore } from '@/stores/projectStore'
-import { useLibraryStore, libraryItemSourceBpm } from '@/stores/libraryStore'
 import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useStemSeparationState } from '@/lib/stemSeparationState'
-import { isWarpPending } from '@/lib/warp'
 import { SCROLLBAR_HEIGHT, SCROLLBAR_WIDTH, RULER_HEIGHT } from '@/lib/timeline/constants'
 import { useGridGeometry } from '@/lib/timeline/useGridGeometry'
 import { useTimelineScroll } from '@/lib/timeline/useTimelineScroll'
@@ -37,7 +35,6 @@ export function useTimelineViewController(
   vScrollbarTrack: Ref<HTMLDivElement | null>
 ) {
   const project = useProjectStore()
-  const library = useLibraryStore()
   const transport = useTransportStore()
   const ui = useUiStore()
   const separation = useStemSeparationState()
@@ -95,6 +92,7 @@ export function useTimelineViewController(
   const { isDraggingPlayhead, hoverCursor, removeAutomationPointAt } = useDragHandlers({
     host, app: pixi.app, scrollX, scrollY, maxScrollX, showScrollbar, geometry,
     getClipHitRegions: () => clipHitRegions,
+    getDisplayPositionMs: () => drawing.displayPositionMs(),
     onClipMoved: () => { redraw(); updatePlayhead() },
     onMarkerMoved: () => { redraw(); updatePlayhead() },
     onPlayheadMoved: () => { updatePlayhead() },
@@ -127,15 +125,15 @@ export function useTimelineViewController(
   })
   redrawNow = drawing.redraw
   // All watcher / interaction redraw requests coalesce to one rebuild per frame.
-  const redrawScheduler = createRedrawScheduler(() => {
-    redrawNow()
+  const redrawScheduler = createRedrawScheduler((reason) => {
+    flushWheelZoom()
+    drawing.redraw(reason)
     // Still show newly placed stems behind the dialog without continuously resubmitting the scene.
     if (pauseAnimation.value && pixi.isReady.value) pixi.app.value?.render()
   })
   redraw = redrawScheduler.schedule
   updatePlayhead = drawing.updatePlayhead
   const applyScroll = drawing.applyScroll
-  const setDisplayPositionMs = drawing.setDisplayPositionMs
 
   const { dispose: disposeFileDrop } = useTimelineFileDrop({
     host,
@@ -149,20 +147,6 @@ export function useTimelineViewController(
     }
   })
   disposeTimelineFileDrop = disposeFileDrop
-
-  const hasPendingWarpClip = computed(() =>
-    Object.values(project.clips).some((clip) => {
-      const libItem = library.byId[clip.libraryItemId]
-      const sourceBpm = libItem ? libraryItemSourceBpm(libItem, library.byId) : undefined
-      return isWarpPending({
-        warpEnabled: clip.warpEnabled,
-        tempoRatio: clip.tempoRatio,
-        pendingAutoWarp: clip.pendingAutoWarp,
-        sourceBpm,
-        projectBpm: transport.bpm
-      })
-    })
-  )
 
 
   const {
@@ -274,7 +258,7 @@ export function useTimelineViewController(
   })
 
   // ─── Zoom control (wheel + zoom requests) ─────────────────────────────────
-  const { applyZoomRequest, onWheel } = useTimelineZoom({
+  const { applyZoomRequest, onWheel, flushWheelZoom } = useTimelineZoom({
     getScreenWidth: () => pixi.app.value?.renderer.screen.width ?? null,
     getHostRect: () => host.value?.getBoundingClientRect() ?? null,
     headerWidth,
@@ -286,9 +270,10 @@ export function useTimelineViewController(
     maxScrollY: () => maxScrollY.value,
     trackAreaWidth: () => trackAreaWidth.value,
     setPxPerSecond: (value) => geometry.setPxPerSecond(value),
-    getPlayheadPositionMs: () => transport.positionMs,
+    getPlayheadPositionMs: drawing.displayPositionMs,
     getTrackCount: () => project.tracks.length,
     applyScroll,
+    scheduleRedraw: redrawScheduler.schedule,
     redraw: () => {
       redrawScheduler.cancel()
       redrawNow()
@@ -306,33 +291,21 @@ export function useTimelineViewController(
 
   // ─── Playhead paint loop (RAF) ────────────────────────────────────────────
   // Paint on RAF for vsync batching, but never extrapolate beyond backend position.
-  let lastWarpSpinnerRedrawMs = 0
-
   useTimelineAnimation(
     () => pixi.isReady.value ? pixi.app.value : null,
     pauseAnimation,
-    () => {
-      setDisplayPositionMs(transport.positionMs)
-      if (hasPendingWarpClip.value) {
-        const now = performance.now()
-        if (now - lastWarpSpinnerRedrawMs >= 125) {
-          lastWarpSpinnerRedrawMs = now
-          redraw()
-        }
-      }
-      updatePlayhead()
-    }
+    drawing.advanceFrame
   )
 
   // ─── Watches that trigger repaints ────────────────────────────
   // Each watcher sources a distinct reactive input; details live in the composable.
   useTimelineRepaintWatches({
-    redraw: () => redraw(),
+    redraw: redrawScheduler.schedule,
     flushRedraw: redrawScheduler.flush,
     updatePlayhead: () => updatePlayhead(),
     clampScroll,
     applyScroll,
-    horizontalRebuildNeeded: () => drawing.horizontalRebuildNeeded(),
+    scrollRebuildNeeded: drawing.scrollRebuildNeeded,
     scrollX,
     scrollY,
     headerWidthRef

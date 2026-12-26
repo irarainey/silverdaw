@@ -34,7 +34,7 @@ export const transportBridgeHandlers: BridgeInboundHandlers<
     const t = useTransportStore()
     t.reconcilePlaybackState(payload.isPlaying)
     if (Math.abs(payload.positionMs - t.positionMs) < 2) return
-    t.setPosition(payload.positionMs)
+    t.setPosition(payload.positionMs, 'playhead')
   },
 
   ENGINE_ERROR: (payload) => {

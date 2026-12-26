@@ -65,6 +65,21 @@ export function breakpointsEqual(
   return true
 }
 
+/** First point at or after a time, or strictly after the entire step for an upper bound. */
+export function breakpointBound(
+  points: readonly Breakpoint[], ms: number, side: 'lower' | 'upper'
+): number {
+  let lo = 0
+  let hi = points.length
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2)
+    const time = points[mid]!.timeMs
+    if (time < ms || (side === 'upper' && time === ms)) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
 /** Interpolated value at timeline-absolute `ms`, clamping to the end values
  *  outside the curve's span. Matches the backend `BreakpointCurve` sampler. */
 export function sampleBreakpoints(
@@ -81,14 +96,9 @@ export function sampleBreakpoints(
   if (ms < first.timeMs) return first.value
   if (ms >= last.timeMs) return last.value
 
-  let seg = 0
-  while (seg < n - 2) {
-    const nextPt = points[seg + 1]
-    if (!nextPt || ms < nextPt.timeMs) break
-    seg++
-  }
-  const a = points[seg]
-  const b = points[seg + 1]
+  const right = breakpointBound(points, ms, 'upper')
+  const a = points[right - 1]
+  const b = points[right]
   if (!a || !b) return first.value
   if (ms <= a.timeMs) return a.value
   if (ms >= b.timeMs) return b.value

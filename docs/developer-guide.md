@@ -5805,13 +5805,28 @@ parent-level visibility gates. Their component code is requested only when the
 corresponding dialog or progress state becomes active, keeping it out of the
 initial renderer module graph.
 
-The timeline canvas is PixiJS. World-space content is built only for the visible
-rows and a horizontal viewport band with overscan, not the whole arrangement.
-Horizontal scrolling and playback auto-follow translate the existing layers
-in O(1) until `horizontalRebuildNeeded()` requests a coalesced rebuild of that
-band. Vertical scrolling rebuilds the visible rows. Content changes, zoom,
-peaks arrival, BPM, project length and header-column resize also request a
-repaint (`useTimelineRepaintWatches.ts`).
+The PixiJS timeline builds a band around the viewport with extra space on both
+axes. Scrolling and playback follow translate the existing layers until
+`scrollRebuildNeeded()` requests a rebuild. Horizontal rebuilds favour the
+direction of travel. Vertical scrolling moves the row dividers with the tracks
+while the ruler stays fixed. A jump past either margin forces an immediate
+rebuild so the next frame has no empty strip.
+
+`useTimelineZoom.ts` applies each Ctrl-wheel or pinch delta to a pending zoom
+and scroll position, preserving the pointer anchor and limits at each step.
+The redraw scheduler commits the result once before rebuilding the scene and
+its hit regions. Keyboard and menu zoom requests first apply any pending input.
+
+`waveformTiles.ts` builds meshes on clip-local column boundaries. Scrolling
+reuses overlapping tiles from the previous band without resampling or
+uploading their buffers. Any content repaint in the same frame takes precedence
+and rebuilds the geometry. Automation lanes draw the points in the band plus
+the adjoining segments. Binary searches retain both sides of equal-time steps;
+the value at the step itself is the last point at that time.
+
+`warpSpinners.ts` rotates the dots of visible pending warp badges without
+rebuilding the tracks. An `IntersectionObserver` pauses each off-screen track
+meter's animation loop. The shared level source and master meter stay active.
 
 `timeline-scene-resources.ts` separates transient layer children from retained
 clip-renderer pools. Rebuilding destroys frame-owned children and graphics
@@ -5863,10 +5878,13 @@ library changes). `drawClip` resolves the parent library item and source BPM onc
 and threads them into `drawClipHeader`, so the per-clip per-redraw cost is two
 O(1) lookups rather than four O(n) array scans.
 
-The playhead Graphics is built once (vertical line + two triangular heads at local x = 0)
-and re-positioned via `.x = viewportX` on every `requestAnimationFrame` tick. The visual
-position mirrors `transport.positionMs` directly (no client-side interpolation), so the audio
-engine's authoritative position is always what the user sees — no jumps on seek + play.
+The animation frame advances the cached playhead and follow scroll once.
+Repainting after a scroll never advances follow. `playheadPresentation.ts`
+spreads confirmed movement over display frames, at most one nominal 60 Hz
+update behind the latest engine position. It never predicts future audio.
+Seeks, loop wraps, dragging, holds and stops reset the display. Playhead hit
+testing and zoom use the displayed line, while edits and playback boundaries
+still use `transport.positionMs`.
 
 Auto-follow during playback uses a smooth catch-up:
 

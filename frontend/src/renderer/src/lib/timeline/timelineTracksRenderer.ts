@@ -25,7 +25,7 @@ import { drawAutomationLane } from './automationLaneRenderer'
 import { makeLaneHeightOf } from '@/lib/automation/laneLayout'
 import type { GridGeometry } from './useGridGeometry'
 import type { createClipRenderer } from './clipRenderer'
-import { barThinningStep, horizontalOverscanPx } from './timelineWindow'
+import { barThinningStep, horizontalOverscanPx, VERTICAL_OVERSCAN_PX } from './timelineWindow'
 import { computeGridBand, firstStrideSub, gridTierAt } from './timelineGridBand'
 
 export interface TimelineTracksRendererDeps {
@@ -60,6 +60,12 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
   } = deps
   const { pxPerSecond, headerWidth, subsPerBeat, subsPerBar } = geometry
   const clipsInBand = createTrackClipIndex(() => project.clips, () => transport.bpm)
+  let headerEdges: Graphics | null = null
+
+  function translateRows(y: number): void {
+    if (tracksLayer.value) tracksLayer.value.y = y
+    if (headerEdges && !headerEdges.destroyed) headerEdges.y = y
+  }
 
   /** Full-height grid lines in world coordinates for translate-only scroll. */
   function drawGrid(width: number, theme: TimelineTheme): void {
@@ -116,16 +122,18 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
     if (!a || !tracksL || !headers || !G) return { rows: 0, clips: 0 }
 
     const rightEdge = width - SCROLLBAR_WIDTH
-    const visibleBottom = RULER_HEIGHT + trackAreaHeight.value
+    const bandTop = RULER_HEIGHT + scrollY.value - VERTICAL_OVERSCAN_PX
+    const bandBottom = RULER_HEIGHT + scrollY.value + trackAreaHeight.value + VERTICAL_OVERSCAN_PX
     const ui = useUiStore()
     const theme = TIMELINE_THEME[ui.theme]
 
     // Pinned header-column bg sits under per-track headers.
     const headerColumnBg = new G()
     headerColumnBg
-      .rect(0, RULER_HEIGHT, headerWidth(), a.renderer.screen.height - RULER_HEIGHT)
+      .rect(0, 0, headerWidth(), a.renderer.screen.height)
       .fill(theme.panel)
     headers.addChildAt(headerColumnBg, 0)
+    headerEdges = new G()
 
     // Pass 1: visible row backgrounds and pinned per-track headers.
     const tracks = project.tracks
@@ -154,10 +162,8 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
       if (!slot) continue
       const worldY = slot.top
       const rowHeight = slot.height
-      const viewportY = worldY - scrollY.value
-
-      if (viewportY + rowHeight <= RULER_HEIGHT) continue
-      if (viewportY >= visibleBottom) break
+      if (worldY + rowHeight <= bandTop) continue
+      if (worldY >= bandBottom) break
 
       // Header-column bg masks the row's left edge.
       const rowBg = new G()
@@ -174,17 +180,11 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
         tracksL.addChild(highlight)
       }
 
-      // Per-track header stays pinned in viewport coordinates.
-      const header = new G()
-      header.rect(0, viewportY, headerWidth(), rowHeight).fill(theme.panel)
-      header
-        .moveTo(headerWidth() - 0.5, viewportY)
-        .lineTo(headerWidth() - 0.5, viewportY + rowHeight)
-        .stroke({ color: theme.divider, width: 1, alpha: 0.6 })
-      headers.addChild(header)
+      headerEdges.moveTo(headerWidth() - 0.5, worldY).lineTo(headerWidth() - 0.5, worldY + rowHeight)
 
       visibleRows.push({ track, worldY, rowHeight, clipHeight: slot.clipHeight })
     }
+    headers.addChild(headerEdges.stroke({ color: theme.divider, width: 1, alpha: 0.6 }))
 
     const selection = ui.timelineSelection
     if (selection) {
@@ -258,7 +258,8 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
               lane.heightPx,
               headerW,
               pxPerSecond.value,
-              worldRowRight,
+              leftMs,
+              rightMs,
               trackStaticAutomationValue(track, lane.paramId),
               ui.selectedAutomationPoint?.trackId === track.id && ui.selectedAutomationPoint.paramId === lane.paramId
                 ? ui.selectedAutomationPoint.index : undefined
@@ -271,5 +272,5 @@ export function createTimelineTracksRenderer(deps: TimelineTracksRendererDeps) {
     return { rows: visibleRows.length, clips: visibleClipCount }
   }
 
-  return { drawTracks }
+  return { drawTracks, translateRows }
 }
