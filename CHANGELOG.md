@@ -68,6 +68,7 @@
 
 ### Fixed
 
+- Imported MP3 clips and their stems no longer extend past the end of the audio.
 - Stem separation reports when DirectML or WebGPU stops responding.
 - Stem separation switches to the CPU if DirectML or WebGPU loses the GPU.
 - Silverdaw keeps your WebGPU choice if Windows can't verify the installation.
