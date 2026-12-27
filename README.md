@@ -179,20 +179,13 @@ you click **Start**. This setting doesn't control downloads.
 
 ### Using your GPU
 
-Silverdaw uses the CPU by default. In **Preferences ▸ Stems**, turn on
-**Use GPU acceleration for stem separation** to enable the provider list.
-**Automatic** prefers an installed Windows ML provider. Choosing **DirectML**
-skips Windows ML.
+In **Preferences ▸ Stems**, choose a **Stem separation method** and click
+**Save**. **CPU** is the default. **DirectML** is built in. If Windows offers
+a compatible GPU method that isn't installed, click **Install** to download
+it. The **Separating Stems** dialog shows which method is running.
 
-If Windows offers a compatible provider, **Install** downloads it immediately.
-Select the provider and click **Save** to use it. Turning acceleration off
-disables the list but keeps your choice. The **Separating Stems** dialog
-shows what Silverdaw actually uses.
-
-Windows ML compiles each model locally for AMD GPUs. This can take several
-minutes the first time. Separation waits until the models are ready rather
-than switching to DirectML. A model, driver or GPU change can require another
-compile.
+On AMD graphics, **DirectML** and **AMD DirectX** both work without a
+separate model compilation step.
 
 ## Documentation
 

@@ -15,7 +15,6 @@ namespace
 std::atomic<unsigned> generation{0};
 
 using winml::api;
-constexpr auto webGpuFamily = L"Microsoft.WinML.ONNX.WebGPU.EP.2_8wekyb3d8bbwe";
 
 bool succeeded(HRESULT result, const char* action)
 {
@@ -47,24 +46,9 @@ BOOL CALLBACK collect(WinMLEpHandle provider, const WinMLEpInfo* info, void* con
                             " readyState=" + juce::String(static_cast<int>(info->readyState)));
     auto& catalogue = *static_cast<WindowsMLProviderList*>(context);
     const bool installed = info->readyState != WinMLEpReadyState_NotPresent;
-    if (!info->packageFamilyName || info->certification == WinMLEpCertification_Unknown)
-    {
-        if (installed && name == webGpuProvider)
-            catalogue.webGpuUnverified = true;
+    if (!info->packageFamilyName || info->certification != WinMLEpCertification_Certified)
         return TRUE;
-    }
     const auto family = juce::String::fromUTF8(info->packageFamilyName);
-    // Windows ML 2.5 lists Microsoft's WebGPU package as uncertified and can omit its family.
-    if (name == webGpuProvider)
-    {
-        if (family.isNotEmpty() && family != webGpuFamily)
-        {
-            if (installed)
-                catalogue.webGpuUnverified = true;
-            return TRUE;
-        }
-    }
-    else if (info->certification != WinMLEpCertification_Certified) return TRUE;
 
     catalogue.rows.push_back({name, {}, installed, family, providerVersion(provider, *info)});
     return TRUE;
@@ -94,10 +78,7 @@ public:
             return {};
         const auto adapters = windowsMLAdapters();
         if (!adapters) return {};
-        auto result = matchWindowsMLProviders(catalogue.rows, *adapters);
-        result.webGpuUnverified = catalogue.webGpuUnverified;
-        result.verifyWebGpuPackage(!winml::trustedPackageDirectory(webGpuFamily).empty());
-        return result;
+        return matchWindowsMLProviders(catalogue.rows, *adapters);
     }
 
     std::optional<WindowsMLProvider> lookup(const juce::String& requested, bool activateInstalled = false)
@@ -130,15 +111,6 @@ public:
             {
                 log::warn("stems", "Windows ML provider library unavailable: " + selected->name);
                 return {};
-            }
-            if (selected->name == webGpuProvider)
-            {
-                const auto root = winml::trustedPackageDirectory(webGpuFamily);
-                if (root.empty() || !juce::File(selected->library).isAChildOf(juce::File(root.c_str())))
-                {
-                    log::warn("stems", "WebGPU library is outside its Microsoft Store package.");
-                    return {};
-                }
             }
         }
         return selected;
@@ -192,7 +164,7 @@ WindowsMLProviderList matchWindowsMLProviders(const std::vector<WindowsMLProvide
         return result;
     }
     result.preferredAdapterName = adapters.front().description;
-    // On hybrid laptops prefer DirectML on the fast GPU over a different vendor's installed provider.
+    // Recommend the fast adapter even when only the other vendor's package is installed.
     if (adapters.size() > 1)
     {
         for (const auto& spec : gpuProviders)
@@ -203,11 +175,11 @@ WindowsMLProviderList matchWindowsMLProviders(const std::vector<WindowsMLProvide
     {
         const auto name = canonicalProviderName(row.name);
         const auto* spec = windowsMLGpuSpec(name);
-        // OpenVINO may appear for an Intel CPU or NPU alone. WebGPU accepts any hardware D3D12 adapter.
+        // OpenVINO may appear for an Intel CPU or NPU alone.
         if (!spec) continue;
         const auto adapter = std::find_if(adapters.begin(), adapters.end(), [&](const auto& gpu)
         {
-            return !spec->vendor || gpu.vendor == *spec->vendor;
+            return gpu.vendor == spec->vendor;
         });
         if (adapter == adapters.end()) continue;
         auto& match = result.rows.emplace_back(row);
@@ -237,25 +209,10 @@ std::vector<WindowsMLProvider> orderWindowsMLProviders(const std::vector<Windows
     return result;
 }
 
-void WindowsMLProviderList::verifyWebGpuPackage(bool trustedPackagePresent)
-{
-    const auto row =
-        std::find_if(rows.begin(), rows.end(), [](const auto& item) { return item.name == webGpuProvider; });
-    // A catalogue/package mismatch is not proof of removal in either direction.
-    if ((row != rows.end() && row->installed) != trustedPackagePresent)
-        webGpuUnverified = true;
-    if (webGpuUnverified && row != rows.end())
-        rows.erase(row);
-}
-
 std::optional<WindowsMLProvider> WindowsMLProviderList::select(const juce::String& requested) const
 {
     for (const auto& row : rows)
-    {
         if (requested == row.name) return row;
-        if (requested == "auto" && row.installed && row.name != webGpuProvider &&
-            (preferredProvider.isEmpty() || row.name == preferredProvider)) return row;
-    }
     return {};
 }
 
@@ -263,7 +220,7 @@ std::optional<WindowsMLProviderList> findWindowsMLProviders()
 {
     if (!api().available())
     {
-        // Automatic may still use DirectML, but this is not evidence of an uninstall.
+        // A missing runtime is not evidence of an uninstall.
         WindowsMLProviderList unavailable;
         unavailable.discoveryIncomplete = true;
         return unavailable;

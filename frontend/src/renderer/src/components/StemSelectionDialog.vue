@@ -2,8 +2,7 @@
 import { computed } from 'vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
 import StemProviderBadge from '@/components/StemProviderBadge.vue'
-import StemModelSetup from '@/components/StemModelSetup.vue'
-import { startStemSetup, stemModelsReady } from '@/lib/stems/stemModelPreparation'
+import { preparationMessage, stemModelsReady } from '@/lib/stems/stemProviderStatus'
 import {
   useStemSelection,
   toggleStemSelection,
@@ -73,7 +72,13 @@ function onStart(): void {
         </div>
 
         <div class="dialog-body space-y-4 text-xs">
-          <StemModelSetup @setup="startStemSetup" />
+          <p
+            v-if="preparationMessage"
+            role="status"
+            class="text-xs text-zinc-300"
+          >
+            {{ preparationMessage }}
+          </p>
           <fieldset>
             <legend class="mb-1.5 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
               Stems to extract

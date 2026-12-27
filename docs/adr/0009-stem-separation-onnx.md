@@ -27,7 +27,7 @@ Model-specific cleanup runs in `dsp/`.
 ## Implementation note (2.0.0)
 
 The [stem picker](../developer-guide.md#stem-separation) prompts for missing
-models instead of silently switching to the backup. With GPU acceleration
-enabled, [automatic selection](../developer-guide.md#stem-gpu-providers)
-tries an installed Windows ML provider before DirectML. Changing providers
-doesn't change the model.
+models instead of silently switching to the backup. The
+[separation method](../developer-guide.md#stem-gpu-providers) can be CPU,
+DirectML or a compatible Windows ML provider. Changing the method doesn't
+change the model.

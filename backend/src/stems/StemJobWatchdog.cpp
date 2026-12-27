@@ -78,12 +78,12 @@ void StemJobWatchdog::watch()
             fail(StemFailureCode::Cancelled, "Cancelled");
         else if (inferring)
             fail(StemFailureCode::Inference,
-                 inferenceProvider + " stopped responding during stem separation. Turn off GPU acceleration in "
+                 inferenceProvider + " stopped responding during stem separation. Choose CPU in "
                                      "Preferences > Stems. If separation is still busy, restart Silverdaw.");
         else
             fail(StemFailureCode::Model,
                  "Loading the stem models took too long. If this keeps happening, restart Silverdaw "
-                 "and turn off GPU acceleration in Preferences > Stems.");
+                 "and choose CPU in Preferences > Stems.");
         return;
     }
 }

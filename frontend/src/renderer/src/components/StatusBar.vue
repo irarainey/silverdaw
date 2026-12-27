@@ -5,8 +5,6 @@
 // recovery, and only surfaces as a friendly overlay when action is needed.
 
 import { computed } from 'vue'
-import BusySpinner from '@/components/BusySpinner.vue'
-import { compilingModels } from '@/lib/stems/stemModelPreparation'
 import { useProjectStore } from '@/stores/projectStore'
 import { useUiStore } from '@/stores/uiStore'
 import { SNAP_GRIDS, SNAP_GRID_LABELS, toSnapGrid } from '@shared/snapGrid'
@@ -176,12 +174,6 @@ function zoomIn(): void {
       role="status"
       class="flex items-center gap-4 text-zinc-300"
     >
-      <span
-        v-if="compilingModels"
-        class="flex items-center gap-2"
-      >
-        <BusySpinner /> Compiling stem models…
-      </span>
       <span v-if="project.selectedClipCount > 1">
         <span class="font-mono tabular-nums">{{ project.selectedClipCount }}</span> clips selected
       </span>

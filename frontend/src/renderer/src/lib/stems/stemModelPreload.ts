@@ -1,7 +1,6 @@
 import { send as sendBridge } from '@/lib/bridgeService'
 import { log } from '@/lib/log'
-import { automaticDirectML, stemModelsReady } from './stemModelPreparation'
-import { isWindowsMLProvider } from './stemProviderStatus'
+import { stemModelsReady, windowsMLPackage } from './stemProviderStatus'
 import type { StemPreloadPayload } from '@shared/bridge-protocol'
 import type { StemPrefsDto } from '@shared/types'
 
@@ -15,15 +14,13 @@ export async function resolveStemRuntime(prefs: StemPrefsDto) {
     prefs.useBackupModel ? '' : window.silverdaw.getVocalPackPath(),
     prefs.useBackupModel ? '' : window.silverdaw.getRhythmPackPath()
   ])
-  if (prefs.useGpu && !gpu.available && isWindowsMLProvider(prefs.gpuProvider)) {
+  if (prefs.useGpu && !gpu.available && windowsMLPackage(prefs.gpuProvider)) {
     throw new Error('The selected Windows ML GPU is unavailable.')
   }
   const useGpu = prefs.useGpu && gpu.available
-  const gpuProvider: StemPrefsDto['gpuProvider'] = prefs.gpuProvider === 'auto' && automaticDirectML.value
-    ? 'directml' : prefs.gpuProvider
   return {
     useGpu,
-    gpuProvider: useGpu ? gpuProvider : undefined,
+    gpuProvider: useGpu ? prefs.gpuProvider : undefined,
     ...(useGpu && prefs.gpuPace !== 'full' ? { gpuPace: prefs.gpuPace } : {}),
     roformerModelPath: vocals || undefined,
     rhythmModelPath: rhythm || undefined

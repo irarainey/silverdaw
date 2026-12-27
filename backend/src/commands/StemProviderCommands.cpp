@@ -86,8 +86,6 @@ void report(BridgeServer& bridge, const juce::String& error = {})
     }
     if (downloads.providers.discoveryIncomplete)
         status->setProperty("error", "Could not verify all Windows ML providers. Try again.");
-    else if (downloads.providers.webGpuUnverified)
-        status->setProperty("webGpuError", "Could not verify Microsoft WebGPU. Try again.");
 #else
     status->setProperty("error", "Windows ML is unavailable in this build.");
 #endif
@@ -120,8 +118,6 @@ void installProvider(BridgeServer& bridge, const juce::String& name, const StemP
     const std::scoped_lock lock(requestMutex);
     if (!providers || providers->discoveryIncomplete)
         downloads.providers.discoveryIncomplete = true;
-    else if (name == stems::webGpuProvider)
-        downloads.providers.webGpuUnverified = providers->webGpuUnverified;
     downloads.finish(name, providers ? providers->select(name) : std::nullopt);
     report(bridge);
 }

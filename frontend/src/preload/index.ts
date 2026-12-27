@@ -21,8 +21,6 @@ import type {
   LocateStemModelResult,
   RemoveStemModelResult,
   StemModelKind,
-  StemPreparationResult,
-  StemSetupProgress,
   RecentProject,
   ProjectImportSource,
   StemGpuStatus,
@@ -367,19 +365,8 @@ const api = {
   getStemCacheUsage: (): Promise<Record<StemModelKind, number>> => ipcRenderer.invoke(IPC.stems.cacheUsage),
   removeStemModel: (kind: StemModelKind, target: 'download' | 'cache' = 'download'): Promise<RemoveStemModelResult> =>
     ipcRenderer.invoke(IPC.stems.removeModel, kind, target),
-  /** Whether a hardware GPU is present, gating the "use GPU" preference. */
+  /** Whether GPU separation methods are available. */
   getStemGpuStatus: (): Promise<StemGpuStatus> => ipcRenderer.invoke(IPC.stems.getGpuStatus),
-  prepareStemModels: async (onProgress: (progress: StemSetupProgress) => void,
-    allowCompile = false): Promise<StemPreparationResult> => {
-    const listener = (_event: Electron.IpcRendererEvent, progress: StemSetupProgress): void => onProgress(progress)
-    ipcRenderer.on(IPC.stems.compiling, listener)
-    try {
-      return await ipcRenderer.invoke(IPC.stems.prepareModels, allowCompile)
-    } finally {
-      ipcRenderer.removeListener(IPC.stems.compiling, listener)
-    }
-  },
-  cancelStemPreparation: (): void => ipcRenderer.send(IPC.stems.cancelPreparation),
   /** Adopt an existing on-disk model directory instead of downloading. */
   locateStemModel: (dir: string): Promise<LocateStemModelResult> =>
     ipcRenderer.invoke(IPC.stems.locateModel, dir),

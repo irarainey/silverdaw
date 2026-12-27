@@ -7,7 +7,8 @@
 #include <algorithm>
 #include <cmath>
 #ifdef SILVERDAW_WINDOWS_ML
-#include "StemGpuCache.h"
+#include "StemAmdValidation.h"
+#include "StemGpuPriority.h"
 #include "WindowsMLProviders.h"
 #endif
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
@@ -27,16 +28,11 @@ double elapsedMs(Clock::time_point start)
 
 } // namespace
 
-std::unique_ptr<Ort::Session> StemOnnxSessions::createStemSession(const StemModelPass& pass, Model& model)
+std::unique_ptr<Ort::Session> StemOnnxSessions::createStemSession(const StemModelPass& pass)
 {
     throwIfStemCancelled(pass.shouldCancel);
 #ifdef SILVERDAW_WINDOWS_ML
-    if (provider.windowsML == stems::amdProvider)
-    {
-        const auto cache = stems::configuredStemGpuCache(pass.file, provider.cacheDevice);
-        model.splitRhythm = cache.pack == stems::RoformerPack::Rhythm && cache.rewrite == stems::RoformerGpu::AMD;
-        return cache.loadReady(env, options, pass.shouldCancel, pass.jobId, &graphs);
-    }
+    const stems::ScopedStemGpuPriority priority(provider);
 #endif
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
     if (provider.usesGpu && pass.roformer)
@@ -46,11 +42,7 @@ std::unique_ptr<Ort::Session> StemOnnxSessions::createStemSession(const StemMode
         {
             auto session = stems::tryGpuRoformerSession(env, options, pass.file, pack, *gpu, pass.shouldCancel,
                                                        pass.jobId, &graphs);
-            if (session)
-            {
-                model.splitRhythm = *gpu == stems::RoformerGpu::WebGpu;
-                return session;
-            }
+            if (session) return session;
         }
     }
 #endif
@@ -161,8 +153,7 @@ bool StemOnnxSessions::configure(const StemSeparationRequest& request)
     pace = request.gpuPace;
 #ifdef SILVERDAW_WINDOWS_ML
     const auto generation = stems::windowsMLGeneration();
-    if (request.useGpu && (generation != providerGeneration || requestedProvider != request.gpuProvider ||
-                           (skipWindowsML && requestedProvider != "auto")))
+    if (request.useGpu && (generation != providerGeneration || requestedProvider != request.gpuProvider || skipWindowsML))
     {
         requestedProvider = request.gpuProvider;
         providerGeneration = generation;
@@ -192,19 +183,9 @@ bool StemOnnxSessions::configure(bool requestGpu)
 #ifdef SILVERDAW_WINDOWS_ML
     if (useGpu && tryWindowsProvider)
     {
-        auto candidate = requestedProvider;
-        if (candidate == "auto")
-        {
-            const auto providers = stems::findWindowsMLProviders();
-            if (!providers)
-                throw StemSeparationError(StemFailureCode::Model, "Could not check the Windows ML providers.");
-            const auto selected = providers->select(candidate);
-            candidate = selected ? selected->name : juce::String{};
-        }
         try
         {
-            if (candidate.isNotEmpty())
-                provider = configureWindowsMLGpu(env, options, registeredProvider, candidate);
+            provider = configureWindowsMLGpu(env, options, registeredProvider, requestedProvider);
         }
         catch (const Ort::Exception& error)
         {
@@ -212,7 +193,7 @@ bool StemOnnxSessions::configure(bool requestGpu)
                 fallback.quarantineDevice();
             log::warn("stems", "Windows ML initialisation failed: " + juce::String(error.what()));
         }
-        if (!provider.usesGpu && candidate.isNotEmpty() && fallback.shouldUseGpu(requestGpu, true))
+        if (!provider.usesGpu && fallback.shouldUseGpu(requestGpu, true))
             throw StemSeparationError(StemFailureCode::Model,
                                       "The selected GPU provider is not ready. Check Preferences > Stems.");
         if (!provider.usesGpu) skipWindowsML = true;
@@ -325,7 +306,7 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
 {
     const auto started = Clock::now();
     // A backup specialist can run before the model warmed by the picker.
-    if (chunk > 0 && (provider.isDirectML() || provider.isWebGpu()) && !models.count(pass.model))
+    if (chunk > 0 && provider.usesDirectMLBackend() && !models.count(pass.model))
         models.clear();
     auto& model = models[pass.model];
     // Pin the same weights across a pass; only probe files at handoff or first use.
@@ -338,11 +319,12 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
         loaded.stamp = StemModelStamp(pass.file, pass.model == "vocals");
         log::info("stem-perf", "session-start job=" + pass.jobId + " model=" + pass.model +
                       " configuredProvider=" + provider.name());
-        loaded.session = createStemSession(pass, loaded);
+        loaded.session = createStemSession(pass);
         throwIfStemCancelled(pass.shouldCancel);
 #ifdef SILVERDAW_WINDOWS_ML
         if (provider.windowsML.isNotEmpty())
-            checkWindowsMLAssignment(*loaded.session, pass.model, provider.windowsML);
+            checkWindowsMLAssignment(*loaded.session, pass.model, stems::windowsMLPackage(provider.windowsML));
+        loaded.checkAmdOutput = provider.windowsML == stems::amdDirectX;
 #endif
 
         Ort::AllocatorWithDefaultOptions allocator;
@@ -351,8 +333,7 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
             loaded.names.push_back(loaded.session->GetInputNameAllocated(i, allocator));
             loaded.inputs.push_back(loaded.names.back().get());
         }
-        const auto outputCount = loaded.splitRhythm ? loaded.session->GetOutputCount() : tensorCount;
-        for (size_t i = 0; i < outputCount; ++i)
+        for (size_t i = 0; i < tensorCount; ++i)
         {
             loaded.names.push_back(loaded.session->GetOutputNameAllocated(i, allocator));
             loaded.outputs.push_back(loaded.names.back().get());
@@ -371,10 +352,7 @@ void StemOnnxSessions::stageRhythm(const juce::String& jobId, const juce::File& 
 {
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
     if (!provider.usesGpu || pace != StemGpuPace::Full || models.count("rhythm")) return;
-    auto gpu = provider.roformerRewrite(stems::RoformerPack::Rhythm);
-#ifdef SILVERDAW_WINDOWS_ML
-    if (provider.windowsML == stems::amdProvider) gpu = stems::configuredStemGpuCache(file, provider.cacheDevice).rewrite;
-#endif
+    const auto gpu = provider.roformerRewrite(stems::RoformerPack::Rhythm);
     if (gpu) graphs.stageRhythm(file, *gpu, jobId);
 #else
     juce::ignoreUnused(jobId, file);
@@ -390,7 +368,7 @@ void StemOnnxSessions::prepareFirst(const StemModelPass& pass, size_t tensorCoun
 }
 
 double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Value* inputs, Ort::Value* outputs,
-                             size_t tensorCount, StemOutputSlice selected)
+                             size_t tensorCount)
 {
     trimInactiveModels(pass);
     double inferenceMs = 0.0;
@@ -398,35 +376,36 @@ double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Va
     {
         auto& model = load(pass, chunk, tensorCount, retry);
         model.speculative = false;
-        const auto fetch = model.splitRhythm ? selected : StemOutputSlice{outputs, 0, tensorCount};
-        if (!fetch.tensors || !fetch.count || fetch.first >= model.outputs.size() ||
-            fetch.count > model.outputs.size() - fetch.first)
+        if (!outputs || !tensorCount || tensorCount != model.outputs.size())
             throw StemSeparationError(StemFailureCode::Inference, "Invalid stem output selection.");
         throwIfStemCancelled(pass.shouldCancel);
-        const auto started = Clock::now();
-        const juce::ScopeGuard recordTime{[&] { inferenceMs += elapsedMs(started); }};
-        auto* monitor = provider.isDirectML() || provider.isWebGpu() ? watchdog : nullptr;
-        if (monitor)
-            monitor->beginGpuRun(provider.isWebGpu() ? "WebGPU" : "DirectML");
-        const juce::ScopeGuard disarm{[&]
-                                      {
-                                          if (!monitor || monitor->endGpuRun())
-                                              return;
-                                          if (provider.isWebGpu())
-                                              fallback.quarantineDevice();
-                                          else
-                                              fallback.quarantine();
-                                      }};
         stems::runCancellable(
             {pass.jobId, pass.model, provider.usesGpu, chunk, pass.totalChunks, provider.name()}, pass.shouldCancel,
-            {inputs, fetch.tensors, tensorCount, fetch.count},
+            {inputs, outputs, tensorCount},
             [&](Ort::RunOptions& runOptions)
             {
+                const auto started = Clock::now();
+                const juce::ScopeGuard recordTime{[&] { inferenceMs += elapsedMs(started); }};
+                auto* monitor = provider.usesDirectMLBackend() ? watchdog : nullptr;
+                if (monitor) monitor->beginGpuRun(provider.isDirectML() ? "DirectML" : "AMD DirectX");
+                const juce::ScopeGuard disarm{[&]
+                {
+                    if (!monitor || monitor->endGpuRun()) return;
+                    if (provider.isDirectML()) fallback.quarantine();
+                    else fallback.quarantineDevice();
+                }};
+#ifdef SILVERDAW_WINDOWS_ML
+                const stems::ScopedStemGpuPriority priority(provider);
+#endif
                 model.session->Run(runOptions, model.inputs.data(), inputs, tensorCount,
-                                   model.outputs.data() + fetch.first, fetch.tensors, fetch.count);
+                                   model.outputs.data(), outputs, tensorCount);
             },
             provider.memorySample);
         throwIfStemCancelled(pass.shouldCancel);
+#ifdef SILVERDAW_WINDOWS_ML
+        if (model.checkAmdOutput)
+            model.checkAmdOutput = !stems::validateAmdOutput(env, pass, inputs, outputs, model.inputs, model.outputs);
+#endif
     });
     passRetried = retried || (chunk > 1 && passRetried);
     if (provider.usesGpu && chunk < pass.totalChunks && pace != StemGpuPace::Full)

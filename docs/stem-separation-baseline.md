@@ -1,0 +1,83 @@
+# Stem separation baseline
+
+Recorded 27 December 2026 on Windows 11 x64, Silverdaw 2.0.0 and ONNX Runtime
+1.28.3. These are single runs, not averages. They precede the AMD DirectX
+scheduling and output checks.
+
+## Machines
+
+| Machine | CPU | Physical / logical cores | RAM | RAM reported by engine | GPU | Driver |
+| --- | --- | ---: | ---: | --- | --- |
+| HP | AMD Ryzen AI Max+ 395 | 16 / 32 | 64 GB | 48,923 MB | Radeon 8060S | 32.0.31029.5001 |
+| ASUS | Intel Core Ultra 9 285H | 16 / 16 | 32 GB | 32,126 MB | Intel Arc 140T | 32.0.101.9261 |
+
+Both GPUs use shared memory. RAM is what Windows made available to the
+engine, not a claim about the amount physically installed.
+
+## Four-stem reference runs
+
+All runs used **Fast**, all four stems, preload on, **Full** GPU pace,
+dereverb and all cleanup options off. The input was 12,589,679 samples at
+44.1 kHz (4:45.48). Vocals took 27 chunks. Drums and bass shared one
+36-chunk rhythm pass. Other was computed from the residual.
+
+| Machine | Method | Session start (UTC) | Vocals (s) | Rhythm (s) | Engine total (m:ss.ss) | Slow frames | Longest frame gap (ms) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| HP | AMD DirectX | 12:35:15 | 26.35 | 84.11 | 1:51.24 | 166 | 951 |
+| HP | DirectML | 12:11:59 | 90.41 | 112.04 | 3:23.20 | 1,223 | 360 |
+| HP | CPU | 12:16:42 | 195.64 | 267.81 | 7:44.65 | 2 | 54 |
+| HP | WebGPU | 12:25:19 | 69.01 | 406.34 | 7:56.16 | 1,487 | 1,351 |
+| HP | AMD GPU (compiled) | 12:38:35 | — | — | No result | — | — |
+| ASUS | Intel OpenVINO | 12:22:53 | 34.57 | 54.75 | 1:32.37 | 0 | 26 |
+| ASUS | DirectML | 12:26:28 | 273.90 | 271.07 | 9:05.98 | 686 | 2,012 |
+| ASUS | WebGPU → CPU | 12:37:38 | 96.48 | 703.05 | 13:20.55 | 963 | 2,017 |
+| ASUS | CPU | 12:54:19 | 393.26 | 503.71 | 14:57.88 | 27 | 63 |
+
+Use `backend.log` `[stem-perf] summary totalMs` from job start to ready,
+not the session length. This excludes time in the picker and final UI
+imports. Preloading overlapped the picker by different amounts. Pass times
+are `step operation=separate durationMs` for `vocals` and `drums`, including
+model loads during each pass. Totals also include preparation and writing.
+`renderer.log` `frame-summary` measures the app's frame delivery, not a
+system-wide freeze. Compare both time and frame gaps on future runs.
+
+## HP output comparison
+
+The engine wrote all four files. With all four selected, Other is
+the mix minus the raw vocals, drums and bass. Errors in the vocal estimate
+also change the input to the rhythm pass.
+
+The logged vocal input RMS matched CPU on all 27 chunks for both GPU runs.
+The table compares each output tensor's logged RMS to the same CPU chunk,
+using `100 × (GPU / CPU − 1)`. These are not waveform differences.
+
+| Tensor | DirectML median change | AMD DirectX median change | AMD DirectX chunks more than 5% off |
+| --- | ---: | ---: | ---: |
+| Vocal output | +0.006% | +28.76% | 26/27 |
+| Rhythm output 1 | +0.001% | +22.69% | 35/36 |
+| Rhythm output 2 | +0.001% | +21.97% | 34/36 |
+
+The discrepancy is already present on the first vocal chunk: CPU 0.400815,
+DirectML 0.401341, AMD DirectX 0.520674. Even if perfectly correlated,
+those AMD and CPU tensors could score at most 10.49 dB on the new 14 dB
+check (`20 log10(0.400815 / (0.520674 − 0.400815))`).
+DirectML stayed within 0.6% of CPU
+on every output. The rhythm inputs differ after vocal subtraction, so these
+logs cannot isolate a second model fault. No output WAVs were in the HP
+logs. Compare all four WAVs with CPU and listen to Other before treating
+a future run as a speed improvement. Check for a provider retry as well.
+
+## Exceptions and diagnostics
+
+- HP: `main.log` confirmed `gfx1151 -> DirectX` for both models. Vocal
+  inference averaged 0.95 s per call and rhythm 2.03 s, peaking at 3.18 s.
+  The renderer reported no long tasks. Sampled free physical memory never
+  fell below 28,738 MiB and available commit stayed above 21,465 MiB.
+  That argues against exhaustion, but does not rule out contention for
+  GPU time or shared memory bandwidth.
+- HP: both compiled-model checks returned `setup-required`. Vocal setup
+  was cancelled after 13:39.20 without a ready model. That is not a
+  separation time or evidence of why the cache was missed.
+- ASUS: WebGPU failed copying data to the host on rhythm chunk 10 of 36.
+  The CPU retried that chunk and finished the job. Do not treat the total
+  as a successful GPU-only measurement.

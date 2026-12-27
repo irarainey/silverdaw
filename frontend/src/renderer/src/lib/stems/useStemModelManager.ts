@@ -1,10 +1,9 @@
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import type { LocateStemModelResult, RemoveStemModelResult, StemGpuStatus, StemModelInfo, StemModelKind } from '@shared/types'
 import { log } from '@/lib/log'
 import { send as sendBridge } from '@/lib/bridgeService'
 import { useStemSeparationState } from '@/lib/stemSeparationState'
 import { MODEL_LABELS, MODEL_SOURCES } from './stemModelSources'
-import { compilingModels, prepareStemModels } from './stemModelPreparation'
 import { useStemQualityModels } from './useStemQualityModels'
 
 // File operations take effect immediately, independently of the Preferences Save button.
@@ -19,7 +18,7 @@ export function useStemModelManager() {
   const error = ref<string | null>(null)
   const separation = useStemSeparationState()
   const quality = useStemQualityModels()
-  const busy = computed(() => !!changing.value || quality.qualityBusy.value || !!separation.value || compilingModels.value)
+  const busy = computed(() => !!changing.value || quality.qualityBusy.value || !!separation.value)
   const models = computed(() => ({
     vocalPack: quality.vocalState.value,
     rhythmPack: quality.rhythmState.value,
@@ -45,8 +44,6 @@ export function useStemModelManager() {
       cacheError.value = true
     }
   }
-
-  watch(compilingModels, running => { if (!running) void refreshCache() })
 
   async function refreshGpu(): Promise<void> {
     gpuError.value = false
@@ -85,8 +82,6 @@ export function useStemModelManager() {
         result = action === 'cache'
           ? await window.silverdaw.removeStemModel(kind, 'cache')
           : await window.silverdaw.removeStemModel(kind)
-        // Removal stops any running compiler. Recheck only the remaining graphs.
-        prepareStemModels()
       }
       if (!result.ok) error.value = result.error
       else if (!sendBridge('STEM_MODEL_INVALIDATE', { kind })) {

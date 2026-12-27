@@ -10,7 +10,6 @@ import {
   confirmStemSelection,
   cancelStemSelection,
   confirmModelDownload,
-  confirmDownloadedStemSetup,
   cancelModelFlow,
   useStemModelFlow,
   isStemFlowBusy,
@@ -27,10 +26,8 @@ import {
   stemSeparationFailure
 } from '@/lib/stemSeparationState'
 import { stemBridgeHandlers } from '@/lib/bridge/handlers/stemHandlers'
-import {
-  configuredGpuProvider, preparationMessage, prepareStemModels, startStemSetup, waitForStemPreparation
-} from '@/lib/stems/stemModelPreparation'
-import type { StemGpuStatus, StemPrefsDto, StemPreparationResult, StemSetupProgress } from '@shared/types'
+import { configuredGpuProvider, preparationMessage } from '@/lib/stems/stemProviderStatus'
+import type { StemGpuStatus, StemPrefsDto } from '@shared/types'
 
 // `send` returns false when the bridge is down; the flow now treats that as a
 // dispatch failure, so the default mock has to report success.
@@ -137,9 +134,6 @@ const PREFS = {
 }
 
 const api = {
-  prepareStemModels: vi.fn(async (_progress: (step: StemSetupProgress) => void,
-    _allowCompile: boolean): Promise<StemPreparationResult> => true),
-  cancelStemPreparation: vi.fn(),
   getStemModelDir: vi.fn(async () => 'C:\\models\\htdemucs-ft'),
   getStemPrefs: vi.fn(async (): Promise<StemPrefsDto> => PREFS),
   getStemGpuStatus: vi.fn(
@@ -272,8 +266,7 @@ beforeEach(async () => {
   api.onStemModelDownloadProgress.mockImplementation(captureHtdemucsProgress)
   // Reset the module-cached preferred quality to the default before each test.
   await loadStemQualityPreference()
-  stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: PREFS.gpuProvider, installed: true }] })
-  await waitForStemPreparation()
+  await stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: PREFS.gpuProvider, installed: true }] })
   vi.clearAllMocks()
 })
 
@@ -284,52 +277,38 @@ afterEach(() => {
 })
 
 describe('stem selection dialog', () => {
-  it('keeps WebGPU installs separate from AMD preparation and passes the saved choice to both stages', async () => {
-    const gpuProvider = 'WebGpuExecutionProvider'
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [
-      { name: PREFS.gpuProvider, installed: true }, { name: gpuProvider, installed: false, download: 'installing' }
-    ] })
-    const providers = [{ name: PREFS.gpuProvider, installed: true }, { name: gpuProvider, installed: true }] as const
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [...providers] })
-    expect(api.prepareStemModels).not.toHaveBeenCalled()
+  it('keeps the AMD DirectX profile across AMD discovery, preload and separation', async () => {
+    const gpuProvider = 'amd-directx'
+    const name = 'AMDGPUExecutionProvider'
     api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
     await loadStemQualityPreference()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [...providers] })
-    await waitForStemPreparation()
-    await requestStemSeparationForClip('c1')
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name, installed: false, download: 'installing' }] })
+    expect(preparationMessage.value).toContain('Installing')
+    await stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name, installed: true }] })
+    expect(api.setStemPrefs).not.toHaveBeenCalled()
     expect(configuredGpuProvider.value).toBe(gpuProvider)
-    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', expect.objectContaining({ gpuProvider })))
+    await requestStemSeparationForClip('c1')
+    const selection = expect.objectContaining({ useGpu: true, gpuProvider })
+    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', selection))
     toggleStemSelection('vocals')
     toggleStemSelection('drums')
     await confirmStemSelection()
-    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ gpuProvider, useGpu: true }))
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', selection)
   })
 
-  it('keeps WebGPU on inconclusive package checks but resets it on confirmed removal', async () => {
-    const gpuProvider = 'WebGpuExecutionProvider'
-    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
+  it('keeps the selected vendor when a different provider is installing', async () => {
     await loadStemQualityPreference()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [], webGpuError: 'Check WebGPU again' })
-    expect(configuredGpuProvider.value).toBe(gpuProvider)
-    expect(api.setStemPrefs).not.toHaveBeenCalled()
-    expect(api.prepareStemModels).not.toHaveBeenCalled()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: gpuProvider, installed: false }] })
-    await waitForStemPreparation()
-    expect(api.setStemPrefs).toHaveBeenCalledExactlyOnceWith({ gpuProvider: 'auto' })
-  })
-
-  it('still prepares the selected vendor when only WebGPU verification failed', async () => {
-    await loadStemQualityPreference()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({
-      providers: [{ name: PREFS.gpuProvider, installed: true }], webGpuError: 'Check WebGPU again'
+    await stemBridgeHandlers.STEM_PROVIDER_STATUS({
+      providers: [{ name: PREFS.gpuProvider, installed: true },
+        { name: 'AMDGPUExecutionProvider', installed: false, download: 'installing' }]
     })
-    await waitForStemPreparation()
-    expect(api.prepareStemModels).toHaveBeenCalledOnce()
+    expect(configuredGpuProvider.value).toBe(PREFS.gpuProvider)
+    expect(preparationMessage.value).toBe('')
     expect(api.setStemPrefs).not.toHaveBeenCalled()
   })
 
   it('resets a removed provider before preload and separation, and notifies only once', async () => {
-    const gpuProvider = 'AMDGPUExecutionProvider'
+    const gpuProvider = 'amd-directx'
     api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
     api.setStemPrefs.mockImplementationOnce((patch: Partial<StemPrefsDto>) => {
       api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider, ...patch })
@@ -338,186 +317,45 @@ describe('stem selection dialog', () => {
     expect(sendMock).toHaveBeenCalledWith('STEM_PROVIDER_QUERY')
     await startClipSeparation()
     expect(sendMock).toHaveBeenCalledOnce()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: gpuProvider, installed: false }] })
-    await waitForStemPreparation()
+    await stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: 'AMDGPUExecutionProvider', installed: false }] })
     stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [] })
-    expect(api.setStemPrefs).toHaveBeenCalledExactlyOnceWith({ gpuProvider: 'auto' })
+    expect(api.setStemPrefs).toHaveBeenCalledExactlyOnceWith({ gpuProvider: 'directml' })
     expect(pushInfo).toHaveBeenCalledExactlyOnceWith(
-      'Silverdaw couldn’t find AMD GPU. Stem separation has switched to Automatic.'
+      'Silverdaw couldn’t find AMD DirectX. Stem separation has switched to DirectML.'
     )
-    expect(api.prepareStemModels).not.toHaveBeenCalled()
     expect(pushError).not.toHaveBeenCalled()
     expect(preparationMessage.value).toBe('')
     cancelStemSelection()
     await requestStemSeparationForClip('c1')
     await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD',
-      expect.objectContaining({ useGpu: true, gpuProvider: 'auto' })))
+      expect.objectContaining({ useGpu: true, gpuProvider: 'directml' })))
     toggleStemSelection('vocals')
     await confirmStemSelection()
-    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ useGpu: true, gpuProvider: 'auto' }))
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ useGpu: true, gpuProvider: 'directml' }))
   })
 
-  it('preserves a named provider on discovery errors and genuine preparation failures', async () => {
+  it('preserves a named provider on discovery errors', async () => {
     await loadStemQualityPreference()
     stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [], error: 'Could not check providers' })
-    expect(api.prepareStemModels).not.toHaveBeenCalled()
     expect(pushError).not.toHaveBeenCalled()
     expect(preparationMessage.value).toBe('')
-    api.prepareStemModels.mockResolvedValueOnce(false)
-    await loadStemQualityPreference()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: PREFS.gpuProvider, installed: true }] })
-    await waitForStemPreparation()
-    expect(pushError).toHaveBeenCalledWith(expect.stringContaining('preparation failed'))
+    expect(configuredGpuProvider.value).toBe(PREFS.gpuProvider)
     expect(api.setStemPrefs).not.toHaveBeenCalled()
     expect(pushInfo).not.toHaveBeenCalled()
   })
 
-  it('saves Automatic before preparing models for another installed provider', async () => {
+  it('waits for the fallback preference to be saved before allowing Start', async () => {
     let finishSave!: () => void
     api.setStemPrefs.mockReturnValueOnce(new Promise<void>(resolve => { finishSave = resolve }))
     await loadStemQualityPreference()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: 'AMDGPUExecutionProvider', installed: true }] })
-    expect(api.setStemPrefs).toHaveBeenCalledWith({ gpuProvider: 'auto' })
-    expect(api.prepareStemModels).not.toHaveBeenCalled()
+    const status = stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: 'AMDGPUExecutionProvider', installed: true }] })
+    expect(api.setStemPrefs).toHaveBeenCalledWith({ gpuProvider: 'directml' })
+    expect(preparationMessage.value).toContain('Checking')
     expect(pushInfo).not.toHaveBeenCalled()
     finishSave()
-    await waitForStemPreparation()
-    expect(api.prepareStemModels).toHaveBeenCalledOnce()
+    await status
+    expect(preparationMessage.value).toBe('')
     expect(pushInfo).toHaveBeenCalledWith(expect.stringContaining('Intel OpenVINO'))
-  })
-
-  it('Automatic ignores downloads for the integrated GPU on a hybrid laptop', async () => {
-    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider: 'auto' })
-    await loadStemQualityPreference()
-    await waitForStemPreparation()
-    api.prepareStemModels.mockClear()
-    const preferredProvider = 'NvTensorRtRtxExecutionProvider'
-    const name = 'OpenVINOExecutionProvider'
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({
-      preferredProvider, providers: [{ name, installed: false, download: 'installing' }]
-    })
-    expect(preparationMessage.value).toBe('')
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ preferredProvider, providers: [{ name, installed: true }] })
-    expect(configuredGpuProvider.value).toBe('directml')
-    expect(api.prepareStemModels).not.toHaveBeenCalled()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({
-      preferredProvider, providers: [{ name, installed: true }, { name: preferredProvider, installed: true }]
-    })
-    expect(configuredGpuProvider.value).toBe(preferredProvider)
-  })
-
-  it('Automatic waits for a vendor install but not a concurrent WebGPU download', async () => {
-    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider: 'auto' })
-    await loadStemQualityPreference()
-    await waitForStemPreparation()
-    expect(sendMock).toHaveBeenCalledExactlyOnceWith('STEM_PROVIDER_QUERY')
-    sendMock.mockClear()
-    api.prepareStemModels.mockClear()
-    const name = 'AMDGPUExecutionProvider'
-    const webGpu = { name: 'WebGpuExecutionProvider', installed: false, download: 'installing' } as const
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name, installed: false, download: 'installing' }, webGpu] })
-    await startClipSeparation()
-    expect(sendMock).not.toHaveBeenCalled()
-    expect(preparationMessage.value).toContain('Installing')
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name, installed: true }, webGpu] })
-    await waitForStemPreparation()
-    expect(api.prepareStemModels).toHaveBeenCalledOnce()
-    await confirmStemSelection()
-    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ gpuProvider: 'auto' }))
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [
-      { name, installed: true }, { name: webGpu.name, installed: true }
-    ] })
-    expect(api.prepareStemModels).toHaveBeenCalledOnce()
-  })
-
-  it('keeps Automatic usable without local setup and uses DirectML for preload and separation', async () => {
-    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider: 'auto' })
-    api.prepareStemModels.mockResolvedValueOnce('setup-required')
-    await loadStemQualityPreference()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: 'AMDGPUExecutionProvider', installed: true }] })
-    await waitForStemPreparation()
-    expect(configuredGpuProvider.value).toBe('directml')
-    await requestStemSeparationForClip('c1')
-    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', expect.objectContaining({ gpuProvider: 'directml' })))
-    toggleStemSelection('vocals')
-    await confirmStemSelection()
-    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ gpuProvider: 'directml' }))
-    expect(api.prepareStemModels).toHaveBeenCalledExactlyOnceWith(expect.any(Function), false)
-    expect(api.setStemPrefs).not.toHaveBeenCalled()
-  })
-
-  it('requires explicit setup before a named AMD provider can preload or separate', async () => {
-    const gpuProvider = 'AMDGPUExecutionProvider'
-    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
-    let finish!: (ready: boolean) => void
-    api.prepareStemModels.mockResolvedValueOnce('setup-required')
-    api.prepareStemModels.mockImplementationOnce(onProgress => {
-      onProgress({ phase: 'compile', index: 1, total: 2 })
-      return new Promise(resolve => { finish = resolve })
-    })
-    await loadStemQualityPreference()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: gpuProvider, installed: true }] })
-    await waitForStemPreparation()
-    sendMock.mockClear()
-    await startClipSeparation()
-    expect(api.prepareStemModels).toHaveBeenCalledExactlyOnceWith(expect.any(Function), false)
-    expect(preparationMessage.value).toContain('Set up')
-    startStemSetup()
-    expect(api.prepareStemModels).toHaveBeenLastCalledWith(expect.any(Function), true)
-    expect(preparationMessage.value).toContain('Compiling AMD GPU model 1 of 2')
-    expect(useStemSelection().value).not.toBeNull()
-    expect(sendMock).not.toHaveBeenCalled()
-    finish(true)
-    await waitForStemPreparation()
-    await confirmStemSelection()
-    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ gpuProvider, useGpu: true }))
-  })
-
-  it('does not treat a model download as consent to compile and resumes without downloading twice', async () => {
-    const gpuProvider = 'AMDGPUExecutionProvider'
-    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
-    await loadStemQualityPreference()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: gpuProvider, installed: true }] })
-    await waitForStemPreparation()
-    api.getVocalPackState.mockResolvedValue({ ...INSTALLED_STATE, installed: false })
-    api.prepareStemModels.mockResolvedValueOnce('setup-required')
-    await startClipSeparation()
-    await confirmModelDownload()
-    expect(useStemModelFlow().value?.phase).toBe('preparing')
-    expect(api.prepareStemModels).toHaveBeenLastCalledWith(expect.any(Function), false)
-    expect(registerStemJob).not.toHaveBeenCalled()
-    await confirmDownloadedStemSetup()
-    expect(api.prepareStemModels).toHaveBeenLastCalledWith(expect.any(Function), true)
-    expect(api.ensureVocalPack).toHaveBeenCalledOnce()
-    expect(registerStemJob).toHaveBeenCalledOnce()
-  })
-
-  it('does not dispatch if preparation fails after downloading a model', async () => {
-    api.getVocalPackState.mockResolvedValue({ ...INSTALLED_STATE, installed: false })
-    api.prepareStemModels.mockResolvedValueOnce(false)
-    await startClipSeparation()
-    await confirmModelDownload()
-    expect(stemSeparationFailure.value).toBeTruthy()
-    expect(registerStemJob).not.toHaveBeenCalled()
-    dismissStemSeparationFailure()
-  })
-
-  it('cancels compilation after download and ignores a late success until the user retries', async () => {
-    api.getVocalPackState.mockResolvedValue({ ...INSTALLED_STATE, installed: false })
-    let finish!: (ready: boolean) => void
-    api.prepareStemModels.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
-    await startClipSeparation()
-    const running = confirmModelDownload()
-    await vi.waitFor(() => expect(useStemModelFlow().value?.phase).toBe('preparing'))
-    cancelModelFlow()
-    expect(api.cancelStemPreparation).toHaveBeenCalledOnce()
-    finish(true)
-    await running
-    expect(preparationMessage.value).toContain('cancelled')
-    expect(registerStemJob).not.toHaveBeenCalled()
-    prepareStemModels()
-    await waitForStemPreparation()
-    expect(preparationMessage.value).toBe('')
   })
 
   it('preloads installed packs without downloading or separating, then releases them on cancel', async () => {
@@ -707,8 +545,7 @@ describe('stem selection dialog', () => {
   it('seeds the picker from the persisted quality preference', async () => {
     api.getStemPrefs.mockResolvedValue({ ...PREFS, quality: 'best' })
     await loadStemQualityPreference()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: PREFS.gpuProvider, installed: true }] })
-    await waitForStemPreparation()
+    await stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: PREFS.gpuProvider, installed: true }] })
     await requestStemSeparationForClip('c1')
     expect(useStemSelection().value?.quality).toBe('best')
   })
@@ -723,8 +560,8 @@ describe('stem selection dialog', () => {
     )
   })
 
-  it('dispatches useGpu=false when Automatic detects no GPU', async () => {
-    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider: 'auto' })
+  it('dispatches useGpu=false when DirectML detects no GPU', async () => {
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider: 'directml' })
     api.getStemGpuStatus.mockResolvedValue({ available: false, names: [] })
     await startClipSeparation()
 

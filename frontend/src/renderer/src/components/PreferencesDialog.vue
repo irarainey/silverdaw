@@ -67,8 +67,7 @@ const {
   defaultClipDir,
   autosaveEnabled,
   autosaveIntervalSeconds,
-  useGpuForStems,
-  gpuProvider,
+  stemMethod,
   preloadModels,
   gpuPace,
   useBackupModel,
@@ -91,7 +90,7 @@ const {
   save
 } = usePreferencesForm()
 
-const setPendingProvider = useStemProviderDraft(useGpuForStems, gpuProvider)
+const setPendingProvider = useStemProviderDraft(stemMethod)
 const dialogEl = ref<HTMLDivElement | null>(null)
 const saving = ref(false)
 
@@ -290,8 +289,7 @@ function onMidiInputEnabled(identifier: string, enabled: boolean): void {
             />
             <PreferencesStemsTab
               v-else-if="activeTab === 'stems'"
-              v-model:use-gpu-for-stems="useGpuForStems"
-              v-model:gpu-provider="gpuProvider"
+              v-model:stem-method="stemMethod"
               v-model:preload-models="preloadModels"
               v-model:gpu-pace="gpuPace"
               v-model:use-backup-model="useBackupModel"

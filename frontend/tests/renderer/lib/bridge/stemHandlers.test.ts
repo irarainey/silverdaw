@@ -43,17 +43,15 @@ it('routes only recognised GPU providers to Preferences without changing a separ
   const providers = [
     { name: 'AMDGPUExecutionProvider', installed: true, version: '2.1' },
     { name, installed: false },
-    { name: 'NvTensorRtRtxExecutionProvider', installed: false },
-    { name: 'WebGpuExecutionProvider', installed: false }
+    { name: 'NvTensorRtRtxExecutionProvider', installed: false }
   ]
   for (const payload of [{ providers }, {
     providers, preferredProvider: 'NvTensorRtRtxExecutionProvider', preferredAdapterName: 'NVIDIA GPU'
   }, { providers: [
     { name, installed: false, download: 'installing' },
-    { name: 'WebGpuExecutionProvider', installed: false, download: 'installing' },
+    { name: 'NvTensorRtRtxExecutionProvider', installed: false, download: 'installing' },
     { name: 'AMDGPUExecutionProvider', installed: false, download: 'failed' }
   ] },
-    { providers: [{ name, installed: true }], webGpuError: 'Check WebGPU again' },
     { providers: [], error: 'Check again' }]) {
     const message = validateInbound({ type, payload })
     if (message?.type !== type) throw new Error('Missing provider status')
@@ -63,9 +61,19 @@ it('routes only recognised GPU providers to Preferences without changing a separ
   expect(snapshotStemSeparationState()?.jobId).toBe('job')
   expect(validateInbound({ type, payload: { providers: [{ name: 'QNNExecutionProvider', installed: true }] } })).toBeNull()
   expect(validateInbound({ type, payload: { providers, preferredProvider: 'WebGpuExecutionProvider' } })).toBeNull()
+  expect(validateInbound({ type, payload: { providers: [{ name: 'WebGpuExecutionProvider', installed: true }] } })).toBeNull()
   expect(validateInbound({ type, payload: { providers: [{ name }] } })).toBeNull()
   expect(validateInbound({ type, payload: { providers: [{ name, installed: true, download: 'installing' }] } })).toBeNull()
   expect(validateInbound({ type, payload: { providers: [providers[0], providers[0]] } })).toBeNull()
+})
+
+it('accepts AMD DirectX in progress but not as an installable package', () => {
+  const gpuProvider = 'amd-directx'
+  const payload = { jobId: 'job', gpuProvider, stage: 'separate', percent: 5 }
+  expect(validateInbound({ type: 'STEM_PROGRESS', payload })?.payload).toEqual(payload)
+  expect(validateInbound({
+    type: 'STEM_PROVIDER_STATUS', payload: { providers: [{ name: gpuProvider, installed: true }] }
+  })).toBeNull()
 })
 
 it.each(['frame', 'timeout', 'hidden'])('finishes stem imports once (%s)', async (winner) => {

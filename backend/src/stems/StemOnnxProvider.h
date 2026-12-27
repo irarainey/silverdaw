@@ -22,18 +22,20 @@ struct StemOnnxProvider
     bool usesGpu = false;
     bool unifiedMemory = false;
     std::function<juce::String()> memorySample;
-    juce::String windowsML;
-    juce::String cacheDevice;
+    juce::String windowsML; // Selected profile; resolve the package name for ORT assignment checks.
     std::function<StemGpuHeadroom()> memoryHeadroom;
 
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
     std::optional<stems::RoformerGpu> roformerRewrite(stems::RoformerPack pack) const;
 #endif
+#ifdef SILVERDAW_WINDOWS_ML
+    void configureWindowsMLProfile(Ort::SessionOptions& options, const juce::String& choice);
+#endif
     bool isDirectML() const noexcept { return usesGpu && windowsML.isEmpty(); }
-    bool isWebGpu() const noexcept;
+    bool usesDirectMLBackend() const noexcept;
     bool releaseAfterPass() const noexcept
     {
-        return isDirectML() || isWebGpu() || (usesGpu && unifiedMemory);
+        return usesDirectMLBackend() || (usesGpu && unifiedMemory);
     }
     bool canPreloadRhythm() const;
     juce::String name() const { return windowsML.isNotEmpty() ? windowsML : juce::String(usesGpu ? "directml" : "cpu"); }

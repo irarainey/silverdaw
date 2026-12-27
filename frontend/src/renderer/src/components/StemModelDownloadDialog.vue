@@ -1,13 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import StemModelSetup from '@/components/StemModelSetup.vue'
 import StemProviderBadge from '@/components/StemProviderBadge.vue'
-import { AMD_SETUP_DESCRIPTION } from '@/lib/stems/stemModelPreparation'
 import { formatModelSize, MODEL_LABELS } from '@/lib/stems/stemModelSources'
 import {
   useStemModelFlow,
   confirmModelDownload,
-  confirmDownloadedStemSetup,
   cancelModelFlow
 } from '@/lib/stems/stemSeparationFlow'
 
@@ -78,9 +75,6 @@ function onCancel(): void {
             </ul>
             <p class="text-xs text-zinc-400">
               Silverdaw keeps these files on your computer until you remove them in Preferences.
-              <span v-if="flow?.mayCompile">
-                {{ AMD_SETUP_DESCRIPTION }} Silverdaw will ask before starting setup.
-              </span>
             </p>
           </template>
 
@@ -114,11 +108,6 @@ function onCancel(): void {
             </div>
           </template>
 
-          <StemModelSetup
-            v-else-if="phase === 'preparing'"
-            downloading
-            @setup="confirmDownloadedStemSetup"
-          />
           <template v-else>
             <p class="text-sm text-red-400">
               The models download failed: {{ errorText }}
@@ -143,7 +132,7 @@ function onCancel(): void {
               Download
             </button>
           </template>
-          <template v-else-if="phase === 'downloading' || phase === 'preparing'">
+          <template v-else-if="phase === 'downloading'">
             <button
               type="button"
               class="dialog-btn-cancel"

@@ -37,7 +37,6 @@ import { registerMixdownHandlers } from './ipc/mixdownHandlers'
 import { registerRuntimeHandlers } from './ipc/runtimeHandlers'
 import { registerPeaksHandlers } from './ipc/peaksHandlers'
 import { registerStemHandlers } from './ipc/stemHandlers'
-import { StemModelPreparation } from './stems/stemModelPreparation'
 import { StemGpuStorage } from './stems/stemGpuStorage'
 
 let backendSupervisor: BackendSupervisor | null = null
@@ -72,10 +71,6 @@ function resolveBackendExePath(): string {
   return join(__dirname, '..', '..', '..', 'backend', 'build', 'SilverdawBackend_artefacts', buildConfig, exeName)
 }
 
-function stemStorage(): StemGpuStorage {
-  return new StemGpuStorage(getManagedModelsRoot(), app.getPath('userData'))
-}
-
 function buildBackendEnv(workspaceId: string): NodeJS.ProcessEnv {
   const { audioOutput, keepAwakeByDevice } = prefs.get()
   const hasPreferredDevice = Boolean(audioOutput.typeName && audioOutput.deviceName)
@@ -89,7 +84,6 @@ function buildBackendEnv(workspaceId: string): NodeJS.ProcessEnv {
     ...process.env,
     SILVERDAW_WORKSPACE_ID: workspaceId,
     SILVERDAW_ANALYSIS_DIR: fileAnalysisDirectory(app.getPath('userData')),
-    ...stemStorage().environment,
     // Keep AUTH token out of argv; the backend reads it from env.
     SILVERDAW_BRIDGE_TOKEN: bridgeToken,
     // Backend may fall back if the saved device is unavailable.
@@ -107,7 +101,8 @@ function buildBackendEnv(workspaceId: string): NodeJS.ProcessEnv {
     // what makes a failed/crashed launch diagnosable from the logs alone.
     SILVERDAW_DIAG_DIR: getDiagnosticsDir(),
     // Export only when logging is enabled; empty env disables backend logger init.
-    ...(startupLoggingEnabled ? { SILVERDAW_LOG_DIR: getSessionDir() } : {})
+    // AMD's provider reports its internal backend to stdout, not the ORT logger.
+    ...(startupLoggingEnabled ? { SILVERDAW_LOG_DIR: getSessionDir(), ORT_AMDGPU_TRACE_ROUTING: '1' } : {})
   }
 }
 
@@ -333,11 +328,8 @@ app.whenReady().then(async () => {
 
   registerPeaksHandlers()
 
-  const preparation = new StemModelPreparation(resolveBackendExePath(), stemStorage(), progress => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.stems.compiling, progress)
-  })
-  app.once('before-quit', () => preparation.stop())
-  registerStemHandlers({ getMainWindow: () => mainWindow, prefs, preparation })
+  const storage = new StemGpuStorage(getManagedModelsRoot(), app.getPath('userData'))
+  registerStemHandlers({ getMainWindow: () => mainWindow, prefs, storage })
 
   // Resolve the port probed in parallel with prefs/logging above.
   const free = await portPromise

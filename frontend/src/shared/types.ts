@@ -234,12 +234,6 @@ export const DEFAULT_MIDI_DEVICE_PREFERENCES: Readonly<MidiDevicePreferences> = 
 
 export type { StemModelKind } from './bridge/outbound'
 export type RemoveStemModelResult = { ok: true } | { ok: false; error: string }
-export type StemPreparationResult = boolean | 'setup-required'
-export interface StemSetupProgress {
-  phase: 'compile' | 'verify'
-  index: number
-  total: number
-}
 
 /** Fast presence summary for the stem-separation model, returned to the renderer. */
 export interface StemModelState {

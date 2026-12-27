@@ -36,7 +36,6 @@ let vocalProgress: ((progress: StemModelDownloadProgress) => void) | null = null
 const stopVocal = vi.fn()
 const stopRhythm = vi.fn()
 const api = {
-  prepareStemModels: vi.fn(async () => true),
   getVocalPackState: vi.fn(async () => missing),
   getRhythmPackState: vi.fn(async () => missing),
   ensureVocalPack: vi.fn(async (): Promise<EnsureStemModelResult> => {

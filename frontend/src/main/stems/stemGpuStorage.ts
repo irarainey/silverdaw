@@ -9,29 +9,18 @@ export function modelGraphs(manifest: ModelManifest): string[] {
   return manifest.files.map(file => file.fileName).filter(name => name.endsWith('.onnx'))
 }
 
-/** Workers and inference use the same managed folders, even for a located model. */
+/** Existing compiled AMD models can still be measured and removed on request. */
 export class StemGpuStorage {
-  readonly environment: Record<string, string>
   private readonly directories = new Map<string, string[]>()
 
   constructor(modelsRoot: string, userData: string) {
     const legacy = join(userData, 'stem-gpu-cache')
-    this.environment = { SILVERDAW_STEM_CACHE: legacy }
     for (const manifest of [MEL_BAND_ROFORMER_MANIFEST, BS_ROFORMER_RHYTHM_MANIFEST, HTDEMUCS_FT_MANIFEST]) {
       const root = join(modelsRoot, manifest.id, 'AMD Cache')
       for (const graph of modelGraphs(manifest)) {
-        this.environment[`SILVERDAW_STEM_CACHE_${graph}`] = root
         this.directories.set(graph, [join(root, graph), join(legacy, graph)])
       }
     }
-  }
-
-  async legacyModelDigest(graph: string): Promise<string | undefined> {
-    const manifest = [MEL_BAND_ROFORMER_MANIFEST, BS_ROFORMER_RHYTHM_MANIFEST]
-      .find(pack => modelGraphs(pack).includes(graph))
-    const legacy = this.directories.get(graph)?.[1]
-    if (!manifest || !legacy || !await plainDirectory(legacy)) return
-    return manifest.files.map(file => file.sha256).join(':')
   }
 
   async bytes(graphs: readonly string[]): Promise<number> {

@@ -42,12 +42,13 @@
     --color-zinc-900: #e3e5e9;
     --color-zinc-800: #c5cbd3;
     --color-zinc-700: #9ca5b1;
-    --color-zinc-600: #505965;
-    --color-zinc-500: #454f5e;
-    --color-zinc-400: #384352;
-    --color-zinc-300: #2d3541;
-    --color-zinc-200: #202630;
-    --color-zinc-100: #151921;
+    --color-zinc-600: #3c4756;
+    --color-zinc-500: #303b49;
+    --color-zinc-400: #28313e;
+    --color-zinc-300: #202833;
+    --color-zinc-200: #181e28;
+    --color-zinc-100: #10141c;
+    --disabled-text: #656e7a;
 
     --color-sky-100: #06324d;
     --color-sky-200: #063c5c;
@@ -93,6 +94,12 @@
 }
 
 :root[data-theme='light'] {
+  /* Keep muted labels legible, but dim unavailable commands and their shortcuts together. */
+  :is(button, input, option):disabled {
+    --color-zinc-500: var(--disabled-text);
+    --color-zinc-600: var(--disabled-text);
+  }
+
   .dialog-card {
     box-shadow:
       0 0 0 1px rgb(24 24 27 / 18%),
@@ -148,7 +155,8 @@
     &:has(:is(input[type='radio'], input[type='checkbox']):focus-visible) {
       @apply bg-sky-500/15;
     }
-    &:has(input[type='radio'][disabled]) {
+    &:is(label):has(input[type='radio'][disabled]),
+    &.radio-row > label:has(input[type='radio'][disabled]) {
       @apply opacity-50;
     }
   }

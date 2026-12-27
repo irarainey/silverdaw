@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { configuredGpuProvider } from '@/lib/stems/stemModelPreparation'
-import { GPU_PROVIDER_LABELS } from '@/lib/stems/stemProviderStatus'
+import { configuredGpuProvider, GPU_PROVIDER_LABELS } from '@/lib/stems/stemProviderStatus'
 import type { StemGpuPreference } from '@shared/bridge-protocol'
 
 const props = defineProps<{

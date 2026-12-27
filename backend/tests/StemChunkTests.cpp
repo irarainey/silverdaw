@@ -12,9 +12,7 @@
 #include "GpuRoformerGraph.h"
 #endif
 #ifdef SILVERDAW_WINDOWS_ML
-#include "StemGpuCache.h"
 #include <onnxruntime_session_options_config_keys.h>
-#include <windows.h>
 #endif
 
 namespace silverdaw::tests
@@ -405,56 +403,6 @@ void testInvalidChunkOutput()
 }
 #endif
 
-#ifdef SILVERDAW_WINDOWS_ML
-std::string vocalGraphFixture();
-
-void testStemGpuCache()
-{
-    const auto root = makeTempDir("stem-gpu-cache");
-    const auto graph = root.getChildFile("test.onnx");
-    const auto model = vocalGraphFixture();
-    require(graph.replaceWithData(model.data(), model.size()), "create test graph");
-    const auto cache = stems::stemGpuCache(root.getChildFile("cache"), graph, "gpu:driver");
-    require(cache.directory.createDirectory().wasOk() && !cache.approve(), "empty caches cannot be approved");
-    const auto artifact = cache.directory.getChildFile("model.mxr");
-    require(artifact.replaceWithText("compiled"), "create test cache");
-    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "cache");
-    Ort::SessionOptions options;
-    bool rejected = false;
-    try { cache.loadReady(env, options, {}, "test"); }
-    catch (const StemSeparationError& error) { rejected = error.code == StemFailureCode::Model; }
-    require(rejected, "unverified AMD caches must block loading, not trigger provider recovery");
-    require(cache.approve() && cache.ready(), "a verified cache survives a new lookup");
-    const auto marker = cache.directory.getChildFile("ready");
-    const auto legacy = marker.loadFileAsString().fromFirstOccurrenceOf("\n", false, false);
-    require(marker.replaceWithText(legacy) && cache.ready(), "pre-digest approvals remain valid in place");
-    const auto managed = root.getChildFile("Models").getChildFile("vocal").getChildFile("AMD Cache");
-    const auto oldRoot = juce::SystemStats::getEnvironmentVariable("SILVERDAW_STEM_CACHE", {});
-    const auto oldGraph = juce::SystemStats::getEnvironmentVariable("SILVERDAW_STEM_CACHE_test.onnx", {});
-    const juce::ScopeGuard restore{[&]
-    {
-        SetEnvironmentVariableW(L"SILVERDAW_STEM_CACHE", oldRoot.isEmpty() ? nullptr : oldRoot.toWideCharPointer());
-        SetEnvironmentVariableW(L"SILVERDAW_STEM_CACHE_test.onnx", oldGraph.isEmpty() ? nullptr : oldGraph.toWideCharPointer());
-    }};
-    require(SetEnvironmentVariableW(L"SILVERDAW_STEM_CACHE", root.getChildFile("cache").getFullPathName().toWideCharPointer()) &&
-            SetEnvironmentVariableW(L"SILVERDAW_STEM_CACHE_test.onnx", managed.getFullPathName().toWideCharPointer()),
-            "set the managed and legacy cache locations");
-    require(stems::configuredStemGpuCache(graph, "gpu:driver").directory == cache.directory,
-            "an approved legacy cache stays usable without moving it");
-    require(stems::configuredStemGpuCache(graph, "gpu:new-driver").directory.isAChildOf(managed),
-            "new setup writes inside the managed model's AMD Cache");
-    require(cache.loadReady(env, options, {}, "test")->GetOpset("") == 23,
-            "unrelated models use the original graph, not the quality pack rewrite");
-    require(!stems::stemGpuCache(root.getChildFile("cache"), graph, "gpu:new-driver").ready(),
-            "a new driver needs a separate cache");
-    require(root.getChildFile("test.onnx.data").replaceWithText("weights") &&
-                !stems::stemGpuCache(root.getChildFile("cache"), graph, "gpu:driver").ready(),
-            "external weights are part of the cache key");
-    require(artifact.replaceWithText("changed artifact") && !cache.ready(), "reject a changed cache file");
-}
-
-#endif
-
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
 std::string vocalGraphFixture()
 {
@@ -525,7 +473,7 @@ void testVocalGraphConversion()
 #endif
     Ort::Session session(env, model.data(), model.size(), options);
 #ifdef SILVERDAW_WINDOWS_ML
-    for (const auto* provider : {"OpenVINOExecutionProvider", "WebGpuExecutionProvider"})
+    for (const auto* provider : {"OpenVINOExecutionProvider", "AMDGPUExecutionProvider"})
     {
         bool rejected = false;
         try
@@ -560,11 +508,7 @@ std::string standardGpuGraph(stems::RoformerPack pack, const char* fixture)
     juce::MemoryOutputStream graph;
     require(juce::Base64::convertFromBase64(graph, fixture), "decode GPU graph fixture");
     const std::string_view source{static_cast<const char*>(graph.getData()), graph.getDataSize()};
-    const auto gpu = pack == stems::RoformerPack::Rhythm ? stems::RoformerGpu::AmdLegacyRhythm : stems::RoformerGpu::AMD;
-    auto model = stems::detail::optimiseRoformerGraph(source, pack, gpu);
-    require(model == stems::detail::optimiseRoformerGraph(source, pack, stems::RoformerGpu::OpenVINO),
-            "AMD and OpenVINO share the attention and normalisation rewrites");
-    return model;
+    return stems::detail::optimiseRoformerGraph(source, pack, stems::RoformerGpu::OpenVINO);
 }
 
 void testStandardGpuRhythmFloor()
@@ -827,15 +771,12 @@ void addStemChunkTests(std::vector<TestCase>& tests)
     tests.push_back({"stem preload stages rhythm without restarting vocals", testStemRhythmStaging});
     tests.push_back({"stem preload cancels only unneeded sessions at Start", testStemPreloadSelection});
     tests.push_back({"stem preload cancellation only releases the matching picker", testStemPreloadCancellation});
-#ifdef SILVERDAW_WINDOWS_ML
-    tests.push_back({"stem AMD GPU cache requires verified matching artifacts", testStemGpuCache});
-#endif
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
     tests.push_back({"stem graph rewrite honours cancellation", testStemGraphCancellation});
     tests.push_back({"stem warmed sessions follow model replacement and removal", testStemSessionInvalidation});
     tests.push_back({"stem DirectML vocal graph preserves scaled normalisation", testVocalGraphConversion});
-    tests.push_back({"stem AMD and OpenVINO rhythm normalisation protects quiet bands", testStandardGpuRhythmFloor});
-    tests.push_back({"stem AMD and OpenVINO vocal attention preserves heads and scale", testStandardGpuVocalAttention});
+    tests.push_back({"stem OpenVINO rhythm normalisation protects quiet bands", testStandardGpuRhythmFloor});
+    tests.push_back({"stem OpenVINO vocal attention preserves heads and scale", testStandardGpuVocalAttention});
     tests.push_back({"stem DirectML grouped attention preserves vocal and rhythm outputs", testGroupedAttention});
 #endif
 #if defined(SILVERDAW_STEM_SEPARATION)

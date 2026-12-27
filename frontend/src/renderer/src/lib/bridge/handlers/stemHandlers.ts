@@ -17,7 +17,7 @@ import { createTracksFromStems, createTrackFromStem, finishPublishedStems, forge
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import { log } from '@/lib/log'
 import type { BridgeInboundHandlers } from '@/lib/bridge/handlerTypes'
-import { handleStemProviderStatus } from '@/lib/stems/stemModelPreparation'
+import { handleStemProviderStatus } from '@/lib/stems/stemProviderStatus'
 
 const FINALISING_PAINT_TIMEOUT_MS = 100
 

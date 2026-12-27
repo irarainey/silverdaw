@@ -126,8 +126,19 @@ describe('sanitiseUiPrefs', () => {
 describe('sanitiseStemPrefs', () => {
   const stemBase = buildDefaultPrefs().stems
 
-  it('defaults older GPU preferences to automatic and preserves a valid provider on partial updates', () => {
-    expect(sanitiseStemPrefs({ useGpu: true }, stemBase).gpuProvider).toBe('auto')
+  it.each([
+    ['auto', 'directml'],
+    ['WebGpuExecutionProvider', 'directml'],
+    ['AMDGPUExecutionProvider', 'directml'],
+    ['amd-directx', 'amd-directx']
+  ])('migrates %s without enabling acceleration for CPU users', (gpuProvider, expected) => {
+    for (const useGpu of [false, true]) {
+      expect(sanitiseStemPrefs({ useGpu, gpuProvider }, stemBase)).toMatchObject({ useGpu, gpuProvider: expected })
+    }
+  })
+
+  it('defaults older GPU preferences to DirectML and preserves a valid provider on partial updates', () => {
+    expect(sanitiseStemPrefs({ useGpu: true }, stemBase).gpuProvider).toBe('directml')
     const selected = sanitiseStemPrefs({ gpuProvider: 'OpenVINOExecutionProvider' }, stemBase)
     expect(sanitiseStemPrefs({ quality: 'fast' }, selected).gpuProvider).toBe('OpenVINOExecutionProvider')
     expect(sanitiseStemPrefs({ gpuProvider: 'unknown' }, selected).gpuProvider).toBe('OpenVINOExecutionProvider')

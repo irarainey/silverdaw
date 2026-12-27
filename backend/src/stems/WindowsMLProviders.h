@@ -11,17 +11,22 @@ namespace silverdaw::stems
 struct GpuProviderSpec
 {
     const char* name;
-    std::optional<unsigned> vendor;
+    unsigned vendor;
 };
 
 inline constexpr auto nvidiaProvider = "NvTensorRtRtxExecutionProvider";
 inline constexpr auto intelProvider = "OpenVINOExecutionProvider";
 inline constexpr auto amdProvider = "AMDGPUExecutionProvider";
-inline constexpr auto webGpuProvider = "WebGpuExecutionProvider";
+inline constexpr auto amdDirectX = "amd-directx";
 inline constexpr std::array gpuProviders{GpuProviderSpec{nvidiaProvider, 0x10de},
                                          GpuProviderSpec{amdProvider, 0x1002},
-                                         GpuProviderSpec{intelProvider, 0x8086},
-                                         GpuProviderSpec{webGpuProvider, std::nullopt}};
+                                         GpuProviderSpec{intelProvider, 0x8086}};
+
+// Profiles are selectable for inference, never separate catalogue or install targets.
+inline juce::String windowsMLPackage(const juce::String& choice)
+{
+    return choice == amdDirectX ? juce::String(amdProvider) : choice;
+}
 
 inline const GpuProviderSpec* windowsMLGpuSpec(const juce::String& name)
 {
@@ -54,9 +59,6 @@ struct WindowsMLProviderList
     juce::String preferredProvider;
     juce::String preferredAdapterName;
     bool discoveryIncomplete = false;
-    bool webGpuUnverified = false;
-
-    void verifyWebGpuPackage(bool trustedPackagePresent);
     std::optional<WindowsMLProvider> select(const juce::String& requested) const;
 };
 

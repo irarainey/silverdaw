@@ -40,7 +40,7 @@ inline bool canOverlapSpectralWork(const StemOnnxProvider& provider, StemGpuPace
 inline bool canKeepWarm(const StemOnnxProvider& provider, StemGpuPace pace)
 {
     return pace == StemGpuPace::Full && provider.usesGpu && provider.unifiedMemory &&
-           !provider.isWebGpu() && provider.canPreloadRhythm();
+           provider.canPreloadRhythm();
 }
 
 // Only the expiry worker owns the idle sessions until the next job claims them.

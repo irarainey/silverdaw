@@ -81,10 +81,6 @@ void inspectWindowsMLMemory(StemOnnxProvider& provider, unsigned vendor, unsigne
             Microsoft::WRL::ComPtr<ID3D12Device> device;
             if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(device.GetAddressOf()))))
             {
-                LARGE_INTEGER driver{};
-                if (provider.windowsML == stems::amdProvider &&
-                    SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &driver)))
-                    provider.cacheDevice = juce::String(deviceId) + ":" + juce::String(driver.QuadPart);
                 inspectGpuMemory(provider, *device.Get(), *adapter.Get());
                 return;
             }
@@ -172,11 +168,9 @@ bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options,
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
 std::optional<stems::RoformerGpu> StemOnnxProvider::roformerRewrite(stems::RoformerPack pack) const
 {
-    if (isDirectML()) return stems::RoformerGpu::DirectML;
+    if (usesDirectMLBackend()) return stems::RoformerGpu::DirectML;
 #ifdef SILVERDAW_WINDOWS_ML
     if (windowsML == stems::intelProvider) return stems::RoformerGpu::OpenVINO;
-    if (isWebGpu() && pack == stems::RoformerPack::Rhythm)
-        return stems::RoformerGpu::WebGpu;
     // TensorRT RTX cannot import the vocal export's Microsoft FastGelu nodes.
     if (windowsML == stems::nvidiaProvider && pack == stems::RoformerPack::Vocals) return stems::RoformerGpu::TensorRT;
 #else
@@ -186,19 +180,18 @@ std::optional<stems::RoformerGpu> StemOnnxProvider::roformerRewrite(stems::Rofor
 }
 #endif
 
-bool StemOnnxProvider::isWebGpu() const noexcept
+bool StemOnnxProvider::usesDirectMLBackend() const noexcept
 {
 #ifdef SILVERDAW_WINDOWS_ML
-    return usesGpu && windowsML == stems::webGpuProvider;
-#else
-    return false;
+    if (windowsML == stems::amdDirectX) return usesGpu;
 #endif
+    return isDirectML();
 }
 
 bool StemOnnxProvider::canPreloadRhythm() const
 {
     if (!usesGpu) return true;
-    if (isDirectML() || !memoryHeadroom) return false;
+    if (usesDirectMLBackend() || !memoryHeadroom) return false;
     // Leave room for the active model's workspace and the desktop, not just the weights.
     constexpr auto systemReserveMiB = 8ULL * 1024, gpuReserveMiB = 4ULL * 1024;
     const auto free = memoryHeadroom();
@@ -206,13 +199,25 @@ bool StemOnnxProvider::canPreloadRhythm() const
 }
 
 #ifdef SILVERDAW_WINDOWS_ML
+void StemOnnxProvider::configureWindowsMLProfile(Ort::SessionOptions& options, const juce::String& choice)
+{
+    usesGpu = true;
+    windowsML = choice == stems::amdProvider ? juce::String(stems::amdDirectX) : choice;
+    if (windowsML == stems::amdDirectX)
+    {
+        // Keep ORT from re-fusing the verified graph before AMD partitions it.
+        options.SetGraphOptimizationLevel(ORT_DISABLE_ALL);
+        options.AddConfigEntry("ep.amdgpuexecutionprovider.profile", "directx");
+    }
+}
+
 StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& options, juce::String& registered,
                                        const juce::String& requested)
 {
-    const auto selected = stems::activateInstalledWindowsMLProvider(requested);
+    const auto selected = stems::activateInstalledWindowsMLProvider(stems::windowsMLPackage(requested));
     if (!selected || !selected->installed)
     {
-        if (requested != "auto") log::warn("stems", requested + " unavailable.");
+        log::warn("stems", requested + " unavailable.");
         return {};
     }
 
@@ -240,8 +245,7 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
             break;
         }
         // Some providers expose only a generic GPU without PCI IDs.
-        if (!best && (hardware.VendorId() == 0 || hardware.VendorId() == selected->adapter.vendor ||
-                      name == stems::webGpuProvider))
+        if (!best && (hardware.VendorId() == 0 || hardware.VendorId() == selected->adapter.vendor))
             best = &device;
     }
     if (best)
@@ -252,6 +256,8 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
         options.SetExecutionMode(ORT_SEQUENTIAL);
         options.AddConfigEntry("session.intra_op.allow_spinning", "0");
         options.AddConfigEntry(kOrtSessionOptionsRecordEpGraphAssignmentInfo, "1");
+        StemOnnxProvider provider;
+        provider.configureWindowsMLProfile(options, name);
         std::unordered_map<std::string, std::string> settings;
         if (name == stems::intelProvider)
         {
@@ -259,23 +265,11 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
             settings["load_config"] = R"({"GPU":{"PERFORMANCE_HINT":"LATENCY","NUM_STREAMS":"1",)"
                                       R"("GPU_ENABLE_KERNELS_REUSE":"YES","GPU_QUEUE_PRIORITY":"LOW"}})";
         }
-        else if (name == stems::webGpuProvider)
-        {
-            // With the default NHWC layout, ORT omits WebGPU nodes from the assignment report.
-            settings["preferredLayout"] = "NCHW";
-            // The rhythm pack's 62-way splits and joins exceed WebGPU's per-shader buffer limit.
-            settings["forceCpuNodeNames"] =
-                "/band_split/Split\n/band_split/Concat\n/mask_estimators.0/Split\n"
-                "/mask_estimators.0/Concat\n/mask_estimators.1/Concat\n/mask_estimators.2/Concat\n/mask_estimators.3/Concat";
-        }
         options.AppendExecutionProvider_V2(env, {device}, settings);
-        StemOnnxProvider provider;
-        provider.usesGpu = true;
-        provider.windowsML = name;
         inspectWindowsMLMemory(provider, device.Device().VendorId(), device.Device().DeviceId());
-        if (provider.cacheDevice.isNotEmpty())
-            provider.cacheDevice << ":" << selected->version << ":" << selected->library;
-        log::info("stems", "Windows ML GPU provider=" + name + " vendorId=" + juce::String(device.Device().VendorId()) +
+        log::info("stems", "Windows ML GPU provider=" + name + " version=" + selected->version +
+                               (name == stems::amdProvider ? " requestedProfile=directx" : "") +
+                               " vendorId=" + juce::String(device.Device().VendorId()) +
                                " deviceId=" + juce::String(device.Device().DeviceId()) +
                                " unifiedMemory=" + (provider.unifiedMemory ? "1" : "0"));
         if (!provider.memorySample && log::isEnabled(log::Level::Debug))

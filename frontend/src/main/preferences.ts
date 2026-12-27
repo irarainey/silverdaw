@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { isAbsolute, join } from 'node:path'
 import { DEFAULT_MIDI_DEVICE_PREFERENCES, DEFAULT_THEME } from '../shared/types'
-import { StemGpuPaceSchema, StemGpuPreferenceSchema, type StemGpuPace, type StemGpuPreference } from '../shared/bridge/stemProviders'
+import { StemGpuPaceSchema, StemGpuProviderSchema, type StemGpuPace, type StemGpuPreference } from '../shared/bridge/stemProviders'
 import { clampTrackHeaderWidth, MIN_TRACK_HEADER_WIDTH } from '../shared/trackHeaderWidth'
 import type {
   DebugPreferences,
@@ -334,7 +334,7 @@ export function buildDefaultPrefs(): Preferences {
     scratch: { crossfaderCutKey: 'KeyZ' },
     stems: {
       useGpu: false,
-      gpuProvider: 'auto',
+      gpuProvider: 'directml',
       gpuPace: 'full',
       preloadModels: true,
       quality: 'balanced',
@@ -425,9 +425,12 @@ export function sanitiseRecentList(input: unknown): RecentProject[] {
 // update or a corrupt prefs file can never inject a wrong-typed value.
 export function sanitiseStemPrefs(partial: unknown, base: StemPrefs): StemPrefs {
   const p = (partial && typeof partial === 'object' ? partial : {}) as Partial<Record<keyof StemPrefs, unknown>>
+  // Keep AMD DirectX opt-in when migrating retired methods.
+  const retired = p.gpuProvider === 'AMDGPUExecutionProvider' || p.gpuProvider === 'auto' ||
+    p.gpuProvider === 'WebGpuExecutionProvider'
   return {
     useGpu: boolOr(p.useGpu, base.useGpu),
-    gpuProvider: StemGpuPreferenceSchema.safeParse(p.gpuProvider).data ?? base.gpuProvider,
+    gpuProvider: retired ? 'directml' : StemGpuProviderSchema.safeParse(p.gpuProvider).data ?? base.gpuProvider,
     gpuPace: StemGpuPaceSchema.safeParse(p.gpuPace).data ?? base.gpuPace,
     preloadModels: boolOr(p.preloadModels, base.preloadModels),
     quality: STEM_QUALITIES.includes(p.quality as StemQuality)

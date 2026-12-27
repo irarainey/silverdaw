@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useStemModelManager } from '@/lib/stems/useStemModelManager'
-import BusySpinner from '@/components/BusySpinner.vue'
 import StemModelRow from '@/components/StemModelRow.vue'
-import StemGpuProvider from '@/components/StemGpuProvider.vue'
+import StemMethodPicker from '@/components/StemMethodPicker.vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
-import type { StemEnhanceStrength, StemGpuPreference, StemProviderName } from '@shared/bridge-protocol'
+import type { StemEnhanceStrength, StemMethod, StemProviderName } from '@shared/bridge-protocol'
 import { StemGpuPaceSchema, type StemGpuPace } from '@shared/bridge/stemProviders'
 
 const emit = defineEmits<{ installing: [name: StemProviderName, cancelled?: boolean] }>()
-const useGpu = defineModel<boolean>('useGpuForStems', { required: true })
-const gpuProvider = defineModel<StemGpuPreference>('gpuProvider', { required: true })
+const stemMethod = defineModel<StemMethod>('stemMethod', { required: true })
 const gpuPace = defineModel<StemGpuPace>('gpuPace', { required: true })
 const paces = StemGpuPaceSchema.options
 const paceLabels: Record<StemGpuPace, string> = { gentle: 'Gentle', moderate: 'Moderate', full: 'Full' }
@@ -64,30 +62,14 @@ onMounted(refresh)
 
 <template>
   <section class="space-y-5">
-    <StemGpuProvider
-      v-if="gpu"
-      v-model:enabled="useGpu"
-      v-model:provider="gpuProvider"
+    <StemMethodPicker
+      v-model="stemMethod"
       :gpu="gpu"
+      :gpu-error="gpuError"
       :busy="busy"
       @installing="(name, cancelled) => emit('installing', name, cancelled)"
     />
-    <p
-      v-else-if="gpuError"
-      role="alert"
-      class="text-red-400"
-    >
-      Could not check your GPU. Reopen Preferences to try again.
-    </p>
-    <p
-      v-else
-      class="flex items-center gap-2 text-zinc-400"
-      role="status"
-    >
-      <BusySpinner /> Checking your GPU…
-    </p>
-
-    <div v-if="gpu?.available && useGpu">
+    <div v-if="gpu?.available && stemMethod !== 'cpu'">
       <div class="flex items-center gap-3">
         <label
           for="stem-gpu-pace"

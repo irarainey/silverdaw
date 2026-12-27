@@ -8,7 +8,6 @@ import { getManagedModelsRoot } from '@main/preferences'
 import { PrefsService } from '@main/prefsService'
 import { MEL_BAND_ROFORMER_MANIFEST as vocal } from '@main/stems/melBandRoformerModel'
 import { ModelStore } from '@main/stems/modelStore'
-import { StemModelPreparation } from '@main/stems/stemModelPreparation'
 import { StemGpuStorage } from '@main/stems/stemGpuStorage'
 import { IPC } from '@shared/ipc-channels'
 
@@ -54,8 +53,7 @@ describe('stem model removal IPC', () => {
     home = await mkdtemp(join(tmpdir(), 'silverdaw-stems-'))
     dir = join(getManagedModelsRoot(), vocal.id)
     const storage = new StemGpuStorage(getManagedModelsRoot(), home)
-    const preparation = new StemModelPreparation('backend.exe', storage, vi.fn())
-    registerStemHandlers({ getMainWindow: () => null, prefs: new PrefsService(), preparation })
+    registerStemHandlers({ getMainWindow: () => null, prefs: new PrefsService(), storage })
   })
 
   afterEach(async () => {

@@ -41,7 +41,7 @@ void StemGpuFallbackState::quarantine() noexcept
 
 void StemGpuFallbackState::quarantineDevice() noexcept
 {
-    // WebGPU can expose a generic adapter. Another provider could reopen the same device.
+    // Switching providers could reopen the lost device.
     deviceLost = true;
     quarantine();
 }

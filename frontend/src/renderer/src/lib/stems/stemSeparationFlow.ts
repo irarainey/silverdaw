@@ -22,10 +22,7 @@ import {
 } from '@/lib/stems/stemModelDownloadRunner'
 import { MODEL_SOURCES, type StemModelKind, type StemModelSource } from '@/lib/stems/stemModelSources'
 import { resolveStemRuntime, startStemPreload } from '@/lib/stems/stemModelPreload'
-import {
-  restoreStemProvider, cancelStemPreparation, configuredGpuProvider, preparingModels, preparationMessage,
-  needsStemSetup, startStemSetup, stemModelsReady, waitForStemPreparation
-} from '@/lib/stems/stemModelPreparation'
+import { restoreStemProvider, preparationMessage, stemModelsReady } from '@/lib/stems/stemProviderStatus'
 import { useProjectStore } from '@/stores/projectStore'
 import { useLibraryStore, libraryItemDisplayName } from '@/stores/libraryStore'
 import { useNotificationsStore } from '@/stores/notificationsStore'
@@ -147,7 +144,6 @@ function openPicker(target: StemSeparationTarget): void {
     dereverbStrength: 'medium'
   }
   logSelection('open')
-  if (configuredGpuProvider.value === 'auto') sendBridge('STEM_PROVIDER_QUERY')
   startPickerPreload()
 }
 
@@ -322,7 +318,7 @@ export async function confirmStemSelection(): Promise<void> {
 
 // ─── Model-download dialog ──────────────────────────────────────────────────
 
-export type StemModelFlowPhase = 'confirm' | 'downloading' | 'preparing' | 'error'
+export type StemModelFlowPhase = 'confirm' | 'downloading' | 'error'
 
 interface SeparationRequest {
   readonly jobId: string
@@ -335,7 +331,6 @@ interface SeparationRequest {
 
 export interface StemModelFlowState {
   openedAt: number
-  mayCompile: boolean
   phase: StemModelFlowPhase
   receivedBytes: number
   totalBytes: number
@@ -425,7 +420,6 @@ function showDownloadFlow(
   const totalBytes = missing.reduce((sum, { state }) => sum + Math.max(0, state.totalBytes), 0)
   flow.value = {
     openedAt: performance.now(),
-    mayCompile: next.prefs.useGpu && next.prefs.gpuProvider === 'AMDGPUExecutionProvider',
     phase: 'confirm',
     receivedBytes: missing.reduce(
       (sum, { state }) => sum + Math.max(0, Math.min(state.presentBytes, Math.max(0, state.totalBytes))),
@@ -493,23 +487,6 @@ export async function confirmModelDownload(): Promise<void> {
     return
   }
 
-  await finishModelDownload(runToken)
-}
-
-export async function confirmDownloadedStemSetup(): Promise<void> {
-  if (flow.value?.phase !== 'preparing' || !needsStemSetup.value || !activeRunId) return
-  startStemSetup()
-  await finishModelDownload(activeRunId)
-}
-
-async function finishModelDownload(runToken: symbol): Promise<void> {
-  if (!flow.value) return
-  if (preparingModels.value || needsStemSetup.value) {
-    flow.value = { ...flow.value, phase: 'preparing' }
-    await waitForStemPreparation()
-    if (activeRunId !== runToken || needsStemSetup.value) return
-  }
-  const continuation = flowNext
   activeRunId = null
   flow.value = null
   flowNext = null
@@ -528,7 +505,6 @@ export function cancelModelFlow(): void {
   if (flow.value?.phase === 'downloading') {
     activeRunHandle?.cancel()
   }
-  if (flow.value?.phase === 'preparing' && preparingModels.value) cancelStemPreparation()
   activeRunHandle = null
   activeRunId = null
   pendingSources = []

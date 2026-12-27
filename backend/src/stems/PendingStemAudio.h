@@ -14,14 +14,16 @@ struct StemInputAudio
     StemPadding padding;
 };
 
-juce::File resolveStemAudio(const StemSeparationRequest&, const DecodedCache&, const StemCancelFn&);
-StemInputAudio readStemAudio(const StemSeparationRequest&, const juce::File&, const StemCancelFn&);
+juce::File resolveStemAudio(const StemSeparationRequest& request, const DecodedCache& cache,
+                            const StemCancelFn& shouldCancel);
+StemInputAudio readStemAudio(const StemSeparationRequest& request, const juce::File& source,
+                             const StemCancelFn& shouldCancel);
 
 // The owning job joins the decoder before releasing the request or the cancellation callback.
 class PendingStemAudio
 {
   public:
-    PendingStemAudio(const StemSeparationRequest&, const DecodedCache&, const StemCancelFn&);
+    PendingStemAudio(const StemSeparationRequest& request, const DecodedCache& cache, const StemCancelFn& shouldCancel);
     ~PendingStemAudio();
     StemInputAudio take();
     bool pending() const;

@@ -21,13 +21,12 @@ import { ModelStore, ModelDownloadError } from '../stems/modelStore'
 import { detectGpuFromInfo } from '../stems/gpuDetect'
 import { sanitiseStemModelDir, getManagedModelsRoot } from '../preferences'
 import type { PrefsService } from '../prefsService'
-import type { StemModelPreparation } from '../stems/stemModelPreparation'
-import { modelGraphs } from '../stems/stemGpuStorage'
+import { modelGraphs, type StemGpuStorage } from '../stems/stemGpuStorage'
 
 export interface StemHandlersContext {
   getMainWindow(): BrowserWindow | null
   prefs: PrefsService
-  preparation?: StemModelPreparation
+  storage: StemGpuStorage
 }
 
 // One-time, best-effort move of app-managed model downloads from the legacy
@@ -212,15 +211,14 @@ function registerModel(
     changing = true
     try {
       if (cacheOnly) {
-        if (!ctx.preparation) return { ok: false, error: 'AMD cache management is unavailable.' }
-        await ctx.preparation.remove(graphs)
+        await ctx.storage.remove(graphs)
         return { ok: true }
       }
       const located = override()
       if (located && !(await managed.removableBytesBeside(located))) {
         return { ok: false, error: 'Silverdaw cannot remove a model you located.' }
       }
-      if (!located || (await resolveModel(located)).store === managed) await ctx.preparation?.remove(graphs)
+      if (!located || (await resolveModel(located)).store === managed) await ctx.storage.remove(graphs)
       await ModelStore.removeDownload(root, manifest)
       return { ok: true }
     } catch (err) {
@@ -233,12 +231,8 @@ function registerModel(
   })
 
   const effectiveDir = async (): Promise<string> => (await resolveModel()).store.directory
-  const installedGraphs = async (): Promise<string[]> => {
-    const { store, state } = await resolveModel()
-    return state.installed ? graphs.map(name => join(store.directory, name)) : []
-  }
-  const cacheBytes = () => ctx.preparation?.storage.bytes(graphs) ?? 0
-  return { getInfo, effectiveDir, corePath, remove, installedGraphs, cacheBytes }
+  const cacheBytes = () => ctx.storage.bytes(graphs)
+  return { getInfo, effectiveDir, corePath, remove, cacheBytes }
 }
 
 export function registerStemHandlers(ctx: StemHandlersContext): void {
@@ -272,19 +266,6 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
     })
   } satisfies Record<StemModelKind, ReturnType<typeof registerModel>>
 
-  ipcMain.handle(channels.prepareModels, async (_event, allowCompile: unknown) => {
-    const { preparation } = ctx
-    const { useGpu, gpuProvider } = ctx.prefs.get().stems
-    if (!preparation) return false
-    if (!useGpu || (gpuProvider !== 'auto' && gpuProvider !== 'AMDGPUExecutionProvider')) {
-      preparation.stop()
-      return true
-    }
-    return preparation.prepareInstalled(gpuProvider, Promise.all(
-      Object.values(models).map(model => model.installedGraphs())
-    ), allowCompile === true && gpuProvider === 'AMDGPUExecutionProvider')
-  })
-  ipcMain.on(channels.cancelPreparation, () => ctx.preparation?.stop())
   ipcMain.handle(channels.cacheUsage, async (): Promise<Record<StemModelKind, number>> => {
     const [vocalPack, rhythmPack, htdemucs] = await Promise.all([
       models.vocalPack.cacheBytes(), models.rhythmPack.cacheBytes(), models.htdemucs.cacheBytes()

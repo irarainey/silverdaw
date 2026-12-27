@@ -3032,8 +3032,7 @@ For the build switches and bundled files, see the
 [development plan](development-plan.md#6-stem-separation).
 
 **Separate Stems** opens with nothing selected. The header shows the configured
-CPU or GPU provider. **Automatic** shows the preferred installed provider or
-DirectML once the catalogue is available. The progress dialog reports the
+CPU or GPU method. The progress dialog reports the
 actual provider, including any fallback. **Start** requires at least one part.
 The renderer uses `requiredModelKinds` in
 [`stemSeparationFlow.ts`](../frontend/src/renderer/src/lib/stems/stemSeparationFlow.ts)
@@ -3081,8 +3080,8 @@ Each row shows the size of the managed download separately from its AMD
 cache. **Clear AMD Cache…** removes that model's compiled files and approval
 markers, including older driver versions and incomplete builds. It leaves
 the model, located files and separated audio alone. Removing a managed model
-also clears its cache unless a separate located copy is active. File changes
-take effect immediately and trigger a readiness check, not compilation.
+also clears its cache unless a separate located copy is active. These are
+leftovers from earlier builds, not a requirement for AMD DirectX.
 
 ### Model preloading
 
@@ -3193,12 +3192,12 @@ inference, `runCancellable()` checks every 50 ms and calls `SetTerminate()`
 on cancellation. The current operator can take longer to return. The preload
 wait also checks for cancellation every 50 ms. If a driver blocks, a watchdog
 reports cancellation after a two-second grace period. Model loading and
-each DirectML or WebGPU inference attempt have separate 90-second deadlines.
+each DirectML or AMD DirectX inference attempt have separate 90-second deadlines.
 Other providers have no inference deadline. A timeout requests
 cancellation and reports failure without waiting for the driver. The worker
 retains its sessions until it returns. Late results are discarded, and the
 engine rejects overlapping jobs. If DirectML inference times out, subsequent
-jobs bypass DirectML for the rest of the engine process. A WebGPU timeout
+jobs bypass DirectML for the rest of the engine process. An AMD DirectX timeout
 blocks all GPU retries for that process because another provider may select
 the same adapter.
 
@@ -3262,67 +3261,45 @@ another decoded copy.
 
 ### Stem GPU providers
 
-The CPU is the default (`stems.useGpu` off). With GPU acceleration on,
-**Automatic** prefers an installed GPU manufacturer's Windows ML provider
-and otherwise uses DirectML. On hybrid systems it follows the first hardware
-Direct3D 12 adapter in Windows' high-performance order, not the order of
-the detected names in Preferences. If that vendor's provider isn't installed,
-Automatic uses DirectML rather than another GPU's provider. It also uses
-DirectML if the installed AMD provider needs local model setup. Other compatible
-providers remain available for manual selection.
-Choosing **DirectML** bypasses Windows ML. If the
-Windows ML catalogue confirms a saved provider is no longer installed,
-Silverdaw resets the choice to **Automatic** before preparing models
-and shows a one-time notification naming the missing provider.
+**Preferences ▸ Stems ▸ Stem separation method** offers one choice:
+**CPU** (default), built-in **DirectML** or a compatible Windows ML provider.
+An installable method stays disabled until installation succeeds. Selecting
+CPU turns off GPU inference without uninstalling anything. DirectML bypasses
+Windows ML provider discovery for inference.
+
+If the catalogue confirms a saved provider is no longer installed,
+Silverdaw switches to **DirectML** and names the missing provider once.
 A failed catalogue check doesn't change the preference. If an installed
 provider can't load a model, separation doesn't start on another provider.
 An inference retry changes the provider or its settings, not the model.
 
-**Microsoft WebGPU** is an explicit alternative on any hardware Direct3D 12
-adapter where Windows ML offers it. It doesn't need the AMD compilation
-worker. Installing it does not change **Automatic**.
-Windows ML 2.5 can list WebGPU as uncertified with an empty package family.
-Silverdaw checks the installed Microsoft Store or inbox package
-`Microsoft.WinML.ONNX.WebGPU.EP.2_8wekyb3d8bbwe` and requires the provider
-library to be inside it before registration. If package verification and the
-catalogue disagree, `STEM_PROVIDER_STATUS.webGpuError` keeps the saved WebGPU
-choice without offering the unverified provider or blocking other providers.
-An unavailable catalogue or adapter list sets `error` for the whole query.
+For separation timings, see the [HP and ASUS baseline](stem-separation-baseline.md).
+**AMD DirectX** uses the AMD package profile
+`ep.amdgpuexecutionprovider.profile=directx` (`amd-directx` on the bridge).
+It uses the DirectML graph rewrites with ONNX Runtime graph optimisation
+disabled. No separate process checks, compiles or loads `.mxr` files.
+Preferences can clear old files under the managed model's `AMD Cache`
+folder and `userData\stem-gpu-cache`.
 
-For **AMD GPU**, Silverdaw checks installed models at startup, after a model
-download or location change, after provider installation and when saving a
-GPU choice. `--check-stem-model` reports missing setup without creating
-or changing the cache. Only an explicit **AMD GPU** selection and a click
-on **Set Up AMD GPU** start compilation. Preferences, the picker and the
-download dialog explain why the driver needs a local copy and estimate
-about 10 minutes and 1 GB extra for both quality packs. This is a guide,
-not a deadline. The user can cancel or retry. **Start** and picker
-preloading wait for readiness on that provider. After a download, the
-pending separation resumes only when setup succeeds.
+The engine requests below-normal process GPU scheduling priority from WDDM
+only during AMD DirectX session creation and inference, restoring normal
+priority afterwards. It leaves non-normal priorities unchanged. This does
+not cap GPU utilisation or guarantee a responsive desktop.
 
-Electron runs `--prepare-stem-model` in a separate backend process for each
-graph, one at a time. A fresh `--verify-stem-model` process must load the
-model with GPU assignments and unchanged, non-empty `.mxr` files before
-marking the cache ready. Each compile has a 20-minute limit and verification
-has a 30-second limit. Cancelling stops the worker, not the audio engine.
-New caches live under `%USERPROFILE%\Silverdaw\Models\<model ID>\AMD Cache`,
-even for located models. They are shared across projects, not copied into
-project folders. Each graph has separate entries by file identity, external
-weights, GPU, driver, provider and ONNX Runtime. AMD parses `cache_dir`
-as a streamed filesystem path, so paths containing spaces need quoting
-and escaped backslashes. Matching verified caches in `userData\stem-gpu-cache`
-remain usable in place because approval records include absolute paths.
-New approvals also record SHA-256 digests of the graph and any external
-weights. When the source file identity changes, matching digests can reuse
-the original cache on the same provider, driver, device and graph revision.
-Older approvals can still match the original source files directly. After a
-re-download, explicit AMD setup can recheck a restored RoFormer cache with
-`--recover-stem-model`. The worker checks the download against the manifest,
-then opens a temporary copy of the approved artifacts with the original
-graph layout. Only a GPU assignment with unchanged artifacts can renew the
-approval in place. A miss or 30-second timeout falls back to normal setup.
-Reset-script backups stay inactive until renamed back to `stem-gpu-cache`.
-Preferences counts and clears the managed and active legacy locations.
+Before synthesis, the first non-silent input of each AMD session also runs
+through the original CPU model. This costs an extra model load and inference.
+`amd-check` logs scale-sensitive agreement in dB for each output. Below
+14 dB (roughly 20% relative RMS error), the engine retries the same chunk
+through the usual Windows ML recovery path. This catches large discrepancies
+even with finite output. It cannot certify the rest of a track.
+
+With diagnostic logging enabled, `backend.log` shows `requestedProfile=directx`
+and the provider version. The assignment report still names
+`AMDGPUExecutionProvider`. Check `main.log` for `[amdgpu-routing]` from
+packages that support `ORT_AMDGPU_TRACE_ROUTING`. The requested profile
+alone does not confirm the internal backend. Compare both vocal and rhythm
+output against CPU audio: AMD's own DirectX implementation does not inherit
+the built-in DirectML provider's fusion and metacommand settings.
 
 The MSVC GPU build prefers a compatible x64 Windows App Runtime 2 installed
 by Windows or the Store. If it cannot load that framework, Windows 10
@@ -3335,13 +3312,11 @@ beside the executable. Neither path bundles vendor GPU providers.
 
 With a GPU available and the engine connected, **Preferences ▸ Stems**
 sends `STEM_PROVIDER_QUERY`. `STEM_PROVIDER_STATUS`
-lists compatible providers, installed first. Each group lists certified
-vendor providers (NVIDIA TensorRT RTX, AMD GPU, Intel OpenVINO), followed by
-Microsoft WebGPU when available. On hybrid systems `preferredProvider`
+lists compatible certified vendor packages, installed first (NVIDIA
+TensorRT RTX, AMD and Intel OpenVINO). On hybrid systems `preferredProvider`
 identifies the preferred vendor even if Windows ML has no matching download.
 Preferences puts the adapter matching `preferredAdapterName` first and
-keeps the matching Windows ML provider marked **Recommended** before and
-after installation, independently of the saved choice.
+highlights the recommended method independently of the saved choice.
 Each row includes the version when available and a `download` state while
 installing or after a failure. If a refresh omits the version, the engine
 keeps the last reported version for the same installed package.
@@ -3351,9 +3326,7 @@ Windows to install it. Providers can download concurrently, once per name.
 `STEM_PROVIDER_CANCEL` targets only the named download. The last provider
 requested is selected in the open form when it finishes unless the user
 changed their choice. **Save** applies the choice. **Cancel** keeps downloads
-and the previous setting, so **Automatic** can still use a new vendor provider.
-Disabling acceleration disables provider selection and installation without
-forgetting the selection. An active download can still be cancelled.
+and the previous setting. An active download can still be cancelled.
 
 `STEM_PRELOAD` and `STEM_SEPARATE` share `gpuProvider` and `gpuPace`
 and never request installation. `STEM_PROGRESS.gpuProvider` identifies
@@ -3381,13 +3354,7 @@ or non-finite output can trigger a retry via DirectML if available, otherwise
 on CPU. Installing or switching providers invalidates cached GPU settings
 at the next configuration, not mid-inference.
 
-WebGPU requests `NCHW` so ONNX Runtime reports GPU assignments for both
-models. The original rhythm model's two 62-way splits and five joins exceed
-the per-shader storage buffer limit on some GPUs. `forceCpuNodeNames` runs
-those operations on the CPU where present. Recheck the node names and GPU
-assignments when replacing the rhythm model.
-
-The Preferences ▸ Stems toggle is enabled unless a GPU probe
+The DirectML option is enabled unless a GPU probe
 positively reports software-only rendering (`detectGpuFromInfo`). An integrated
 GPU that Chromium reports as inactive or without a vendor ID may still work
 with DirectML. DirectML requests a high-performance hardware GPU rather than
@@ -3415,8 +3382,8 @@ Recovery happens before synthesis or overlap-add, so a failed load or run
 retries only the current chunk with the same input. Completed chunks, vocal
 subtraction, cleanup and published stems are not repeated.
 
-DirectML keeps one model loaded at a time on both dedicated and shared-memory
-GPUs. DirectML and WebGPU release the session after the last chunk of each
+DirectML and AMD DirectX keep one GPU model loaded at a time on dedicated
+and shared-memory GPUs. Both release the session after the last chunk of each
 pass. At Full pace, other Windows ML providers can keep RoFormer sessions
 on shared-memory GPUs for up to 30 seconds after a successful job. The
 worker checks the [preload budget](#model-preloading) once a second while
@@ -3478,7 +3445,7 @@ They disable idle thread spinning so workers sleep while waiting for work.
 
 ### GPU graph optimisations
 
-DirectML, OpenVINO, AMD GPU and NVIDIA TensorRT RTX use provider-specific
+DirectML, OpenVINO, AMD DirectX and NVIDIA TensorRT RTX use provider-specific
 [graph optimisations](../backend/src/stems/GpuRoformerGraph.cpp)
 at session creation, including preload. The engine converts the pinned
 Mel-Band graph from ONNX opset 23 to 21 in memory.
@@ -3487,42 +3454,19 @@ The 96 `RMSNormalization` nodes use equivalent FP32 operations with the
 original last-axis reduction, epsilon and learned scales. The external weights
 still load from the model folder. Neither file is rewritten.
 
-OpenVINO, AMD GPU and TensorRT RTX use standard attention operations on the
+OpenVINO and TensorRT RTX use standard attention operations on the
 four-dimensional vocal tensors and tanh-approximated `Gelu` instead of the
 Microsoft extensions. This lets OpenVINO compile the vocal network as one
 partition and avoids the `FastGelu` plugin TensorRT RTX could not find.
-TensorRT RTX loads the original rhythm graph. On OpenVINO and AMD GPU the
+TensorRT RTX loads the original rhythm graph. On OpenVINO the
 rhythm graph floors L2 denominators at the smallest normal FP16 number (2⁻¹⁴)
 instead of 1e-12. This keeps the reciprocal finite for quiet bands after
 vocal subtraction. It can slightly change the output near silence.
 If one of these vendor providers rejects the rewritten graph, loading fails rather
 than silently switching providers.
 
-WebGPU uses the original vocal graph. For the verified rhythm export,
-WebGPU and new AMD GPU caches keep only the drums and bass inputs of
-`/Concat_17`, remove the other two mask branches and their weights, and
-adjust the three downstream reshape sizes.
-The session exposes a real and imaginary pair per stem. Each window returns
-only the requested pairs (about 12.5 MiB per stem instead of 50 MiB for all
-four). WebGPU can use the original four-stem graph for an unknown revision
-or rejected conversion. CPU retries always use the original graph and buffers.
-
-AMD compilation, cache verification and separation use the same in-memory
-rewrite. Only AMD replaces the vocal output's broadcast weights with a
-paired gather and mean. A bin with one prediction uses it twice. The final
-FP16 rounding and FP32 output casts are unchanged. The compact rhythm
-graph has a new cache key and retains the FP16 denominator floor. An
-approved older rhythm cache still uses its original four-output-stem graph
-without recompilation. To opt into the smaller graph, clear only the rhythm
-cache and run AMD setup again.
-Backup models still load from disk unchanged. With diagnostic logging enabled,
-`stem-preparation/backend.log` in the session folder records graph conversion,
-AMD session creation and GPU partition counts for compilation and verification.
-For a failed worker, `main.log` also records the model, phase, exit status
-and the last 16,384 characters of standard error under `stem-worker`. MIGraphX can
-write the underlying error there before ONNX reports a generic failure.
-
-On DirectML the largest temporal attention calculations run in four groups
+Backup models still load from disk unchanged. On DirectML and AMD DirectX
+the largest temporal attention calculations run in four groups
 of independent bands for vocals or independent heads for rhythm. Each group
 still sees every frame. This reduces temporary storage without shortening
 the audio window or changing overlap. On integrated GPUs this storage
@@ -5296,8 +5240,9 @@ Persisted fields:
 - **Show Developer Tools** — enables DevTools shortcuts independently of file
   logging.
 - **Stem-separation settings** — `stems.useGpu` (GPU acceleration, default off),
-  `stems.gpuProvider` (`auto` by default, `directml` or a supported Windows ML
-  execution provider name),
+  `stems.gpuProvider` (`directml`, `amd-directx` or the Intel or NVIDIA
+  provider name; older Automatic, WebGPU and compiled AMD choices map to
+  `directml` without changing `useGpu`),
   `stems.gpuPace` (`full` by default, `moderate` or `gentle`),
   `stems.preloadModels` (load installed models in the picker, default on),
   `stems.quality` (last preset, initially Balanced),

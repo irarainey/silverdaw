@@ -5,6 +5,8 @@
 #define Product "Silverdaw"
 #define WindowsAppId "com.silverdaw.app"
 #define Resources "..\frontend\resources"
+#define WizardWelcome Resources + "\wizard-welcome.png"
+#define WizardHeader Resources + "\wizard-header.png"
 #define ProjectType "Silverdaw.Project"
 #define WinMLDir AppSource + "\resources\backend\winml"
 
@@ -31,8 +33,10 @@ LicenseFile={#WinMLDir}\license.txt
 SetupIconFile={#Resources}\icons\icon.ico
 DisableWelcomePage=no
 WizardStyle=modern dynamic polar
-WizardImageFile={#Resources}\wizard-welcome.png
-WizardSmallImageFile={#Resources}\wizard-header.png
+WizardImageFile={#WizardWelcome}
+WizardImageFileDynamicDark={#WizardWelcome}
+WizardSmallImageFile={#WizardHeader}
+WizardSmallImageFileDynamicDark={#WizardHeader}
 WizardImageBackColor=#eaf2f8
 WizardImageBackColorDynamicDark=#203043
 UninstallDisplayName={#Product}

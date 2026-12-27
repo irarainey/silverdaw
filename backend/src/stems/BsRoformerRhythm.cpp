@@ -88,22 +88,7 @@ struct BsRoformerRhythm::Impl
             };
             std::array inputs{tensor(slot.specReal, inShape), tensor(slot.specImag, inShape)};
             std::array outputs{tensor(slot.outReal, outShape), tensor(slot.outImag, outShape)};
-            // Alias the original buffers so recovery can still use the four-stem graph.
-            auto partShape = outShape;
-            partShape[1] = 1;
-            std::vector<Ort::Value> parts;
-            parts.reserve(4);
-            const auto addPart = [&](int index)
-            {
-                const auto offset = static_cast<size_t>(index) * Spec::kSpecFloats;
-                for (auto* data : {slot.outReal.data(), slot.outImag.data()})
-                    parts.push_back(Ort::Value::CreateTensor<float>(memInfo, data + offset, Spec::kSpecFloats,
-                                                                    partShape.data(), partShape.size()));
-            };
-            if (selection.drums) addPart(Spec::kDrumsIndex);
-            if (selection.bass) addPart(Spec::kBassIndex);
-            const StemOutputSlice selected{parts.data(), selection.drums ? 0 : inputs.size(), parts.size()};
-            return sessions.run(pass, number, inputs.data(), outputs.data(), inputs.size(), selected);
+            return sessions.run(pass, number, inputs.data(), outputs.data(), inputs.size());
         };
         const auto reconstruct = [&](const Slot& slot, juce::AudioBuffer<float>& acc, int index, int cstart)
         {

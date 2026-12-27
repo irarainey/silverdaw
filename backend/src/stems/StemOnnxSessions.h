@@ -29,13 +29,6 @@ struct StemModelPass
     bool roformer;
 };
 
-struct StemOutputSlice
-{
-    Ort::Value* tensors = nullptr;
-    size_t first = 0;
-    size_t count = 0;
-};
-
 void runWithStemRetry(bool usingGpu, StemGpuFallbackState& fallback, const StemCancelFn& shouldCancel,
                       const std::function<void()>& attempt,
                       const std::function<bool(bool, const juce::String&)>& reconfigure);
@@ -68,8 +61,7 @@ public:
     void invalidate(const juce::String& kind) noexcept;
 
     // Returns inference time in milliseconds, excluding model loading.
-    double run(const StemModelPass& pass, int chunk, const Ort::Value* inputs, Ort::Value* outputs, size_t tensorCount,
-               StemOutputSlice selected = {});
+    double run(const StemModelPass& pass, int chunk, const Ort::Value* inputs, Ort::Value* outputs, size_t tensorCount);
 
   private:
     struct Model
@@ -77,18 +69,18 @@ public:
         StemModelStamp stamp;
         bool matches(const StemModelPass& pass) const;
         bool speculative = false;
-        bool splitRhythm = false;
+        bool checkAmdOutput = false;
         std::unique_ptr<Ort::Session> session;
         std::vector<Ort::AllocatedStringPtr> names;
         std::vector<const char*> inputs, outputs;
     };
 
-    std::unique_ptr<Ort::Session> createStemSession(const StemModelPass& pass, Model& model);
+    std::unique_ptr<Ort::Session> createStemSession(const StemModelPass& pass);
     Model& load(const StemModelPass& pass, int chunk, size_t tensorCount, bool retry);
     void trimInactiveModels(const StemModelPass& pass);
     bool configure(bool requestGpu);
     bool tryWindowsML(const StemModelPass& pass, const std::function<void()>& attempt);
-    bool withRecovery(const StemModelPass& pass, int chunk, const std::function<void(bool)>& attempt);
+    bool withRecovery(const StemModelPass& pass, int chunk, const std::function<void(bool)>& operation);
 
     const ProviderSetup setupProvider;
     Ort::Env env;

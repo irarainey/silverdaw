@@ -26,7 +26,7 @@ const DEFAULTS = {
   audio: { typeName: null as string | null, deviceName: null as string | null },
   stems: {
     useGpu: false,
-    gpuProvider: 'auto' as const,
+    gpuProvider: 'directml' as const,
     gpuPace: 'full' as const,
     quality: 'balanced' as const,
     useBackupModel: false,
@@ -232,28 +232,29 @@ describe('usePreferencesForm', () => {
     expect(reopened.hasChanges.value).toBe(false)
   })
 
-  it('saves a provider change without enabling GPU acceleration or changing model settings', async () => {
+  it('selects a GPU method in one step even when a different provider was previously disabled', async () => {
     vi.mocked(window.silverdaw.getStemPrefs).mockResolvedValueOnce({
       ...DEFAULTS.stems, gpuProvider: 'OpenVINOExecutionProvider'
     })
     const form = usePreferencesForm()
     await form.loadCurrent()
-    expect(form.gpuProvider.value).toBe('OpenVINOExecutionProvider')
-    form.gpuProvider.value = 'directml'
+    expect(form.stemMethod.value).toBe('cpu')
+    form.stemMethod.value = 'amd-directx'
     expect(form.hasChanges.value).toBe(true)
     expect(window.silverdaw.setStemPrefs).not.toHaveBeenCalled()
     await form.save()
-    expect(window.silverdaw.setStemPrefs).toHaveBeenCalledWith({ gpuProvider: 'directml' })
+    expect(window.silverdaw.setStemPrefs).toHaveBeenCalledWith({ useGpu: true, gpuProvider: 'amd-directx' })
   })
 
-  it('save persists a toggled stem GPU preference', async () => {
+  it('selects CPU without changing other stem settings', async () => {
+    vi.mocked(window.silverdaw.getStemPrefs).mockResolvedValueOnce({ ...DEFAULTS.stems, useGpu: true })
     const form = usePreferencesForm()
     await form.loadCurrent()
-    expect(form.useGpuForStems.value).toBe(false)
-    form.useGpuForStems.value = true
+    expect(form.stemMethod.value).toBe('directml')
+    form.stemMethod.value = 'cpu'
     expect(form.hasChanges.value).toBe(true)
     await form.save()
-    expect(window.silverdaw.setStemPrefs).toHaveBeenCalledWith({ useGpu: true })
+    expect(window.silverdaw.setStemPrefs).toHaveBeenCalledWith({ useGpu: false })
   })
 
   it('loads stem preferences independently of unrelated preference failures', async () => {

@@ -128,7 +128,7 @@ struct StemSeparationRequest
     // command layer resolves this from the renderer's gated `stems.useGpu`
     // preference, so a machine without a GPU never sets it.
     bool useGpu = false;
-    juce::String gpuProvider{"auto"};
+    juce::String gpuProvider{"directml"};
     StemGpuPace gpuPace = StemGpuPace::Full;
     // Optional post-separation cleanup applied to the VOCALS stem only (other
     // stems are written untouched). Off by default; resolved by the command
@@ -249,7 +249,7 @@ class StemSeparator
   protected:
     std::atomic<StemPreloadModel> loadingModel{StemPreloadModel::Next};
     virtual int preloadModels(const StemSeparationRequest& /*request*/, const StemPreloadStopFn& /*stop*/) { return 0; }
-    virtual void stageRhythm(const juce::String&, const juce::File&, const StemCancelFn&) {}
+    virtual void stageRhythm(const juce::String& /*jobId*/, const juce::File& /*file*/, const StemCancelFn& /*cancel*/) {}
     virtual void releasePreloadedModels() noexcept {}
     virtual void invalidateModel(const juce::String& /*kind*/) noexcept {}
 

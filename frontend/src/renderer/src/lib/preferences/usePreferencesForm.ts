@@ -1,6 +1,6 @@
 // Transactional form model for PreferencesDialog; nothing persists until `save()`.
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
-import type { StemGpuPace, StemGpuPreference, VocalEnhanceStrength, DrumEnhanceStrength, BassEnhanceStrength, OtherEnhanceStrength } from '@shared/bridge-protocol'
+import type { StemGpuPace, StemMethod, VocalEnhanceStrength, DrumEnhanceStrength, BassEnhanceStrength, OtherEnhanceStrength } from '@shared/bridge-protocol'
 import { useAppStore } from '@/stores/appStore'
 import { useUiStore, type SkipButtonTarget, type WaveformDisplayMode } from '@/stores/uiStore'
 import { useAudioDeviceStore } from '@/stores/audioDeviceStore'
@@ -10,8 +10,7 @@ import { useBackspinSettingsStore } from '@/stores/backspinSettingsStore'
 import { useScratchRealismSettingsStore } from '@/stores/scratchRealismSettingsStore'
 import { useScratchInputSettingsStore } from '@/stores/scratchInputSettingsStore'
 import { log } from '@/lib/log'
-import { applyStemProvider } from '@/lib/stems/stemModelPreparation'
-import { useStemProviderFallback } from '@/lib/stems/stemProviderStatus'
+import { applyStemProvider, useStemProviderFallback } from '@/lib/stems/stemProviderStatus'
 import { DEFAULT_MIDI_DEVICE_PREFERENCES } from '@shared/types'
 import type {
   AppTheme,
@@ -80,8 +79,7 @@ export interface PreferencesForm {
   defaultClipDir: Ref<string>
   autosaveEnabled: Ref<boolean>
   autosaveIntervalSeconds: Ref<number>
-  useGpuForStems: Ref<boolean>
-  gpuProvider: Ref<StemGpuPreference>
+  stemMethod: Ref<StemMethod>
   gpuPace: Ref<StemGpuPace>
   preloadModels: Ref<boolean>
   useBackupModel: Ref<boolean>
@@ -291,8 +289,7 @@ export function usePreferencesForm(): PreferencesForm {
   const defaultClipDir = ref('')
   const autosaveEnabled = ref(true)
   const autosaveIntervalSeconds = ref(30)
-  const useGpuForStems = ref(false)
-  const gpuProvider = ref<StemGpuPreference>('auto')
+  const stemMethod = ref<StemMethod>('cpu')
   const gpuPace = ref<StemGpuPace>('full')
   const preloadModels = ref(true)
   const useBackupModel = ref(false)
@@ -324,10 +321,9 @@ export function usePreferencesForm(): PreferencesForm {
   const initialClipDir = ref('')
   const initialAutosaveEnabled = ref(true)
   const initialAutosaveSeconds = ref(30)
-  const initialUseGpuForStems = ref(false)
-  const initialGpuProvider = ref<StemGpuPreference>('auto')
+  const initialStemMethod = ref<StemMethod>('cpu')
   const initialGpuPace = ref<StemGpuPace>('full')
-  useStemProviderFallback(initialGpuProvider, gpuProvider)
+  useStemProviderFallback(initialStemMethod, stemMethod)
   const initialPreloadModels = ref(true)
   const initialUseBackupModel = ref(false)
   const initialEnhanceVocals = ref(false)
@@ -360,8 +356,7 @@ export function usePreferencesForm(): PreferencesForm {
       defaultClipDir.value !== initialClipDir.value ||
       autosaveEnabled.value !== initialAutosaveEnabled.value ||
       autosaveIntervalSeconds.value !== initialAutosaveSeconds.value ||
-      useGpuForStems.value !== initialUseGpuForStems.value ||
-      gpuProvider.value !== initialGpuProvider.value ||
+      stemMethod.value !== initialStemMethod.value ||
       gpuPace.value !== initialGpuPace.value ||
       preloadModels.value !== initialPreloadModels.value ||
       useBackupModel.value !== initialUseBackupModel.value ||
@@ -391,8 +386,7 @@ export function usePreferencesForm(): PreferencesForm {
     const stemPrefsLoad = window.silverdaw
       .getStemPrefs()
       .then((stemPrefs) => {
-        useGpuForStems.value = stemPrefs.useGpu
-        gpuProvider.value = stemPrefs.gpuProvider
+        stemMethod.value = stemPrefs.useGpu ? stemPrefs.gpuProvider : 'cpu'
         gpuPace.value = stemPrefs.gpuPace
         preloadModels.value = stemPrefs.preloadModels
         useBackupModel.value = stemPrefs.useBackupModel
@@ -415,8 +409,7 @@ export function usePreferencesForm(): PreferencesForm {
           'preferences',
           `stem cleanup load failed: ${err instanceof Error ? err.message : String(err)}`
         )
-        useGpuForStems.value = false
-        gpuProvider.value = 'auto'
+        stemMethod.value = 'cpu'
         gpuPace.value = 'full'
         preloadModels.value = true
         useBackupModel.value = false
@@ -524,8 +517,7 @@ export function usePreferencesForm(): PreferencesForm {
     initialClipDir.value = defaultClipDir.value
     initialAutosaveEnabled.value = autosaveEnabled.value
     initialAutosaveSeconds.value = autosaveIntervalSeconds.value
-    initialUseGpuForStems.value = useGpuForStems.value
-    initialGpuProvider.value = gpuProvider.value
+    initialStemMethod.value = stemMethod.value
     initialGpuPace.value = gpuPace.value
     initialPreloadModels.value = preloadModels.value
     initialUseBackupModel.value = useBackupModel.value
@@ -718,10 +710,11 @@ export function usePreferencesForm(): PreferencesForm {
       scratchInputSettings.setCrossfaderCutKey(scratchCrossfaderCutKey.value)
     }
     const stemPatch: Parameters<typeof window.silverdaw.setStemPrefs>[0] = {}
-    if (useGpuForStems.value !== initialUseGpuForStems.value) {
-      stemPatch.useGpu = useGpuForStems.value
+    const method = stemMethod.value
+    if (method !== initialStemMethod.value) {
+      stemPatch.useGpu = method !== 'cpu'
+      if (method !== 'cpu') stemPatch.gpuProvider = method
     }
-    if (gpuProvider.value !== initialGpuProvider.value) stemPatch.gpuProvider = gpuProvider.value
     if (gpuPace.value !== initialGpuPace.value) stemPatch.gpuPace = gpuPace.value
     if (preloadModels.value !== initialPreloadModels.value) {
       stemPatch.preloadModels = preloadModels.value
@@ -758,9 +751,7 @@ export function usePreferencesForm(): PreferencesForm {
       stemPatch.otherEnhanceStrength = otherEnhanceStrength.value
     }
     if (Object.keys(stemPatch).length > 0) await window.silverdaw.setStemPrefs(stemPatch)
-    if (stemPatch.useGpu !== undefined || stemPatch.gpuProvider !== undefined) {
-      applyStemProvider(useGpuForStems.value, gpuProvider.value)
-    }
+    if (stemPatch.useGpu !== undefined) applyStemProvider(method)
   }
 
   return {
@@ -806,8 +797,7 @@ export function usePreferencesForm(): PreferencesForm {
     defaultClipDir,
     autosaveEnabled,
     autosaveIntervalSeconds,
-    useGpuForStems,
-    gpuProvider,
+    stemMethod,
     gpuPace,
     preloadModels,
     useBackupModel,

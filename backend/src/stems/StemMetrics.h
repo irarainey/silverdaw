@@ -1,7 +1,7 @@
 #pragma once
 
-// Objective stem-separation metrics for the offline evaluation harness
-// (`SilverdawStemEval`) and the unit tests. These give a numeric yardstick for
+// Objective stem-separation metrics for GPU validation, the offline evaluation
+// harness (`SilverdawStemEval`) and the unit tests. These give a numeric yardstick for
 // "did this change actually improve separation?" instead of subjective A/B
 // listening — the prerequisite for tuning shifts / overlap / post-processing /
 // future models. Pure and ONNX-free.
@@ -71,7 +71,7 @@ inline double siSdrDb(const juce::AudioBuffer<float>& reference,
     const double targetEnergy = alpha * alpha * d.refDotRef;
     // ||e||^2 = ||est||^2 - 2*alpha*<ref,est> + alpha^2*||ref||^2
     double noiseEnergy = d.estDotEst - 2.0 * alpha * d.refDotEst + alpha * alpha * d.refDotRef;
-    if (noiseEnergy < 0.0) noiseEnergy = 0.0; // guard tiny negative from rounding
+    noiseEnergy = std::max(noiseEnergy, 0.0); // guard tiny negative from rounding
 
     if (noiseEnergy <= 0.0 || targetEnergy <= 0.0)
         return targetEnergy > 0.0 ? kStemMetricCeilingDb : 0.0;

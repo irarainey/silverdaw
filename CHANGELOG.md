@@ -15,16 +15,14 @@
   file name.
 - The Library reuses saved BPM and key results across projects.
 - Silverdaw now includes the Windows ML runtime for stem separation.
-- In **Preferences ▸ Stems**, you can install and choose a compatible Windows ML
-  provider for GPU stem separation.
-- You can choose **Microsoft WebGPU** for stem separation on supported GPUs.
+- In **Preferences ▸ Stems**, you can choose the CPU or a compatible GPU
+  method in one step.
+- **AMD DirectX** runs without a separate model setup step.
 - **GPU pace** in **Preferences ▸ Stems** lets you give other apps more time
   during separation.
 - You can download multiple GPU providers at once in **Preferences ▸ Stems**.
 - **Preferences ▸ Stems** shows how much space each AMD cache uses and lets
   you clear it without removing the model.
-- AMD GPU setup explains the time and storage needed before you start it.
-- **Automatic** uses DirectML if the AMD GPU needs setup.
 - In **Preferences ▸ Stems**, you can free up disk space by removing individual
   stem model downloads, including incomplete ones.
 - Silverdaw can load installed models while you choose which stems to separate.
@@ -37,13 +35,13 @@
 - Scrolling through tracks and zooming the timeline need fewer redraws.
 - Off-screen track meters pause until they come back into view.
 - Pending warp indicators animate without redrawing the timeline.
-- DirectML and WebGPU stem separation use less GPU memory between models.
-- WebGPU and new AMD GPU setups transfer less data for drums and bass.
+- DirectML stem separation uses less GPU memory between models.
+- AMD DirectX gives desktop graphics higher priority during separation.
+- AMD DirectX checks the first audio window of each model against the CPU.
 - GPU separation can prepare the next audio section while processing the current one.
 - Compatible GPUs can reuse loaded models for another separation.
 - **Export Mixdown** now defaults to **Trim to end of last clip**.
-- **Preferences ▸ Stems** lists the recommended GPU first and highlights
-  its Windows ML provider even after installation.
+- **Preferences ▸ Stems** highlights the recommended GPU method.
 - Stem dialogs show the configured CPU or GPU provider as soon as they open.
 - GPU stem separation can prepare audio while models load.
 - **Separating Stems** tells you which model is loading and what each step does.
@@ -80,9 +78,8 @@
 ### Fixed
 
 - Imported MP3 clips and their stems no longer extend past the end of the audio.
-- Stem separation reports when DirectML or WebGPU stops responding.
-- Stem separation switches to the CPU if DirectML or WebGPU loses the GPU.
-- Silverdaw keeps your WebGPU choice if Windows can't verify the installation.
+- Stem separation reports when DirectML or AMD DirectX stops responding.
+- Stem separation switches to the CPU if the GPU connection is lost.
 - Installed Windows ML provider versions stay visible when you reopen **Preferences**.
 - Duplicated clips now keep **Brake** or **Backspin**.
 - Fixed AIFF imports failing in **Files**.
