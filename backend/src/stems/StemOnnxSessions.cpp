@@ -8,7 +8,6 @@
 #include <cmath>
 #ifdef SILVERDAW_WINDOWS_ML
 #include "WindowsMLProviders.h"
-#include <onnxruntime_session_options_config_keys.h>
 #endif
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
 #include "GpuRoformerGraph.h"
@@ -132,16 +131,11 @@ StemOnnxSessions::StemOnnxSessions(ProviderSetup setup) : setupProvider(setup), 
 
 void StemOnnxSessions::clear() noexcept
 {
-    resetSessions();
+    idle.take();
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
     graphs.invalidate(stems::RoformerPack::Vocals);
     graphs.invalidate(stems::RoformerPack::Rhythm);
 #endif
-}
-
-void StemOnnxSessions::resetSessions() noexcept
-{
-    idle.take();
     models.clear();
     options = Ort::SessionOptions{nullptr};
     provider = {};
@@ -154,14 +148,12 @@ bool StemOnnxSessions::configure(const StemSeparationRequest& request)
     pace = request.gpuPace;
 #ifdef SILVERDAW_WINDOWS_ML
     const auto generation = stems::windowsMLGeneration();
-    const bool directOnly = request.gpuProvider == stems::amdHybrid && !request.requestsVocalPack();
-    if (request.useGpu && (generation != providerGeneration || requestedProvider != request.gpuProvider ||
-                           skipWindowsML != directOnly))
+    if (request.useGpu && (generation != providerGeneration || requestedProvider != request.gpuProvider || skipWindowsML))
     {
         requestedProvider = request.gpuProvider;
         providerGeneration = generation;
         configured = false;
-        skipWindowsML = directOnly;
+        skipWindowsML = false;
     }
 #endif
     const StemStepTimer setup(request.jobId, "provider-setup", "requested=" +
@@ -182,11 +174,7 @@ bool StemOnnxSessions::configure(bool requestGpu)
 #endif
     const bool useGpu = fallback.shouldUseGpu(requestGpu, tryWindowsProvider);
     if (configured && provider.usesGpu == useGpu) return provider.usesGpu;
-    // Preserve the staged DirectML rhythm graph across the HIP handoff.
-    if (provider.isAmdHybrid() && useGpu && !tryWindowsProvider)
-        resetSessions();
-    else
-        clear();
+    clear();
 #ifdef SILVERDAW_WINDOWS_ML
     if (useGpu && tryWindowsProvider)
     {
@@ -209,10 +197,6 @@ bool StemOnnxSessions::configure(bool requestGpu)
     const bool allowDirectML = fallback.shouldUseGpu(requestGpu);
     if (!provider.usesGpu)
         provider = setupProvider(options, allowDirectML);
-#ifdef SILVERDAW_WINDOWS_ML
-    if (provider.isDirectML() && requestedProvider == stems::amdHybrid)
-        options.AddConfigEntry(kOrtSessionOptionsRecordEpGraphAssignmentInfo, "1");
-#endif
     const bool usesGpu = provider.usesGpu;
     // DirectML also runs some operators on CPU. Avoid retaining their arena after memory pressure.
     const bool disableArena = provider.isDirectML() && fallback.lowMemoryMode();
@@ -333,8 +317,8 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
         loaded.session = createStemSession(pass);
         throwIfStemCancelled(pass.shouldCancel);
 #ifdef SILVERDAW_WINDOWS_ML
-        if (provider.windowsML.isNotEmpty() || (provider.isDirectML() && requestedProvider == stems::amdHybrid))
-            checkStemGpuAssignment(*loaded.session, pass.model, provider.name());
+        if (provider.windowsML.isNotEmpty())
+            checkStemGpuAssignment(*loaded.session, pass.model, provider.windowsML);
 #endif
 
         Ort::AllocatorWithDefaultOptions allocator;
@@ -441,17 +425,6 @@ double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Va
 bool StemOnnxSessions::withRecovery(const StemModelPass& pass, int chunk,
                                     const std::function<void(bool)>& operation)
 {
-#ifdef SILVERDAW_WINDOWS_ML
-    // The vocal pass always runs first. Never submit rhythm or backup graphs to HIP.
-    if (provider.isAmdHybrid() && !pass.isVocalPack())
-    {
-        throwIfStemCancelled(pass.shouldCancel);
-        skipWindowsML = true;
-        configured = false;
-        if (!configure(true) && pass.onModelState)
-            pass.onModelState(StemModelState::CpuFallback, {});
-    }
-#endif
     bool retry = false;
     const auto attempt = [&] { operation(retry); };
     const auto reconfigure = [&](bool retryGpu, const juce::String& error)

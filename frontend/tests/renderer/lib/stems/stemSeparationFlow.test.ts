@@ -280,7 +280,7 @@ afterEach(() => {
 describe('stem selection dialog', () => {
   const providers = [
     ['NvTensorRtRtxExecutionProvider', 'NVIDIA TensorRT RTX'],
-    ['amd-hybrid', 'AMD Hybrid']
+    ['amd-hip', 'AMD HIP']
   ] as const
 
   it.each(providers)('keeps %s across discovery, preload and separation', async gpuProvider => {

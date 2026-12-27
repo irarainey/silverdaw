@@ -17,7 +17,7 @@ async function openGpuPreferences(
   preferredProvider?: StemProviderStatus['preferredProvider']
 ) {
   await startNewProject(page)
-  const names = preferredProvider === 'directml' || preferredProvider === 'amd-hybrid' ? ['AMD Radeon 8060S']
+  const names = preferredProvider === 'directml' || preferredProvider === 'amd-hip' ? ['AMD Radeon 8060S']
     : preferredProvider ? ['Intel(R) Graphics', 'NVIDIA GeForce RTX 5070 Ti Laptop GPU'] : ['Test graphics']
   await electronApp.evaluate(({ ipcMain }, { channel, names }) => {
     ipcMain.removeHandler(channel)
@@ -137,14 +137,13 @@ test('Stems recommends the high-performance GPU even when Intel is listed and in
 })
 
 async function openGpuStemPicker(silverdaw: SilverdawApp, amd = false) {
-  const name = amd ? 'amd-hybrid' : 'OpenVINOExecutionProvider'
-  const method = amd ? 'AMD Hybrid' : 'Intel OpenVINO'
+  const name = amd ? 'amd-hip' : 'OpenVINOExecutionProvider'
+  const method = amd ? 'AMD HIP' : 'Intel OpenVINO'
   const { dialog, gpu } = await openGpuPreferences(silverdaw, [{ name, installed: true }], false, amd ? name : undefined)
   const { electronApp, page } = silverdaw
   await gpu.getByRole('radio', { name: method }).check()
   if (amd) {
     await expect(gpu.locator('label').filter({ hasText: method })).toContainText('Recommended')
-    await expect(gpu).toContainText('Uses AMD HIP for the vocal model')
   }
   const pace = dialog.getByRole('slider', { name: 'GPU pace' })
   await expect(pace).toHaveAttribute('aria-valuetext', 'Full')
@@ -191,7 +190,7 @@ test('Stem dialogs show the configured GPU method while checking and downloading
   await download.getByRole('button', { name: 'Cancel' }).click()
 })
 
-test('AMD Hybrid shows each active GPU without a fallback warning on the rhythm pass', async ({ silverdaw }) => {
+test('AMD HIP stays active through the rhythm pass', async ({ silverdaw }) => {
   const { start, progress } = await openGpuStemPicker(silverdaw, true)
   await stubVocalPack(silverdaw.electronApp)
   const report = await stubStemProgress(silverdaw.page)
@@ -199,11 +198,11 @@ test('AMD Hybrid shows each active GPU without a fallback warning on the rhythm 
   const pill = progress.locator('.dialog-header').getByRole('status')
   await expect(pill).toHaveText('Separating on GPU · AMD HIP')
   const normal = await pill.evaluate(el => getComputedStyle(el).backgroundColor)
-  await report({ stage: 'load-model', detail: 'drums+bass', gpuProvider: 'directml', percent: 45 })
-  await expect(pill).toHaveText('Separating on GPU · DirectML')
+  await report({ stage: 'load-model', detail: 'drums+bass', gpuProvider: 'amd-hip', percent: 45 })
+  await expect(pill).toHaveText('Separating on GPU · AMD HIP')
   await expect(pill).toHaveCSS('background-color', normal)
   expect(JSON.parse(readFileSync(join(silverdaw.userDataDir, 'preferences.json'), 'utf8'))).toMatchObject({
-    stems: { useGpu: true, gpuProvider: 'amd-hybrid' }
+    stems: { useGpu: true, gpuProvider: 'amd-hip' }
   })
 })
 

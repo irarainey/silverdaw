@@ -36,8 +36,6 @@ void StemOnnxSessions::preloadRhythm(const juce::String& jobId, const juce::File
 
 bool StemOnnxSessions::preload(const StemModelPass& pass, size_t tensorCount)
 {
-    // Only stage the DirectML graph until the HIP vocal session has finished.
-    if (provider.isAmdHybrid() && !pass.isVocalPack()) return false;
     const auto it = models.find(pass.model);
     if (it != models.end() && it->second.matches(pass))
         return true;

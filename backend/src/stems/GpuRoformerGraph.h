@@ -17,6 +17,7 @@ enum class RoformerPack
 enum class RoformerGpu
 {
     DirectML,
+    Hip,
     OpenVINO,
     TensorRT
 };

@@ -3077,7 +3077,7 @@ With both packs installed and **GPU pace** set to **Full**, Intel and NVIDIA
 Windows ML providers can load the rhythm session while vocals are resident.
 The worker checks for at least 8 GiB each of free RAM and commit and 4 GiB of GPU
 budget before and after loading. When a second session isn't safe, or for
-DirectML and AMD Hybrid, the worker can stage just the rhythm graph in
+DirectML and AMD HIP, the worker can stage just the rhythm graph in
 system memory instead. With only the rhythm pack installed, selecting drums
 or bass starts its session load.
 CPU preloading can still load both installed packs.
@@ -3257,15 +3257,14 @@ A failed catalogue check doesn't change the preference. If an installed
 provider can't load a model, separation doesn't start on another provider.
 An inference retry changes the provider or its settings, not the model.
 
-When Windows ranks a Radeon GPU first, Silverdaw recommends **AMD Hybrid**
+When Windows ranks a Radeon GPU first, Silverdaw recommends **AMD HIP**
 if the catalogue offers the AMD GPU provider, otherwise **DirectML**.
-`amd-hybrid` selects `AMDGPUExecutionProvider` with `profile=hip` for the
-original vocal pack, including vocal removal before rhythm. This avoids
-automatic MIGraphX compilation. Rhythm and backup models use built-in
-DirectML. Both paths check for GPU node assignments. The picker can stage
-the DirectML rhythm graph, but the HIP session is released before DirectML
-loads a model. No card-specific export or compiled model cache is required.
-See the [Radeon 8060S measurements](stem-separation-baseline.md#hp-windows-ml-experiment-hip-without-a-compiled-model-cache).
+`amd-hip` selects `AMDGPUExecutionProvider` with `profile=hip` for all
+passes, including rhythm-only jobs and backup models. This avoids automatic
+MIGraphX compilation. Each model must have GPU node assignments. The engine
+loads one HIP session at a time and can prepare the rhythm graph while
+vocals run. No card-specific export or compiled model cache is required.
+See the [Radeon 8060S measurements](stem-separation-baseline.md#amd-hip-benchmarks-on-the-radeon-8060s).
 
 The MSVC GPU build prefers a compatible x64 Windows App Runtime 2 installed
 by Windows or the Store. If it cannot load that framework, Windows 10
@@ -3279,7 +3278,7 @@ beside the executable. Neither path bundles vendor GPU providers.
 With a GPU available and the engine connected, **Preferences ▸ Stems**
 sends `STEM_PROVIDER_QUERY`. `STEM_PROVIDER_STATUS`
 lists compatible certified vendor packages, installed first (NVIDIA
-TensorRT RTX, Intel OpenVINO and AMD Hybrid). `preferredProvider` can name `directml`
+TensorRT RTX, Intel OpenVINO and AMD HIP). `preferredProvider` can name `directml`
 or the preferred vendor even if Windows ML has no matching download.
 Preferences puts the adapter matching `preferredAdapterName` first and
 highlights the recommended method independently of the saved choice.
@@ -3296,8 +3295,7 @@ and the previous setting. An active download can still be cancelled.
 
 `STEM_PRELOAD` and `STEM_SEPARATE` share `gpuProvider` and `gpuPace`
 and never request installation. `STEM_PROGRESS.gpuProvider` identifies
-the active GPU provider. The normal change from AMD HIP (`amd-hybrid`)
-to `directml` is not a fallback. A `gpu-retry` switch still shows a warning.
+the active GPU provider. A change of GPU method shows a fallback warning.
 Neither the provider nor the runtime is a separate model or a replacement
 for the graphics driver.
 
@@ -3411,6 +3409,11 @@ GPU sessions keep this pool for operators that the GPU cannot execute.
 They disable idle thread spinning so workers sleep while waiting for work.
 
 ### GPU graph optimisations
+
+AMD HIP uses the original vocal graph. For both verified rhythm exports,
+the engine removes the empty outer slices of 32 rotary concatenations and
+replaces the 32 attention `Einsum` operations with `MatMul`, transposing the
+key for the score product. This happens in memory without changing weights.
 
 DirectML, OpenVINO and NVIDIA TensorRT RTX use provider-specific
 [graph optimisations](../backend/src/stems/GpuRoformerGraph.cpp)
@@ -5207,7 +5210,8 @@ Persisted fields:
 - **Show Developer Tools** — enables DevTools shortcuts independently of file
   logging.
 - **Stem-separation settings** — `stems.useGpu` (GPU acceleration, default off),
-  `stems.gpuProvider` (`directml`, `amd-hybrid` or the Intel or NVIDIA provider name;
+  `stems.gpuProvider` (`directml`, `amd-hip` or the Intel or NVIDIA provider name;
+  `amd-hybrid` migrates to `amd-hip` without changing `useGpu`;
   `auto`, `WebGpuExecutionProvider`, `AMDGPUExecutionProvider` and
   `amd-directx` map to `directml` without changing `useGpu`),
   `stems.gpuPace` (`full` by default, `moderate` or `gentle`),

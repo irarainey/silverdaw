@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 const stemProviderName = z.enum([
-  'amd-hybrid',
+  'amd-hip',
   'OpenVINOExecutionProvider',
   'NvTensorRtRtxExecutionProvider'
 ])

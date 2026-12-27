@@ -157,9 +157,6 @@ watch([() => transport.connected, () => props.gpu?.available], check, { immediat
         <span class="ml-auto text-[11px]">Built in</span>
       </label>
     </div>
-    <p v-if="method === 'amd-hybrid'">
-      Uses AMD HIP for the vocal model and DirectML for the rhythm and backup models.
-    </p>
     <p
       v-if="gpuError"
       role="alert"

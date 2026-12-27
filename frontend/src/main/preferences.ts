@@ -427,9 +427,10 @@ export function sanitiseStemPrefs(partial: unknown, base: StemPrefs): StemPrefs 
   const p = (partial && typeof partial === 'object' ? partial : {}) as Partial<Record<keyof StemPrefs, unknown>>
   const retired = p.gpuProvider === 'AMDGPUExecutionProvider' || p.gpuProvider === 'amd-directx' ||
     p.gpuProvider === 'auto' || p.gpuProvider === 'WebGpuExecutionProvider'
+  const provider = p.gpuProvider === 'amd-hybrid' ? 'amd-hip' : p.gpuProvider
   return {
     useGpu: boolOr(p.useGpu, base.useGpu),
-    gpuProvider: retired ? 'directml' : StemGpuProviderSchema.safeParse(p.gpuProvider).data ?? base.gpuProvider,
+    gpuProvider: retired ? 'directml' : StemGpuProviderSchema.safeParse(provider).data ?? base.gpuProvider,
     gpuPace: StemGpuPaceSchema.safeParse(p.gpuPace).data ?? base.gpuPace,
     preloadModels: boolOr(p.preloadModels, base.preloadModels),
     quality: STEM_QUALITIES.includes(p.quality as StemQuality)

@@ -135,6 +135,12 @@ describe('sanitiseStemPrefs', () => {
     }
   )
 
+  it.each([false, true])('migrates AMD Hybrid to HIP with useGpu=%s', useGpu => {
+    const migrated = sanitiseStemPrefs({ useGpu, gpuProvider: 'amd-hybrid' }, stemBase)
+    expect(migrated).toMatchObject({ useGpu, gpuProvider: 'amd-hip' })
+    expect(sanitiseStemPrefs(migrated, stemBase)).toEqual(migrated)
+  })
+
   it('defaults older GPU preferences to DirectML and preserves a valid provider on partial updates', () => {
     expect(sanitiseStemPrefs({ useGpu: true }, stemBase).gpuProvider).toBe('directml')
     const selected = sanitiseStemPrefs({ gpuProvider: 'OpenVINOExecutionProvider' }, stemBase)

@@ -72,12 +72,12 @@ same vocal input without fallback. DirectML scored 30.50 dB against CPU
 and AMD DirectX scored 3.61 dB. Repeat inference took 3.234 s and 0.952 s
 respectively. These are single-window timings, not whole-track results.
 
-## HP Windows ML experiment: HIP without a compiled model cache
+## AMD HIP benchmarks on the Radeon 8060S
 
-On the same 4:45.48 input, the fastest standalone run used the Windows ML
+With the original four-output rhythm model on the same 4:45.48 input,
+the fastest standalone run used the Windows ML
 AMD GPU provider's `profile=hip` for vocals and built-in DirectML for rhythm.
-It used both existing packs unchanged. **AMD Hybrid** uses this combination.
-HIP for both passes remains experimental. Only the Radeon 8060S was tested.
+It used both existing packs unchanged. Only the Radeon 8060S was tested.
 
 Each row is one fresh Release process, with Fast overlap, no preload and no
 cleanup. Times include provider setup, model loading, both RoFormer passes
@@ -110,6 +110,22 @@ key for the score product. This changed no weights and encoded no GPU
 target. The modified graph matched the original CPU outputs on four
 windows. HIP assigned all 4,441 nodes to the GPU, but rhythm setup still
 took 58.09 and 59.72 seconds in two separate probe processes.
+
+### Two-output rhythm model
+
+Across four full tracks, standalone runs totalled 19:00 for DirectML,
+13:08 for HIP vocals with DirectML rhythm and 13:18 for HIP with the
+four-output rhythm graph. Using a two-output rhythm graph reduced the HIP
+total to 10:55. These runs used a two-output graph derived from the original
+model, not the later published two-output export.
+
+With the published two-output export, a Release app run on a 22-second
+stereo excerpt took 43.80 s on **AMD HIP** and 52.21 s on CPU, from Start
+to `STEM_READY` (Fast, no preload or cleanup). Both passes routed to HIP:
+2,556 vocal nodes and 3,197 rhythm nodes, none assigned elsewhere. Rhythm
+graph preparation took 0.15 s and session creation took 23.06 s. The WAVs
+scored 70.02 / 72.43 / 71.77 / 65.81 dB against CPU for vocals, drums, bass
+and Other respectively. Startup time can dominate short jobs.
 
 ## Exceptions and diagnostics
 

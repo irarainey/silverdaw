@@ -151,7 +151,7 @@ std::optional<std::vector<WindowsMLAdapter>> windowsMLAdapters()
 juce::String canonicalProviderName(const juce::String& name)
 {
     // Keep the retired compiled-model preference distinct from the HIP method.
-    if (name == "AMDGPUExecutionProvider") return amdHybrid;
+    if (name == "AMDGPUExecutionProvider") return amdHip;
     // Windows ML and ONNX Runtime capitalise TensorRT RTX differently.
     return name.equalsIgnoreCase(nvidiaProvider) ? juce::String(nvidiaProvider) : name;
 }
@@ -168,7 +168,7 @@ WindowsMLProviderList matchWindowsMLProviders(const std::vector<WindowsMLProvide
     result.preferredAdapterName = adapters.front().description;
     // Recommend the fast adapter even when only the other vendor's package is installed.
     for (const auto& spec : gpuProviders)
-        if (spec.vendor == adapters.front().vendor && (adapters.size() > 1 || juce::String(spec.name) == amdHybrid))
+        if (spec.vendor == adapters.front().vendor && (adapters.size() > 1 || juce::String(spec.name) == amdHip))
             result.preferredProvider = spec.name;
 
     for (const auto& row : providers)
@@ -188,7 +188,7 @@ WindowsMLProviderList matchWindowsMLProviders(const std::vector<WindowsMLProvide
         match.adapter = *adapter;
     }
     result.rows = orderWindowsMLProviders(result.rows);
-    if (result.preferredProvider == amdHybrid && !result.select(amdHybrid))
+    if (result.preferredProvider == amdHip && !result.select(amdHip))
         result.preferredProvider = "directml";
     return result;
 }

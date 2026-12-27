@@ -170,7 +170,7 @@ std::optional<stems::RoformerGpu> StemOnnxProvider::roformerRewrite(stems::Rofor
 {
     if (isDirectML()) return stems::RoformerGpu::DirectML;
 #ifdef SILVERDAW_WINDOWS_ML
-    if (isAmdHybrid() && pack == stems::RoformerPack::Rhythm) return stems::RoformerGpu::DirectML;
+    if (isAmdHip() && pack == stems::RoformerPack::Rhythm) return stems::RoformerGpu::Hip;
     if (windowsML == stems::intelProvider) return stems::RoformerGpu::OpenVINO;
     // TensorRT RTX cannot import the vocal export's Microsoft FastGelu nodes.
     if (windowsML == stems::nvidiaProvider && pack == stems::RoformerPack::Vocals) return stems::RoformerGpu::TensorRT;
@@ -181,10 +181,10 @@ std::optional<stems::RoformerGpu> StemOnnxProvider::roformerRewrite(stems::Rofor
 }
 #endif
 
-bool StemOnnxProvider::isAmdHybrid() const noexcept
+bool StemOnnxProvider::isAmdHip() const noexcept
 {
 #ifdef SILVERDAW_WINDOWS_ML
-    return windowsML == stems::amdHybrid;
+    return windowsML == stems::amdHip;
 #else
     return false;
 #endif
@@ -193,7 +193,7 @@ bool StemOnnxProvider::isAmdHybrid() const noexcept
 bool StemOnnxProvider::canPreloadRhythm() const
 {
     if (!usesGpu) return true;
-    if (isDirectML() || isAmdHybrid() || !memoryHeadroom) return false;
+    if (isDirectML() || isAmdHip() || !memoryHeadroom) return false;
     // Leave room for the active model's workspace and the desktop, not just the weights.
     constexpr auto systemReserveMiB = 8ULL * 1024, gpuReserveMiB = 4ULL * 1024;
     const auto free = memoryHeadroom();
@@ -251,7 +251,7 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
         provider.windowsML = name;
         std::unordered_map<std::string, std::string> settings;
         // Automatic routing can start a lengthy MIGraphX compile instead.
-        if (provider.isAmdHybrid())
+        if (provider.isAmdHip())
             settings["profile"] = "hip";
         else if (name == stems::intelProvider)
         {
@@ -262,7 +262,7 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
         options.AppendExecutionProvider_V2(env, {device}, settings);
         inspectWindowsMLMemory(provider, device.Device().VendorId(), device.Device().DeviceId());
         log::info("stems", "Windows ML GPU provider=" + name + " version=" + selected->version +
-                               (provider.isAmdHybrid() ? " requestedProfile=hip" : "") +
+                               (provider.isAmdHip() ? " requestedProfile=hip" : "") +
                                " vendorId=" + juce::String(device.Device().VendorId()) +
                                " deviceId=" + juce::String(device.Device().DeviceId()) +
                                " unifiedMemory=" + (provider.unifiedMemory ? "1" : "0"));
@@ -276,13 +276,12 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
 
 void checkStemGpuAssignment(const Ort::Session& session, const juce::String& model, const juce::String& provider)
 {
-    const auto expected = provider == "directml" ? juce::String("DmlExecutionProvider") : provider;
     size_t gpu = 0, other = 0, partitions = 0;
     juce::StringArray otherOps;
     for (const auto& graph : session.GetEpGraphAssignmentInfo())
     {
         const auto nodes = graph.GetNodes();
-        if (expected == stems::canonicalProviderName(juce::String(graph.GetEpName())))
+        if (provider == stems::canonicalProviderName(juce::String(graph.GetEpName())))
         {
             ++partitions;
             gpu += nodes.size();

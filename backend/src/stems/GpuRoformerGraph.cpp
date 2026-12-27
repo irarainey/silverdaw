@@ -12,6 +12,8 @@
 #include <protozero/pbf_reader.hpp>
 #include <protozero/pbf_writer.hpp>
 #include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
 #include <windows.h>
 // bcrypt.h needs the Windows SDK types above.
 #include <bcrypt.h>
@@ -249,6 +251,18 @@ Reader nextNode(Reader& source, const char* expected)
     return Reader(bytes);
 }
 
+void addKeyTranspose(Writer& target, const std::string& key, const std::string& result)
+{
+    Writer transpose(target, node);
+    transpose.add_string(opType, "Transpose");
+    transpose.add_string(input, key);
+    transpose.add_string(output, result);
+    Writer attr(transpose, attribute);
+    attr.add_string(attributeName, "perm");
+    for (const int axis : {0, 1, 3, 2}) attr.add_int64(integerValues, axis);
+    attr.add_int32(attributeType, 7); // AttributeProto::INTS
+}
+
 // Use [batch, heads, frames, 64] directly instead of flattening for Microsoft attention.
 void addStandardAttention(Writer& target, Reader& source, Reader first)
 {
@@ -262,16 +276,7 @@ void addStandardAttention(Writer& target, Reader& source, Reader first)
     next("MultiHeadAttention");
     next("Reshape");
     const auto result = nodeOutput(next("Transpose"));
-    {
-        Writer transpose(target, node);
-        transpose.add_string(opType, "Transpose");
-        transpose.add_string(input, k);
-        transpose.add_string(output, result + "_kt");
-        Writer attr(transpose, attribute);
-        attr.add_string(attributeName, "perm");
-        for (const int axis : {0, 1, 3, 2}) attr.add_int64(integerValues, axis);
-        attr.add_int32(attributeType, 7); // AttributeProto::INTS
-    }
+    addKeyTranspose(target, k, result + "_kt");
     addNode(target, "MatMul", result + "_scores", {q, result + "_kt"});
     addNode(target, "Mul", result + "_scaled", {result + "_scores", "sd_scale"});
     addNode(target, "Softmax", result + "_weights", {result + "_scaled"});
@@ -295,11 +300,74 @@ void addRhythmClip(Writer& target, Reader op)
     addNode(target, "Clip", nodeOutput(op), {nodeInputs(op).at(0), "sd_min_norm"});
 }
 
+// In both pinned rhythm exports every three-way Concat wraps a 64-wide
+// rotary embedding in [0:0] and [64:] slices. HIP rejects the latter even
+// when unused, so drop both slices and their private index constants.
+std::unordered_set<std::string> hipEmptySlices(Reader source, const StemCancelFn& shouldCancel)
+{
+    std::unordered_map<std::string, std::vector<std::string>> slices;
+    std::unordered_set<std::string> unused;
+    while (source.next(node))
+    {
+        throwIfStemCancelled(shouldCancel);
+        const auto bytes = source.get_view();
+        Reader op(bytes);
+        if (!op.next(opType)) continue;
+        const auto type = op.get_string();
+        if (type == "Slice")
+            slices.emplace(nodeOutput(Reader(bytes)), nodeInputs(Reader(bytes)));
+        else if (type == "Concat")
+        {
+            const auto inputs = nodeInputs(Reader(bytes));
+            if (inputs.size() != 3) continue;
+            for (const auto index : {0, 2})
+            {
+                const auto& slice = slices.at(inputs[index]);
+                unused.insert(inputs[index]);
+                unused.insert(slice.begin() + 1, slice.end());
+            }
+        }
+    }
+    return unused;
+}
+
+void addHipRhythmNode(Writer& target, protozero::data_view bytes, const std::string& type,
+                      const std::unordered_set<std::string>& unused)
+{
+    if ((type == "Slice" || type == "Constant") && unused.count(nodeOutput(Reader(bytes)))) return;
+    if (type == "Concat")
+    {
+        const auto inputs = nodeInputs(Reader(bytes));
+        if (inputs.size() == 3)
+            return addNode(target, "Identity", nodeOutput(Reader(bytes)), {inputs[1]});
+    }
+    if (type == "Einsum")
+    {
+        Reader op(bytes);
+        if (!op.next(attribute)) throw std::logic_error("Missing rhythm Einsum equation");
+        auto attr = op.get_message();
+        if (!attr.next(stringValue)) throw std::logic_error("Missing rhythm Einsum equation");
+        const auto equation = attr.get_string();
+        const auto inputs = nodeInputs(Reader(bytes));
+        const auto result = nodeOutput(Reader(bytes));
+        if (equation == "b h i d, b h j d -> b h i j")
+        {
+            addKeyTranspose(target, inputs.at(1), result + "_kt");
+            return addNode(target, "MatMul", result, {inputs.at(0), result + "_kt"});
+        }
+        if (equation == "b h i j, b h j d -> b h i d")
+            return addNode(target, "MatMul", result, {inputs.at(0), inputs.at(1)});
+    }
+    target.add_message(node, bytes);
+}
+
 void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu gpu,
                    const StemCancelFn& shouldCancel)
 {
     Writer target(model, graph);
-    const bool standardOps = gpu != RoformerGpu::DirectML;
+    const bool hip = gpu == RoformerGpu::Hip;
+    const auto unused = hip ? hipEmptySlices(source, shouldCancel) : std::unordered_set<std::string>{};
+    const bool standardOps = gpu == RoformerGpu::OpenVINO || gpu == RoformerGpu::TensorRT;
     // The pinned vocal export alternates temporal and frequency attention.
     int vocalAttentionIndex = 0;
     while (source.next())
@@ -316,7 +384,9 @@ void optimiseGraph(Writer& model, Reader source, RoformerPack pack, RoformerGpu 
         }
         Reader op(bytes);
         const auto type = op.next(opType) ? op.get_string() : std::string{};
-        if (pack == RoformerPack::Vocals && type == "RMSNormalization")
+        if (hip)
+            addHipRhythmNode(target, bytes, type, unused);
+        else if (pack == RoformerPack::Vocals && type == "RMSNormalization")
             addNormalisation(target, Reader(bytes));
         else if (standardOps && pack == RoformerPack::Vocals && type == "Transpose" &&
                  nodeOutput(Reader(bytes)).find("_q_bnhd") != std::string::npos)
@@ -407,6 +477,7 @@ const char* graphProviderName(RoformerGpu gpu)
     switch (gpu)
     {
         case RoformerGpu::DirectML: return "DirectML";
+        case RoformerGpu::Hip: return "AMD HIP";
         case RoformerGpu::OpenVINO: return "OpenVINO";
         case RoformerGpu::TensorRT: return "TensorRT RTX";
     }

@@ -473,7 +473,7 @@ void testVocalGraphConversion()
 #endif
     Ort::Session session(env, model.data(), model.size(), options);
 #ifdef SILVERDAW_WINDOWS_ML
-    for (const auto* provider : {"OpenVINOExecutionProvider", "NvTensorRtRtxExecutionProvider", "amd-hybrid", "directml"})
+    for (const auto* provider : {"OpenVINOExecutionProvider", "NvTensorRtRtxExecutionProvider", "amd-hip"})
     {
         bool rejected = false;
         try
@@ -572,19 +572,27 @@ void testStandardGpuVocalAttention()
                     "keep heads separate and normalise over frames");
 }
 
-void checkGroupedAttention(stems::RoformerPack pack, const char* fixture)
+void checkGpuAttention(stems::RoformerPack pack, stems::RoformerGpu gpu, const char* fixture)
 {
     juce::MemoryOutputStream graph;
     require(juce::Base64::convertFromBase64(graph, fixture), "decode attention graph fixture");
     const std::string_view original{static_cast<const char*>(graph.getData()), graph.getDataSize()};
-    const auto grouped = stems::detail::optimiseRoformerGraph(original, pack, stems::RoformerGpu::DirectML);
-    require(grouped.find("Split") != std::string::npos, "the temporal attention must run in smaller groups");
+    const auto model = stems::detail::optimiseRoformerGraph(original, pack, gpu);
+    if (gpu == stems::RoformerGpu::Hip)
+    {
+        require(model.find("Slice") == std::string::npos && model.find("Concat") == std::string::npos &&
+                    model.find("Constant") == std::string::npos, "remove empty rotary slices and their private indices");
+        require(model.find("Einsum") == std::string::npos && model.find("MatMul") != std::string::npos,
+                "HIP must use matrix products for both attention equations");
+    }
+    else
+        require(model.find("Split") != std::string::npos, "the temporal attention must run in smaller groups");
 
     Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "attention");
     Ort::SessionOptions options;
     options.SetIntraOpNumThreads(1);
     Ort::Session reference(env, original.data(), original.size(), options);
-    Ort::Session converted(env, grouped.data(), grouped.size(), options);
+    Ort::Session converted(env, model.data(), model.size(), options);
     const auto shape = reference.GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
     const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     std::array<std::array<float, 32>, 3> data{};
@@ -606,27 +614,33 @@ void checkGroupedAttention(stems::RoformerPack pack, const char* fixture)
     require(actual[0].GetTensorTypeAndShapeInfo().GetShape() == shape, "restore the original attention shape");
     for (size_t i = 0; i < data.front().size(); ++i)
         requireNear(actual[0].GetTensorData<float>()[i], expected[0].GetTensorData<float>()[i], 1e-5,
-                    "grouping must preserve attention, scale and output order");
+                    "conversion must preserve attention, scale and output order");
 }
 
-void testGroupedAttention()
+void testGpuAttention()
 {
     // FP32 MultiHeadAttention [4 bands, 2 frames, 4 features], two heads per band.
-    checkGroupedAttention(
-        stems::RoformerPack::Vocals,
+    checkGpuAttention(
+        stems::RoformerPack::Vocals, stems::RoformerGpu::DirectML,
         "CAo6ywEKXAoBcQoBawoBdhIBeRoIbWhhMF9taGEiEk11bHRpSGVhZEF0dGVudGlvbioQCgludW1faGVhZHMYAqABAioPCgVz"
         "Y2FsZRUAAAA+oAEBOg1jb20ubWljcm9zb2Z0Egdncm91cGVkWhcKAXESEgoQCAESDAoCCAQKAggCCgIIBFoXCgFrEhIKEAgB"
         "EgwKAggECgIIAgoCCARaFwoBdhISChAIARIMCgIIBAoCCAIKAggEYhcKAXkSEgoQCAESDAoCCAQKAggCCgIIBEIECgAQF0IR"
         "Cg1jb20ubWljcm9zb2Z0EAE=");
-    // Einsum -> scalar multiply -> Softmax -> Einsum [1 band, 4 heads, 2 frames, 2 features].
-    checkGroupedAttention(
-        stems::RoformerPack::Rhythm,
-        "CAo65QIKYwoBcQoBaxIBcBokL2xheWVycy4wLjAvbGF5ZXJzLjAuMC9hdHRlbmQvRWluc3VtIgZFaW5zdW0qKgoIZXF1YXRp"
-        "b24iG2IgaCBpIGQsIGIgaCBqIGQgLT4gYiBoIGkgaqABAwoOCgFwCgFzEgFyIgNNdWwKJQoBchIBYSIHU29mdG1heCoUCgRh"
-        "eGlzGP///////////wGgAQIKPQoBYQoBdhIBeSIGRWluc3VtKioKCGVxdWF0aW9uIhtiIGggaSBqLCBiIGggaiBkIC0+IGIg"
-        "aCBpIGSgAQMSB2dyb3VwZWQqCxABIgQAAAA+QgFzWhsKAXESFgoUCAESEAoCCAEKAggECgIIAgoCCAJaGwoBaxIWChQIARIQ"
-        "CgIIAQoCCAQKAggCCgIIAlobCgF2EhYKFAgBEhAKAggBCgIIBAoCCAIKAggCYhsKAXkSFgoUCAESEAoCCAEKAggECgIIAgoC"
-        "CAJCBAoAEBE=");
+    // Empty slices around Q, then Einsum -> scale -> Softmax -> Einsum [1 band, 4 heads, 2 frames, 2 features].
+    constexpr auto rhythm =
+        "CAo6xgUKJRICbDAiCENvbnN0YW50KhUKBXZhbHVlKgkIARAHOgEAQgCgAQQKJRICbDEiCENvbnN0YW50KhUKBXZhbHVlKgkI"
+        "ARAHOgEAQgCgAQQKJRICbGEiCENvbnN0YW50KhUKBXZhbHVlKgkIARAHOgEDQgCgAQQKJRICcjAiCENvbnN0YW50KhUKBXZh"
+        "bHVlKgkIARAHOgECQgCgAQQKLRICcjEiCENvbnN0YW50Kh0KBXZhbHVlKhEIARAHOgn//////////39CAKABBAolEgJyYSII"
+        "Q29uc3RhbnQqFQoFdmFsdWUqCQgBEAc6AQNCAKABBAocCgFxCgJsMAoCbDEKAmxhEgRsZW5kIgVTbGljZQocCgFxCgJyMAoC"
+        "cjEKAnJhEgRyZW5kIgVTbGljZQosCgRsZW5kCgFxCgRyZW5kEgZyb3RhcnkiBkNvbmNhdCoLCgRheGlzGAOgAQIKaAoGcm90"
+        "YXJ5CgFrEgFwGiQvbGF5ZXJzLjAuMC9sYXllcnMuMC4wL2F0dGVuZC9FaW5zdW0iBkVpbnN1bSoqCghlcXVhdGlvbiIbYiBo"
+        "IGkgZCwgYiBoIGogZCAtPiBiIGggaSBqoAEDCg4KAXAKAXMSAXIiA011bAolCgFyEgFhIgdTb2Z0bWF4KhQKBGF4aXMY////"
+        "////////AaABAgo9CgFhCgF2EgF5IgZFaW5zdW0qKgoIZXF1YXRpb24iG2IgaCBpIGosIGIgaCBqIGQgLT4gYiBoIGkgZKAB"
+        "AxIHZ3JvdXBlZCoLEAEiBAAAAD5CAXNaGwoBcRIWChQIARIQCgIIAQoCCAQKAggCCgIIAlobCgFrEhYKFAgBEhAKAggBCgII"
+        "BAoCCAIKAggCWhsKAXYSFgoUCAESEAoCCAEKAggECgIIAgoCCAJiGwoBeRIWChQIARIQCgIIAQoCCAQKAggCCgIIAkIECgAQ"
+        "EQ==";
+    checkGpuAttention(stems::RoformerPack::Rhythm, stems::RoformerGpu::DirectML, rhythm);
+    checkGpuAttention(stems::RoformerPack::Rhythm, stems::RoformerGpu::Hip, rhythm);
 }
 #endif
 
@@ -777,7 +791,7 @@ void addStemChunkTests(std::vector<TestCase>& tests)
     tests.push_back({"stem DirectML vocal graph preserves scaled normalisation", testVocalGraphConversion});
     tests.push_back({"stem OpenVINO rhythm normalisation protects quiet bands", testStandardGpuRhythmFloor});
     tests.push_back({"stem OpenVINO vocal attention preserves heads and scale", testStandardGpuVocalAttention});
-    tests.push_back({"stem DirectML grouped attention preserves vocal and rhythm outputs", testGroupedAttention});
+    tests.push_back({"stem DirectML and HIP attention preserve model outputs", testGpuAttention});
 #endif
 #if defined(SILVERDAW_STEM_SEPARATION)
     tests.push_back({"stem watcher interrupts active ONNX work", testStemCancellationWatcher});

@@ -150,9 +150,7 @@ export function applyStemProgress(payload: StemProgressPayload): void {
     providerNotice = undefined
   }
   const gpuProvider = provider === 'gpu' ? payload.gpuProvider ?? active.gpuProvider : undefined
-  const plannedHandoff = active.gpuProvider === 'amd-hybrid' && gpuProvider === 'directml' &&
-    payload.detail !== 'gpu-retry'
-  if (active.gpuProvider && gpuProvider && active.gpuProvider !== gpuProvider && !plannedHandoff) {
+  if (active.gpuProvider && gpuProvider && active.gpuProvider !== gpuProvider) {
     providerNotice = 'gpu-switch'
   }
   const status: StemSeparationActiveState['status'] = payload.stage === 'prepare' ? {} : { ...active.status }
