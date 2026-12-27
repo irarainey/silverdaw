@@ -5929,9 +5929,9 @@ Silverdaw is Windows-only. Developed in Visual Studio Code.
   and ESLint 10 needs at least 22.13 on the Node 22 line. Use the supported
   Node 24 line rather than treating Node's major version alone as sufficient.
 - **Corepack** activates **pnpm**, pinned by `frontend/package.json`'s
-  `packageManager` field. The Node 24 installer includes Corepack; newer Node
-  majors may not. Ensure it is available before setup; do not install a
-  separate global pnpm or change the project's pin.
+  `packageManager` field. Node 24 includes Corepack, but Node 25 and later
+  do not. If Corepack is missing, setup offers to install it globally via
+  npm. Do not install a separate global pnpm or change the project's pin.
 
 CMake `FetchContent` fetches JUCE 8.0.18-security and IXWebSocket automatically.
 
@@ -5955,18 +5955,18 @@ Run local native configure, build, CTest and clang-tidy commands through
 ### One-shot setup (recommended)
 
 `scripts/Setup-Dev.ps1` brings a fresh Windows machine to a buildable checkout in a single
-command. It checks for prerequisites, offers to install missing tools via `winget`,
+command. It checks for prerequisites, offers to install missing tools via `winget` or npm,
 activates `pnpm` via `corepack`, runs `pnpm install` in `frontend/`, and configures the
 backend CMake cache in `backend/build/` with the Visual Studio 17 2022 generator and
 `SILVERDAW_BUILD_TESTS=ON` (CMake creates that directory itself — no
 manual `mkdir` is required).
 
-Install Node 24 first: the helper's older Node presence/version check does not
+Install Node 24 first to match CI: the helper's Node version check does not
 enforce all current package-engine requirements. It also fetches the required
 standalone LAME executable before configuring CMake.
 
 ```powershell
-# Interactive: prompts before each winget install
+# Interactive: prompts before each prerequisite install
 pwsh -NoProfile -File scripts/Setup-Dev.ps1
 
 # Non-interactive: silently install missing prereqs and also build the Debug backend
@@ -5990,8 +5990,13 @@ winget install --id Microsoft.VisualStudio.2022.BuildTools `
 winget install --id Kitware.CMake
 winget install --id Ninja-build.Ninja
 
-# After installing Node 24 LTS, cache the pinned pnpm from inside frontend
-corepack enable
+# After installing Node.js, install Corepack only if missing
+if (-not (Get-Command corepack -ErrorAction SilentlyContinue)) {
+    npm.cmd install --global corepack
+}
+
+# Cache the pinned pnpm from inside frontend
+corepack enable pnpm
 Push-Location frontend
 corepack install
 Pop-Location
