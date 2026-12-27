@@ -67,6 +67,22 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('quality model downloads', () => {
+  it('updates only the original rhythm model and keeps it available after a failed attempt', async () => {
+    const legacy = { ...installed, upgradeBytes: 60 }
+    api.getRhythmPackState.mockResolvedValue(legacy)
+    api.ensureRhythmPack.mockResolvedValueOnce({ ok: false, error: 'Offline' })
+    const { useStemQualityModels } = await import('@/lib/stems/useStemQualityModels')
+    const models = useStemQualityModels()
+    expect(await models.upgradeRhythmModel()).toBe(false)
+    expect(models.qualityError.value).toBe('Offline')
+    expect(models.rhythmState.value).toEqual(legacy)
+    expect(await models.upgradeRhythmModel()).toBe(true)
+    expect(models.rhythmState.value?.upgradeBytes).toBeUndefined()
+    expect(await models.upgradeRhythmModel()).toBe(false)
+    expect(api.ensureRhythmPack).toHaveBeenCalledTimes(2)
+    expect(api.ensureVocalPack).not.toHaveBeenCalled()
+  })
+
   it('retains ownership and progress after the Preferences scope is replaced', async () => {
     const pending = deferred<EnsureStemModelResult>()
     api.ensureVocalPack.mockReturnValueOnce(pending.promise)

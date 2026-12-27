@@ -2,6 +2,7 @@
 import { computed, onMounted } from 'vue'
 import { useStemModelManager } from '@/lib/stems/useStemModelManager'
 import StemModelRow from '@/components/StemModelRow.vue'
+import RhythmModelUpdate from '@/components/RhythmModelUpdate.vue'
 import StemMethodPicker from '@/components/StemMethodPicker.vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
 import type { StemEnhanceStrength, StemMethod, StemProviderName } from '@shared/bridge-protocol'
@@ -48,6 +49,7 @@ const {
   refresh,
   locate,
   remove,
+  upgradeRhythm,
   qualityBusy,
   qualityPercent,
   qualityError,
@@ -103,12 +105,31 @@ onMounted(refresh)
         Silverdaw downloads missing models when needed. Use Locate to choose your own copy.
       </p>
 
+      <RhythmModelUpdate
+        v-if="models.rhythmPack && !qualityBusy"
+        v-slot="{ size }"
+        :model="models.rhythmPack"
+        class="mb-2"
+      >
+        <button
+          type="button"
+          class="dialog-btn-primary py-1 text-[11px] outline-none focus:border-sky-400"
+          :disabled="busy"
+          @click="upgradeRhythm"
+        >
+          Download Smaller Model ({{ size }})
+        </button>
+      </RhythmModelUpdate>
+
       <div
         v-if="models.vocalPack && models.rhythmPack && (!qualityInstalled || qualityBusy)"
         class="mb-2 flex items-center gap-2"
       >
         <span class="text-[11px] text-zinc-400">Vocal and rhythm models</span>
-        <span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-amber-300 uppercase">
+        <span
+          v-if="!qualityBusy"
+          class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-amber-300 uppercase"
+        >
           {{ qualityPartlyInstalled ? 'Partly installed' : 'Not downloaded' }}
         </span>
         <button

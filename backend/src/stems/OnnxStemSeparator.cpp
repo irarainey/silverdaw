@@ -324,9 +324,7 @@ class OnnxStemSeparator : public StemSeparator
             extractedSum.clear();
         }
 
-        // Rhythm pack (4-stem BS-RoFormer) produces drums AND bass from a single
-        // model run, so run it lazily on the first of the two and cache both; the
-        // second stem is then served from the cache without a second inference.
+        // Drums and bass share a single rhythm pass.
         BsRoformerRhythmStems rhythmStems;
 
         juce::AudioBuffer<float> rawMix;
@@ -441,11 +439,7 @@ class OnnxStemSeparator : public StemSeparator
                 else if (useRhythmPack && (juce::String(stem) == "drums" ||
                                            juce::String(stem) == "bass"))
                 {
-                    // 4-stem BS-RoFormer rhythm pack: one model run yields drums +
-                    // bass at the mixture's level (no further denormalisation needed);
-                    // both stems are cached. When the vocal pack is also active the
-                    // pack is fed `mixture - vocal` so vocal energy can't bleed into
-                    // drums / bass (cascaded separation).
+                    // Subtract the vocal estimate when available to reduce bleed.
                     if (! rhythmDone)
                     {
                         if (removeVocalsBeforeRhythm)

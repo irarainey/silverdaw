@@ -196,36 +196,11 @@ out of monolithic implementation files.
 
 ## Current status and roadmap
 
-**Latest version: [2.0.0](development-plan.md#release-acceptance-200)**
-(not yet released).
-It adds a choice of [Dark and Light themes](#preferences) and
-[Files](#file-browser-files-tab) filters that combine text, BPM and key.
-You can analyse folders before import, reuse results across projects and
-[clear the saved results](#clear-application-caches). The
-[2.0.0 changelog](../CHANGELOG.md#200) also covers stem model management,
-GPU processing, progress reporting and startup fixes.
-See the [1.14.0 changelog](../CHANGELOG.md#1140) for changes to clip selection,
-project recovery, rendering, effects, automation and export.
-**1.13.0** added [timeline zoom and ruler controls](#timeline-zoom-and-ruler)
-and fixed development-tool security issues.
-**1.12.1** fixed Volume Shape and scratch editing, scratch playback and report scrolling.
-**1.12.0** added the [Audio Sample Report](#audio-sample-report) and let users edit
-track automation points independently at the same time position.
-**1.11.0** added aligned per-track audio export and selected-range rendering
-in both export dialogs. The
-[1.11.0 release record](development-plan.md#release-acceptance-1110) describes
-the local rebuild; it did not run tests or establish publication or manual
-sign-off. The [1.10.1 checks](development-plan.md#release-acceptance-1101)
-apply to that earlier version.
-
-For **1.10.0**, dependency maintenance, four packaged performance changes and the
-native processing follow-up are implemented. Its historical release record
-retains the 2026-11-06 manual testing/listening sign-off separately. Optimisation
-scope remains frozen, with further work limited to concrete regressions.
-Incomplete benchmark comparisons still limit performance claims; the release
-designation does not confirm unreported device/upgrade checks. The minimatch
-finding recorded then was addressed in the 1.13.0 dependency update. See the
-[performance evidence](../frontend/performance/README.md).
+This guide describes **2.0.0 (unreleased)**. For changes by version, see the
+[changelog](../CHANGELOG.md). The [development plan](development-plan.md)
+separates release checks from proposed work. The
+[performance review](../frontend/performance/README.md) records the
+measurements and their limits. Further optimisation needs a concrete regression.
 
 Silverdaw currently supports the core arrangement workflow:
 
@@ -249,8 +224,8 @@ Silverdaw currently supports the core arrangement workflow:
   imported items get independent destination assets and one undo step. Tracks,
   timeline clips, markers, automation, and settings are not imported.
 - Play, pause, seek, move, split, duplicate, cut, copy, paste, trim, delete and colour clips.
-  Clip moves and non-linked edge trims snap to the beat grid by default; holding
-  `Alt` switches either drag to freeform 1 ms placement.
+  Moves and unlinked edge trims use the [timeline snap grid](#timeline-snap-grid)
+  (quarter beat by default). Hold `Alt` for 1 ms precision.
 - Enable a recognised MIDI deck controller from **Preferences ▸ MIDI** to drive
   transport, timeline and marker navigation, jog movement, clip browsing, and
   selected-track fader/Tone/Filter controls, plus master level where mapped.
@@ -262,8 +237,8 @@ Silverdaw currently supports the core arrangement workflow:
   delete, and cut/copy/paste the whole selection from a dedicated right-click menu. Each
   multi-clip edit is a single undo step.
 - Extend a clip edge over an adjacent clip to create a transition. Right-click
-  the resulting fade to choose the **Smooth** or **Fade out/in** recipe, or
-  remove it; every change is undoable.
+  the clip and use **Crossfade** to select **Smooth blend** or **Fade out / in**,
+  or remove the transition. You can undo each change.
 - [Separate stems](#stem-separation) from a timeline clip onto aligned
   tracks or from a whole file into the Library.
 - Use **Transform ▸ Split Stereo Channels…** to put either or both sides
@@ -271,8 +246,8 @@ Silverdaw currently supports the core arrangement workflow:
   both channels and uses the source grid and drop-time warp settings.
 - Move clips across tracks with grid snapping, source-beat snapping and `Alt` bypass.
 - Loop-slice a timeline clip into adjacent clips or saved samples:
-  **Transform ▸ Chop to Grid** (whole bar down to 1/32) for a quick grid chop, or open the Clip
-  Editor's **Slice** mode for grid plus hand-placed markers.
+  **Transform ▸ Chop to Grid** offers one bar down to 1/16. The Clip
+  Editor's **Slice** mode also offers 1/32 and hand-placed markers.
 - Analyse imported audio for key, BPM, beat positions and variable-tempo status.
 - Non-destructive per-clip warp and pitch settings via Rubber Band. Dropped
   music auto-matches the project tempo by default, including variable-tempo
@@ -585,8 +560,7 @@ Silverdaw currently supports the core arrangement workflow:
   full path as the hover hint.
 - Relink a missing source file at the **library item** level — every clip
   referencing that item picks up the new file automatically. The Relink dialog
-  groups missing references by file path so the same broken path used by ten
-  clips is fixed with a single Locate File click.
+  groups missing references by path. Use **Locate file…** once per path.
 - Choose any installed audio output device — selection is always an explicit
   named device (there is no "System default" option); hot-swap from the
   transport bar without leaving the timeline. The selection
@@ -1856,7 +1830,7 @@ each clip's library item and stat()s the underlying source path. Anything that's
 gets an `unresolved: true` flag in the `PROJECT_STATE` snapshot. The renderer:
 
 - Draws affected clips in a muted grey fill + red border so they're visibly broken.
-- Auto-pops the **RelinkDialog** listing each missing clip with a *Locate file…* button.
+- Opens the **Relink** dialog with one **Locate file…** button per missing path.
   Each successful pick emits `LIBRARY_ITEM_RELINK { itemId, filePath }`; the backend
   updates the library item's filePath, clears its cached WAV path (so the new source
   gets re-decoded) and rebuilds every clip referencing that item against the new file,
@@ -2362,8 +2336,8 @@ the consistency gate). A final **whole-track ODF-peak refit**
 sub-frame-interpolated ODF onset points across the *entire* track; the long lever arm
 pins the period far more tightly than a 60 s fit, which is what stops the rigid grid
 from drifting late→early across a long track (adopted only when it stays within 5 % of
-BTrack's octave, so a spurious fit can't hijack the tempo). This keeps the project grid
-we later seed lined up with the source's beats from the first beat to the last. A
+BTrack's octave, so a spurious fit can't hijack the tempo). This reduces drift
+in the source grid without changing an established project tempo. A
 `variableTempo` flag triggers the library tile's amber `~ BPM` warning when the
 post-settling spread of per-beat tempo samples exceeds 5 % of the mean. After
 the tracking window, the detector also checks the onset function in overlapping
@@ -2385,9 +2359,9 @@ estimate away. That fraction is calibrated, not arbitrary: it minimises mean |of
 across click, drum and pad material (2.6 ms → 0.6 ms) and collapses the difference
 between those materials to under 1 ms.
 
-The grid is rendered as a **rigid metronome** from a single `(bpm, beatAnchorSec)`
-pair, so the anchor's phase matters as much as the period. Before the final
-ODF-peak refit, the detector runs a guarded **phase correction**:
+The source grid uses a single tempo and anchor (`bpm`, `beatAnchorSec`),
+even for variable-tempo audio. Before the final fit to onset starts, the
+detector runs a guarded **phase correction**:
 `estimateGridPhaseOffset`
 measures, for each grid beat across the whole track, the offset to the strongest nearby
 ODF peak and takes the **median**. The anchor is shifted by that median
@@ -2422,11 +2396,10 @@ Setting the tempo by hand (`PROJECT_SET_BPM`, and the Transport bar / Project
 Properties controls that send it) also marks the project seeded, so the next clip
 analysed cannot seed over a deliberate choice. At that point the renderer also beat-aligns the just-analysed
 clips to the project **bar** grid when the **Align clips to the beat grid after
-analysis** preference is on (see that preference for the mechanics). Seeding runs even for variable-tempo and low-confidence sources
-(an approximate tempo is more useful than the default 100) but is suppressed for
-items **explicitly classified as a sample**, so a rain ambience the user has
-marked as a sample can't drag the project tempo. The user can fine-tune from the
-Transport bar afterwards.
+analysis** preference is on. A variable or low-confidence tempo can still
+set the initial BPM. **Music** samples with a known tempo qualify;
+**Simple** items have no tempo and cannot set it. You can change the
+project tempo later in the transport bar.
 
 **Source BPM: one resolver per process.** A clip or library item has exactly one
 original BPM and one warp target, and neither process may derive its own version
@@ -2948,14 +2921,10 @@ instance first.
 
 ### Timeline snap grid
 
-The snap-grid dropdown in the status bar is the single setting behind both the
-density of the drawn grid lines and the interval every timeline-time edit
-quantises to, so what the user sees is what they snap to. It offers **Bar**,
-**Beat**, **Half beat**, **Quarter beat** and **Free**, and defaults to Quarter
-beat, which is the behaviour that shipped before the grid became selectable.
-The control blurs itself once a choice is made — a focused `<select>` swallows
-the global shortcuts, so keeping focus would leave the keyboard dead until the
-user clicked away.
+The status bar's **Snap** control sets the spacing for timeline edits and
+the detail of the visible grid. Choose **Bar**, **Beat**, **Half beat**,
+**Quarter beat** (default) or **Free**. It releases keyboard focus after
+selection so global shortcuts still work.
 
 The vocabulary and its pure helpers live in `shared/snapGrid.ts` — the value
 crosses the bridge, so both sides share one definition. `BEATS_PER_BAR` is
@@ -3055,8 +3024,9 @@ when a user removes a pack.
 ### Model downloads and removal
 
 In **Preferences ▸ Stems**, **Download Models (~1 GB)** fetches both
-RoFormer packs. If one is installed, **Download Remaining Model**
-fetches the other. The backup (about 1.3 GB) is available on demand from
+RoFormer packs (about 920 MB for a new install). If one is installed,
+**Download Remaining Model** fetches the other. The backup (about 1.3 GB)
+is available on demand from
 **Separate Stems**, not through that button.
 
 Electron main's [ModelStore](../frontend/src/main/stems/modelStore.ts)
@@ -3064,6 +3034,19 @@ checks the size and SHA-256 of each new download before moving it into
 place. **Locate…** checks file names and sizes, not hashes. A complete
 located copy takes priority. If it's missing or incomplete, Silverdaw looks
 in the [managed model folder](#preferences) instead.
+
+New rhythm downloads use the two-stem BS-RoFormer export (162 MiB instead
+of 257 MiB). The original four-stem export still works offline. When it's
+active, there are two ways to update:
+
+- **Preferences ▸ Stems ▸ Download Smaller Model** updates only the drums
+  and bass model, even if the vocal model is missing.
+- **Separate Stems** shows the offer on opening unless **Always use the
+  backup model** is on. Select **Drums** or **Bass**, tick the optional
+  download box and press **Start** to confirm the download.
+
+Silverdaw checks the new file before replacing its own download. If the
+user chose the original with **Locate…**, Silverdaw keeps that file.
 
 Preferences and the separation dialog share active transfers and progress.
 Queued models count as busy. Cancelling one request stops a transfer only
@@ -3138,7 +3121,8 @@ estimates the shared time for progress weighting.
 Both RoFormer models use a 2,048-point STFT with a 441-sample hop at
 44.1 kHz with a periodic Hann window. `MelRoformerVocals` applies a complex
 mask and blends 11-second chunks with Hamming weights. `BsRoformerRhythm`
-reconstructs only the requested drums and bass outputs per 8-second chunk.
+reads the two- or four-stem output shape from the session and reconstructs
+only the requested drums and bass outputs per 8-second chunk.
 Selecting both shares one pass.
 Both spectral engines have identity tests.
 
@@ -3673,22 +3657,24 @@ leading `~` for a variable tempo), tag metadata, cover art, the item **type**
 (source / stem / sample / clip) and, for stems and samples, a banner
 naming the source it derives from (**Separated from** for stems, **Saved from**
 for samples, and **Source** for clips / other items), plus which tracks currently
-use the library item — pick **Show information** from the tile's right-click context menu.
-The right-click context menu also includes **Reanalyse file** (source, stem, and
-sample items only), which refreshes the decoded cache, BPM/beat analysis and
-musical key; **Auto-classify** / **Treat as Music** / **Treat as Simple** for the
-simple-vs-music classification override (source, stem, and sample items only — see
-[Confidence and audio type classification](#confidence-and-audio-type-classification));
-**Save as Sample (Music)** and **Save as Sample (Simple)** (clip items only); and
-**Remove**. Removal is gated
-for source items while they're in use by a timeline clip; saved clip
-items can always be removed (every linked timeline clip is silently unlinked
-first and continues playing from the underlying source).
+use the library item. Right-click the tile and choose **Show Information**.
 
-**Clip Editor** — the same dialog opens from four entry surfaces:
+Other commands depend on the item:
 
-- Double-click a **library tile**, or pick **Preview** / **Open in editor** from
-  its **Open** menu: source, stem, and sample items open a **read-only
+- **Edit BPM…** corrects a known source tempo. **Reanalyse File** refreshes
+  the decoded cache, BPM, beats and key for a source, stem or sample.
+  These files also offer [classification controls](#confidence-and-audio-type-classification)
+  and **Update Image…**, **Remove Image** or **Restore Image**.
+- **Separate Stems** works on sources and samples. Saved clips instead
+  offer **Save as Sample (Music)** and **Save as Sample (Simple)**.
+- **Remove** is disabled while a source, stem or sample is in use. Removing
+  a saved clip unlinks its timeline copies. They keep playing from the
+  underlying file.
+
+**Clip Editor** — open it from the Library or timeline:
+
+- Double-click a **library tile**, or right-click and choose **Preview** or
+  **Open in Editor**. Sources, stems and samples open a **read-only
   preview** (select a section there to **Save Selection to Library**), while a
   saved **clip** item opens the editable editor.
 - Double-click a **timeline clip body** (anywhere other than the title strip,
@@ -3783,14 +3769,12 @@ Within the dialog:
   and the narrowed view; switching back from Source carries the most recently
   selected range with you so a wider selection on the source can be tightened
   up at clip-level zoom.
-- **Warp + Pitch inspector** (existing-clip targets only): a right-hand panel
-  exposes draft controls for **Enable Warp**, **Playback tempo** (**Follow
-  project BPM**, **Pin to** a specific
-  BPM, or a free **Stretch %** for material with no source tempo — e.g. spoken
-  word, and **samples**, which are committed free-form audio that expose no
-  source tempo to the warp controls so they offer Stretch only), pitch
-  **Semitones** / **Cents** range sliders, and **Key presets**
-  computed from the source's detected key. The mode (rhythmic / tonal /
+- **Warp + Pitch inspector** (existing clips only): select **Enable Warp**.
+  If the clip has a source BPM, including a **Music** sample with a known
+  tempo, choose **Follow project BPM** or **Pin to** a specific BPM. For
+  clips without a tempo, including **Simple** samples, use **Stretch** as
+  a percentage instead. Adjust pitch with **Semitones** and **Cents** or
+  use **Key presets** based on the detected key. The mode (rhythmic / tonal /
   complex) is shared by warp and pitch and has its own rack module — see below.
   The resulting **Playback BPM** +
   ratio and the current pitched key are shown alongside the controls (the source
@@ -5524,8 +5508,8 @@ multi-selection and empty-track menus show only actions relevant to that target.
 | Double-click on a **clip body** (off the title strip) | Open the **Clip Editor** for that timeline clip. Trim, warp and pitch are held as a draft until **Save**; **Cancel** discards. Save scope follows the linked/unlinked state of the clip — see the [Clip Editor](#clip-editor) section. |
 | Double-click on a **clip title strip** (top of the clip block) | Inline-rename the clip. Enter commits, Escape cancels, clicking outside also commits. The name is shown on the clip and used as the default name when the clip is saved to the library. |
 | Double-click a **library tile name** | Inline-rename the library item (same gesture as the project title). |
-| Double-click a **library tile** (off the name) | **Preview** source / stem / sample items (read-only; select a section to Save Selection to Library), or open the editable **Clip Editor** for a saved **clip** item. Use **Show information** from the right-click menu for the read-only info dialog. |
-| Right-click a **library tile** | Open the library tile context menu with **Show information**, **Rename**, **Reanalyse file** (source, stem, and sample items only), **Auto-classify** / **Treat as Music** / **Treat as Simple** (source, stem, and sample items only), **Update Image…** (source, stem, and sample tiles — pick a new cover image, copied into the project as a per-item override), **Remove Image** / **Restore Image** (source, stem, and sample tiles — hides or restores the tile's cover art without deleting the shared image file), **Save as Sample (Music)** / **Save as Sample (Simple)** (clip items only), and **Remove**. Removal is gated only for sources that are still in use by a timeline clip; saved clip removal silently unlinks dependent clips. |
+| Double-click a **library tile** (off the name) | Preview a source, stem or sample, or edit a saved clip. In preview, select a region and choose **Save Selection to Library** to make an editable clip. |
+| Right-click a **library tile** | Open the [Library menu](#library-panel) to inspect, rename or remove the item. Other commands depend on its type and whether it has a tempo. |
 
 ### Timeline zoom and ruler
 

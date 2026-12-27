@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
 import StemProviderBadge from '@/components/StemProviderBadge.vue'
 import { preparationMessage, stemModelsReady } from '@/lib/stems/stemProviderStatus'
+import RhythmModelUpdate from '@/components/RhythmModelUpdate.vue'
 import {
   useStemSelection,
+  checkRhythmUpgrade,
   toggleStemSelection,
   toggleStemDereverb,
   setStemDereverbStrength,
@@ -13,8 +15,24 @@ import {
   cancelStemSelection
 } from '@/lib/stems/stemSeparationFlow'
 import type { StemName, StemQuality } from '@shared/bridge-protocol'
+import type { StemModelState } from '@shared/types'
 
 const selection = useStemSelection()
+const upgrade = ref<StemModelState>()
+const upgradeRhythm = ref(false)
+const rhythmSelected = computed(() => selection.value?.selected.drums || selection.value?.selected.bass)
+watch(rhythmSelected, selected => {
+  if (!selected) upgradeRhythm.value = false
+})
+watch(() => stemModelsReady.value && selection.value?.jobId, async (jobId, _, onCleanup) => {
+  upgrade.value = undefined
+  upgradeRhythm.value = false
+  if (!jobId) return
+  let current = true
+  onCleanup(() => { current = false })
+  const offer = await checkRhythmUpgrade()
+  if (current) upgrade.value = offer
+}, { immediate: true })
 
 const STEM_ROWS: ReadonlyArray<{ stem: StemName; label: string }> = [
   { stem: 'vocals', label: 'Vocals' },
@@ -34,7 +52,7 @@ const canStart = computed(() =>
 )
 
 function onStart(): void {
-  void confirmStemSelection()
+  void confirmStemSelection(upgradeRhythm.value)
 }
 </script>
 
@@ -98,6 +116,30 @@ function onStart(): void {
               </label>
             </div>
           </fieldset>
+
+          <RhythmModelUpdate
+            v-if="upgrade"
+            v-slot="{ size }"
+            :model="upgrade"
+          >
+            <label
+              v-if="rhythmSelected"
+              class="flex cursor-pointer items-center gap-2"
+            >
+              <input
+                v-model="upgradeRhythm"
+                type="checkbox"
+                class="h-4 w-4 accent-sky-500"
+              >
+              Download and use the smaller model ({{ size }})
+            </label>
+            <p
+              v-else
+              class="text-[11px] text-zinc-300"
+            >
+              Select Drums or Bass to update here, or go to Preferences ▸ Stems.
+            </p>
+          </RhythmModelUpdate>
 
           <div>
             <h2 class="dialog-section-title mb-1.5">

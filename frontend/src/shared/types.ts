@@ -242,6 +242,8 @@ export interface StemModelState {
   presentBytes: number
   /** App-managed bytes that can be removed without deleting a located copy. */
   removableBytes: number
+  /** Optional replacement for a working model, never a required download. */
+  upgradeBytes?: number
   totalBytes: number
   fileCount: number
 }

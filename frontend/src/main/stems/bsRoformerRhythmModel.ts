@@ -1,7 +1,4 @@
-// Manifest for the optional 4-stem BS-RoFormer "Rhythm Quality Pack" — a
-// higher-quality DRUMS and BASS model used in place of the htdemucs drums/bass
-// specialists (vocals stay htdemucs or the vocal pack; `other` stays the
-// residual). The model runs once and both drums and bass are extracted.
+// Both BS-RoFormer exports share the same drums and bass weights.
 //
 // Weights are an MIT-licensed export of ZFTurbo's 4-stem BS-RoFormer checkpoint
 // (`Music-Source-Separation-Training` v1.0.12, trained on MUSDB18-HQ; repo
@@ -18,38 +15,33 @@
 // download verifies integrity against them. The export recipe that produces
 // this file lives at `backend/tools/roformer_export`.
 
-import type { ModelFile, ModelManifest } from './htdemucsModel'
+import type { ModelManifest } from './htdemucsModel'
 
 const REPO = 'silverdaw/bs-roformer-rhythm-onnx'
 const REVISION = 'main'
 
-function resolveUrl(fileName: string): string {
-  return `https://huggingface.co/${REPO}/resolve/${REVISION}/${fileName}`
-}
-
-// The backend opens this single graph file (weights are embedded — no sibling
-// `.onnx.data`, unlike the vocal pack).
-export const RHYTHM_CORE_FILENAME = 'bs_roformer_4stem_rhythm_fp16.onnx'
-
-// Tagged 'drums' only as a type requirement; the pack produces drums + bass and
-// ModelStore keys off fileName/size/sha, not the stem field.
-const FILES: readonly ModelFile[] = [
-  {
-    stem: 'drums',
-    fileName: RHYTHM_CORE_FILENAME,
-    url: resolveUrl(RHYTHM_CORE_FILENAME),
-    sha256: '4bac38e42c085b5d69964e2b7ff161318a1315122c10b025c718b20e94d85d6b',
-    sizeBytes: 269457840
+function rhythmManifest(fileName: string, sizeBytes: number, sha256: string): ModelManifest {
+  const url = `https://huggingface.co/${REPO}/resolve/${REVISION}/${fileName}`
+  return {
+    id: 'bs-roformer-rhythm',
+    displayName: 'Rhythm Quality Pack (BS-RoFormer)',
+    repo: REPO,
+    revision: REVISION,
+    license: 'MIT',
+    stems: ['drums', 'bass'],
+    files: [{ stem: 'drums', fileName, url, sha256, sizeBytes }],
+    totalBytes: sizeBytes
   }
-]
-
-export const BS_ROFORMER_RHYTHM_MANIFEST: ModelManifest = {
-  id: 'bs-roformer-rhythm',
-  displayName: 'Rhythm Quality Pack (BS-RoFormer)',
-  repo: REPO,
-  revision: REVISION,
-  license: 'MIT',
-  stems: ['drums', 'bass'],
-  files: FILES,
-  totalBytes: FILES.reduce((sum, f) => sum + f.sizeBytes, 0)
 }
+
+export const ORIGINAL_RHYTHM = rhythmManifest(
+  'bs_roformer_4stem_rhythm_fp16.onnx',
+  269457840,
+  '4bac38e42c085b5d69964e2b7ff161318a1315122c10b025c718b20e94d85d6b'
+)
+
+export const BS_ROFORMER_RHYTHM_MANIFEST = rhythmManifest(
+  'bs_roformer_2stem_rhythm_fp16.onnx',
+  170385471,
+  '3520c3ed27174bfdc63f527cb15d0a9cd9b881a1ed38bbaddc2620ddfa24f98d'
+)

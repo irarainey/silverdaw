@@ -1,14 +1,8 @@
 # Installing Silverdaw
 
-**Latest version: [2.0.0](CHANGELOG.md#200)** (not yet released).
-The download links below point to the latest published release.
-
-Version 2.0.0 adds a **Light** theme under
-**Edit ▸ Preferences… ▸ General**. **Dark** remains the default.
-
-Silverdaw is a Windows desktop application (Windows 10 version 1809 or later, or
-Windows 11, 64-bit). There are three ways to get it. The **Microsoft Store**
-is the easiest and recommended option.
+Silverdaw requires Windows 10 version 1809 or later, or Windows 11 (x64).
+The links below point to published builds. The [changelog](CHANGELOG.md)
+also covers changes that haven't been released yet.
 
 | Option | Best for | Effort | Updates | Windows integration\* |
 | ------ | -------- | ------ | ------------ | --------------------- |
@@ -27,23 +21,9 @@ downloads. You can also use a local copy.
 
 ## 1. Microsoft Store — recommended
 
-Install Silverdaw in one click from the Microsoft Store:
-
-- **[apps.microsoft.com/detail/9N8T25L0462F][store]**
-
-Microsoft signs and distributes the package, so there are no security prompts, and updates arrive automatically.
-
-**Pros**
-
-- Easiest install — one click, no setup.
-- No security warnings.
-- Automatic updates.
-- Clean install and uninstall managed by Windows.
-- Full Windows integration (Start menu + file association).
-
-**Cons**
-
-- None to speak of — this is the recommended option for most people.
+Open [Silverdaw in the Microsoft Store][store] and select **Install**.
+The Store manages updates unless you've turned off automatic updates.
+To uninstall, open **Settings ▸ Apps**.
 
 ---
 
@@ -68,26 +48,16 @@ Download `Silverdaw-<version>.zip` from the [latest release][releases], extract
 the entire archive to a folder you can write to and run `Silverdaw.exe`.
 The executables inside the zip are digitally signed. Nothing is installed.
 
-**Pros**
-
-- No installation, no administrator rights.
-- Runs from anywhere — a normal folder, an external drive, etc.
-- Trivial to remove: just delete the extracted folder.
-
-**Cons**
-
-- No Start-menu entry, no `.silverdaw` file association, and no
-  **Settings ▸ Apps** uninstall entry.
-- No automatic updates — re-download a newer zip to update.
+To update, close Silverdaw and extract the new zip into a fresh folder.
+To remove the app, delete the extracted folder. Keep any projects you've
+saved there. Preferences and downloaded models are stored separately.
 
 ---
 
 ## Which should I choose?
 
-- **Most people:** the **[Microsoft Store][store]** — it is the simplest
-  and safest, with automatic updates.
-- **Windows integration without the Store:** the **signed Windows installer**.
-- **Just want to try it now, with no install:** the **portable zip**.
+Choose the **Store** for automatic updates, the **installer** for Windows
+integration without the Store, or the **zip** to try the app without setup.
 
 ---
 
@@ -102,11 +72,8 @@ Enable microphone access for the device and for apps. If Windows lists
 versions, enable microphone access for **desktop apps**; Silverdaw may not
 have an individual switch.
 
-Then reopen the Record Audio dialog. Windows can block an app here without
-showing a prompt — Silverdaw records in a background audio engine that has no
-window of its own, so there may be nothing on screen to click. A blocked input
-opens normally and simply returns silence, which looks like a broken feature
-rather than a permission problem.
+Reopen **Record Audio** and check the input meter. Windows can block the
+background audio engine's access without showing a prompt.
 
 ---
 
@@ -132,9 +99,8 @@ It contains:
   handler caught a hard fault. It's timestamped, so a crash report isn't
   overwritten by the next launch.
 
-`startup.log` and `backend.log` are overwritten on each launch (they don't grow
-over time). If you
-report a startup problem, attaching them helps pin down the cause.
+Copy `startup.log` and `backend.log` before restarting. Each launch
+overwrites them.
 
 If Silverdaw does start but you hit a problem, turn on **Preferences ▸ Developer ▸
 Write diagnostic logs**, **restart Silverdaw**, and reproduce the issue. Choose

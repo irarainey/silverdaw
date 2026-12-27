@@ -1078,7 +1078,7 @@ export interface StemSeparatePayload {
    */
   roformerModelPath?: string
   /**
-   * Optional 4-stem BS-RoFormer ("Rhythm Quality Pack") core `.onnx` path. When
+   * Optional BS-RoFormer rhythm pack `.onnx` path. When
    * present (the pack is installed and the user enabled it), the backend
    * produces the DRUMS and BASS stems with this higher-quality model (one run,
    * both extracted) instead of the htdemucs drums/bass specialists; vocals and

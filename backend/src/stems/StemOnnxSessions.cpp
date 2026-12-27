@@ -377,6 +377,17 @@ void StemOnnxSessions::prepareFirst(const StemModelPass& pass, size_t tensorCoun
     withRecovery(pass, 1, [&](bool retry) { load(pass, 1, tensorCount, retry); });
 }
 
+std::vector<int64_t> StemOnnxSessions::outputShape(const StemModelPass& pass, size_t tensorCount)
+{
+    prepareFirst(pass, tensorCount);
+    const auto& session = *models.at(pass.model).session;
+    const auto shape = session.GetOutputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
+    for (size_t i = 1; i < tensorCount; ++i)
+        if (session.GetOutputTypeInfo(i).GetTensorTypeAndShapeInfo().GetShape() != shape)
+            throw StemSeparationError(StemFailureCode::Inference, "Mismatched stem model output shapes.");
+    return shape;
+}
+
 double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Value* inputs, Ort::Value* outputs,
                              size_t tensorCount)
 {

@@ -72,6 +72,7 @@ export function startStemPreload(jobId: string) {
   })
   return {
     jobId,
+    prefs,
     selectRhythm(selected: boolean) {
       rhythmSelected = selected
       warmFirstPass()

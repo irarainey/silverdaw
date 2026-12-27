@@ -407,7 +407,7 @@ const api = {
     ipcRenderer.on(IPC.stems.vocalPackDownloadProgress, listener)
     return () => ipcRenderer.removeListener(IPC.stems.vocalPackDownloadProgress, listener)
   },
-  // ─── Optional 4-stem BS-RoFormer "Rhythm Quality Pack" ──────────────────────
+  // ─── Optional BS-RoFormer rhythm pack ───────────────────────────────────────
   /** Install state of the optional higher-quality drums/bass pack. */
   getRhythmPackState: (): Promise<StemModelState> => ipcRenderer.invoke(IPC.stems.getRhythmPackState),
   /** Installed pack core `.onnx` path for the request, or '' when not installed. */

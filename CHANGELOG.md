@@ -26,6 +26,8 @@
 - In **Preferences ▸ Stems**, you can free up disk space by removing individual
   stem model downloads, including incomplete ones.
 - Silverdaw can load installed models while you choose which stems to separate.
+- **Separate Stems** and **Preferences ▸ Stems** offer an optional update
+  to the original drums and bass model.
 - **Preferences ▸ Developer** can clear Files caches and unused temporary
   stems, tags and cover art from unsaved projects.
 
@@ -35,6 +37,8 @@
 - Scrolling through tracks and zooming the timeline need fewer redraws.
 - Off-screen track meters pause until they come back into view.
 - Pending warp indicators animate without redrawing the timeline.
+- The drums and bass model for stem separation is 37% smaller and uses
+  less memory.
 - DirectML stem separation uses less GPU memory between models.
 - Stem separation uses **DirectML** in place of **AMD DirectX** on Radeon GPUs.
 - GPU separation can prepare the next audio section while processing the current one.

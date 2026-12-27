@@ -8,23 +8,16 @@
 
 ## What is Silverdaw?
 
-Silverdaw is a Windows desktop application for building tracks out of existing
-audio. Import your songs, loops, vocals, and samples, drag them onto a timeline,
-and arrange, trim, re-pitch, and tempo-match them into a finished mix. It is
-designed for bedroom DJs, producers, and mixers — anyone who wants to create
-mixes, mashups, and sample-based music by combining and reshaping existing
-audio. It is a studio creation tool for DJs and producers, not a live-performance
-instrument. You can also record your own audio — a vocal, an instrument, or a
-line input — over the arrangement as it plays, and use the take like any other
-clip. Supported MIDI DJ decks can also record editable vinyl-style
-scratches directly from audio into a mix, combining deck control with a
-non-destructive studio workflow.
+Silverdaw is a Windows app for DJs and producers who make remixes, mashups
+and sample-based music. Drag songs, loops and samples onto the timeline,
+trim them, match their tempos and adjust the pitch. You can also record
+audio over the mix or use a supported MIDI deck to record and edit scratches.
+It's designed for studio work, not live performance.
 
 ## Installation
 
-Silverdaw runs on Windows 10 (1809+) or Windows 11 (64-bit). There are three
-ways to get it — see the **[installation guide](INSTALL.md)** for full
-steps and the pros and cons of each:
+Silverdaw runs on Windows 10 (1809 or later) and Windows 11, x64 only.
+See the **[installation guide](INSTALL.md)** for setup and update instructions.
 
 - **[Microsoft Store](https://apps.microsoft.com/detail/9N8T25L0462F)**
   *(recommended)* — one-click install, no setup, automatic updates.
@@ -33,19 +26,9 @@ steps and the pros and cons of each:
 
 ## Goals and focus
 
-Silverdaw is built around a single idea: **arranging audio should be simple.**
-
-- **Approachable by design.** The app stays deliberately small and focused.
-  Common tasks are a drag, a double-click, or a single menu item away — no deep
-  menus or studio jargon to learn first.
-- **Remixes, mashups, and sample-based music.** Everything is geared towards
-  layering and blending existing audio: automatic tempo and key detection,
-  tempo matching, pitch shifting, and a per-project library of clips and samples.
-- **Non-destructive.** Tempo, pitch, and trim changes are applied as settings on
-  a clip, so your original files are never altered and edits can always be
-  undone or revised.
-- **It just plays.** Drop a clip in and it is ready to play. Analysis and
-  waveforms happen in the background and never block what you are doing.
+Start arranging as soon as you drop a clip. Silverdaw analyses the audio
+and draws waveforms in the background. Trimming, changing tempo and shifting
+pitch affect the clip, not the original recording.
 
 ## Key features
 
@@ -145,8 +128,7 @@ Silverdaw is built around a single idea: **arranging audio should be simple.**
 - **Export:** Both dialogs offer WAV (16-bit, 24-bit or 32-bit float), FLAC
   and AIFF (16- or 24-bit), and MP3 (128, 192 or 320 kbps). Mixdown defaults
   to 16-bit WAV; Export Tracks defaults to 24-bit WAV.
-- **Processing:** The mixer processes audio in 32-bit floating point. Editing
-  and exporting never alter the source files.
+- **Processing:** The mixer uses 32-bit floating-point audio.
 
 ## Stem separation models
 
@@ -155,17 +137,26 @@ models aren't bundled with Silverdaw. Choose the stems you want and click
 **Start**. If a required model is missing, Silverdaw asks before downloading
 it from [Silverdaw on Hugging Face](https://huggingface.co/silverdaw).
 
-The two default models take up about 1 GB together. One separates vocals.
-The other handles both drums and bass. If you select all four stems,
-**Other** is what's left after subtracting vocals, drums and bass. If you
-select **Other** and leave out any of those three, Silverdaw needs the
-backup model (about 1.3 GB). You can also choose **Always use the backup
-model** in **Preferences ▸ Stems**.
+The two default models take up about 920 MB together. One separates vocals.
+The other separates drums and bass in a single pass.
+
+- Select all four stems and **Other** is what remains after Silverdaw
+  subtracts vocals, drums and bass.
+- Select **Other** without all three of those stems and Silverdaw needs
+  the backup model (about 1.3 GB). To use it for every stem, choose
+  **Always use the backup model** in **Preferences ▸ Stems**.
 
 ### Managing downloads
 
 Open **Preferences ▸ Stems** to download the default models in advance
 or use **Locate…** to select a copy you already have.
+
+If you have the original drums and bass model, choose **Download Smaller
+Model** in **Preferences ▸ Stems**. You can also opt in when you select
+**Drums** or **Bass** in **Separate Stems**. The update is optional.
+There's no need to remove the old model first. Silverdaw checks the new
+file before replacing its own download and keeps any copy you selected
+with **Locate…**.
 
 To free up space, click **Remove…** beside a model and confirm in the
 dialog. This deletes the download immediately, even if it's incomplete.
@@ -190,8 +181,7 @@ step. **DirectML** is also available without an extra GPU download.
 
 ## Documentation
 
-- **[Installation guide](INSTALL.md)** — how to install Silverdaw (Microsoft
-  Store, Windows installer or portable zip) with the pros and cons of each.
+- **[Installation guide](INSTALL.md)** — installation, updates and troubleshooting.
 - **[Developer Guide](docs/developer-guide.md)** — architecture, internals,
   build and run instructions, and contributor workflows.
 - **[MIDI deck controllers](docs/midi-controllers.md)** — supported devices,

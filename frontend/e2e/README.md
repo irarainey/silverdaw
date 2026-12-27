@@ -200,8 +200,9 @@ reused profile, since seeding would overwrite the file under test.
 redirected from a test. Accepted as a known gap for local runs alongside another
 instance: session logs are separate, but startup diagnostics are overwritten
 and model caches are shared. Do not clear those directories as test cleanup.
-Stub model state and removal IPC before exercising **Remove…** in Playwright,
-as in the [model removal journey](journeys/stem-model-removal.e2e.ts).
+Stub model state, download and removal IPC before testing model updates or
+**Remove…** in Playwright. An update can replace a real installed model.
+See the [model removal journey](journeys/stem-model-removal.e2e.ts).
 Exercise real deletion only in a temporary directory, as in the
 [main-process tests](../tests/main/stemHandlers.test.ts).
 

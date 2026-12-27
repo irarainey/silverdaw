@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { log } from '@/lib/log'
-import { MODEL_SOURCES } from './stemModelSources'
+import { MODEL_SOURCES, replacementDownload } from './stemModelSources'
 import {
   startDownloadRun,
   type DownloadRunHandle,
@@ -38,17 +38,24 @@ async function refreshQuality(): Promise<void> {
   }
 }
 
-async function downloadQualityModels(): Promise<void> {
-  if (qualityBusy.value) return
+async function downloadModels(mode: 'missing' | 'upgradeRhythm'): Promise<boolean> {
+  if (qualityBusy.value) return false
   qualityBusy.value = true
   qualityError.value = null
   qualityPercent.value = 0
   cancelRequested = false
   const pending: Promise<EnsureStemModelResult>[] = []
   try {
-    const sources = [MODEL_SOURCES.vocalPack, MODEL_SOURCES.rhythmPack]
+    const sources = mode === 'upgradeRhythm'
+      ? [MODEL_SOURCES.rhythmPack]
+      : [MODEL_SOURCES.vocalPack, MODEL_SOURCES.rhythmPack]
     const states = await Promise.all(sources.map((source) => source.getState()))
-    if (cancelRequested) return
+    if (cancelRequested) return false
+    if (mode === 'upgradeRhythm') {
+      const replacement = states[0] && replacementDownload(states[0])
+      if (!replacement) return false
+      states[0] = replacement
+    }
     const total = Math.max(
       1,
       states.reduce((sum, state) => sum + state.totalBytes, 0)
@@ -93,6 +100,7 @@ async function downloadQualityModels(): Promise<void> {
       log.warn('stems', `Quality model download failed: ${result.error}`)
     } else if (result.outcome === 'success') {
       qualityPercent.value = 100
+      return true
     }
   } catch (error) {
     qualityError.value = error instanceof Error ? error.message : String(error)
@@ -104,6 +112,7 @@ async function downloadQualityModels(): Promise<void> {
     await refreshQuality()
     qualityBusy.value = false
   }
+  return false
 }
 
 function cancelQualityDownload(): void {
@@ -121,7 +130,8 @@ export function useStemQualityModels() {
     qualityInstalled,
     qualityPartlyInstalled,
     refreshQuality,
-    downloadQualityModels,
+    downloadQualityModels: () => downloadModels('missing'),
+    upgradeRhythmModel: () => downloadModels('upgradeRhythm'),
     cancelQualityDownload
   }
 }

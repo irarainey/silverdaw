@@ -64,6 +64,18 @@ export function useStemModelManager() {
     }
   }
 
+  function invalidate(kind: StemModelKind): void {
+    if (!sendBridge('STEM_MODEL_INVALIDATE', { kind })) {
+      log.warn('stems', `Could not release the cached ${kind} session: engine disconnected`)
+    }
+  }
+
+  async function upgradeRhythm(): Promise<void> {
+    if (busy.value) return
+    error.value = null
+    if (await quality.upgradeRhythmModel()) invalidate('rhythmPack')
+  }
+
   async function change(kind: StemModelKind, action: 'remove' | 'locate' | 'cache'): Promise<void> {
     if (busy.value) return
     changing.value = kind
@@ -84,9 +96,7 @@ export function useStemModelManager() {
           : await window.silverdaw.removeStemModel(kind)
       }
       if (!result.ok) error.value = result.error
-      else if (!sendBridge('STEM_MODEL_INVALIDATE', { kind })) {
-        log.warn('stems', `Could not release the cached ${kind} session: engine disconnected`)
-      }
+      else invalidate(kind)
       await Promise.all([kind === 'htdemucs' ? refreshBackup() : quality.refreshQuality(), refreshCache()])
     } catch (err) {
       log.warn('stems', `Could not ${action} ${kind}: ${String(err)}`)
@@ -107,6 +117,7 @@ export function useStemModelManager() {
     changing,
     error,
     refresh,
+    upgradeRhythm,
     locate: (kind: StemModelKind) => change(kind, 'locate'),
     clearCache: (kind: StemModelKind) => change(kind, 'cache'),
     remove: (kind: StemModelKind) => change(kind, 'remove')

@@ -15,9 +15,10 @@ import type {
   StemModelState
 } from '../../shared/types'
 import { HTDEMUCS_FT_MANIFEST, type ModelManifest } from '../stems/htdemucsModel'
-import { MEL_BAND_ROFORMER_MANIFEST, ROFORMER_CORE_FILENAME } from '../stems/melBandRoformerModel'
-import { BS_ROFORMER_RHYTHM_MANIFEST, RHYTHM_CORE_FILENAME } from '../stems/bsRoformerRhythmModel'
-import { ModelStore, ModelDownloadError } from '../stems/modelStore'
+import { MEL_BAND_ROFORMER_MANIFEST } from '../stems/melBandRoformerModel'
+import { BS_ROFORMER_RHYTHM_MANIFEST, ORIGINAL_RHYTHM } from '../stems/bsRoformerRhythmModel'
+import { ModelDownloadError } from '../stems/modelStore'
+import { ModelPack } from '../stems/modelPack'
 import { detectGpuFromInfo } from '../stems/gpuDetect'
 import { sanitiseStemModelDir, getManagedModelsRoot } from '../preferences'
 import type { PrefsService } from '../prefsService'
@@ -105,35 +106,26 @@ function registerModel(
   root: string,
   manifest: ModelManifest,
   pathKey: 'stemModelDir' | 'vocalPackDir' | 'rhythmPackDir',
-  channels: ModelChannels
+  channels: ModelChannels,
+  previousManifest?: ModelManifest
 ) {
   const { prefs } = ctx
-  const managed = new ModelStore({ manifest, modelDir: join(root, manifest.id) })
-  const graphs = modelGraphs(manifest)
+  const pack = new ModelPack(root, manifest, previousManifest)
+  const { graphs } = pack
   const override = (): string | undefined => sanitiseStemModelDir(prefs.get().paths[pathKey])
   let download: { controller: AbortController; settled: Promise<void> } | null = null
   let changing = false
 
-  // Downloads always target the managed folder. An incomplete override cannot
-  // contribute files to that download, nor should it hide a usable local copy.
-  async function resolveModel(dir = override()) {
-    if (dir) {
-      const located = new ModelStore({ manifest, modelDir: dir })
-      const state = await located.reconcileInstallState()
-      if (state.installed) return { store: located, state }
-    }
-    return { store: managed, state: await managed.reconcileInstallState() }
-  }
-
   const getInfo = timedModelAction(manifest, 'check', async (): Promise<StemModelInfo> => {
     const dir = override()
-    const { store, state } = await resolveModel(dir)
+    const { directory, located, state, upgradeBytes } = await pack.resolve(dir)
     return {
-      directory: store.directory,
+      directory,
       installed: state.installed,
-      located: store !== managed,
+      located,
       presentBytes: state.presentBytes,
-      removableBytes: await managed.removableBytesBeside(dir),
+      removableBytes: await pack.removableBytes(dir),
+      ...(upgradeBytes ? { upgradeBytes } : {}),
       totalBytes: state.totalBytes,
       fileCount: state.files.length
     }
@@ -143,9 +135,10 @@ function registerModel(
     return state
   })
 
-  const corePath = timedModelAction(manifest, 'resolve', async (_trace, filename: string): Promise<string> => {
-    const { store, state } = await resolveModel()
-    return state.installed ? join(store.directory, filename) : ''
+  const corePath = timedModelAction(manifest, 'resolve', async (): Promise<string> => {
+    const { directory, store, state } = await pack.resolve(override())
+    const [graph] = modelGraphs(store.manifest)
+    return state.installed && graph ? join(directory, graph) : ''
   })
 
   const locate = timedModelAction(manifest, 'locate', async (_trace, dir: unknown): Promise<LocateStemModelResult> => {
@@ -154,7 +147,7 @@ function registerModel(
     if (changing || download) return { ok: false, error: 'The model is busy. Try again later.' }
     changing = true
     try {
-      await managed.adoptDirectory(candidate)
+      await pack.locate(candidate)
       prefs.get().paths[pathKey] = candidate
       prefs.flushSaveSync()
       return { ok: true, directory: candidate }
@@ -181,16 +174,21 @@ function registerModel(
       // Reserve the retry now, but don't touch the previous transfer's partial files.
       if (previous) await previous.settled
       if (controller.signal.aborted) return { ok: false, error: 'Cancelled' }
-      await managed.ensureDownloaded((progress) => {
+      await pack.download.ensureDownloaded((progress) => {
         if (controller.signal.aborted) return
         transfer.receivedBytes = progress.receivedBytes
         transfer.files.add(progress.fileIndex)
         const win = ctx.getMainWindow()
         if (win && !win.isDestroyed()) win.webContents.send(channels.progress, progress)
       }, controller.signal)
-      if (prefs.get().paths[pathKey] !== undefined) {
+      if (controller.signal.aborted) return { ok: false, error: 'Cancelled' }
+      const located = override()
+      if (located && await pack.removableBytes(located)) {
         prefs.get().paths[pathKey] = undefined
         prefs.flushSaveSync()
+      } else if (!located && previousManifest) {
+        // Never discard the working copy before its replacement passes verification.
+        await pack.removeReplacedDownload().catch(err => logMain('WARN ', 'stems', 'Could not remove the old model', err))
       }
       return { ok: true }
     } catch (err) {
@@ -215,11 +213,11 @@ function registerModel(
         return { ok: true }
       }
       const located = override()
-      if (located && !(await managed.removableBytesBeside(located))) {
+      if (located && !(await pack.removableBytes(located))) {
         return { ok: false, error: 'Silverdaw cannot remove a model you located.' }
       }
-      if (!located || (await resolveModel(located)).store === managed) await ctx.storage.remove(graphs)
-      await ModelStore.removeDownload(root, manifest)
+      if (!located || !(await pack.resolve(located)).located) await ctx.storage.remove(graphs)
+      await pack.remove()
       return { ok: true }
     } catch (err) {
       logMain('WARN ', 'stems', `Could not remove ${manifest.id}`, err)
@@ -230,7 +228,7 @@ function registerModel(
     }
   })
 
-  const effectiveDir = async (): Promise<string> => (await resolveModel()).store.directory
+  const effectiveDir = async (): Promise<string> => (await pack.resolve(override())).directory
   const cacheBytes = () => ctx.storage.bytes(graphs)
   return { getInfo, effectiveDir, corePath, remove, cacheBytes }
 }
@@ -263,7 +261,7 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
       ensure: channels.ensureRhythmPack,
       progress: channels.rhythmPackDownloadProgress,
       cancel: channels.cancelRhythmPackDownload
-    })
+    }, ORIGINAL_RHYTHM)
   } satisfies Record<StemModelKind, ReturnType<typeof registerModel>>
 
   ipcMain.handle(channels.cacheUsage, async (): Promise<Record<StemModelKind, number>> => {
@@ -281,8 +279,8 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
   })
   ipcMain.handle(channels.getModelDir, models.htdemucs.effectiveDir)
   ipcMain.handle(channels.getModelInfo, models.htdemucs.getInfo)
-  ipcMain.handle(channels.getVocalPackPath, () => models.vocalPack.corePath(ROFORMER_CORE_FILENAME))
-  ipcMain.handle(channels.getRhythmPackPath, () => models.rhythmPack.corePath(RHYTHM_CORE_FILENAME))
+  ipcMain.handle(channels.getVocalPackPath, models.vocalPack.corePath)
+  ipcMain.handle(channels.getRhythmPackPath, models.rhythmPack.corePath)
 
   ipcMain.handle(channels.getGpuStatus, async (): Promise<StemGpuStatus> => {
     const started = performance.now()

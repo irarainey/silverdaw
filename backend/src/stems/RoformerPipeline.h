@@ -10,18 +10,18 @@ namespace silverdaw
 {
 // The GPU owns one slot. A single CPU task consumes the previous result, then
 // reuses that slot for the next input. Only the caller touches ONNX or reports progress.
-template <typename Slot, typename Prepare, typename Infer, typename Synthesize>
+template <typename Slot, typename Prepare, typename Infer, typename Synthesize, typename... SlotArgs>
 void runRoformerChunks(const std::vector<int>& starts, bool pipeline, RoformerPerformance& performance,
                        const StemCancelFn& cancel, const std::function<void(double)>& progress,
-                       Prepare prepare, Infer infer, Synthesize synthesize)
+                       Prepare prepare, Infer infer, Synthesize synthesize, SlotArgs... slotArgs)
 {
     if (starts.empty()) return;
     throwIfStemCancelled(cancel);
-    Slot first;
+    Slot first{slotArgs...};
     std::unique_ptr<Slot> second;
     if (pipeline && starts.size() > 1)
     {
-        try { second = std::make_unique<Slot>(); }
+        try { second = std::make_unique<Slot>(slotArgs...); }
         catch (const std::bad_alloc&) { log::warn("stems", "Not enough memory for parallel spectral work."); }
     }
     auto* current = &first;

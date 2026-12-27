@@ -20,7 +20,7 @@ import {
   startDownloadRun,
   type DownloadRunHandle
 } from '@/lib/stems/stemModelDownloadRunner'
-import { MODEL_SOURCES, type StemModelKind, type StemModelSource } from '@/lib/stems/stemModelSources'
+import { MODEL_SOURCES, replacementDownload, type StemModelKind, type StemModelSource } from '@/lib/stems/stemModelSources'
 import { resolveStemRuntime, startStemPreload } from '@/lib/stems/stemModelPreload'
 import { restoreStemProvider, preparationMessage, stemModelsReady } from '@/lib/stems/stemProviderStatus'
 import { useProjectStore } from '@/stores/projectStore'
@@ -273,7 +273,7 @@ export function cancelStemSelection(): void {
 
 /** Start: collect the ticked stems and proceed to the model gate. No-op when
  *  nothing is ticked (the dialog disables Start in that case too). */
-export async function confirmStemSelection(): Promise<void> {
+export async function confirmStemSelection(upgradeRhythm = false): Promise<void> {
   const current = selection.value
   if (!current || !stemModelsReady.value) return
   const stems = ALL_STEMS.filter((s) => current.selected[s])
@@ -298,7 +298,7 @@ export async function confirmStemSelection(): Promise<void> {
     const prefs = await (handoff?.prefs ?? window.silverdaw.getStemPrefs())
     if (activePreparation !== gate) return
     const request = { jobId, target: current.target, stems, quality, dereverb, prefs }
-    const missing = await resolveMissingModels(request)
+    const missing = await resolveModelDownloads(request, upgradeRhythm)
     if (activePreparation !== gate) return
     log.info('stem-perf', `${action} missing=${missing.length} durationMs=${(performance.now() - started).toFixed(1)}`)
     if (missing.length) {
@@ -392,16 +392,29 @@ let pendingSources: ReadonlyArray<{
   readonly presentBytes: number
 }> = []
 
-/** Required models for the given selection that are not yet installed, paired
- *  with their current on-disk state (for the combined size / progress display). */
-async function resolveMissingModels(
-  request: SeparationRequest
+/** Use the same backup preference as Start, even when preloading is off. */
+export async function checkRhythmUpgrade(): Promise<StemModelState | undefined> {
+  try {
+    const prefs = await preload?.prefs
+    if (!prefs || prefs.useBackupModel) return
+    const state = await MODEL_SOURCES.rhythmPack.getState()
+    if (state.installed && state.upgradeBytes) return state
+  } catch (err) {
+    log.warn('stems', `Could not check for a smaller rhythm model: ${String(err)}`)
+  }
+}
+
+async function resolveModelDownloads(
+  request: SeparationRequest,
+  upgradeRhythm: boolean
 ): Promise<Array<{ src: StemModelSource; state: StemModelState }>> {
   const kinds = requiredModelKinds(request.stems, request.prefs.useBackupModel)
   const states = await Promise.all(
     kinds.map(async (kind) => {
       const src = MODEL_SOURCES[kind]
-      return { src, state: await src.getState() }
+      const state = await src.getState()
+      const replacement = kind === 'rhythmPack' && upgradeRhythm ? replacementDownload(state) : undefined
+      return { src, state: replacement ?? state }
     })
   )
   return states.filter(({ state }) => !state.installed)

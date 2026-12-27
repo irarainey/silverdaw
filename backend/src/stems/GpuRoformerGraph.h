@@ -35,7 +35,7 @@ std::string prepareGpuGraph(const juce::File& file, RoformerPack pack, RoformerG
 
 namespace detail
 {
-// Only for the two verified exports.
+// Only for verified exports.
 std::string optimiseRoformerGraph(std::string_view model, RoformerPack pack, RoformerGpu gpu,
                                   const std::function<bool()>& shouldCancel = {});
 } // namespace detail

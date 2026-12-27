@@ -309,12 +309,12 @@ RoFormer graph in memory, the GPU loader checks its size and SHA-256.
   Architecture from `lucidrains/BS-RoFormer` (MIT). Silverdaw exports the
   checkpoint to a host-STFT ONNX (STFT/iSTFT stripped out of the graph) using an
   MIT export pipeline derived from `elicwhite/bs-roformer-web`.
-- **Use**: primary drums and bass model unless the user forces the backup.
-  One inference pass covers both parts. Silverdaw reconstructs only the
-  requested drums and bass outputs.
+- **Use**: the default model for drums and bass. The two-stem download
+  keeps the original drums and bass weights and omits the other two output
+  branches. Silverdaw also accepts the original four-stem export. Both
+  process drums and bass in one pass.
 - **Source**: <https://github.com/ZFTurbo/Music-Source-Separation-Training>
-  (checkpoint + config, v1.0.12). Silverdaw's host-STFT ONNX export is
-  distributed at
+  (checkpoint and config, v1.0.12). Both ONNX exports are available at
   <https://huggingface.co/silverdaw/bs-roformer-rhythm-onnx>.
 
 ## Branding

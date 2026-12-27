@@ -30,8 +30,17 @@ struct Export
     const char* sha256;
 };
 constexpr Export vocalExport{"vocal", 5'308'300, "dde2bfe8f85d2c12efa24ce4d45cc13e8709b8a72e277a93f130d496d948e918"};
-constexpr Export rhythmExport{"rhythm", 269'457'840,
-                              "4bac38e42c085b5d69964e2b7ff161318a1315122c10b025c718b20e94d85d6b"};
+constexpr Export originalRhythm{"rhythm", 269'457'840,
+                                "4bac38e42c085b5d69964e2b7ff161318a1315122c10b025c718b20e94d85d6b"};
+constexpr Export compactRhythm{"rhythm", 170'385'471,
+                               "3520c3ed27174bfdc63f527cb15d0a9cd9b881a1ed38bbaddc2620ddfa24f98d"};
+
+const Export& graphExport(RoformerPack pack, const juce::File& file)
+{
+    if (pack == RoformerPack::Vocals) return vocalExport;
+    return file.getSize() == compactRhythm.bytes ? compactRhythm : originalRhythm;
+}
+
 constexpr int attentionGroups = 4;
 constexpr float minNormalFp16 = 0x1p-14f;
 
@@ -351,7 +360,7 @@ std::optional<RoformerPack> roformerPackCandidate(const juce::File& file)
 {
     const auto size = file.getSize();
     if (size == vocalExport.bytes) return RoformerPack::Vocals;
-    if (size == rhythmExport.bytes) return RoformerPack::Rhythm;
+    if (size == originalRhythm.bytes || size == compactRhythm.bytes) return RoformerPack::Rhythm;
     return std::nullopt;
 }
 
@@ -442,7 +451,7 @@ std::string readVerifiedGraph(const juce::File& file, const Export& spec, const 
 std::string prepareGpuGraph(const juce::File& file, RoformerPack pack, RoformerGpu gpu,
                             const StemCancelFn& shouldCancel, const juce::String& jobId)
 {
-    const auto& spec = pack == RoformerPack::Vocals ? vocalExport : rhythmExport;
+    const auto& spec = graphExport(pack, file);
     const StemStepTimer timer(jobId, "gpu-graph", "model=" + juce::String(spec.name) +
                               " provider=" + graphProviderName(gpu) + " bytes=" + juce::String(spec.bytes));
     const juce::ScopeGuard finish{[&] { timer.finish(); }};
@@ -455,7 +464,7 @@ std::unique_ptr<Ort::Session> tryGpuRoformerSession(Ort::Env& env, const Ort::Se
                                                    const std::function<bool()>& shouldCancel,
                                                    const juce::String& jobId, GpuGraphCache* cache)
 {
-    const auto& spec = pack == RoformerPack::Vocals ? vocalExport : rhythmExport;
+    const auto& spec = graphExport(pack, file);
     const bool directML = gpu == RoformerGpu::DirectML;
     const auto label = juce::String(graphProviderName(gpu)) + " " + spec.name + " graph";
     const auto model = cache ? cache->get(file, pack, gpu, shouldCancel, jobId)

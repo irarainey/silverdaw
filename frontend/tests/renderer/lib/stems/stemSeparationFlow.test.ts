@@ -3,6 +3,7 @@ import {
   requestStemSeparationForClip,
   requestStemSeparationForLibraryItem,
   useStemSelection,
+  checkRhythmUpgrade,
   toggleStemSelection,
   toggleStemDereverb,
   setStemDereverbStrength,
@@ -827,6 +828,36 @@ describe('stemSeparationFlow', () => {
     expect(sendMock).not.toHaveBeenCalled()
   })
 
+  it('continues offline with the existing rhythm model by default', async () => {
+    const legacy = { ...INSTALLED_STATE, upgradeBytes: 60 }
+    api.getRhythmPackState.mockResolvedValue(legacy)
+    await requestStemSeparationForLibraryItem('i1')
+    toggleStemSelection('drums')
+    expect(await checkRhythmUpgrade()).toEqual(legacy)
+    await confirmStemSelection()
+    expect(useStemModelFlow().value).toBeNull()
+    expect(api.ensureRhythmPack).not.toHaveBeenCalled()
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({
+      rhythmModelPath: FULL_DISPATCH.rhythmModelPath
+    }))
+  })
+
+  it('counts the full upgrade only after opt-in and resolves the new path after download', async () => {
+    const legacy = { ...INSTALLED_STATE, upgradeBytes: 60 }
+    api.getRhythmPackState.mockResolvedValue(legacy)
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, preloadModels: false })
+    await requestStemSeparationForClip('c1')
+    toggleStemSelection('bass')
+    expect(await checkRhythmUpgrade()).toEqual(legacy)
+    await confirmStemSelection(true)
+    expect(useStemModelFlow().value).toMatchObject({ models: ['rhythmPack'], totalBytes: 60, receivedBytes: 0 })
+    expect(api.ensureRhythmPack).not.toHaveBeenCalled()
+    api.getRhythmPackPath.mockResolvedValue('new.onnx')
+    await confirmModelDownload()
+    expect(api.ensureRhythmPack).toHaveBeenCalledOnce()
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ rhythmModelPath: 'new.onnx' }))
+  })
+
   it('rechecks the disk after removal and restores only the missing pack', async () => {
     await startClipSeparation()
     clearStemSeparationState()
@@ -871,7 +902,13 @@ describe('stemSeparationFlow', () => {
   it('keeps a forced backup selection through download and dispatch', async () => {
     api.getStemPrefs.mockResolvedValueOnce({ ...PREFS, useBackupModel: true })
     api.getStemModelState.mockResolvedValue({ ...INSTALLED_STATE, installed: false, presentBytes: 0 })
-    await startClipSeparation()
+    await requestStemSeparationForClip('c1')
+    toggleStemSelection('drums')
+    expect(await checkRhythmUpgrade()).toBeUndefined()
+    toggleStemSelection('vocals')
+    toggleStemSelection('bass')
+    toggleStemSelection('other')
+    await confirmStemSelection()
     expect(useStemModelFlow().value?.models).toEqual(['htdemucs'])
     await confirmModelDownload()
     expect(api.getVocalPackState).not.toHaveBeenCalled()

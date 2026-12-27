@@ -52,10 +52,11 @@ struct BsRoformerRhythm::Impl
 
         struct Slot
         {
+            explicit Slot(size_t outputFloats) : outReal(outputFloats), outImag(outputFloats) {}
+
             std::vector<float> specReal = std::vector<float>(Spec::kSpecFloats);
             std::vector<float> specImag = std::vector<float>(Spec::kSpecFloats);
-            std::vector<float> outReal = std::vector<float>(Spec::kOutFloats);
-            std::vector<float> outImag = std::vector<float>(Spec::kOutFloats);
+            std::vector<float> outReal, outImag;
         };
         std::vector<float> chunk(static_cast<size_t>(Spec::kChunkFloats));
         std::vector<float> sep(static_cast<size_t>(Spec::kChunkFloats));
@@ -65,11 +66,14 @@ struct BsRoformerRhythm::Impl
         const auto hwin = rhythmOverlapWindow(Spec::kChunkSamples);
 
         const std::array<int64_t, 4> inShape{1, Spec::kChannels, Spec::kBins, Spec::kFrames};
-        const std::array<int64_t, 5> outShape{1, Spec::kNumStems, Spec::kChannels, Spec::kBins,
-                                              Spec::kFrames};
         const auto starts = roformerChunkStarts(numSamples, Spec::kChunkSamples, overlap);
         const StemModelPass pass{performanceJobId, "rhythm", modelFile, static_cast<int>(starts.size()),
                                  shouldCancel, onModelState, true};
+        const auto outShape = sessions.outputShape(pass, 2);
+        if (outShape.size() != 5 || outShape[0] != 1 || (outShape[1] != 2 && outShape[1] != 4) ||
+            !std::equal(inShape.begin() + 1, inShape.end(), outShape.begin() + 2))
+            throw StemSeparationError(StemFailureCode::Inference, "Unsupported drums and bass model output shape.");
+        const auto outFloats = static_cast<size_t>(outShape[1]) * Spec::kSpecFloats;
         const int clen = std::min(numSamples, Spec::kChunkSamples);
         performance.setupMs = elapsedMs(setupStarted);
 
@@ -120,7 +124,7 @@ struct BsRoformerRhythm::Impl
             performance.overlapAddMs += elapsedMs(overlapAddStarted);
         };
         runRoformerChunks<Slot>(starts, sessions.canOverlapSpectralWork(), performance, shouldCancel, onProgress,
-                                prepare, infer, synthesize);
+                                prepare, infer, synthesize, outFloats);
 
         const auto finalise = [&](juce::AudioBuffer<float>& dst)
         {

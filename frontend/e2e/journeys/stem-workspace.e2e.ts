@@ -1,5 +1,6 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { IPC } from '../../src/shared/ipc-channels'
 import { expect, test } from '../fixtures/silverdaw'
 import { createToneWav } from '../helpers/audioFixtures'
 import { stubOpenDialog } from '../helpers/dialogs'
@@ -31,6 +32,14 @@ test('a blocked stem workspace is isolated and a later write failure stays visib
 
   // The engine checks the destination before it opens a model.
   await stubVocalPack(electronApp)
+  await electronApp.evaluate(({ ipcMain }, channels) => {
+    ipcMain.removeHandler(channels.getRhythmPackState)
+    ipcMain.handle(channels.getRhythmPackState, () => ({
+      installed: true, located: true, totalBytes: 269457840, upgradeBytes: 170385471
+    }))
+    ipcMain.removeHandler(channels.ensureRhythmPack)
+    ipcMain.handle(channels.ensureRhythmPack, () => { throw new Error('Unexpected rhythm download') })
+  }, IPC.stems)
   await writeFile(join(root, 'stems'), 'blocked after startup')
   await source.click({ button: 'right' })
   await page.getByText('Separate Stems', { exact: true }).click()
@@ -42,6 +51,21 @@ test('a blocked stem workspace is isolated and a later write failure stays visib
   const strength = picker.getByRole('radiogroup', { name: 'Reverb removal strength' })
   await expect(start).toBeDisabled()
   await expect(cleanup).toBeDisabled()
+  const drums = picker.getByRole('checkbox', { name: 'Drums', exact: true })
+  const upgrade = picker.getByRole('checkbox', { name: /Download and use the smaller model/ })
+  await expect(picker.getByText('A smaller drums and bass model is available.')).toBeVisible()
+  await expect(picker).toContainText('Select Drums or Bass to update here')
+  await expect(upgrade).toBeHidden()
+  await drums.check()
+  await expect(upgrade).toBeVisible()
+  await expect(upgrade).not.toBeChecked()
+  await expect(picker).toContainText('leaves your located file untouched')
+  await upgrade.check()
+  await drums.uncheck()
+  await expect(upgrade).toBeHidden()
+  await drums.check()
+  await expect(upgrade).not.toBeChecked()
+  await drums.uncheck()
   await vocals.check()
   await expect(strength).toBeHidden()
   await cleanup.check()

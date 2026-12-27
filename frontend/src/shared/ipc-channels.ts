@@ -141,7 +141,7 @@ export const IPC = {
     locateVocalPack: 'stems:locateVocalPack',
     cancelVocalPackDownload: 'stems:cancelVocalPackDownload',
     vocalPackDownloadProgress: 'stems:vocalPackDownloadProgress',
-    // Optional 4-stem BS-RoFormer "Rhythm Quality Pack" (higher-quality drums/bass).
+    // Optional BS-RoFormer rhythm pack (drums and bass).
     getRhythmPackState: 'stems:getRhythmPackState',
     getRhythmPackPath: 'stems:getRhythmPackPath',
     ensureRhythmPack: 'stems:ensureRhythmPack',

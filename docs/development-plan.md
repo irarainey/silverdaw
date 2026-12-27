@@ -1,7 +1,10 @@
 # Silverdaw — Technical Design & Implementation Plan
 
-**Latest version: [2.0.0](#release-acceptance-200)** (not yet released).
-Release acceptance records describe the named versions, not the current build.
+**In development: [2.0.0](#release-acceptance-200)** (not yet released).
+Release checks and completed phases describe the builds at the time.
+For current behaviour, see the [developer guide](developer-guide.md).
+The [backlog](#11-feature-backlog-candidate-enhancements) distinguishes
+implemented features from proposals.
 
 ## Release acceptance (2.0.0)
 
@@ -1074,7 +1077,7 @@ The Electron process launches the JUCE backend as a child process on startup and
 | Build tool         | electron-vite          | Electron + Vite + Vue preconfigured, HMR in development                             |
 | UI framework       | Vue 3 + TypeScript     | Approachable, Composition API suits reactive audio state                            |
 | State management   | Pinia                  | Vue's official store; clean API, TypeScript-first                                   |
-| Timeline rendering | PixiJS                 | WebGL-accelerated; handles many clips and 60fps playhead without performance issues |
+| Timeline rendering | PixiJS                 | WebGL rendering for clips, waveforms and the playhead |
 | Waveform display   | Custom PixiJS renderer | Draws peaks data supplied by backend; no additional library needed                  |
 | Styling            | TailwindCSS            | Shared utilities for the dark and light themes                                      |
 
@@ -1098,7 +1101,7 @@ The Electron process launches the JUCE backend as a child process on startup and
 | Time-stretch / pitch shift   | Rubber Band Library                   | Implemented for real-time per-clip warp / pitch-shift playback.                                                                                               |
 | Stem separation              | ONNX Runtime, RoFormer quality models and htdemucs-ft backup | CPU by default, optional Windows ML with DirectML fallback. See [Stem Separation](#6-stem-separation) for selection, downloads and GPU recovery. |
 | Vocal cleanup | RNNoise and built-in DSP | [Cleanup](developer-guide.md#stem-cleanup) adapts to the vocal model. Reverb reduction is a separate choice for each run. |
-| Decoding unsupported formats | Renderer Web Audio + temp WAV | Web Audio covers many formats JUCE can't decode natively; the decoded WAV is cached for the backend to load. |
+| Compressed audio | Backend decode cache and renderer Web Audio | The backend uses LAME for MP3. The renderer converts M4A to WAV. See [Decoding compressed sources](developer-guide.md#decoding-compressed-sources). |
 
 > **Note:** All Silverdaw interface rendering is handled by Electron. The
 > backend links `juce_gui_basics` only for hosted plugins' native editor windows
@@ -1117,11 +1120,8 @@ start, `bridge:getPort` waits for the child to report that it is listening,
 with a timeout for older binaries. The renderer connects directly; the
 backend gates every connection on the AUTH token.
 
-The bridge is **text-only**: every envelope is a JSON `{ type, payload }`
-frame. There is no binary frame plane. Bulk waveform, stem, recording, scratch
-and mixdown data goes via disk — the backend writes a file and sends a small
-notification pointing at its path; the renderer reads permitted files via
-main's IPC. Bulk transfer is already implemented, not a future socket feature.
+The bridge carries **text-only JSON**. Each message has a `type` and, when
+needed, a `payload`. [Bulk data travels via disk](#data-over-websocket-vs-disk).
 
 ### Message Protocol
 
@@ -1347,7 +1347,8 @@ the backend and driven from the shared master transport clock.
   ([ADR 0031](adr/0031-pitch-shift-quality.md))
 - **Real-time mode** for playback; the same non-destructive warp is applied offline during mixdown export
 - Pitch and tempo adjusted independently, non-destructively (per-clip semitone + cents)
-- Warp settings stored in `ValueTree`; never baked into audio files
+- Warp settings live in `ValueTree`. They never change the source file.
+  Exports and **Simple** samples can include the rendered warp.
 - Auto-warp matches newly dropped/imported music to the current project BPM by
   default, including variable-tempo sources via their representative detected
   BPM and late activation after analysis. A Timeline preference disables it.
@@ -1368,7 +1369,6 @@ action:
 - Warped **simple** (non-music) clips: offline Rubber Band render before write so the WAV matches the
   clip's tempo/pitch state. **Music** samples are written at the source tempo/pitch so they re-warp on drop
 - File names use `<base>-sample-001.wav`, incrementing for duplicate base names
-- Phase 8 alternative flow: drag a selected region from the timeline directly into the sample browser panel
 
 ### 7.2.1 Region Selection on a Clip
 In the Clip Editor, drag across the waveform or use `Shift`+`←`/`→` to extend
@@ -1382,8 +1382,9 @@ The primary interaction model for placing and organising audio:
 
 - **Browser → timeline:** creates a clip at the drop position; dropping on empty space auto-creates a new track
 - **Clip reordering:** drag clips along the timeline or between tracks
-- **Region → browser:** Phase 8 shortcut for dragging a selected region into the browser to save it as a sample
-- Clips snap to beat grid by default; modifier key overrides snapping
+- Clip moves follow the [timeline snap grid](developer-guide.md#timeline-snap-grid)
+  (quarter beat by default). Hold `Alt` for 1 ms precision.
+- **Proposed:** drag a timeline region into the Library to save a sample.
 - All drag operations handled in Electron; resulting state changes sent to backend as commands
 
 ### 7.4 Beat & Key Detection
@@ -1392,12 +1393,9 @@ before import. It stores results outside the project. An unchanged source
 can reuse its saved key and beat grid at import; **Reanalyse File** requests
 fresh detection. For imported source audio:
 
-- BTrack: BPM and beat-position markers, refined by a least-squares period+anchor
-  fit and an onset-detection-function (ODF) autocorrelation pass. A guarded,
-  robust phase-correction step then nudges the beat anchor onto the true onsets
-  (median offset to nearby ODF peaks, applied only when consistent, plausible,
-  significant and enough beats match) so the rigid grid lands on the beats rather
-  than inheriting BTrack's causal lag.
+- BTrack estimates tempo and beats. MiniBPM can resolve uncertain estimates.
+  The detector refines the grid against the start of each sound, not its
+  peak. See [BPM and beat detection](developer-guide.md#bpm-and-beat-detection).
 - Renderer Web Audio analysis: root note and mode
 - The library item records the probed source sample rate, falling back to the
   decoded rate when the probe fails.
@@ -2211,13 +2209,19 @@ persists the open lane order and heights.
 - **Drag-to-timeline** creates a clip at the drop position; default-on auto-warp
   matches eligible music to the project BPM, including variable-tempo sources
   via their representative detected BPM. The Timeline preference can disable it.
-- **Saved clips** — **Library ▸ Save Clip to Library** on a timeline clip turns its trim window into a reusable library entry. Saved clips are non-destructive references back into their source file (same audio, same WAV cache, same BPM/key) and preserve the clip's warp defaults, grouped underneath the source they came from with a disclosure chevron whose tooltip is **Show saved clips** or **Hide saved clips**. Dragging a saved clip tile onto a track creates a **linked timeline clip**: it stores the saved clip's library id, shows a small chain badge in its title strip and is blocked from edge-resize on the timeline. The Clip Editor's **Apply trim** propagates the new window to every linked timeline instance atomically (collision-checked per track). **Library ▸ Unlink from Library** rebinds the instance to the underlying source item, preserving its current window. Saved clip removal silently unlinks every dependent timeline clip first — the audio plays on as an independent clip referencing the underlying source file. The Clip Editor's **Save Selection to Library** is the second producer of saved clips.
-- **Tile images:** library tiles can show embedded cover art or a fallback icon; this is toggleable via the persisted `uiStore.showLibraryTileImages` preference. The fallback is styled **per kind** when no cover shows (an original source: sky music-note on a sky tint; a stem: teal layers icon on a teal tint; a saved sample: indigo bars icon on an indigo tint), plus the persistent stem / sample corner badge. A tile's right-click menu manages its cover art: **Update Image…** (pick a new image, copied into the project's `covers/` dir as a per-item `coverArtOverride` shown on that tile only), **Remove Image** / **Restore Image** (a per-item `coverArtHidden` display flag that suppresses the cover without deleting the shared media-store image). Both are per-item, persisted in the project, and never mutate the GUID-keyed shared media store. List view is deferred to Phase 8.
-- **Inline rename:** single-click the name on any library tile (or pick **Rename…** from the right-click menu) edits it inline. Saved clips inherit a sensible default name from their source + offset.
+- **Saved clips:** use **Library ▸ Save Clip to Library** on the timeline or
+  **Save Selection to Library** in preview. Saved clips appear under their
+  source and reuse its audio. Dragging one to a track creates a linked
+  instance. See [Clip Editor](#714-clip-editor-window) for linked edits.
+- **Tile images:** `uiStore.showLibraryTileImages` controls cover art and
+  fallback icons. **Update Image…** copies a per-item override to `covers/`.
+  **Remove Image** and **Restore Image** toggle `coverArtHidden` without
+  deleting the shared image.
+- **Inline rename:** click the tile name or choose **Rename**.
 - **Vertical scroll:** Library tiles scroll within the panel.
-- **Future Library browsing:** sorting by name, BPM, duration or date added.
-- **Library item information dialog:** pick **Show information** from a library tile's right-click context menu (double-clicking the tile opens the Clip Editor instead) → opens a non-blocking dialog with file path, decoded cache path, sample rate, channel count, duration, detected BPM / key, embedded metadata (artist / title / cover art), the item type (source / stem / sample / clip), provenance labels (**Separated from** for stems, **Saved from** for samples, **Source** for clips / other items), and a list of every track on the timeline where this file is currently placed.
-- Rendered in Vue (panel) + Pixi (waveform thumbnails); no Pixi for the list cards.
+- **Show Information** lists file details, metadata, source and tracks using
+  the item. See the [Library panel](developer-guide.md#library-panel).
+- **Proposed:** list view and sorting by name, BPM, duration or date added.
 
 ### 7.13 Project Save / Load
 
@@ -2312,10 +2316,10 @@ state. The theme and panel sizes stay in `preferences.json`, not the project.
 
 ### 7.14 Clip Editor Window
 
-Implemented. Opens from any library tile via double-click or right-click
-→ **Open in editor…**. Wired up via a backend **preview voice** that
-sits in its own branch of `AudioEngine.topMixer`, independent of the
-project transport.
+Double-click a Library tile or a timeline clip. The Library menu offers
+**Preview** for a source, stem or sample and **Open in Editor** for a saved
+clip. The timeline menu uses **Open ▸ Clip Editor**. A separate preview
+voice in `AudioEngine.topMixer` plays independently of the project transport.
 
 - Full-source waveform at the renderer's px-per-second scale for
   source, stem, and sample items, zoomed-to-fit for library clip items. Adaptive
@@ -2384,18 +2388,16 @@ project transport.
   a single summary waveform or stacked left / right lanes for stereo
   sources, matching the timeline.
 - **Save Selection to Library** writes a new saved clip entry to the library.
-- **Apply trim** (saved clips only) updates the saved clip's
-  `derivedFrom` window in place AND propagates the new window to
-  every linked timeline clip atomically. The push is collision-
-  checked against each linked clip's track — refused with a toast
-  naming the offending track(s) if the new range would clash with a
-  neighbour, leaving the user to resolve (or unlink) before retrying.
+- **Save** updates an unlinked timeline clip on its own. For a saved clip
+  or a linked instance, it updates the saved clip and all linked copies
+  together. If the new window would collide with another clip, nothing
+  changes. Resolve the conflict or unlink the clip before trying again.
 - Linked-clip model: clips dropped from a saved clip tile remember
   the link via `clip.libraryItemId === savedClipItemId`. Linked
   clips show a chain badge on the timeline title strip and are
   blocked from edge-resize (`hitTestTrimEdge` skips linked clips)
   so an in-place trim can't desync a sibling. Right-
-  click ▸ **Unlink from library** rebinds the instance to the
+  click ▸ **Library ▸ Unlink from Library** rebinds the instance to the
   underlying source item — the trim window is preserved exactly
   by the rebind — so the user can freely resize a single instance.
   Saved clips can also be removed from the library while still in
@@ -3482,8 +3484,8 @@ playable at every point):
   fixed test projects under the five conditions in §7.9.6.
 - [x] **2. Bridge protocol no-op compatibility layer.** _(Landed
   incrementally alongside steps 3 / 6 rather than as one commit; the
-  `TRACK_SET_PAN` envelope landed with step 9 and `TRACK_SET_MUTE_SOLO`
-  uses the existing `TRACK_MUTE` / `TRACK_SOLO` envelopes.)_
+  `TRACK_SET_PAN` envelope landed with step 9. Mute and solo use the
+  existing `TRACK_MUTE` and `TRACK_SOLO` envelopes.)_
   Extend
   `ProjectStateClipSchema` (`fadeInMs`, `fadeOutMs`, breakpoints)
   and `ProjectStateTrackSchema` (`toneBassDb`, `toneMidDb`,
@@ -3771,8 +3773,8 @@ playable at every point):
   history. The **Clip Editor Crop** workflow keeps a dialog-local
   undo stack so the user can experiment with crop windows without
   touching the project-level history; the change only lands in the
-  main undo stack when the user clicks **Apply trim** or **Save as
-  new**. Undo / redo themselves broadcast a `softReplace`-flagged
+  main undo stack on **Save** or **Save Selection to Library**.
+  Undo / redo themselves broadcast a `softReplace`-flagged
   `PROJECT_STATE` (replaces tracks / clips / markers / library
   wholesale without rotating projectId, marking clean, or clearing
   clipboard / selection) plus an explicit `PROJECT_DIRTY` so the
@@ -3988,15 +3990,13 @@ Three independent design critiques converged on the following constraints.
 
 ### 11.1 Transitions & blending — *crossfade engine shipped; FX-based recipes remain*
 
-**Transition Zones** let the user drag one clip's edge over its neighbour to
-create a bounded transition object that blends the two clips across their
-overlap. Built-in recipes only at first: **Smooth blend**, **Bass swap**,
-**Filter fade**, **Delay out**, **Fade out/in**, built on the existing per-clip
-Volume Shape + per-track Tone EQ + shared Delay. Custom curves are a later
-disclosure; a user-saved **preset browser is explicitly deferred** until the
-recipe set proves stable.
+Drag one clip's edge over its neighbour to create a **Transition Zone**.
+The [available recipes](../frontend/src/renderer/src/lib/transitions/transitionRecipes.ts)
+are **Smooth blend** (equal power) and **Fade out / in** (linear).
+**Bass swap**, **Filter fade** and **Delay out** are proposals, not menu
+options. Custom curves and a preset browser are deferred.
 
-**Architecture (validated across opus-4.8 + gpt-5.5 + gpt-5.3-codex).** A
+**Architecture.** A
 transition is the single source of truth; its overlap REGION is derived from the
 two clips' timeline geometry (never stored) so it cannot drift. The crossfade is
 a **dedicated per-clip edge-fade gain stage** that *multiplies* with the user's
@@ -4040,11 +4040,11 @@ Implementation increments (foundations first; each keeps build + tests green):
   creates a transition (single-adjacent-neighbour only); PixiJS crossfade-region
   rendering from transition state; remove-crossfade context-menu actions; Vitest.
 - [x] **E — Second recipe + selection UI.** A second gain-law recipe, **Fade
-  out/in** (`linear`), now reaches the audio thread: the recipe kind threads
+  out / in** (`linear`), now reaches the audio thread: the recipe kind threads
   through `ProjectState` → `ClipEdgeFade` → `AudioEngine::setClipEdgeFade` →
   `EdgeFadeSnapshot` as a per-leg `EdgeFadeCurve` (`equalPower` | `linear`), so a
-  clip sandwiched between two differently-recipe'd transitions composes the right
-  law on each edge. Live and offline (`MixdownGraph`) paths share the curve. The
+  clip between two transitions can use a different curve on each edge.
+  Live and offline (`MixdownGraph`) paths share the curve. The
   timeline context menu lists one row per recipe (per transition side, current
   marked with a check) dispatching `setTransitionRecipe`. Custom-harness +
   Vitest coverage for the linear law, recipe→curve derivation, and the menu.
@@ -4070,9 +4070,10 @@ Implementation increments (foundations first; each keeps build + tests green):
   (`LIBRARY_ITEM_SET_MANUAL_TEMPO` for the tempo, `CLIP_SET_BEAT_OFFSET` for a
   timeline clip's own phase), and a guarded detector phase-correction step.
   Deliberately **not** full variable-tempo maps, per-beat warp markers, or time
-  signatures. Spacing has a single authority — the source's `bpm`, which the rigid
-  project grid follows — while phase is per clip, so correcting one clip cannot move
-  the markers on its siblings.
+  signatures. The project BPM sets the timeline grid. The resolved source
+  BPM and warp ratio determine the spacing of a clip's beats. **Edit BPM**
+  corrects the source without changing the project tempo. Sliding a clip's
+  grid changes only its own phase. See [§7.4](#74-beat--key-detection).
 
 ### 11.4 Export Mixdown ending fade — *implemented*
 

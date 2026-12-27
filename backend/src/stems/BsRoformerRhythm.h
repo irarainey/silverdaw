@@ -1,13 +1,12 @@
 #pragma once
 
-// 4-stem BS-Roformer rhythm separator ("Rhythm Pack"). Wraps the ONNX neural
+// BS-Roformer rhythm separator ("Rhythm Pack"). Wraps the ONNX neural
 // core with the host-side STFT/iSTFT engine (BsRoformerSpectral) and a
 // track-level chunk driver (~8 s windows, preset-dependent Hann overlap-add).
 // Runs the model once and returns the DRUMS and BASS stems at
 // the SAME level as the input mixture, so the hybrid separator can keep
-// `other = mix - (vocals + drums + bass)` mixture-consistent. The model's own
-// vocals/other outputs are discarded (vocals come from the dedicated vocal pack;
-// other is the residual).
+// `other = mix - (vocals + drums + bass)` mixture-consistent. The original
+// four-stem export also returns two unused outputs.
 //
 // Compiled only when SILVERDAW_ENABLE_STEM_SEPARATION is on (it needs ONNX
 // Runtime); the hybrid path falls back to the htdemucs drums/bass specialists

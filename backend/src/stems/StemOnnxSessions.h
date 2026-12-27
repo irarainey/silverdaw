@@ -59,6 +59,7 @@ public:
     }
     void keepWarm();
     void prepareFirst(const StemModelPass& pass, size_t tensorCount);
+    std::vector<int64_t> outputShape(const StemModelPass& pass, size_t tensorCount);
     void releasePreloaded(const juce::File& vocal = {}, const juce::File& rhythm = {}) noexcept;
     void invalidate(const juce::String& kind) noexcept;
 

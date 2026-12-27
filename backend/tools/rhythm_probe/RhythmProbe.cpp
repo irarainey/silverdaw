@@ -1,4 +1,4 @@
-// Dev probe for the 4-stem BS-RoFormer rhythm pack (not shipped, not a CTest
+// Dev probe for either BS-RoFormer rhythm export (not shipped, not a CTest
 // test). Runs BsRoformerRhythm against Silverdaw's actual linked ONNX Runtime so
 // we can confirm the full C++ runner (chunk driver, stem indexing, overlap-add)
 // separates drums + bass on the real runtime, matching the Python reference.
