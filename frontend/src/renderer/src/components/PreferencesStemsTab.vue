@@ -17,7 +17,6 @@ const paceIndex = computed({
   get: () => paces.indexOf(gpuPace.value),
   set: (index: number) => { gpuPace.value = paces[index] ?? 'full' }
 })
-const preloadModels = defineModel<boolean>('preloadModels', { required: true })
 const useBackupModel = defineModel<boolean>('useBackupModel', { required: true })
 const enhanceVocals = defineModel<boolean>('enhanceVocals', { required: true })
 const vocalEnhanceStrength = defineModel<StemEnhanceStrength>('vocalEnhanceStrength', {
@@ -205,22 +204,6 @@ onMounted(refresh)
           {{ error }}
         </p>
       </div>
-
-      <label class="mt-4 flex cursor-pointer items-start gap-3">
-        <input
-          v-model="preloadModels"
-          type="checkbox"
-          class="mt-0.5 h-4 w-4 cursor-pointer accent-sky-500"
-        >
-        <span class="flex-1">
-          <span class="block font-medium text-zinc-200">
-            Preload models when choosing stems
-          </span>
-          <span class="mt-0.5 block text-zinc-500">
-            Start faster by using more memory while you choose stems.
-          </span>
-        </span>
-      </label>
 
       <label class="mt-4 flex cursor-pointer items-start gap-3">
         <input

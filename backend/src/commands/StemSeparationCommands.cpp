@@ -131,6 +131,7 @@ void handleStemPreload(const juce::var& payload, StemSeparator& separator, juce:
     };
     const bool hasPacks = payload.hasProperty("roformerModelPath") || payload.hasProperty("rhythmModelPath");
     if (hasPacks == payload.hasProperty("modelDir") ||
+        (payload.hasProperty("stems") && (hasPacks || !parseSelectedStems(payload, request.stems))) ||
         !readPath("roformerModelPath", request.roformerModelFile, false) ||
         !readPath("rhythmModelPath", request.rhythmModelFile, false) ||
         !readPath("modelDir", request.modelDir, true))

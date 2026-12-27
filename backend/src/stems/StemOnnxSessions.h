@@ -51,7 +51,6 @@ public:
     StemChunkTimings& progressTimings() noexcept { return timings; }
     void finishPass(const StemModelPass& pass, const RoformerPerformance& performance);
     bool preload(const StemModelPass& pass, size_t tensorCount);
-    void preloadRhythm(const juce::String& jobId, const juce::File& file, const StemCancelFn& cancel);
     void stageRhythm(const juce::String& jobId, const juce::File& file);
     bool canOverlapSpectralWork() const
     {

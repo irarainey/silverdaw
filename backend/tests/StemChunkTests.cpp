@@ -22,7 +22,7 @@ namespace
 class PreloadProbe final : public StemSeparator
 {
   public:
-    juce::WaitableEvent started, resume, released, staged;
+    juce::WaitableEvent started, resume, released, updated;
     juce::File stagedFile;
     juce::File loaded;
     bool stopped = false;
@@ -33,6 +33,12 @@ class PreloadProbe final : public StemSeparator
 
     int preloadModels(const StemSeparationRequest& request, const StemPreloadStopFn& stop) override
     {
+        if (loaded != juce::File() && loaded == request.roformerModelFile)
+        {
+            stagedFile = request.rhythmModelFile;
+            updated.signal();
+            return 1;
+        }
         ++calls;
         loaded = request.roformerModelFile;
         pace = request.gpuPace;
@@ -49,12 +55,6 @@ class PreloadProbe final : public StemSeparator
         if (loaded == juce::File()) return;
         loaded = {};
         released.signal();
-    }
-
-    void stageRhythm(const juce::String&, const juce::File& file, const StemCancelFn&) override
-    {
-        stagedFile = file;
-        staged.signal();
     }
 
     StemSeparationResult separate(const StemSeparationRequest&, const StemProgressFn&, const StemReadyFn&,
@@ -114,10 +114,18 @@ void testStemRhythmStaging()
     require(probe.started.wait(5000), "begin loading vocals");
     request.rhythmModelFile = dir.getChildFile("rhythm.onnx");
     probe.preloadAsync(request, pool);
-    require(!probe.staged.wait(0), "an added rhythm pass must not compete with vocal loading");
+    require(!probe.updated.wait(0), "an added rhythm pass must not compete with vocal loading");
     probe.resume.signal();
-    require(probe.staged.wait(5000) && probe.stagedFile == request.rhythmModelFile,
-            "stage the rhythm graph when the first model is ready");
+    require(probe.updated.wait(5000) && probe.stagedFile == request.rhythmModelFile,
+            "request rhythm when the first model is ready");
+    const auto rhythm = request.rhythmModelFile;
+    request.rhythmModelFile = juce::File();
+    probe.preloadAsync(request, pool);
+    require(probe.updated.wait(5000) && probe.stagedFile == juce::File() && !probe.released.wait(0),
+            "dropping rhythm must keep the vocal pass");
+    request.rhythmModelFile = rhythm;
+    probe.preloadAsync(request, pool);
+    require(probe.updated.wait(5000) && probe.stagedFile == rhythm, "reselecting rhythm warms it again");
     request.stems = {"bass"};
     probe.claimPreload(request);
     const auto preload = probe.acquirePreload();
@@ -459,6 +467,16 @@ void testStemSessionInvalidation()
     sessions.invalidate("vocalPack");
     warm();
     require(loads == 3, "explicit removal evicts matching sessions even at the same path");
+
+    const auto rhythm = file.getSiblingFile("rhythm.onnx");
+    require(file.copyFileTo(rhythm), "seed a second session");
+    const auto warmRhythm = [&] { sessions.preload({"picker", "rhythm", rhythm, 0, {}, count, true}, 1); };
+    warmRhythm();
+    sessions.releasePreloaded(file);
+    warm();
+    require(loads == 4, "keeping vocals while clearing rhythm reuses the original vocal session");
+    warmRhythm();
+    require(loads == 5, "reselecting rhythm needs a new session");
 }
 
 void testVocalGraphConversion()

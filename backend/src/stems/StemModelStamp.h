@@ -17,6 +17,7 @@ struct StemModelStamp
     Stamp graph, weights;
 
     StemModelStamp() = default;
+    juce::int64 graphBytes() const { return std::get<1>(graph); }
     StemModelStamp(const juce::File& path, bool external) : file(path), graph(stemFileStamp(path))
     {
         if (external) weights = stemFileStamp(path.getSiblingFile(path.getFileName() + ".data"));

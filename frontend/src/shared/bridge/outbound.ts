@@ -1060,7 +1060,8 @@ export type StemModelKind = 'vocalPack' | 'rhythmPack' | 'htdemucs'
 
 /** Installed models only. No source, output directory or inference is needed while picking stems. */
 export type StemPreloadPayload = Pick<StemSeparatePayload,
-  'jobId' | 'roformerModelPath' | 'rhythmModelPath' | 'useGpu' | 'gpuProvider' | 'gpuPace'> & { modelDir?: string }
+  'jobId' | 'roformerModelPath' | 'rhythmModelPath' | 'useGpu' | 'gpuProvider' | 'gpuPace'> &
+  Partial<Pick<StemSeparatePayload, 'modelDir' | 'stems'>>
 
 export interface StemSeparatePayload {
   jobId: string

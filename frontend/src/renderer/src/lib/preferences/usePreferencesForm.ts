@@ -81,7 +81,6 @@ export interface PreferencesForm {
   autosaveIntervalSeconds: Ref<number>
   stemMethod: Ref<StemMethod>
   gpuPace: Ref<StemGpuPace>
-  preloadModels: Ref<boolean>
   useBackupModel: Ref<boolean>
   enhanceVocals: Ref<boolean>
   vocalEnhanceStrength: Ref<VocalEnhanceStrength>
@@ -291,7 +290,6 @@ export function usePreferencesForm(): PreferencesForm {
   const autosaveIntervalSeconds = ref(30)
   const stemMethod = ref<StemMethod>('cpu')
   const gpuPace = ref<StemGpuPace>('full')
-  const preloadModels = ref(true)
   const useBackupModel = ref(false)
   const enhanceVocals = ref(false)
   const vocalEnhanceStrength = ref<VocalEnhanceStrength>('medium')
@@ -324,7 +322,6 @@ export function usePreferencesForm(): PreferencesForm {
   const initialStemMethod = ref<StemMethod>('cpu')
   const initialGpuPace = ref<StemGpuPace>('full')
   useStemProviderFallback(initialStemMethod, stemMethod)
-  const initialPreloadModels = ref(true)
   const initialUseBackupModel = ref(false)
   const initialEnhanceVocals = ref(false)
   const initialVocalEnhanceStrength = ref<VocalEnhanceStrength>('medium')
@@ -358,7 +355,6 @@ export function usePreferencesForm(): PreferencesForm {
       autosaveIntervalSeconds.value !== initialAutosaveSeconds.value ||
       stemMethod.value !== initialStemMethod.value ||
       gpuPace.value !== initialGpuPace.value ||
-      preloadModels.value !== initialPreloadModels.value ||
       useBackupModel.value !== initialUseBackupModel.value ||
       enhanceVocals.value !== initialEnhanceVocals.value ||
       vocalEnhanceStrength.value !== initialVocalEnhanceStrength.value ||
@@ -388,7 +384,6 @@ export function usePreferencesForm(): PreferencesForm {
       .then((stemPrefs) => {
         stemMethod.value = stemPrefs.useGpu ? stemPrefs.gpuProvider : 'cpu'
         gpuPace.value = stemPrefs.gpuPace
-        preloadModels.value = stemPrefs.preloadModels
         useBackupModel.value = stemPrefs.useBackupModel
         enhanceVocals.value = stemPrefs.enhanceVocals
         vocalEnhanceStrength.value = stemPrefs.vocalEnhanceStrength
@@ -411,7 +406,6 @@ export function usePreferencesForm(): PreferencesForm {
         )
         stemMethod.value = 'cpu'
         gpuPace.value = 'full'
-        preloadModels.value = true
         useBackupModel.value = false
         enhanceVocals.value = false
         vocalEnhanceStrength.value = 'medium'
@@ -519,7 +513,6 @@ export function usePreferencesForm(): PreferencesForm {
     initialAutosaveSeconds.value = autosaveIntervalSeconds.value
     initialStemMethod.value = stemMethod.value
     initialGpuPace.value = gpuPace.value
-    initialPreloadModels.value = preloadModels.value
     initialUseBackupModel.value = useBackupModel.value
     initialEnhanceVocals.value = enhanceVocals.value
     initialVocalEnhanceStrength.value = vocalEnhanceStrength.value
@@ -716,9 +709,6 @@ export function usePreferencesForm(): PreferencesForm {
       if (method !== 'cpu') stemPatch.gpuProvider = method
     }
     if (gpuPace.value !== initialGpuPace.value) stemPatch.gpuPace = gpuPace.value
-    if (preloadModels.value !== initialPreloadModels.value) {
-      stemPatch.preloadModels = preloadModels.value
-    }
     if (useBackupModel.value !== initialUseBackupModel.value) {
       stemPatch.useBackupModel = useBackupModel.value
     }
@@ -799,7 +789,6 @@ export function usePreferencesForm(): PreferencesForm {
     autosaveIntervalSeconds,
     stemMethod,
     gpuPace,
-    preloadModels,
     useBackupModel,
     enhanceVocals,
     vocalEnhanceStrength,

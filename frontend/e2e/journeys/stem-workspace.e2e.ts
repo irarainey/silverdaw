@@ -15,7 +15,7 @@ test('a blocked stem workspace is isolated and a later write failure stays visib
   await writeFile(blocked, 'untouched')
   const { page, electronApp } = await launchApp({
     tempDir,
-    preferences: { toasts: { enabled: false }, stems: { preloadModels: false } }
+    preferences: { toasts: { enabled: false } }
   })
   await startNewProject(page)
   const fileName = 'workspace-test.wav'

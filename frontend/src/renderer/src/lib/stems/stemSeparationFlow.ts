@@ -144,19 +144,19 @@ function openPicker(target: StemSeparationTarget): void {
     dereverbStrength: 'medium'
   }
   logSelection('open')
-  startPickerPreload()
+  updatePickerPreload()
 }
 
-function startPickerPreload(): void {
+function updatePickerPreload(): void {
   const picker = selection.value
   if (!picker || !stemModelsReady.value) return
   preload ??= startStemPreload(picker.jobId)
-  preload.selectRhythm(picker.selected.drums || picker.selected.bass)
+  preload.select(ALL_STEMS.filter(stem => picker.selected[stem]))
 }
 
 watch(stemModelsReady, ready => {
   if (!selection.value) return
-  if (ready) startPickerPreload()
+  if (ready) updatePickerPreload()
   else releasePickerPreload()
 })
 
@@ -237,7 +237,7 @@ export function toggleStemSelection(stem: StemName): void {
     selected: { ...selection.value.selected, [stem]: !selection.value.selected[stem] }
   }
   logSelection('toggle')
-  startPickerPreload()
+  updatePickerPreload()
 }
 
 /** Set the quality preset in the picker and persist it as the new default so the
@@ -392,7 +392,7 @@ let pendingSources: ReadonlyArray<{
   readonly presentBytes: number
 }> = []
 
-/** Use the same backup preference as Start, even when preloading is off. */
+/** Check for the upgrade before the first selection, using the same preferences as Start. */
 export async function checkRhythmUpgrade(): Promise<StemModelState | undefined> {
   try {
     const prefs = await preload?.prefs

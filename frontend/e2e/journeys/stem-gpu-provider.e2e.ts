@@ -149,7 +149,7 @@ async function openGpuStemPicker(silverdaw: SilverdawApp, amd = false) {
   await expect(pace).toHaveAttribute('aria-valuetext', 'Full')
   await pace.press('ArrowLeft')
   await expect(pace).toHaveAttribute('aria-valuetext', 'Moderate')
-  await dialog.getByRole('checkbox', { name: /Preload models/ }).uncheck()
+  await expect(dialog.getByRole('checkbox', { name: /load(?:ing)? models/i })).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toBeHidden()
   const status = page.getByRole('contentinfo').getByRole('status')
@@ -163,6 +163,7 @@ async function openGpuStemPicker(silverdaw: SilverdawApp, amd = false) {
   const picker = page.getByRole('dialog', { name: 'Separate Stems' })
   const badge = `Configured for GPU · ${method}`
   await expect(picker.getByRole('status').filter({ hasText: badge })).toBeVisible()
+  await stubVocalPack(electronApp)
   await picker.getByRole('checkbox', { name: 'Vocals', exact: true }).check()
   const start = picker.getByRole('button', { name: 'Start' })
   await expect(start).toBeEnabled()
@@ -192,7 +193,6 @@ test('Stem dialogs show the configured GPU method while checking and downloading
 
 test('AMD HIP stays active through the rhythm pass', async ({ silverdaw }) => {
   const { start, progress } = await openGpuStemPicker(silverdaw, true)
-  await stubVocalPack(silverdaw.electronApp)
   const report = await stubStemProgress(silverdaw.page)
   await start.click()
   const pill = progress.locator('.dialog-header').getByRole('status')

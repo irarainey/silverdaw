@@ -275,7 +275,6 @@ export interface StemPrefsDto {
   useGpu: boolean
   gpuProvider: StemGpuPreference
   gpuPace: StemGpuPace
-  preloadModels: boolean
   quality: StemQuality
   useBackupModel: boolean
   enhanceVocals: boolean

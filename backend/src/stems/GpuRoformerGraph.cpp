@@ -34,7 +34,7 @@ struct Export
 constexpr Export vocalExport{"vocal", 5'308'300, "dde2bfe8f85d2c12efa24ce4d45cc13e8709b8a72e277a93f130d496d948e918"};
 constexpr Export originalRhythm{"rhythm", 269'457'840,
                                 "4bac38e42c085b5d69964e2b7ff161318a1315122c10b025c718b20e94d85d6b"};
-constexpr Export compactRhythm{"rhythm", 170'385'471,
+constexpr Export compactRhythm{"rhythm", compactRhythmBytes,
                                "3520c3ed27174bfdc63f527cb15d0a9cd9b881a1ed38bbaddc2620ddfa24f98d"};
 
 const Export& graphExport(RoformerPack pack, const juce::File& file)

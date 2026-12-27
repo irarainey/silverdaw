@@ -8,6 +8,7 @@
 namespace silverdaw::stems
 {
 class GpuGraphCache;
+inline constexpr int compactRhythmBytes = 170'385'471;
 enum class RoformerPack
 {
     Vocals,

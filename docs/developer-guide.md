@@ -3068,19 +3068,23 @@ leftovers from earlier builds. No current method uses them.
 
 ### Model preloading
 
-**Preferences ▸ Stems ▸ Preload models when choosing stems** is on by default
-(`stems.preloadModels`). Opening the picker sends `STEM_PRELOAD` for installed
-packs only, or for the vocal specialist when the backup is forced. A worker
-creates ONNX sessions without running inference. GPU preloading starts with
-vocals when available. Selecting drums or bass extends the same request.
-With both packs installed and **GPU pace** set to **Full**, Intel and NVIDIA
-Windows ML providers can load the rhythm session while vocals are resident.
-The worker checks for at least 8 GiB each of free RAM and commit and 4 GiB of GPU
-budget before and after loading. When a second session isn't safe, or for
-DirectML and AMD HIP, the worker can stage just the rhythm graph in
-system memory instead. With only the rhythm pack installed, selecting drums
-or bass starts its session load.
-CPU preloading can still load both installed packs.
+Opening the picker checks for a rhythm update but doesn't load models.
+Selecting a stem sends `STEM_PRELOAD` for the installed models it uses.
+Vocals needs only the vocal pack. Drums and Bass share the rhythm pack and
+use the vocal pack first if installed. For Other alone or a forced backup,
+the picker sends `modelDir` and the first selected specialist in `stems`.
+The worker creates ONNX sessions without running inference. Changing the
+selection keeps shared sessions and releases unused speculative loads.
+Clearing the selection sends `STEM_PRELOAD_CANCEL`.
+
+The CPU can preload both packs. At **Full** GPU pace, Intel and NVIDIA
+Windows ML providers can load the rhythm session alongside vocals. AMD HIP
+can do this with the smaller two-output rhythm model. The worker checks
+for at least 8 GiB each of free RAM and commit and 4 GiB of GPU budget
+before and after loading, and again during inference. If the budget is
+unknown or too low, or the provider is DirectML, it can prepare just the
+rhythm graph in system memory instead. Moderate and Gentle load one GPU
+session at a time.
 
 The engine reuses verified graph rewrites in memory by provider, pack and
 file identity. Staging requires at least 2 GiB each of available RAM and
@@ -3094,7 +3098,7 @@ resample the source window while waiting for the first session.
 The job reuses matching sessions and loads any remaining models when it
 needs them. An in-flight load that the job doesn't need gets a cancellation
 request. Closing the picker or opening a download prompt sends
-`STEM_PRELOAD_CANCEL`. Turning off preloading defers loading until **Start**.
+`STEM_PRELOAD_CANCEL`.
 
 Removing or locating a model sends `STEM_MODEL_INVALIDATE` for that pack.
 The worker checks file identity, size and modification time at preload and
@@ -3261,9 +3265,10 @@ When Windows ranks a Radeon GPU first, Silverdaw recommends **AMD HIP**
 if the catalogue offers the AMD GPU provider, otherwise **DirectML**.
 `amd-hip` selects `AMDGPUExecutionProvider` with `profile=hip` for all
 passes, including rhythm-only jobs and backup models. This avoids automatic
-MIGraphX compilation. Each model must have GPU node assignments. The engine
-loads one HIP session at a time and can prepare the rhythm graph while
-vocals run. No card-specific export or compiled model cache is required.
+MIGraphX compilation. Each model must have GPU node assignments. HIP
+[preloading](#model-preloading) follows the memory budget and releases
+each session after its pass. No card-specific export or compiled model
+cache is required.
 See the [Radeon 8060S measurements](stem-separation-baseline.md#amd-hip-benchmarks-on-the-radeon-8060s).
 
 The MSVC GPU build prefers a compatible x64 Windows App Runtime 2 installed
@@ -5022,7 +5027,7 @@ The sidebar has eight tabs:
   preference (`scratch.crossfaderCutKey`, values `KeyZ` / `KeyM`) that is never
   sent to the backend; an unrecognised persisted value falls back to `KeyZ`.
 - **Stems** — [model downloads, location and removal](#stem-separation),
-  preloading, forced backup, per-stem cleanup and optional GPU acceleration.
+  forced backup, per-stem cleanup and optional GPU acceleration.
 - **Developer** — diagnostic logging, log folder, DevTools access, MIDI Monitor
   and **Clear Caches…**.
 
@@ -5215,7 +5220,6 @@ Persisted fields:
   `auto`, `WebGpuExecutionProvider`, `AMDGPUExecutionProvider` and
   `amd-directx` map to `directml` without changing `useGpu`),
   `stems.gpuPace` (`full` by default, `moderate` or `gentle`),
-  `stems.preloadModels` (load installed models in the picker, default on),
   `stems.quality` (last preset, initially Balanced),
   `stems.useBackupModel` (force the htdemucs backup for every stem,
   default off), and the per-stem cleanup toggles + strengths (`enhanceVocals` /

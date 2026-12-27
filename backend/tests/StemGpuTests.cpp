@@ -249,9 +249,13 @@ void testAmdHipPasses()
     require(!hip.roformerRewrite(stems::RoformerPack::Vocals) &&
                 hip.roformerRewrite(stems::RoformerPack::Rhythm) == stems::RoformerGpu::Hip,
             "run the original vocal model and the adapted rhythm graph on HIP");
-    require(hip.releaseAfterPass() && !hip.canPreloadRhythm(), "keep one HIP session even on discrete GPUs");
+    require(hip.releaseAfterPass() && !hip.canPreloadRhythm() && !hip.canPreloadRhythm(269'457'840),
+            "unknown or original rhythm models use one HIP session at a time");
+    require(hip.canPreloadRhythm(stems::compactRhythmBytes), "allow compact rhythm beside vocals on HIP");
     hip.unifiedMemory = true;
     require(!stems::canKeepWarm(hip, StemGpuPace::Full), "never park HIP on shared-memory GPUs");
+    hip.memoryHeadroom = [] { return StemGpuHeadroom{16000, 16000, 3000}; };
+    require(!hip.canPreloadRhythm(stems::compactRhythmBytes), "low GPU headroom still defers compact rhythm");
 
     StemOnnxProvider direct;
     direct.usesGpu = true;
@@ -411,7 +415,7 @@ void addStemGpuTests(std::vector<TestCase>& tests)
 #ifdef SILVERDAW_WINDOWS_ML
     tests.push_back({"stem Windows ML device loss blocks GPU retries", testVendorDeviceLoss});
     tests.push_back({"stem Windows ML chunk recovery uses the original CPU model", testVendorChunkRecovery});
-    tests.push_back({"stem AMD HIP handles both RoFormer packs one at a time", testAmdHipPasses});
+    tests.push_back({"stem AMD HIP checks the rhythm export and memory before dual preload", testAmdHipPasses});
     tests.push_back({"stem TensorRT vocal graph preserves FastGelu without a plugin", testTensorRtVocalGraph});
     tests.push_back({"stem Windows ML downloads finish and cancel independently", testParallelProviderDownloads});
     tests.push_back({"stem Windows ML selects an installed GPU provider before offering downloads", testWindowsMLProviderSelection});

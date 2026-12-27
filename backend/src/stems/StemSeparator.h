@@ -108,6 +108,7 @@ struct StemSeparationRequest
     {
         return stems.empty() || std::find(stems.begin(), stems.end(), juce::String(stem)) != stems.end();
     }
+    juce::String firstStem() const { return stems.empty() ? juce::String("vocals") : stems.front(); }
     bool requestsRhythmPack() const
     {
         return rhythmModelFile != juce::File() && (selects("drums") || selects("bass"));
@@ -196,7 +197,7 @@ using StemProgressFn = std::function<void(const StemProgress&)>;
 using StemReadyFn = std::function<void(const StemResultFile& stem)>;
 // Polled at safe points so a long separation can bail promptly on cancel.
 using StemCancelFn = std::function<bool()>;
-enum class StemPreloadModel { Next, Vocals, Rhythm, BackupVocals };
+enum class StemPreloadModel { Next, Vocals, Rhythm, Backup };
 using StemPreloadStopFn = std::function<bool(StemPreloadModel)>;
 
 // Thrown by `separate` on any failure; the engine maps it to STEM_FAILED.
@@ -254,17 +255,19 @@ class StemSeparator
   protected:
     std::atomic<StemPreloadModel> loadingModel{StemPreloadModel::Next};
     virtual int preloadModels(const StemSeparationRequest& /*request*/, const StemPreloadStopFn& /*stop*/) { return 0; }
-    virtual void stageRhythm(const juce::String& /*jobId*/, const juce::File& /*file*/, const StemCancelFn& /*cancel*/) {}
     virtual void releasePreloadedModels() noexcept {}
     virtual void invalidateModel(const juce::String& /*kind*/) noexcept {}
 
   private:
     std::unique_lock<std::timed_mutex> waitForPreload(const StemProgressFn& report, const StemCancelFn& shouldCancel);
-    juce::String pickerJobId;
+    void schedulePreload(juce::ThreadPool& pool);
+    void runPreloadWorker();
     struct PreloadSelection;
+    std::mutex selectionMutex;
     std::shared_ptr<PreloadSelection> pickerSelection;
     std::shared_ptr<PreloadSelection> claimedSelection;
-    std::atomic<unsigned> preloadGeneration{0};
+    bool preloadScheduled = false;
+    bool preloadPending = false;
     std::timed_mutex preloadMutex;
 };
 

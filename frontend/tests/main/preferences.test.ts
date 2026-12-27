@@ -156,11 +156,9 @@ describe('sanitiseStemPrefs', () => {
     expect(sanitiseStemPrefs({ quality: 'fast' }, gentle).gpuPace).toBe('gentle')
   })
 
-  it('enables preloading for older preferences and preserves an explicit opt-out', () => {
-    expect(sanitiseStemPrefs({ useGpu: true }, stemBase).preloadModels).toBe(true)
-    const disabled = sanitiseStemPrefs({ preloadModels: false }, stemBase)
-    expect(sanitiseStemPrefs({ quality: 'fast' }, disabled).preloadModels).toBe(false)
-    expect(sanitiseStemPrefs({ preloadModels: 'yes' }, disabled).preloadModels).toBe(false)
+  it('ignores the retired preload switch without resetting other stem settings', () => {
+    expect(sanitiseStemPrefs({ preloadModels: false, quality: 'fast' }, stemBase))
+      .toEqual({ ...stemBase, quality: 'fast' })
   })
 
   it('keeps the base for a non-object partial', () => {

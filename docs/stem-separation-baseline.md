@@ -1,7 +1,7 @@
 # Stem separation baseline
 
 Recorded 27 December 2026 on Windows 11 x64, Silverdaw 2.0.0 and ONNX Runtime
-1.28.3. These are single runs, not averages. The AMD DirectX results are
+1.28.3. Results are single runs unless noted. The AMD DirectX results are
 historical: the method was removed after the output comparison below.
 
 ## Machines
@@ -126,6 +126,37 @@ to `STEM_READY` (Fast, no preload or cleanup). Both passes routed to HIP:
 graph preparation took 0.15 s and session creation took 23.06 s. The WAVs
 scored 70.02 / 72.43 / 71.77 / 65.81 dB against CPU for vocals, drums, bass
 and Other respectively. Startup time can dominate short jobs.
+
+## Loading models on stem selection
+
+On the ASUS, a Release build separated all four stems from a 22-second
+stereo test signal at 44.1 kHz. The signal used a pulsed chord, not the
+music excerpt above. Runs used Fast, Full GPU pace, the published two-output
+rhythm model and no cleanup. Each run started a fresh app process.
+
+Intel OpenVINO results are medians of three runs per row. The first two
+rows compare the same five seconds in the picker. The last two compare
+loading only vocals with loading both models before Start. The app doesn't
+delay Start to finish loading. Times end at `STEM_READY`, before UI import.
+
+| Models loaded early | Selection to Start (s) | Start to ready (s) | Selection to ready (s) | Peak backend private memory (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| None | 5.00 | 18.41 | 23.41 | 7,275 |
+| Automatic, vocals still loading at Start | 5.00 | 14.75 | 19.77 | 7,211 |
+| Vocals only | 10.21 | 11.94 | 22.14 | 6,837 |
+| Vocals and rhythm | 10.20 | 8.95 | 19.09 | 7,169 |
+
+Both models were ready after about ten seconds. That saved about three
+seconds after Start compared with loading vocals alone, but waiting for
+both to load saved less than a second overall compared with starting
+after five seconds. Memory was sampled every 150 ms. In a separate run,
+clearing all selections reduced backend private memory from 6,833 MiB to
+1,661 MiB after ten seconds. These figures don't measure GPU memory.
+
+One CPU run took 99.63 s after Start without preloading and another took
+97.80 s with both models ready. Peak private memory was about 11.2 GiB
+in both cases. The four output WAVs had matching audio hashes across
+loading strategies on each provider. These runs didn't measure AMD HIP.
 
 ## Exceptions and diagnostics
 

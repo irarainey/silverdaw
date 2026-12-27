@@ -123,6 +123,10 @@ class OnnxStemSeparator : public StemSeparator
     int preloadModels(const StemSeparationRequest& request, const StemPreloadStopFn& stop) override
     {
         sessions.configure(request);
+        const auto backup = request.modelDir != juce::File();
+        const auto first = request.firstStem();
+        const auto firstFile = backup ? modelFileFor(request.modelDir, first.toRawUTF8()) : request.roformerModelFile;
+        sessions.releasePreloaded(firstFile, request.rhythmModelFile);
         int count = 0;
         const auto warm = [&](StemPreloadModel kind, const juce::String& model, const juce::File& file, size_t tensors)
         {
@@ -131,14 +135,16 @@ class OnnxStemSeparator : public StemSeparator
             loadingModel.store(kind);
             const juce::ScopeGuard reset{[&] { loadingModel.store(StemPreloadModel::Next); }};
             const StemCancelFn cancel = [&] { return stop(kind); };
-            if (sessions.preload({request.jobId, model, file, 0, cancel, {}, kind != StemPreloadModel::BackupVocals},
+            if (sessions.preload({request.jobId, model, file, 0, cancel, {}, kind != StemPreloadModel::Backup},
                                  tensors))
                 ++count;
+            else if (kind == StemPreloadModel::Rhythm && !cancel())
+                sessions.stageRhythm(request.jobId, file);
         };
-        if (request.modelDir != juce::File())
+        if (backup)
         {
             // The backup uses separate specialists. Don't load all four speculatively.
-            warm(StemPreloadModel::BackupVocals, "htdemucs-vocals", modelFileFor(request.modelDir, "vocals"), 1);
+            warm(StemPreloadModel::Backup, "htdemucs-" + first, firstFile, 1);
         }
         else
         {
@@ -150,10 +156,6 @@ class OnnxStemSeparator : public StemSeparator
 
     void releasePreloadedModels() noexcept override { sessions.releasePreloaded(); }
     void invalidateModel(const juce::String& kind) noexcept override { sessions.invalidate(kind); }
-    void stageRhythm(const juce::String& jobId, const juce::File& file, const StemCancelFn& cancel) override
-    {
-        sessions.preloadRhythm(jobId, file, cancel);
-    }
 
     StemSeparationResult separate(const StemSeparationRequest& request, const StemProgressFn& report,
                                   const StemReadyFn& onStemReady, const StemCancelFn& shouldCancel,
@@ -176,7 +178,7 @@ class OnnxStemSeparator : public StemSeparator
 
         // Which engine produces each stem. The optional RoFormer quality packs are
         // the primary engine when installed: vocals come from the vocal pack and
-        // drums/bass from the 4-stem rhythm pack. htdemucs is the BACKUP — used per
+        // drums/bass from the rhythm pack. htdemucs is the BACKUP — used per
         // stem only when that stem's pack is absent (or the renderer withheld it
         // because the user forced the backup model). `other` is the residual
         // mixture - (vocals + drums + bass) whenever all four stems are produced.
@@ -197,7 +199,10 @@ class OnnxStemSeparator : public StemSeparator
             vocalSessionFile = request.roformerModelFile;
         else if (isSelected("vocals"))
             vocalSessionFile = modelFileFor(request.modelDir, "vocals");
-        sessions.releasePreloaded(vocalSessionFile, useRhythmPack ? request.rhythmModelFile : juce::File());
+        const auto firstFile = !useRhythmPack && vocalSessionFile == juce::File()
+                                   ? modelFileFor(request.modelDir, request.firstStem().toRawUTF8())
+                                   : vocalSessionFile;
+        sessions.releasePreloaded(firstFile, useRhythmPack ? request.rhythmModelFile : juce::File());
         const bool allFourSelected = isSelected("vocals") && isSelected("drums") &&
                                      isSelected("bass") && isSelected("other");
 

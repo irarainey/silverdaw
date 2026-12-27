@@ -190,10 +190,15 @@ bool StemOnnxProvider::isAmdHip() const noexcept
 #endif
 }
 
-bool StemOnnxProvider::canPreloadRhythm() const
+bool StemOnnxProvider::canPreloadRhythm(juce::int64 rhythmBytes) const
 {
     if (!usesGpu) return true;
-    if (isDirectML() || isAmdHip() || !memoryHeadroom) return false;
+    if (isDirectML() || !memoryHeadroom) return false;
+#ifdef SILVERDAW_WINDOWS_ML
+    if (isAmdHip() && rhythmBytes != stems::compactRhythmBytes) return false;
+#else
+    juce::ignoreUnused(rhythmBytes);
+#endif
     // Leave room for the active model's workspace and the desktop, not just the weights.
     constexpr auto systemReserveMiB = 8ULL * 1024, gpuReserveMiB = 4ULL * 1024;
     const auto free = memoryHeadroom();

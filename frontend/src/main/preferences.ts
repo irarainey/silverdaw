@@ -67,7 +67,6 @@ export interface StemPrefs {
   useGpu: boolean
   gpuProvider: StemGpuPreference
   gpuPace: StemGpuPace
-  preloadModels: boolean
   quality: StemQuality
   // The MIT RoFormer quality packs (Vocal + Rhythm) are the primary separation
   // engine and are used automatically whenever they are installed. htdemucs is
@@ -336,7 +335,6 @@ export function buildDefaultPrefs(): Preferences {
       useGpu: false,
       gpuProvider: 'directml',
       gpuPace: 'full',
-      preloadModels: true,
       quality: 'balanced',
       useBackupModel: false,
       enhanceVocals: false,
@@ -432,7 +430,6 @@ export function sanitiseStemPrefs(partial: unknown, base: StemPrefs): StemPrefs 
     useGpu: boolOr(p.useGpu, base.useGpu),
     gpuProvider: retired ? 'directml' : StemGpuProviderSchema.safeParse(provider).data ?? base.gpuProvider,
     gpuPace: StemGpuPaceSchema.safeParse(p.gpuPace).data ?? base.gpuPace,
-    preloadModels: boolOr(p.preloadModels, base.preloadModels),
     quality: STEM_QUALITIES.includes(p.quality as StemQuality)
       ? (p.quality as StemQuality)
       : base.quality,

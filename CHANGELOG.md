@@ -25,7 +25,7 @@
   you clear it without removing the model.
 - In **Preferences ▸ Stems**, you can free up disk space by removing individual
   stem model downloads, including incomplete ones.
-- Silverdaw can load installed models while you choose which stems to separate.
+- Silverdaw starts loading installed models when you select a stem.
 - **Separate Stems** and **Preferences ▸ Stems** offer an optional update
   to the original drums and bass model.
 - **Preferences ▸ Developer** can clear Files caches and unused temporary

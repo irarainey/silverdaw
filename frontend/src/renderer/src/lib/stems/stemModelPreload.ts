@@ -1,7 +1,7 @@
 import { send as sendBridge } from '@/lib/bridgeService'
 import { log } from '@/lib/log'
 import { stemModelsReady, windowsMLPackage } from './stemProviderStatus'
-import type { StemPreloadPayload } from '@shared/bridge-protocol'
+import type { StemName, StemPreloadPayload } from '@shared/bridge-protocol'
 import type { StemPrefsDto } from '@shared/types'
 
 /** Resolve installed packs and the effective provider without starting a download. */
@@ -27,55 +27,61 @@ export async function resolveStemRuntime(prefs: StemPrefsDto) {
   }
 }
 
-/** Extend the same picker request when a rhythm pass becomes useful. */
+/** Keep a single picker job in sync with the models its current selection needs. */
 export function startStemPreload(jobId: string) {
-  const started = performance.now()
   const prefs = window.silverdaw.getStemPrefs()
   let picking = true
-  let sent = false
-  let sentRhythm = false
-  let rhythmSelected = false
-  let installed: StemPreloadPayload | undefined
+  let revision = 0
+  let sent: StemPreloadPayload | undefined
+  let runtime: Awaited<ReturnType<typeof resolveStemRuntime>> | undefined
   let resolving: ReturnType<typeof resolveStemRuntime> | undefined
 
-  function warmFirstPass(): void {
-    if (!picking || !installed || !stemModelsReady.value) return
-    const models = { ...installed }
-    // Drums and bass also start with vocal removal when the vocal pack is installed.
-    if (models.useGpu && !rhythmSelected) delete models.rhythmModelPath
-    if (sent && (sentRhythm || !models.rhythmModelPath)) return
-    const count = [models.roformerModelPath, models.rhythmModelPath, models.modelDir].filter(Boolean).length
-    if (!count) return
-    const accepted = sendBridge('STEM_PRELOAD', models)
-    if (accepted) {
-      sent = true
-      sentRhythm = !!models.rhythmModelPath
+  function cancel(): void {
+    if (sent && !sendBridge('STEM_PRELOAD_CANCEL', { jobId })) {
+      log.warn('stems', `could not cancel preload job=${jobId}`)
     }
-    log.info('stem-perf', `preload job=${jobId} models=${count} sent=${accepted} elapsedMs=${(performance.now() - started).toFixed(1)}`)
+    sent = undefined
   }
 
-  void prefs.then(async (settings) => {
-    if (!picking || !settings.preloadModels) return
-    resolving = resolveStemRuntime(settings)
-    const models: StemPreloadPayload = { jobId, ...(await resolving) }
-    resolving = undefined
-    if (!picking) return
-    if (settings.useBackupModel) {
-      if (!(await window.silverdaw.getStemModelState()).installed || !picking) return
+  async function update(stems: StemName[], current: number): Promise<void> {
+    const first = stems[0]
+    if (!first) return cancel()
+    const active = () => picking && current === revision && stemModelsReady.value
+    const settings = await prefs
+    if (!active()) return
+    if (!runtime) {
+      resolving ??= resolveStemRuntime(settings).finally(() => { resolving = undefined })
+      runtime = await resolving
+      if (!active()) return
+    }
+    const { roformerModelPath, rhythmModelPath, ...provider } = runtime
+    const models: StemPreloadPayload = { jobId, ...provider }
+    if (settings.useBackupModel || first === 'other') {
+      if (sent?.stems?.[0] === first) return
+      cancel()
+      if (!(await window.silverdaw.getStemModelState()).installed || !active()) return
       models.modelDir = await window.silverdaw.getStemModelDir()
-    } else if (!models.roformerModelPath && !models.rhythmModelPath) return
-    installed = models
-    warmFirstPass()
-  }).catch((err) => {
-    resolving = undefined
-    log.warn('stems', `preload unavailable job=${jobId}: ${String(err)}`)
-  })
+      if (!active()) return
+      models.stems = [first]
+    } else {
+      if (stems.includes('drums') || stems.includes('bass')) models.rhythmModelPath = rhythmModelPath
+      // Rhythm removes vocals first if the vocal pack is available.
+      if (stems.includes('vocals') || models.rhythmModelPath) models.roformerModelPath = roformerModelPath
+      if (!models.roformerModelPath && !models.rhythmModelPath) return cancel()
+      if (sent?.roformerModelPath === models.roformerModelPath && sent?.rhythmModelPath === models.rhythmModelPath) return
+    }
+    if (sendBridge('STEM_PRELOAD', models)) sent = models
+  }
+
+  void prefs.catch(err => log.warn('stems', `Could not read picker preferences: ${String(err)}`))
   return {
     jobId,
     prefs,
-    selectRhythm(selected: boolean) {
-      rhythmSelected = selected
-      warmFirstPass()
+    select(stems: StemName[]) {
+      ++revision
+      void update(stems, revision).catch(err => {
+        log.warn('stems', `preload unavailable job=${jobId}: ${String(err)}`)
+      })
     },
     confirm() {
       picking = false
@@ -84,10 +90,7 @@ export function startStemPreload(jobId: string) {
     },
     release() {
       picking = false
-      if (sent && !sendBridge('STEM_PRELOAD_CANCEL', { jobId })) {
-        log.warn('stems', `could not cancel preload job=${jobId}`)
-      }
-      sent = false
+      cancel()
     }
   }
 }

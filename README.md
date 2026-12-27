@@ -164,9 +164,10 @@ If you also have a separate copy selected with **Locate…**, the button
 reads **Remove Download…**. Silverdaw keeps that separate copy and any
 stems you've already created.
 
-By default, Silverdaw starts loading installed models into memory while you
-choose stems. Turn off **Preload models when choosing stems** to wait until
-you click **Start**. This setting doesn't control downloads.
+When you select a stem, Silverdaw starts loading the installed models it
+needs. Drums and Bass share a model and also use the vocal model if it's
+installed. If you clear the selection, Silverdaw cancels loading. It won't
+download missing models without asking.
 
 ### Using your GPU
 

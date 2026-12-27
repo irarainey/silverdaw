@@ -34,7 +34,7 @@ struct StemOnnxProvider
     {
         return isDirectML() || isAmdHip() || (usesGpu && unifiedMemory);
     }
-    bool canPreloadRhythm() const;
+    bool canPreloadRhythm(juce::int64 rhythmBytes = 0) const;
     juce::String name() const { return windowsML.isNotEmpty() ? windowsML : juce::String(usesGpu ? "directml" : "cpu"); }
 };
 
