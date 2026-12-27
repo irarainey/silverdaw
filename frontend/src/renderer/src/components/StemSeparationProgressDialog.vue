@@ -23,9 +23,9 @@ import { useAppStore } from '@/stores/appStore'
 
 const state = useStemSeparationState()
 
-const cpuFallbackNotice = computed(() => {
+const fallbackNotice = computed(() => {
   const notice = state.value?.providerNotice
-  return notice === 'initial' || notice === 'cpu-fallback' ? PROVIDER_NOTICES[notice] : undefined
+  return notice && notice !== 'gpu-retry' ? PROVIDER_NOTICES[notice] : undefined
 })
 const visible = computed(() => state.value !== null || failure.value !== null)
 const { displayPercent, elapsedSeconds } = useSmoothProgress(state, useAppStore().loggingEnabled)
@@ -98,7 +98,7 @@ function onCancel(): void {
               v-if="!confirmingClose && !failure && state"
               :provider="state.provider"
               :gpu-provider="state.gpuProvider"
-              :fallback-notice="cpuFallbackNotice"
+              :fallback-notice="fallbackNotice"
             />
           </div>
           <p

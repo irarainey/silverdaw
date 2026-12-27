@@ -71,22 +71,32 @@ describe('stemSeparationState', () => {
     clearStemSeparationState()
   })
 
-  it('shows the actual GPU provider across retries and clears its name on CPU fallback', () => {
-    beginStemSeparation('j1', { sourceItemId: 's1', sourceName: 'Loop' }, ['bass'])
-    const tick = { jobId: 'j1', percent: 0 }
-    applyStemProgress({ ...tick, stage: 'prepare', detail: 'gpu', gpuProvider: 'OpenVINOExecutionProvider' })
-    applyStemProgress({ ...tick, stage: 'load-model' })
-    expect(snapshotStemSeparationState()?.gpuProvider).toBe('OpenVINOExecutionProvider')
-    applyStemProgress({ ...tick, stage: 'load-model', detail: 'gpu-retry', gpuProvider: 'directml' })
-    expect(snapshotStemSeparationState()?.gpuProvider).toBe('directml')
-    applyStemProgress({ ...tick, stage: 'load-model', detail: 'gpu-fallback' })
-    expect(snapshotStemSeparationState()?.gpuProvider).toBeUndefined()
-    clearStemSeparationState()
-  })
+  it.each(['amd-directx', 'OpenVINOExecutionProvider', 'NvTensorRtRtxExecutionProvider'] as const)(
+    'keeps the fallback badge when %s switches to DirectML until a later CPU fallback',
+    (gpuProvider) => {
+      beginStemSeparation('j1', { sourceItemId: 's1', sourceName: 'Loop' }, ['bass'])
+      const tick = { jobId: 'j1', percent: 0 }
+      applyStemProgress({ ...tick, stage: 'prepare', detail: 'gpu', gpuProvider })
+      applyStemProgress({ ...tick, stage: 'load-model' })
+      expect(snapshotStemSeparationState()?.gpuProvider).toBe(gpuProvider)
+      const retry = { ...tick, stage: 'load-model', detail: 'gpu-retry', gpuProvider: 'directml' } as const
+      applyStemProgress(retry)
+      expect(snapshotStemSeparationState()).toMatchObject({ gpuProvider: 'directml', providerNotice: 'gpu-switch' })
+      applyStemProgress({ ...tick, stage: 'separate', chunks: { completed: 1, total: 5 } })
+      expect(snapshotStemSeparationState()?.providerNotice).toBe('gpu-switch')
+      applyStemProgress(retry)
+      expect(snapshotStemSeparationState()?.providerNotice).toBe('gpu-switch')
+      applyStemProgress({ ...tick, stage: 'load-model', detail: 'gpu-fallback' })
+      expect(snapshotStemSeparationState()).toMatchObject({ provider: 'cpu', providerNotice: 'cpu-fallback' })
+      expect(snapshotStemSeparationState()?.gpuProvider).toBeUndefined()
+      clearStemSeparationState()
+    }
+  )
 
-  it('keeps the GPU retry notice until the failed chunk completes', () => {
+  it('keeps a same-method GPU retry notice only until the failed chunk completes', () => {
     beginStemSeparation('j1', { sourceItemId: 's1', sourceName: 'Loop' }, ['bass'])
-    const tick = { jobId: 'j1', percent: 20, chunks: { completed: 1, total: 5 } }
+    const tick = { jobId: 'j1', percent: 20, chunks: { completed: 1, total: 5 }, gpuProvider: 'directml' as const }
+    applyStemProgress({ ...tick, stage: 'prepare', detail: 'gpu' })
     applyStemProgress({ ...tick, stage: 'separate', detail: 'drums+bass' })
     applyStemProgress({ ...tick, stage: 'load-model', detail: 'gpu-retry' })
     expect(snapshotStemSeparationState()?.status).toEqual({ bass: 'processing' })

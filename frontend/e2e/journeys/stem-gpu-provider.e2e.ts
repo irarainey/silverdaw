@@ -8,6 +8,7 @@ import { stubOpenDialog } from '../helpers/dialogs'
 import { libraryItem } from '../helpers/library'
 import { invokeMenuItem } from '../helpers/menu'
 import { startNewProject } from '../helpers/startup'
+import { stubStemProgress, stubVocalPack } from '../helpers/stems'
 
 async function openGpuPreferences(
   { page, electronApp }: SilverdawApp,
@@ -139,7 +140,7 @@ test('Stems recommends the high-performance GPU even when Intel is listed and in
   await expect(gpu.getByRole('radio').nth(1)).toHaveAccessibleName('NVIDIA TensorRT RTX')
 })
 
-test('Stem dialogs show AMD DirectX and allow Start without model compilation', async ({ silverdaw }) => {
+async function openAmdStemPicker(silverdaw: SilverdawApp) {
   const { dialog, gpu } = await openGpuPreferences(silverdaw, [{ name: 'AMDGPUExecutionProvider', installed: true }])
   const { electronApp, page } = silverdaw
   await gpu.getByRole('radio', { name: 'AMD DirectX' }).check()
@@ -164,6 +165,12 @@ test('Stem dialogs show AMD DirectX and allow Start without model compilation', 
   await picker.getByRole('checkbox', { name: 'Vocals', exact: true }).check()
   const start = picker.getByRole('button', { name: 'Start' })
   await expect(start).toBeEnabled()
+  return { start, badge, progress: page.getByRole('alertdialog', { name: 'Separating Stems' }) }
+}
+
+test('Stem dialogs show AMD DirectX and allow Start without model compilation', async ({ silverdaw }) => {
+  const { page, electronApp } = silverdaw
+  const { start, badge, progress } = await openAmdStemPicker(silverdaw)
   const check = await electronApp.evaluateHandle(({ ipcMain }, channel) => {
     ipcMain.removeHandler(channel)
     const pending = new Promise<() => void>(ready => {
@@ -174,13 +181,35 @@ test('Stem dialogs show AMD DirectX and allow Start without model compilation', 
     return { pending }
   }, IPC.stems.getVocalPackState)
   await start.click()
-  const progress = page.getByRole('alertdialog', { name: 'Separating Stems' })
   await expect(progress.getByRole('status').filter({ hasText: badge })).toBeVisible()
   await expect(progress).toContainText('Checking which stem models are installed…')
   await check.evaluate(async ({ pending }) => (await pending)())
   const download = page.getByRole('alertdialog', { name: 'Stem Separation Models' })
   await expect(download.getByRole('status').filter({ hasText: badge })).toBeVisible()
   await download.getByRole('button', { name: 'Cancel' }).click()
+})
+
+test('Switching GPU methods highlights the active method just like CPU fallback', async ({ silverdaw }) => {
+  const { page, electronApp } = silverdaw
+  const { start, progress } = await openAmdStemPicker(silverdaw)
+  await stubVocalPack(electronApp)
+  const report = await stubStemProgress(page)
+  await start.click()
+  const pill = progress.locator('.dialog-header').getByRole('status')
+  await expect(pill).toHaveText('Separating on GPU · AMD DirectX')
+  const normal = await pill.evaluate(el => getComputedStyle(el).backgroundColor)
+  await report({ stage: 'load-model', detail: 'gpu-retry', gpuProvider: 'directml', percent: 0 })
+  await expect(pill).toHaveText('Switched to GPU · DirectML')
+  await expect(pill).toHaveAttribute('title', /Switched GPU methods/)
+  await expect(progress).not.toContainText('Retrying GPU acceleration')
+  const fallback = await pill.evaluate(el => getComputedStyle(el).backgroundColor)
+  expect(fallback).not.toBe(normal)
+  await report({ stage: 'separate', detail: 'vocals', percent: 20, chunks: { completed: 1, total: 5 } })
+  await expect(progress).toContainText('1/5 chunks complete')
+  await expect(pill).toHaveCSS('background-color', fallback)
+  await report({ stage: 'load-model', detail: 'gpu-fallback', percent: 20 })
+  await expect(pill).toHaveText('Switched to CPU')
+  await expect(pill).toHaveCSS('background-color', fallback)
 })
 
 test('Installing a provider stages a cancellable choice', async ({ silverdaw }) => {

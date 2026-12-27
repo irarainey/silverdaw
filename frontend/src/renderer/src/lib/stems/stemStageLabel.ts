@@ -4,6 +4,7 @@ import { isStemProgressFor, type StemSeparationActiveState, type StemStage, type
 export const PROVIDER_NOTICES: Record<NonNullable<StemSeparationActiveState['providerNotice']>, string> = {
   initial: 'GPU unavailable. Using the CPU.',
   'gpu-retry': 'Retrying GPU acceleration.',
+  'gpu-switch': 'Switched GPU methods to finish separation.',
   'cpu-fallback': 'Finishing separation on the CPU.'
 }
 

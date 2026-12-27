@@ -1,11 +1,11 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { IPC } from '../../src/shared/ipc-channels'
 import { expect, test } from '../fixtures/silverdaw'
 import { createToneWav } from '../helpers/audioFixtures'
 import { stubOpenDialog } from '../helpers/dialogs'
 import { libraryItem } from '../helpers/library'
 import { startNewProject } from '../helpers/startup'
+import { stubVocalPack } from '../helpers/stems'
 import { makeTrackedTempDir } from '../helpers/tempDirs'
 
 test('a blocked stem workspace is isolated and a later write failure stays visible without toasts', async ({ launchApp }) => {
@@ -29,16 +29,8 @@ test('a blocked stem workspace is isolated and a later write failure stays visib
   expect((await readdir(join(root, 'metadata'))).length).toBeGreaterThan(0)
   expect(await readFile(blocked, 'utf8')).toBe('untouched')
 
-  // The engine checks the destination before it opens a model. Keep this
-  // independent of the machine's installed packs and never start a download.
-  await electronApp.evaluate(({ ipcMain }, channels) => {
-    ipcMain.removeHandler(channels.getVocalPackState)
-    ipcMain.handle(channels.getVocalPackState, () => ({ installed: true }))
-    for (const channel of [channels.getVocalPackPath, channels.getRhythmPackPath]) {
-      ipcMain.removeHandler(channel)
-      ipcMain.handle(channel, () => '')
-    }
-  }, IPC.stems)
+  // The engine checks the destination before it opens a model.
+  await stubVocalPack(electronApp)
   await writeFile(join(root, 'stems'), 'blocked after startup')
   await source.click({ button: 'right' })
   await page.getByText('Separate Stems', { exact: true }).click()

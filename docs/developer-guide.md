@@ -3181,9 +3181,10 @@ placed stems. Playback or closing the dialog resumes continuous animation.
 **Separating Stems** shows the trimmed clip length or full library item
 length, elapsed time since preparation began, and the processor in use.
 The CPU/GPU badge shows the configured processor during setup and switches
-to the one reported by the engine when processing starts. A GPU
-retry shows a footer notice. On CPU fallback, the badge turns amber and
-its tooltip explains the change. The dialog stays open during
+to the one reported by the engine when processing starts. A retry on the
+same GPU method shows a temporary footer notice. When separation switches
+to another GPU method or to the CPU, the badge stays amber for the rest of
+the job and its tooltip explains the change. The dialog stays open during
 **Adding stems…** until imports and placement requests settle.
 
 `STEM_SEPARATE_CANCEL` asks the worker to stop. Source reads, resampling,
