@@ -20,7 +20,8 @@ function open(): void {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(join(realpathSync(tmpdir()), 'silverdaw-tags-'))
+  // Match identifyFile's native expansion of Windows 8.3 TEMP aliases.
+  root = mkdtempSync(join(realpathSync.native(tmpdir()), 'silverdaw-tags-'))
   path = join(root, 'test.sqlite')
   a = join(root, 'first.wav')
   b = join(root, 'second.wav')
