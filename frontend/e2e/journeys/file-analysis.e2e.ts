@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import type { Locator } from '@playwright/test'
 import { closeSilverdaw, expect, test } from '../fixtures/silverdaw'
 import { createToneWav, writeToneWav } from '../helpers/audioFixtures'
 import { stubOpenDialog } from '../helpers/dialogs'
@@ -8,6 +9,18 @@ import { libraryItem, libraryItemTempo, libraryItems } from '../helpers/library'
 import { invokeMenuItem } from '../helpers/menu'
 import { copyProjectFixture, FIXTURE_AUDIO_FILE } from '../helpers/projectFixtures'
 import { startNewProject, waitForStartupReady } from '../helpers/startup'
+
+// Grid cells touch. Measure the text, excluding the column resize handles.
+function textEdges(locator: Locator) {
+  return locator.evaluate(cell => {
+    const range = document.createRange()
+    range.selectNodeContents(cell)
+    const handle = cell.querySelector('[role="separator"]')
+    if (handle) range.setEndBefore(handle)
+    const { left, right } = range.getBoundingClientRect()
+    return { left, right }
+  })
+}
 
 test('Developer clears Files caches and abandoned stems without changing the open project', async ({ silverdaw }) => {
   const { page, electronApp, userDataDir } = silverdaw
@@ -245,18 +258,21 @@ test('Files analyses a selection without importing, then reuses the results afte
   await page.getByText('Detect BPM and Key (2 files)', { exact: true }).click()
   await expect(rows.getByLabel(/^BPM: \d+\.\d{2}$/)).toHaveCount(2, { timeout: 60_000 })
   await expect(rows.getByLabel(/^Key: .* (major|minor)/)).toHaveCount(2)
-  const tree = page.getByRole('tree')
+  const headings = page.locator('.file-browser-columns').filter({
+    has: page.getByRole('separator', { name: 'Resize Key column' })
+  })
   const [keyHeading, bpmHeading, key, bpm, type] = await Promise.all([
-    tree.getByText('Key', { exact: true }).boundingBox(),
-    tree.getByText('BPM', { exact: true }).boundingBox(),
-    rows.first().getByLabel(/^Key:/).boundingBox(),
-    rows.first().getByLabel(/^BPM:/).boundingBox(),
-    rows.first().getByText('WAV', { exact: true }).boundingBox()
+    textEdges(headings.getByText('Key', { exact: true })),
+    textEdges(headings.getByText('BPM', { exact: true })),
+    textEdges(rows.first().getByLabel(/^Key:/)),
+    textEdges(rows.first().getByLabel(/^BPM:/)),
+    textEdges(rows.first().getByText('WAV', { exact: true }))
   ])
-  expect(bpm!.x + bpm!.width).toBeCloseTo(bpmHeading!.x + bpmHeading!.width, 0)
-  expect(key!.x).toBeCloseTo(keyHeading!.x, 0)
-  expect(bpm!.x - (key!.x + key!.width)).toBeGreaterThanOrEqual(20)
-  expect(type!.x - (bpm!.x + bpm!.width)).toBeGreaterThanOrEqual(20)
+  expect(bpm.right).toBeCloseTo(bpmHeading.right, 0)
+  expect(key.left).toBeCloseTo(keyHeading.left, 0)
+  const minTextGap = 16 // Each adjacent cell contributes 8 px of padding.
+  expect(bpm.left - key.right).toBeGreaterThanOrEqual(minTextGap)
+  expect(type.left - bpm.right).toBeGreaterThanOrEqual(minTextGap)
   // An empty inline block sits on the text baseline.
   const [keyBaseline, bpmBaseline] = await rows.first().getByLabel(/^(Key|BPM):/).evaluateAll(
     (cells) => cells.map((cell) => {
