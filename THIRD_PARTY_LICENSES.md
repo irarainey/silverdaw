@@ -263,6 +263,14 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - **Licence**: MIT — © Borewit and contributors.
 - **Project**: <https://github.com/Borewit/music-metadata>
 
+### MusicBrainz genre names
+
+- **Licence**: [CC0 1.0](https://musicbrainz.org/doc/MusicBrainz_Database#Core_data)
+  for genre names, not user-submitted tags or genre associations.
+- **Source**: [MusicBrainz genre list](https://musicbrainz.org/genres).
+  `frontend/src/renderer/src/lib/library/genres.json` combines selected
+  names, formatted for display, with Silverdaw's own suggestions.
+
 ## Downloaded models (fetched on demand, not bundled)
 
 Managed downloads go under `%USERPROFILE%\Silverdaw\Models\<manifest-id>`,

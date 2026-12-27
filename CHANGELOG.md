@@ -15,6 +15,7 @@ In development. Not yet released.
 - **Files** lists subfolders it couldn't scan.
 - **Files** lets you edit genres and personal tags across projects without
   changing the audio files.
+- **Edit Tags** suggests common genres and styles even on untagged files.
 - **Files** shows genres and tags as pills and remembers your column widths.
 - In **Files**, you can combine filters for BPM, key, genre, personal tags,
   track name, artist and file name.

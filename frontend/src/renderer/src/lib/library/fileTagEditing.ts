@@ -1,20 +1,10 @@
 import {
   distinctTags, fileGenres, sameChoice, TAG_NAME_LIMIT, tagKey, type TagField, type TagFile, type TagValue
 } from '@shared/fileTags'
+import genres from './genres.json'
 
 // Suggestions only: a genre becomes a personal value when someone actually saves it.
-export const genrePresets = [
-  'Acid House', 'Afro House', 'Afrobeats', 'Alternative', 'Ambient', 'Amapiano',
-  'Bass House', 'Blues', 'Breakbeat', 'Breaks', 'Chillout', 'Classical', 'Country',
-  'Dance', 'Dancehall', 'Deep House', 'Disco', 'Downtempo', 'Drum & Bass', 'Dub',
-  'Dubstep', 'EDM', 'Electro', 'Electro House', 'Electronic', 'Electronica', 'Folk',
-  'Funk', 'Garage', 'Gospel', 'Grime', 'Hard House', 'Hard Techno', 'Hardcore',
-  'Hardstyle', 'Hip Hop', 'House', 'Indie', 'Jazz', 'Jungle', 'Latin', 'Lo-Fi',
-  'Melodic House', 'Melodic Techno', 'Metal', 'Minimal', 'Nu Disco', 'Organic House',
-  'Pop', 'Progressive House', 'Psytrance', 'Punk', 'R&B', 'Rap', 'Reggae', 'Reggaeton',
-  'Rock', 'Soul', 'Soulful House', 'Soundtrack', 'Synthwave', 'Tech House', 'Techno',
-  'Trance', 'Trap', 'Trip Hop', 'UK Garage', 'World'
-] as const
+export const genrePresets: readonly string[] = [...genres.common, ...genres.styles]
 
 export interface ValueChange {
   label: TagValue

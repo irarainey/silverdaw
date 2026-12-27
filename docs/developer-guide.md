@@ -3895,8 +3895,9 @@ Folders aren't included. A count shows how many selected files share a value.
 You can leave it alone, add it to all files or remove it from all files.
 
 - **Add a genre** to keep each file's existing genres and add another.
-  Search the dropdown for a common or recently used genre, or choose
-  **Create** to save a new one. Suggestions aren't assigned automatically.
+  The dropdown includes recently used genres, genres from the selected
+  files and a built-in list of common genres and styles. It works offline.
+  Choose a suggestion or type a new name and press Enter.
 - **Replace Genres** clears the list for every selected file. Choose the
   new genres before applying. For example, adding Techno to a House track
   keeps both genres. Replacing House with Techno leaves just Techno.
