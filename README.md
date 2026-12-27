@@ -68,6 +68,7 @@ pitch affect the clip, not the original recording.
 
 - **[Separate stems](#stem-separation-models).** Isolate vocals, drums, bass
   or **Other** from a Library file or place a clip's stems on synced tracks.
+  For faster separation, [use your GPU](#using-your-gpu) if available.
   Choose Fast, Balanced or Best, clean up stems and reduce vocal reverb or echo.
   You can also split left and right stereo channels onto separate tracks.
 - **Slice and reuse clips.** Chop loops by hand or on a grid down to 1/32.
@@ -132,53 +133,70 @@ pitch affect the clip, not the original recording.
 
 ## Stem separation models
 
-Stem separation runs on your computer. **Your audio isn't uploaded.** The
-models aren't bundled with Silverdaw. Choose the stems you want and click
-**Start**. If a required model is missing, Silverdaw asks before downloading
-it from [Silverdaw on Hugging Face](https://huggingface.co/silverdaw).
+Stem separation runs on your computer. **Your audio isn't uploaded.**
+Right-click a timeline clip or a file in the Library and choose
+**Separate Stems**. Select the parts you want and click **Start**.
+If any required models are missing, Silverdaw lists them and asks before
+downloading them from [Hugging Face](https://huggingface.co/silverdaw).
 
-The two default models take up about 920 MB together. One separates vocals.
-The other separates drums and bass in a single pass.
+The two default models total **874 MB** with the new two-stem rhythm
+model. That's enough to separate all four stems in one job.
 
-- Select all four stems and **Other** is what remains after Silverdaw
-  subtracts vocals, drums and bass.
-- Select **Other** without all three of those stems and Silverdaw needs
-  the backup model (about 1.3 GB). To use it for every stem, choose
-  **Always use the backup model** in **Preferences ▸ Stems**.
+- **Vocals** requires the vocal model (Mel-Band RoFormer, 712 MB).
+- **Drums** and **Bass** share the rhythm model (BS-RoFormer, 162 MB).
+  If the vocal model is installed, Silverdaw removes vocals first, even
+  when you don't select **Vocals**. You don't need to download it just
+  to separate drums or bass.
+- **Other** needs the backup model (htdemucs-ft, 1.18 GB) unless you
+  select all four stems. With all four selected, Silverdaw creates
+  **Other** by subtracting vocals, drums and bass from the mix.
+
+Silverdaw starts loading installed models as you select stems. You can
+click **Start** straight away. Depending on your GPU, available memory and
+GPU pace, the rhythm model may load after vocal separation finishes.
 
 ### Managing downloads
 
-Open **Preferences ▸ Stems** to download the default models in advance
-or use **Locate…** to select a copy you already have.
+In **Preferences ▸ Stems**, choose **Download Models** to get
+both default models (vocal and rhythm). If one is already installed,
+choose **Download Remaining Model**. Use **Locate…** to select a folder
+containing a copy you already have.
 
-If you have the original drums and bass model, choose **Download Smaller
-Model** in **Preferences ▸ Stems**. You can also opt in when you select
-**Drums** or **Bass** in **Separate Stems**. The update is optional.
-There's no need to remove the old model first. Silverdaw checks the new
-file before replacing its own download and keeps any copy you selected
-with **Locate…**.
+To use the backup instead of both default models, turn on **Always use
+the backup model**. **Separate Stems** will offer to download it if needed.
 
-To free up space, click **Remove…** beside a model and confirm in the
-dialog. This deletes the download immediately, even if it's incomplete.
-If you also have a separate copy selected with **Locate…**, the button
-reads **Remove Download…**. Silverdaw keeps that separate copy and any
-stems you've already created.
+The original 257 MB drums and bass model still works. To switch, choose
+**Download Smaller Model** in **Preferences ▸ Stems**, or select **Drums**
+or **Bass** in **Separate Stems** and tick **Download and use the smaller
+model** before clicking **Start**. Silverdaw checks the new file before
+replacing its own download. You don't need to remove the old model first.
 
-When you select a stem, Silverdaw starts loading the installed models it
-needs. Drums and Bass share a model and also use the vocal model if it's
-installed. If you clear the selection, Silverdaw cancels loading. It won't
-download missing models without asking.
+Use **Remove…** or **Remove Download…** to delete a complete or partial
+download. Silverdaw keeps separate copies selected with **Locate…** and
+any stems you've already created.
 
 ### Using your GPU
 
-In **Preferences ▸ Stems**, choose a **Stem separation method** and click
-**Save**. **CPU** is the default. **DirectML** is built in. If Windows offers
-a compatible GPU method that isn't installed, click **Install** to download
-it. The **Separating Stems** dialog shows which method is running.
+**We recommend using a compatible GPU** for stem separation. It can be
+much faster than the CPU, especially on full songs. Silverdaw uses the
+**CPU** by default, so open **Preferences ▸ Stems** and look under
+**Stem separation method** to switch.
 
-On AMD Radeon graphics, choose **AMD HIP** when offered. It runs both the
-vocal and rhythm models without building a card-specific model cache.
-**DirectML** is also available without an extra GPU download.
+- **DirectML** is built in and needs no separate installation.
+- Depending on your hardware, Windows ML may also offer **AMD HIP**,
+  **Intel OpenVINO** or **NVIDIA TensorRT RTX**.
+
+Look for the method marked **Recommended**. If it has an **Install**
+button, click it and wait for installation to finish. Make sure the
+method you want is selected, then click **Save**. You can switch between
+CPU and GPU without downloading the stem models again.
+
+**GPU pace** defaults to **Full**. Choose **Moderate** or **Gentle** to
+give other apps more time between GPU tasks. Separation takes longer
+without changing sound quality.
+
+The badge in **Separating Stems** shows the method in use. It turns
+amber if Silverdaw switches to another GPU method or the CPU.
 
 ## Documentation
 

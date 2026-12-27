@@ -3,6 +3,28 @@ import { expect, test } from '../fixtures/silverdaw'
 import { invokeMenuItem } from '../helpers/menu'
 import { startNewProject, waitForStartupReady } from '../helpers/startup'
 
+test('Stems shows only the bytes still needed for both default models', async ({
+  silverdaw: { electronApp, page }
+}) => {
+  await waitForStartupReady(page)
+  await startNewProject(page)
+  await electronApp.evaluate(({ ipcMain }, channels) => {
+    const mb = 1024 ** 2
+    const missing = { installed: false, located: false, removableBytes: 0, presentBytes: 0, fileCount: 1 }
+    ipcMain.removeHandler(channels.getVocalPackState)
+    ipcMain.removeHandler(channels.getRhythmPackState)
+    ipcMain.handle(channels.getVocalPackState, () => ({
+      ...missing, fileCount: 2, totalBytes: 12 * mb, presentBytes: 2 * mb, removableBytes: 2 * mb
+    }))
+    ipcMain.handle(channels.getRhythmPackState, () => ({ ...missing, totalBytes: 5 * mb }))
+  }, IPC.stems)
+
+  await invokeMenuItem(page, 'Edit', 'Preferences')
+  const dialog = page.getByRole('dialog', { name: 'Preferences' })
+  await dialog.getByRole('tab', { name: 'Stems' }).click()
+  await expect(dialog.getByRole('button', { name: 'Download Models (15 MB)' })).toBeVisible()
+})
+
 test('Stems removes a confirmed download but never offers to delete a located copy', async ({
   silverdaw: { electronApp, page }
 }) => {

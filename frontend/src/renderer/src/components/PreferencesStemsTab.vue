@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
+import { formatModelSize } from '@/lib/stems/stemModelSources'
 import { useStemModelManager } from '@/lib/stems/useStemModelManager'
 import StemModelRow from '@/components/StemModelRow.vue'
 import RhythmModelUpdate from '@/components/RhythmModelUpdate.vue'
@@ -57,6 +58,14 @@ const {
   downloadQualityModels,
   cancelQualityDownload
 } = useStemModelManager()
+
+const downloadLabel = computed(() => {
+  const { vocalPack, rhythmPack } = models.value
+  if (qualityPartlyInstalled.value) return 'Download Remaining Model'
+  if (!vocalPack || !rhythmPack) return 'Download Models'
+  const remaining = vocalPack.totalBytes - vocalPack.presentBytes + rhythmPack.totalBytes - rhythmPack.presentBytes
+  return `Download Models (${formatModelSize(remaining)})`
+})
 
 onMounted(refresh)
 </script>
@@ -146,7 +155,7 @@ onMounted(refresh)
           class="dialog-btn-primary ml-auto py-1 text-[11px] outline-none focus:border-sky-400"
           @click="downloadQualityModels"
         >
-          {{ qualityPartlyInstalled ? 'Download Remaining Model' : 'Download Models (~1 GB)' }}
+          {{ downloadLabel }}
         </button>
       </div>
 

@@ -3023,11 +3023,11 @@ when a user removes a pack.
 
 ### Model downloads and removal
 
-In **Preferences ▸ Stems**, **Download Models (~1 GB)** fetches both
-RoFormer packs (about 920 MB for a new install). If one is installed,
-**Download Remaining Model** fetches the other. The backup (about 1.3 GB)
-is available on demand from
-**Separate Stems**, not through that button.
+In **Preferences ▸ Stems**, **Download Models** shows the remaining
+download size for both RoFormer packs (874 MB on a new install). If one
+is installed, **Download Remaining Model** fetches the other. The backup
+(1.18 GB) is available on demand from **Separate Stems**, not through
+that button.
 
 Electron main's [ModelStore](../frontend/src/main/stems/modelStore.ts)
 checks the size and SHA-256 of each new download before moving it into
