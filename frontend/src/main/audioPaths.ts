@@ -1,5 +1,6 @@
 import { extname, isAbsolute, join, relative, resolve as pathResolve } from 'node:path'
 import { logMain } from './log'
+import { withinRoots } from './browserRoots'
 
 // Keep accepted audio extensions aligned with backend decoder support.
 export const AUDIO_FILE_EXTENSIONS = ['wav', 'mp3', 'flac', 'aiff', 'aif', 'm4a'] as const
@@ -236,13 +237,11 @@ export function unregisterFileBrowserRoot(dir: string): void {
 
 // A directory may only be listed when it is a browser root or sits inside one.
 export function isWithinFileBrowserRoot(dir: unknown): dir is string {
-  if (typeof dir !== 'string' || dir === '' || !isAbsolute(dir)) return false
-  const canonical = canonicalisePath(dir)
-  for (const root of fileBrowserRoots) {
-    const rel = relative(root, canonical)
-    if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return true
-  }
-  return false
+  return typeof dir === 'string' && withinRoots(dir, fileBrowserRoots)
+}
+
+export function browserRootSnapshot(): string[] {
+  return [...fileBrowserRoots]
 }
 
 // Re-check the audio extension at read time as defence in depth.

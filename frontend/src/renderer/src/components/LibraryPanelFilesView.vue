@@ -4,14 +4,18 @@ import { storeToRefs } from 'pinia'
 import { useFileBrowserStore, fileBrowserRowIndentPx } from '@/stores/fileBrowserStore'
 import FileBrowserFileRow from '@/components/FileBrowserFileRow.vue'
 import FileBrowserFolderStatus from '@/components/FileBrowserFolderStatus.vue'
-import FileBrowserAuditionBar from '@/components/FileBrowserAuditionBar.vue'
+import FileBrowserTable from '@/components/FileBrowserTable.vue'
 import FileBrowserFilters from '@/components/FileBrowserFilters.vue'
+import FileTagTools from './FileTagTools.vue'
+import FileTagStatus from './FileTagStatus.vue'
+import { useFileTagStore } from '@/stores/fileTagStore'
 import BusySpinner from '@/components/BusySpinner.vue'
 import { fileAnalysisQueue } from '@/lib/library/fileAnalysis'
 import { useFileFilterAnalysis } from '@/lib/library/useFileFilterAnalysis'
 import ClipContextMenu, { type ClipContextMenuItem } from '@/components/ClipContextMenu.vue'
 
 const browser = useFileBrowserStore()
+const tags = useFileTagStore()
 const { status: filterStatus, retry: retryFilter } = useFileFilterAnalysis()
 const { roots, rows, folderFileCounts, filterHidesEverything } = storeToRefs(browser)
 
@@ -46,6 +50,7 @@ const contextMenuItems = computed<ClipContextMenuItem[]>(() => {
     },
     { command: 'fileBrowser.restart', label: 'Back to Start' },
     { ...detect, separatorAbove: true },
+    { command: 'fileBrowser.editTags', label: 'Edit Tags…' },
     { command: 'fileBrowser.import', label: 'Import into Library', separatorAbove: true }
   ]
 })
@@ -65,6 +70,9 @@ function onContextMenuCommand(command: string): void {
   closeContextMenu()
   if (!menu) return
   switch (command) {
+    case 'fileBrowser.editTags':
+      tags.open('edit', browser.filesForMenu(menu.path))
+      break
     case 'fileBrowser.refresh':
       void browser.refresh(menu.path)
       break
@@ -113,6 +121,7 @@ const activeRowId = computed(() =>
 // selection is always brought back into view. `nearest` makes this a no-op for
 // rows already on screen, leaving click selection undisturbed.
 const treeEl = ref<HTMLElement | null>(null)
+const table = ref<InstanceType<typeof FileBrowserTable> | null>(null)
 watch(
   () => browser.selectedPath,
   async () => {
@@ -127,14 +136,9 @@ watch(
   () => browser.treeFocusRequest,
   async () => {
     await nextTick()
-    treeEl.value?.focus()
+    treeEl.value?.focus({ preventScroll: true })
   }
 )
-
-function onTreeScroll(): void {
-  const el = treeEl.value
-  if (el) browser.setScrollTop(el.scrollTop)
-}
 
 function scrollToActiveRow(): void {
   if (activeRowId.value) document.getElementById(activeRowId.value)?.scrollIntoView({ block: 'nearest' })
@@ -145,9 +149,9 @@ async function restoreTreeView(): Promise<void> {
   await nextTick()
   const el = treeEl.value
   if (!el) return
-  el.scrollTop = browser.scrollTop
+  table.value?.restoreScroll()
   scrollToActiveRow()
-  el.focus()
+  el.focus({ preventScroll: true })
 }
 
 // Rebuild a cleared listing only when the Files tab is in use.
@@ -163,10 +167,10 @@ onMounted(async () => {
 <template>
   <div class="flex min-h-0 flex-1 overflow-hidden">
     <!-- Fixed column: the only way folders enter the browser. -->
-    <div class="flex w-10 shrink-0 flex-col gap-2 border-r border-zinc-800 bg-zinc-900 p-1.5">
+    <div class="silverdaw-scroll flex w-10 shrink-0 flex-col gap-2 overflow-y-auto border-r border-zinc-800 bg-zinc-900 p-1.5">
       <button
         type="button"
-        class="flex h-7 w-7 items-center justify-center rounded border border-zinc-700 bg-zinc-800 text-zinc-300 transition-colors hover:border-zinc-500 hover:bg-zinc-700 hover:text-zinc-100"
+        class="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-zinc-700 bg-zinc-800 text-zinc-300 outline-none transition-colors hover:border-zinc-500 hover:bg-zinc-700 hover:text-zinc-100 focus:border-sky-500"
         title="Add a folder to the file browser"
         aria-label="Add a folder to the file browser"
         @click="browser.addFolder()"
@@ -181,142 +185,134 @@ onMounted(async () => {
           <path d="M10 4H4a2 2 0 00-2 2v12a2 2 0 002 2h16a2 2 0 002-2V8a2 2 0 00-2-2h-8l-2-2zm3 6v2h2v2h-2v2h-2v-2H9v-2h2v-2h2z" />
         </svg>
       </button>
+      <FileTagTools />
     </div>
 
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
       <FileBrowserFilters />
-      <FileBrowserAuditionBar
+      <FileTagStatus />
+      <FileBrowserTable
+        ref="table"
         @context-menu="openContextMenu($event.event, $event.path, 'file', false)"
-      />
-
-      <div
-        ref="treeEl"
-        class="silverdaw-scroll min-h-0 flex-1 scroll-pt-6 overflow-auto pb-1 outline-none"
-        role="tree"
-        aria-multiselectable="true"
-        tabindex="0"
-        aria-label="Browsed folders and files"
-        :aria-activedescendant="activeRowId"
-        data-owns-selection-keys="true"
-        @scroll.passive="onTreeScroll"
-        @keydown.ctrl.a.exact.prevent.stop="browser.selectAllFiles()"
-        @keydown.down.prevent.stop="browser.selectStep(1, $event.shiftKey)"
-        @keydown.up.prevent.stop="browser.selectStep(-1, $event.shiftKey)"
-        @keydown.enter.prevent.stop="browser.activateSelected()"
-        @keydown.delete.prevent.stop="browser.removeSelectedFolder()"
       >
         <div
-          v-if="roots.length"
-          class="file-browser-columns sticky top-0 z-10 mb-1 h-6 select-none border-b border-zinc-800 bg-zinc-900 pl-2 text-[10px] font-semibold uppercase tracking-wide text-zinc-400"
-          aria-hidden="true"
+          ref="treeEl"
+          class="outline-none"
+          role="tree"
+          aria-multiselectable="true"
+          tabindex="0"
+          aria-label="Browsed folders and files"
+          :aria-activedescendant="activeRowId"
+          data-owns-selection-keys="true"
+          @keydown.ctrl.a.exact.prevent.stop="browser.selectAllFiles()"
+          @keydown.down.prevent.stop="browser.selectStep(1, $event.shiftKey)"
+          @keydown.up.prevent.stop="browser.selectStep(-1, $event.shiftKey)"
+          @keydown.enter.prevent.stop="browser.activateSelected()"
+          @keydown.delete.prevent.stop="browser.removeSelectedFolder()"
         >
-          <span class="min-w-0 flex-1 truncate">Name</span>
-          <span class="file-artist">Artist</span>
-          <span class="file-album">Album</span>
-          <span class="file-analysis">
-            <span>Key</span>
-            <span class="file-bpm">BPM</span>
-          </span>
-          <span class="file-type">Type</span>
-          <span class="file-time">Position</span>
-          <span class="file-time">Length</span>
-          <span class="file-actions text-center">Actions</span>
+          <p
+            v-if="roots.length === 0"
+            class="px-3 py-4 text-xs text-zinc-500"
+          >
+            No folders added yet. Use the folder button to add one.
+          </p>
+          <p
+            v-else-if="tags.loading && browser.filterTags.some(tag => 'values' in tag)"
+            class="flex items-center gap-2 px-3 py-2 text-xs text-zinc-400"
+            role="status"
+          >
+            <BusySpinner /> Loading personal tags…
+          </p>
+          <p
+            v-else-if="filterStatus === 'loading'"
+            class="flex items-center gap-2 px-3 py-2 text-xs text-zinc-400"
+            role="status"
+          >
+            <BusySpinner /> Loading saved BPM and key…
+          </p>
+          <p
+            v-else-if="filterStatus === 'failed'"
+            class="px-3 py-2 text-xs text-amber-300"
+            role="alert"
+          >
+            Some saved BPM and key results could not be loaded.
+            <button
+              type="button"
+              class="rounded border border-transparent px-1 text-zinc-200 outline-none hover:bg-zinc-800 focus:border-sky-500"
+              @click="retryFilter"
+            >
+              Retry
+            </button>
+          </p>
+          <p
+            v-else-if="filterHidesEverything"
+            class="px-3 py-4 text-xs text-zinc-500"
+          >
+            No files match this filter.
+            <span v-if="browser.needsAnalysisFilter">Only detected values are included. To analyse more files, clear the filters and right-click a folder.</span>
+          </p>
+
+          <template
+            v-for="row in rows"
+            :key="row.path"
+          >
+            <div
+              v-if="row.kind === 'directory'"
+              :id="rowDomId(row.path)"
+              class="flex h-7 cursor-pointer items-center gap-1.5 rounded pr-2 text-xs text-zinc-300 hover:bg-zinc-800/60"
+              :class="browser.selectedPath === row.path ? 'bg-sky-500/15' : ''"
+              :style="{ paddingLeft: fileBrowserRowIndentPx(row.depth) + 'px' }"
+              role="treeitem"
+              :aria-level="row.depth + 1"
+              :aria-selected="browser.selectedPath === row.path"
+              :data-selected="browser.selectedPath === row.path"
+              :aria-expanded="row.expanded"
+              @click="onFolderClick(row.path)"
+              @contextmenu.prevent.stop="openContextMenu($event, row.path, 'directory', row.isRoot)"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                class="h-3 w-3 shrink-0 text-zinc-500 transition-transform"
+                :class="row.expanded ? 'rotate-0' : '-rotate-90'"
+                aria-hidden="true"
+              >
+                <path d="M7 10l5 5 5-5H7z" />
+              </svg>
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                class="h-3.5 w-3.5 shrink-0"
+                :class="row.isRoot ? 'text-zinc-400' : 'text-zinc-500'"
+                aria-hidden="true"
+              >
+                <path d="M10 4H4a2 2 0 00-2 2v12a2 2 0 002 2h16a2 2 0 002-2V8a2 2 0 00-2-2h-8l-2-2z" />
+              </svg>
+              <span
+                class="truncate"
+                :class="
+                  row.isRoot
+                    ? browser.selectedPath === row.path
+                      ? 'font-semibold text-sky-200'
+                      : 'font-semibold text-zinc-200'
+                    : 'text-zinc-300'
+                "
+                :title="row.path"
+              >{{ row.name }}</span>
+              <FileBrowserFolderStatus :path="row.path" />
+            </div>
+
+            <FileBrowserFileRow
+              v-else
+              :id="rowDomId(row.path)"
+              :row="row"
+              @context-menu="openContextMenu($event.event, $event.path, 'file', false)"
+            />
+          </template>
         </div>
-        <p
-          v-if="roots.length === 0"
-          class="px-3 py-4 text-xs text-zinc-500"
-        >
-          No folders added yet. Use the folder button to add one.
-        </p>
-        <p
-          v-else-if="filterStatus === 'loading'"
-          class="flex items-center gap-2 px-3 py-2 text-xs text-zinc-400"
-          role="status"
-        >
-          <BusySpinner /> Loading saved BPM and key…
-        </p>
-        <p
-          v-else-if="filterStatus === 'failed'"
-          class="px-3 py-2 text-xs text-amber-300"
-          role="alert"
-        >
-          Some saved BPM and key results could not be loaded.
-          <button
-            type="button"
-            class="rounded border border-transparent px-1 text-zinc-200 outline-none hover:bg-zinc-800 focus:border-sky-500"
-            @click="retryFilter"
-          >
-            Retry
-          </button>
-        </p>
-        <p
-          v-else-if="filterHidesEverything"
-          class="px-3 py-4 text-xs text-zinc-500"
-        >
-          No files match this filter.
-          <span v-if="browser.needsAnalysisFilter">Only detected values are included. To analyse more files, clear the filters and right-click a folder.</span>
-        </p>
-
-        <template
-          v-for="row in rows"
-          :key="row.path"
-        >
-          <div
-            v-if="row.kind === 'directory'"
-            :id="rowDomId(row.path)"
-            class="flex h-7 cursor-pointer items-center gap-1.5 rounded pr-2 text-xs text-zinc-300 hover:bg-zinc-800/60"
-            :class="browser.selectedPath === row.path ? 'bg-sky-500/15' : ''"
-            :style="{ paddingLeft: fileBrowserRowIndentPx(row.depth) + 'px' }"
-            role="treeitem"
-            :aria-level="row.depth + 1"
-            :aria-selected="browser.selectedPath === row.path"
-            :data-selected="browser.selectedPath === row.path"
-            :aria-expanded="row.expanded"
-            @click="onFolderClick(row.path)"
-            @contextmenu.prevent.stop="openContextMenu($event, row.path, 'directory', row.isRoot)"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              class="h-3 w-3 shrink-0 text-zinc-500 transition-transform"
-              :class="row.expanded ? 'rotate-0' : '-rotate-90'"
-              aria-hidden="true"
-            >
-              <path d="M7 10l5 5 5-5H7z" />
-            </svg>
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              class="h-3.5 w-3.5 shrink-0"
-              :class="row.isRoot ? 'text-zinc-400' : 'text-zinc-500'"
-              aria-hidden="true"
-            >
-              <path d="M10 4H4a2 2 0 00-2 2v12a2 2 0 002 2h16a2 2 0 002-2V8a2 2 0 00-2-2h-8l-2-2z" />
-            </svg>
-            <span
-              class="truncate"
-              :class="
-                row.isRoot
-                  ? browser.selectedPath === row.path
-                    ? 'font-semibold text-sky-200'
-                    : 'font-semibold text-zinc-200'
-                  : 'text-zinc-300'
-              "
-              :title="row.path"
-            >{{ row.name }}</span>
-            <FileBrowserFolderStatus :path="row.path" />
-          </div>
-
-          <FileBrowserFileRow
-            v-else
-            :id="rowDomId(row.path)"
-            :row="row"
-            @context-menu="openContextMenu($event.event, $event.path, 'file', false)"
-          />
-        </template>
-      </div>
+      </FileBrowserTable>
     </div>
 
     <ClipContextMenu

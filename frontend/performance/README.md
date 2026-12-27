@@ -1,36 +1,22 @@
 # Performance benchmarks
 
-**Latest version: [2.0.0](../../docs/development-plan.md#release-acceptance-200)**
-(not yet released).
+These benchmarks measure earlier builds, not
+[2.0.0](../../docs/development-plan.md#release-acceptance-200). The
+[performance review](../../docs/development-plan.md#performance-maintenance-1100)
+is closed. Profile again only if a specific regression appears.
 
-The benchmarks below are historical, not measurements of 2.0.0.
-The [1.10.1 release record](../../docs/development-plan.md#release-acceptance-1101)
-documents the automated checks and local assets verified on 2026-11-16.
+Do not add the separate results for C1, R1, R2 and S1. The
+[combined comparison](#combined-reference-screen) measures all four together
+against the preserved M1 build. The [native audio-budget follow-up](#native-audio-budget-follow-up)
+measures later engine changes, not a new comparison of packaged apps.
+The [1.10.0](../../docs/development-plan.md#release-acceptance-1100) and
+[1.10.1](../../docs/development-plan.md#release-acceptance-1101) release records
+describe the checks for those builds. Release approval does not resolve gaps
+in the measurements.
 
-The current implementation includes C1, R1, R2 and S1 below. Their stage-local
-results must not be added together; the
-[combined reference screen](#combined-reference-screen) measures all four
-together against preserved M1. Neither establishes release acceptance.
-The separate [native audio-budget follow-up](#native-audio-budget-follow-up)
-evaluates subsequent backend processing changes, not a new packaged comparison.
-The [maintenance status](../../docs/development-plan.md#performance-maintenance-1100)
-lists completed work and remaining measurements.
-
-**Historical release disposition (2026-11-06):** 1.10.0 was designated the
-release version at that checkpoint.
-The maintainer confirmed manual testing and satisfactory audio; optimisation
-scope remains frozen, not the start of another profiling programme. See the
-[release record](../../docs/development-plan.md#release-acceptance-1100).
-All measurements, failures and limitations below remain evidence, not a queue
-of mandatory follow-up investigations. Reopen targeted profiling for concrete
-regressions; incomplete comparisons still restrict performance claims.
-The 1.10.0 local assets were rebuilt and their portable smoke test passed on
-2026-11-06. The manual sign-off is not another benchmark result or proof that
-the retained performance limitations have disappeared.
-
-Opt-in packaged-build measurements, separate from ordinary correctness tests.
-Requires Windows and Node 24. This uses the existing Playwright Electron driver
-and deterministic WAV generator; it does not build, install or publish an app.
+The optional benchmarks require Windows, Node 24 and an existing packaged
+app. They use Playwright and generated WAV files. They do not build, install
+or publish the app.
 
 ## Generate projects
 
@@ -82,13 +68,17 @@ project contains populated tracks, unique clip IDs and portable relative media
 references. The unchanged smoke case uses two-second clips in successive
 groups of its stated voice count. Playback is not automated in this phase.
 
-Additional recipes isolate track count (`tracks-8/32/64`, 256 clips),
-clip count (`clips-64/128/256`, 16 tracks), simultaneous voices
-(`voices-1/2/8`, 16 tracks and 256 clips), visible density
-(`view-sparse`, `view-dense`) and unique sources (`media-1/8`).
-Generate them with repeated `--case` arguments. Dense-view clips are 125 ms
-rather than 2 seconds, keeping counts and maximum overlap fixed. These
-independent controls remain uniform and dry, unlike the primary varied cases.
+Additional cases vary one factor at a time. Pass each name separately, for
+example `--case tracks-8 --case tracks-32`. These cases use uniform clips
+without effects.
+
+| Factor | Case names | What stays the same |
+| --- | --- | --- |
+| Track count | `tracks-8`, `tracks-32`, `tracks-64` | 256 clips |
+| Clip count | `clips-64`, `clips-128`, `clips-256` | 16 tracks |
+| Simultaneous clips | `voices-1`, `voices-2`, `voices-8` | 16 tracks, 256 clips |
+| Visible density | `view-sparse`, `view-dense` | Same counts and overlap; clips last 2 seconds or 125 ms respectively |
+| Unique sources | `media-1`, `media-8` | 16 tracks, 256 clips |
 
 Source audio is synthetic, non-silent, 48 kHz PCM: mono for long-form, stereo
 otherwise. Varied sources retain visible waveform amplitudes; master gain,

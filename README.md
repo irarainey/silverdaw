@@ -3,16 +3,20 @@
 
   # Silverdaw
 
-  An open-source Digital Audio Workstation (DAW) for remixes, mashups, and sample-based music.
+  An open-source digital audio workstation (DAW) for Windows.
 </div>
 
 ## What is Silverdaw?
 
-Silverdaw is a Windows app for DJs and producers who make remixes, mashups
-and sample-based music. Drag songs, loops and samples onto the timeline,
-trim them, match their tempos and adjust the pitch. You can also record
+Silverdaw helps DJs and producers make remixes, mashups and sample-based music.
+Drag songs, loops and samples onto the timeline, trim them, match their
+tempos and adjust the pitch. You can also record
 audio over the mix or use a supported MIDI deck to record and edit scratches.
-It's designed for studio work, not live performance.
+Edits leave the original recordings unchanged. Silverdaw is designed for
+studio work, not live performance.
+
+This page describes **2.0.0, currently in development**. For changes in
+the latest release, see the [1.14.0 changelog](CHANGELOG.md#1140).
 
 ## Installation
 
@@ -20,24 +24,24 @@ Silverdaw runs on Windows 10 (1809 or later) and Windows 11, x64 only.
 See the **[installation guide](INSTALL.md)** for setup and update instructions.
 
 - **[Microsoft Store](https://apps.microsoft.com/detail/9N8T25L0462F)**
-  *(recommended)* — one-click install, no setup, automatic updates.
-- **Signed Windows installer** — installs for your account without the Store.
-- **Portable download** — extract the zip and run the signed app without installing.
-
-## Goals and focus
-
-Start arranging as soon as you drop a clip. Silverdaw analyses the audio
-and draws waveforms in the background. Trimming, changing tempo and shifting
-pitch affect the clip, not the original recording.
+  (recommended) — automatic updates by default.
+- **[Signed Windows installer](INSTALL.md#2-signed-windows-installer)** —
+  installs for your account without the Store.
+- **[Portable download](INSTALL.md#3-portable-download-zip)** — extract the
+  zip and run the signed app without installing.
 
 ## Key features
 
 ### Find and record audio
 
-- **Browse before importing.** Audition music in [Files](docs/developer-guide.md#file-browser-files-tab),
-  detect BPM and key for tracks or whole folders, and combine tempo, key,
-  artist, track name and file name filters. Silverdaw reuses saved results
-  across projects for unchanged files.
+- **Browse before importing.** Preview music in [Files](docs/developer-guide.md#file-browser-files-tab)
+  and detect BPM and key for tracks or whole folders. Silverdaw reuses
+  the results across projects for unchanged files.
+- **Organise your music.** Edit genres and add personal tags without changing
+  the audio files. These edits are shared across projects but don't follow a
+  file if you move or rename it. Filter by genre, tag, BPM, key, artist,
+  track or file name. Drag column dividers to resize them. Silverdaw
+  remembers the widths.
 - **Build a project library.** Drag files into the searchable Library or
   straight onto tracks. Drop several at once to create a track per file.
   Customise cover art and bring in stems, samples and recordings from other
@@ -114,9 +118,10 @@ pitch affect the clip, not the original recording.
 - **Free up space.** [Clear caches](docs/developer-guide.md#clear-application-caches)
   without losing source audio or Library items. Removing generated audio from
   the Library only unlinks it by default. Optional disk deletion is permanent.
-- **Export a mix or individual tracks.** Render the whole arrangement or an
-  exact range. Export a stereo mix with optional loudness normalisation, or
-  aligned stereo files for selected tracks with or without track effects.
+- **Export a mix or individual tracks.** Render the whole arrangement or a
+  selected range. Export a stereo mix with optional fade-out and loudness
+  normalisation, or export selected tracks as aligned stereo files with or
+  without track effects.
   Individual exports ignore mute, solo and master processing.
 - **[Trace samples and credits](docs/developer-guide.md#audio-sample-report).**
   The Audio Sample Report lists where each recording appears, including
@@ -134,15 +139,16 @@ pitch affect the clip, not the original recording.
 ## Stem separation models
 
 Stem separation runs on your computer. **Your audio isn't uploaded.**
-Right-click a timeline clip or a file in the Library and choose
-**Separate Stems**. Select the parts you want and click **Start**.
+Right-click a timeline clip and choose **Transform ▸ Separate Stems**.
+To process a whole source file or sample, right-click it in the Library
+and choose **Separate Stems**. Select the parts you want and click **Start**.
 If any required models are missing, Silverdaw lists them and asks before
 downloading them from [Hugging Face](https://huggingface.co/silverdaw).
 
-The two default models total **874 MB** with the new two-stem rhythm
-model. That's enough to separate all four stems in one job.
+On a new installation, Silverdaw shows **874 MB** for both default models.
+Together they can separate all four stems in one job.
 
-- **Vocals** requires the vocal model (Mel-Band RoFormer, 712 MB).
+- **Vocals** require the vocal model (Mel-Band RoFormer, 712 MB).
 - **Drums** and **Bass** share the rhythm model (BS-RoFormer, 162 MB).
   If the vocal model is installed, Silverdaw removes vocals first, even
   when you don't select **Vocals**. You don't need to download it just

@@ -15,6 +15,7 @@ vi.mock('electron', () => ({ app: { getPath: () => '/tmp', getName: () => 'silve
 
 vi.mock('node:fs/promises', () => ({
   readdir: readdirMock,
+  stat: vi.fn().mockResolvedValue({ dev: 1n, ino: 2n, birthtimeNs: 3n, size: 4n, mtimeNs: 5n }),
   readFile: vi.fn(async (path: string) => {
     if (cacheReadGate.wait) await cacheReadGate.wait
     const value = files.get(path)
@@ -86,7 +87,7 @@ describe('file browser index cache', () => {
     readdirMock.mockImplementation(async (dir: string) =>
       dir === ROOT ? [file('a.mp3')] : []
     )
-    parseFileMock.mockResolvedValue({ common: { title: 'Kept' }, format: { duration: 1 } })
+    parseFileMock.mockResolvedValue({ common: { title: 'Kept', genres: [' House ', 'house', 'Garage'] }, format: { duration: 1 } })
     await getFolderIndex(ROOT)
 
     // A fresh run: memory is empty, but the cache file survives.
@@ -99,9 +100,27 @@ describe('file browser index cache', () => {
     expect(index.folders[ROOT]).toEqual([
       { path: ROOT + sep + 'a.mp3', name: 'a', kind: 'file' }
     ])
-    expect(index.tags[ROOT + sep + 'a.mp3']).toEqual({ title: 'Kept', durationMs: 1000 })
+    expect(index.tags[ROOT + sep + 'a.mp3']).toEqual({
+      title: 'Kept', genres: ['House', 'Garage'], genreStamp: expect.any(String), durationMs: 1000
+    })
     expect(readdirMock).not.toHaveBeenCalled()
     expect(parseFileMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { format: 'pre-genre', cache: [{ root: ROOT, folders: { [ROOT]: [] }, tags: {}, indexedAt: 1 }] },
+    { format: 'unstamped', cache: { version: 2, indexes: [{
+      root: ROOT, folders: { [ROOT]: [] }, tags: { [ROOT + sep + 'a.mp3']: { genres: ['House'] } }, indexedAt: 1
+    }] } }
+  ])('rebuilds a $format cache on demand rather than trusting stale genres', async ({ cache }) => {
+    registerFileBrowserRoot(ROOT)
+    files.set(CACHE, JSON.stringify(cache))
+    await loadFileBrowserIndexCache()
+    expect(readdirMock).not.toHaveBeenCalled()
+    readdirMock.mockResolvedValueOnce([file('a.mp3')])
+    const index = await getFolderIndex(ROOT)
+    expect(index.tags[ROOT + sep + 'a.mp3']?.genres).toEqual([])
+    expect(parseFileMock).toHaveBeenCalledTimes(1)
   })
 
   it('discards a cached index for a folder the user has since removed', async () => {
@@ -131,7 +150,7 @@ describe('file browser index cache', () => {
     // A hand-edited cache claiming a listing the user never consented to.
     files.set(
       CACHE,
-      JSON.stringify([
+      JSON.stringify({ version: 3, indexes: [
         {
           root: ROOT,
           folders: {
@@ -141,7 +160,7 @@ describe('file browser index cache', () => {
           tags: {},
           indexedAt: 1
         }
-      ])
+      ] })
     )
 
     await loadFileBrowserIndexCache()

@@ -1,43 +1,33 @@
 # MIDI deck controllers
 
-Silverdaw can use supported MIDI deck controllers to operate the arrangement
-timeline, markers, selected-track mixer controls, and transport. Controller
-support is model-specific and comes from the JSON profiles installed with the
-application. You can enable multiple supported MIDI deck devices at the same
-time.
+Use a [supported deck](#supported-controllers-and-profile-coverage) to
+control playback, move around the timeline, jump to markers, adjust the
+selected track and record editable scratches. You can enable several decks
+at once. Silverdaw is for studio work, not live performance.
 
-> **Only supported deck MIDI controllers can be enabled.** Other MIDI devices
-> are still shown in **Preferences ▸ MIDI**, but their checkboxes are disabled.
-> MIDI keyboards, pad controllers, instruments, generic unmapped controllers,
-> and controllers that require HID or periodic keep-alive messages are not
-> supported. A profile can send one-time MIDI initialisation messages,
-> including SysEx, when the device connects.
+Silverdaw doesn't sequence MIDI notes or control virtual instruments.
+It doesn't support MIDI keyboards, standalone pad controllers or devices
+that require HID or periodic keep-alive messages. A controller profile can
+send one-time setup messages, including SysEx, when the device connects.
 
 > **Hardware testing:** The Pioneer DJ DDJ-RB is the only controller tested on
 > physical hardware so far. Other listed devices have profile coverage but may
 > need refinement; please report any issue with the device name and MIDI Monitor
 > output.
 
-Silverdaw remains a studio creation tool. MIDI deck control edits and navigates
-the arrangement, including recording editable scratch patterns into a mix; it
-is not a live-performance mode and does not sequence MIDI notes or control
-virtual instruments.
-
 ## Connect and enable a controller
 
 1. Connect and power on the controller.
 2. Open **Edit ▸ Preferences… ▸ MIDI**.
 3. Select **Rescan MIDI inputs** if the controller is not already listed.
-4. Tick the controller. A recognised device is labelled **MIDI deck controls**.
-5. Select **Save** to keep the enabled device for future sessions.
+4. Tick the controller to enable it immediately. You can't select inputs
+   marked **Not supported yet**.
+5. Select **Save** to keep the choice for future sessions or **Cancel**
+   to restore the previous selection.
 
-All detected MIDI inputs remain visible. An unsupported input is labelled
-**Not supported yet** and cannot be selected. Silverdaw also rejects an
-unsupported enable request in the backend rather than opening the device.
-
-The enabled state and each controller's deck-selection state are saved by the
-device identifier reported by Windows. If a driver changes that identifier,
-enable the controller again.
+Silverdaw remembers each controller's settings and deck selection by its
+Windows device identifier, even when disconnected. If a driver changes
+that identifier, enable the controller again.
 
 Each supported controller tile also has device-specific preferences:
 
@@ -50,9 +40,6 @@ Each supported controller tile also has device-specific preferences:
 - **Default deck** applies at startup if there is no saved deck selection.
   Choose **Deck 1 (Left)**, **Deck 2 (Right)**, or **None** (default), which
   leaves both decks enabled.
-
-These settings remain saved by device identifier while the controller is
-disconnected and return when Windows reports the same device again.
 
 ## What the controls do
 

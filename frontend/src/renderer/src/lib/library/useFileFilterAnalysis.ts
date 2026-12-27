@@ -12,11 +12,7 @@ export function useFileFilterAnalysis() {
   const paths = computed(() => {
     if (clearingAnalysis.value || !browser.needsAnalysisFilter) return null
     if (Object.keys(browser.indexing).length) return 'indexing'
-    const files = new Map<string, string>()
-    for (const entries of Object.values(browser.children)) {
-      for (const entry of entries) if (entry.kind === 'file') files.set(entry.path.toLowerCase(), entry.path)
-    }
-    return [...files.values()]
+    return browser.indexedFiles.map(entry => entry.path)
   })
 
   watch([paths, retry], async ([files], _, onCleanup) => {

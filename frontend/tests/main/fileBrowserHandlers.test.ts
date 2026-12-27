@@ -20,6 +20,7 @@ vi.mock('electron', () => ({
 
 vi.mock('node:fs/promises', () => ({
   readdir: readdirMock,
+  stat: vi.fn().mockResolvedValue({ dev: 1n, ino: 2n, birthtimeNs: 3n, size: 4n, mtimeNs: 5n }),
   readFile: vi.fn().mockRejectedValue(new Error('ENOENT')),
   writeFile: vi.fn().mockResolvedValue(undefined),
   mkdir: vi.fn().mockResolvedValue(undefined),
@@ -104,6 +105,13 @@ describe('file browser IPC', () => {
     showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [folder] })
     return await call('fileBrowser:addFolder')
   }
+
+  it('rejects personal tag commands from other frames and malformed batches before starting a worker', async () => {
+    const event = { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame }
+    const tags = handlers.get(IPC.fileBrowser.tags)!
+    await expect(call(IPC.fileBrowser.tags, { action: 'list' })).rejects.toThrow('project window')
+    await expect(tags(event, { action: 'apply', files: [] })).rejects.toThrow('Invalid tag request')
+  })
 
   it('only clears from the project window and waits for a save already across IPC', async () => {
     const event = { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame }
@@ -249,6 +257,8 @@ describe('file browser IPC', () => {
       title: 'Night Drive',
       artist: 'The Band, Guest',
       album: 'Neon Roads',
+      genreStamp: expect.any(String),
+      genres: [],
       durationMs: 12500
     })
     // Cover art is deliberately skipped: it is large binary data that only the

@@ -1,6 +1,7 @@
 // Least-privilege preload API exposed through context isolation.
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type { FileAnalysis, FileAnalysisBatch } from '../shared/bridge/fileAnalysis'
+import type { TagRequest, TagResult } from '../shared/fileTags'
 import type {
   AudioMetadata,
   CacheCleanupResult,
@@ -79,6 +80,7 @@ const api = {
     ipcRenderer.invoke(IPC.audio.readMetadata, filePath),
   /** Folders the user added to the library file browser, in display order. */
   listFileBrowserFolders: (): Promise<string[]> => ipcRenderer.invoke(IPC.fileBrowser.listFolders),
+  fileTags: (request: TagRequest): Promise<TagResult> => ipcRenderer.invoke(IPC.fileBrowser.tags, request),
   clearApplicationCaches: (keep: string[] | null): Promise<CacheCleanupResult> =>
     ipcRenderer.invoke(IPC.fileBrowser.clearCaches, keep),
   fileAnalysisSummaries: (paths: string[]): Promise<FileAnalysisBatch> =>

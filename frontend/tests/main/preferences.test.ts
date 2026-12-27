@@ -21,7 +21,8 @@ const base: UiPrefs = {
   waveformDisplayMode: 'summary',
   libraryPanelCollapsed: false,
   rulerShowsTime: false,
-  fileBrowserFolders: []
+  fileBrowserFolders: [],
+  fileBrowserColumnWidths: {}
 }
 
 describe('sanitiseUiPrefs', () => {
@@ -86,6 +87,17 @@ describe('sanitiseUiPrefs', () => {
   it('clamps libraryPanelHeight into range', () => {
     expect(sanitiseUiPrefs({ libraryPanelHeight: 0 }, base).libraryPanelHeight).toBe(80)
     expect(sanitiseUiPrefs({ libraryPanelHeight: 100000 }, base).libraryPanelHeight).toBe(2000)
+  })
+
+  it('keeps Files column overrides through unrelated saves and validates only known widths', () => {
+    const resized = sanitiseUiPrefs({
+      fileBrowserColumnWidths: { tags: 234.6, genre: -1, name: 99999, artist: 'bad', other: 200 }
+    }, base)
+    expect(resized.fileBrowserColumnWidths).toEqual({ tags: 235, genre: 76, name: 2048 })
+    expect(sanitiseUiPrefs({ libraryPanelHeight: 400 }, resized).fileBrowserColumnWidths)
+      .toEqual(resized.fileBrowserColumnWidths)
+    expect(sanitiseUiPrefs({ fileBrowserColumnWidths: { tags: 240 } }, resized).fileBrowserColumnWidths)
+      .toEqual({ tags: 240 })
   })
 
   it('falls back to base for non-numeric / non-finite numeric fields', () => {

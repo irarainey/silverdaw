@@ -47,6 +47,7 @@ export interface AppKeyboardShortcuts {
 
 function isEditableTarget(target: EventTarget | null, e: KeyboardEvent): boolean {
   if (!(target instanceof HTMLElement)) return false
+  if (target.role === 'separator' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return true
   const tag = target.tagName
   if (tag === 'TEXTAREA') return true
   if (tag === 'SELECT') {

@@ -1,10 +1,12 @@
 import { parseMusicalKey } from '@/lib/pitchKey'
+import { distinctTags, fileGenres, tagFields, tagKey, type TagChoice, type TagField } from '@shared/fileTags'
 import type { AnalysisRow } from './fileAnalysis'
 
 export const FILE_BROWSER_FILTER_MIN_LENGTH = 3
 export const filterFields = {
-  bpm: 'BPM', key: 'Key', title: 'Track Name', artist: 'Artist', name: 'File Name'
+  bpm: 'BPM', key: 'Key', title: 'Track Name', artist: 'Artist', name: 'File Name', ...tagFields
 } as const
+export const tagComparisons = { any: 'Any of', all: 'All of', none: 'None of', empty: 'Is empty' } as const
 export const bpmComparisons = {
   between: 'Between', lt: 'Less than', lte: 'At most', eq: 'Equals', gte: 'At least', gt: 'Greater than'
 } as const
@@ -14,6 +16,7 @@ export const textComparisons = {
 
 export type FilterField = keyof typeof filterFields
 export type FileFilterTag =
+  | { field: TagField; op: keyof typeof tagComparisons; values: string[] }
   | { field: 'bpm'; op: 'between'; value: number; upper: number }
   | { field: 'bpm'; op: Exclude<keyof typeof bpmComparisons, 'between'>; value: number }
   | { field: 'key'; op: 'major' | 'minor' }
@@ -26,6 +29,10 @@ export function fileBrowserActiveFilter(filter: string): string {
 }
 
 export function filterTagLabel(tag: FileFilterTag): string {
+  if ('values' in tag) {
+    const prefix = `${filterFields[tag.field]} ${tagComparisons[tag.op].toLowerCase()}`
+    return tag.op === 'empty' ? prefix : `${prefix}: ${tag.values.join(', ')}`
+  }
   if (tag.field === 'key') {
     if (tag.op === 'equals') return `Key: ${tag.value}`
     return tag.op === 'major' ? 'Major keys' : 'Minor keys'
@@ -37,8 +44,16 @@ export function filterTagLabel(tag: FileFilterTag): string {
   return `${filterFields[tag.field]} ${textComparisons[tag.op].toLowerCase()} "${tag.value}"`
 }
 
-type TextInfo = Pick<FileBrowserFileTags, 'title' | 'artist'>
-type Matcher = (name: string, info?: TextInfo, analysis?: AnalysisRow) => boolean
+type TextInfo = Pick<FileBrowserFileTags, 'title' | 'artist' | 'genres'>
+type Matcher = (name: string, info?: TextInfo, analysis?: AnalysisRow, personal?: TagChoice) => boolean
+
+export function remapTagFilters(filters: FileFilterTag[], field: TagField, from: string, to: string | null): FileFilterTag[] {
+  return filters.flatMap((filter): FileFilterTag[] => {
+    if (!('values' in filter) || filter.field !== field || filter.op === 'empty') return [filter]
+    const values = distinctTags(filter.values.map(value => tagKey(value) === tagKey(from) ? to ?? '' : value))
+    return values.length ? [{ ...filter, values }] : []
+  })
+}
 
 export function fileBrowserFileMatchesFilter(query: string, name: string, info?: TextInfo): boolean {
   const needle = query.trim().toLocaleLowerCase()
@@ -46,6 +61,19 @@ export function fileBrowserFileMatchesFilter(query: string, name: string, info?:
 }
 
 function tagMatcher(tag: FileFilterTag): Matcher {
+  if ('values' in tag) {
+    const keys = tag.values.map(tagKey)
+    return (_name, info, _row, personal) => {
+      const values = tag.field === 'genre' ? fileGenres(info?.genres, personal) : personal?.tags
+      if (!values) return false
+      if (tag.op === 'empty') return !values.length
+      if (!keys.length) return false
+      const actual = new Set(values.map(tagKey))
+      if (tag.op === 'all') return keys.every(key => actual.has(key))
+      const any = keys.some(key => actual.has(key))
+      return tag.op === 'any' ? any : !any
+    }
+  }
   if (tag.field === 'bpm') {
     return (_name, _info, row) => {
       if (row?.state !== 'done' || !row.bpm) return false
@@ -88,6 +116,6 @@ function tagMatcher(tag: FileFilterTag): Matcher {
 /** Compile once per filter change, not once per file. */
 export function createFileFilter(query: string, tags: readonly FileFilterTag[]): Matcher {
   const matchers = tags.map(tagMatcher)
-  return (name, info, analysis) => (!query || fileBrowserFileMatchesFilter(query, name, info))
-    && matchers.every((matches) => matches(name, info, analysis))
+  return (name, info, analysis, personal) => (!query || fileBrowserFileMatchesFilter(query, name, info))
+    && matchers.every((matches) => matches(name, info, analysis, personal))
 }

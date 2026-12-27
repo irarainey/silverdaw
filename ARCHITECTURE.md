@@ -1,6 +1,6 @@
 # Architecture — Silverdaw
 
-_Last reviewed: 2026-12-23 · Owner: @irarainey_
+_Last reviewed: 2026-12-27 · Owner: @irarainey_
 
 Linked from `CONTEXT.md`; read when a task touches structure, boundaries, or
 data flow. Keep this a lean overview — push detail into `docs/developer-guide.md`
@@ -100,6 +100,8 @@ hosted plugin — it still draws no Silverdaw interface of its own.
   Main validates paths and issues one-use IDs for `FILE_ANALYSE`. The engine
   returns `FILE_ANALYSED` without adding a library item. Filters read saved
   summaries; a source import can reuse the key and full beat grid.
+  A main-process worker owns personal tags in a separate SQLite database.
+  The renderer combines them with embedded genres, not with project state.
   For [cache cleanup](docs/developer-guide.md#clear-application-caches),
   the renderer stops the queue and identifies files to keep. Main waits for
   pending writes, checks autosaves and chooses deletion targets only in its

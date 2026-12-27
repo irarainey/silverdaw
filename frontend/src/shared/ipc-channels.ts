@@ -38,6 +38,7 @@ export const IPC = {
     writeTempWav: 'audio:writeTempWav'
   },
   fileBrowser: {
+    tags: 'fileBrowser:tags',
     clearCaches: 'fileBrowser:clearCaches',
     lookupAnalysis: 'fileBrowser:lookupAnalysis',
     analysisSummaries: 'fileBrowser:analysisSummaries',

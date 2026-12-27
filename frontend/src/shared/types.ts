@@ -1,6 +1,7 @@
 // Cross-process IPC/contextBridge shapes shared by main, preload and renderer.
 
 import type { StemGpuPace, StemGpuPreference } from './bridge/stemProviders'
+import type { FileColumnWidths } from './fileBrowserColumns'
 import type { StemQuality, VocalEnhanceStrength, DrumEnhanceStrength, BassEnhanceStrength, OtherEnhanceStrength } from './bridge/outbound'
 
 export type DiagnosticLogsResult =
@@ -114,6 +115,7 @@ export interface UiPreferences {
 
   /** Absolute folders the user added to the library file browser, in display order. */
   fileBrowserFolders: string[]
+  fileBrowserColumnWidths: FileColumnWidths
 }
 
 /** One row in the library file browser: a subfolder, or an importable audio file. */
@@ -131,6 +133,10 @@ export interface FileBrowserEntry {
  * something only the handful of rows actually on screen ever display.
  */
 export interface FileBrowserFileTags {
+  /** File version when the embedded genres were read. */
+  genreStamp?: string
+  /** Absent until read; an empty array means the file has no genres. */
+  genres?: string[]
   title?: string
   artist?: string
   album?: string

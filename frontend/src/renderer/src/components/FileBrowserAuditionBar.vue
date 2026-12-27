@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { useFileBrowserStore, fileBrowserRowIndentPx } from '@/stores/fileBrowserStore'
+import { useFileBrowserStore } from '@/stores/fileBrowserStore'
 import FileBrowserFileRow from '@/components/FileBrowserFileRow.vue'
 
 defineEmits<{
@@ -12,7 +12,7 @@ const { pinnedAudition } = storeToRefs(browser)
 </script>
 
 <template>
-  <!-- Lives outside the tree's scroller so a file that is playing is never lost to
+  <!-- Lives in the sticky header so a file that is playing is never lost to
        scrolling or a filter. The strip is always rendered so the tree below it cannot
        jump as an audition starts and stops; it only carries a row while one plays. A
        stopped audition is reachable in its folder like any other file — it stays listed
@@ -30,22 +30,23 @@ const { pinnedAudition } = storeToRefs(browser)
          controls in their disabled state, and a label saying why. -->
     <div
       v-else
-      class="flex h-8 select-none items-center gap-2 pr-2 text-xs text-zinc-600"
-      :style="{ paddingLeft: fileBrowserRowIndentPx(0) + 'px' }"
+      class="file-browser-columns h-8 select-none text-xs text-zinc-600"
     >
-      <div class="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm bg-zinc-800/60">
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 24 24"
-          fill="currentColor"
-          class="h-3 w-3 text-zinc-600"
-          aria-hidden="true"
-        >
-          <path d="M12 3v10.55A4 4 0 1014 17V7h4V3h-6z" />
-        </svg>
+      <div class="flex items-center gap-2">
+        <div class="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm bg-zinc-800/60">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            class="h-3 w-3 text-zinc-600"
+            aria-hidden="true"
+          >
+            <path d="M12 3v10.55A4 4 0 1014 17V7h4V3h-6z" />
+          </svg>
+        </div>
+        <span class="truncate">Nothing playing</span>
       </div>
-      <span class="min-w-0 flex-1 truncate">Nothing playing</span>
-      <div class="flex shrink-0 items-center gap-1">
+      <div class="-col-start-2 flex items-center justify-end gap-1">
         <button
           type="button"
           disabled

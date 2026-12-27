@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
+import { browserRows, indexedFiles, type FileBrowserRow } from './fileBrowserRows'
 import { fileSelectionActions, type FileSelection } from './fileBrowserSelection'
-import { analysisRows, fileAnalysisQueue } from '@/lib/library/fileAnalysis'
+import { ancestorsOf, applyFolderIndex, beginRefresh, fileBrowserInfoWithTags, forgetListing, isUnder } from './fileBrowserIndex'
+import { fileAnalysisQueue } from '@/lib/library/fileAnalysis'
 import { createFileFilter, fileBrowserActiveFilter, type FileFilterTag } from '@/lib/library/fileBrowserFilter'
 import { log } from '@/lib/log'
 import { ensureBackendPlayablePath, isBackendNativeAudioPath } from '@/lib/audioPlaybackPath'
@@ -12,30 +14,13 @@ import { useUiStore } from '@/stores/uiStore'
 import { toggleTransportPlayback } from '@/lib/transport/useTransportSkip'
 
 export { fileBrowserActiveFilter, fileBrowserFileMatchesFilter, FILE_BROWSER_FILTER_MIN_LENGTH } from '@/lib/library/fileBrowserFilter'
+export { folderDisplayName, type FileBrowserRow } from './fileBrowserRows'
+export { fileBrowserInfoWithTags } from './fileBrowserIndex'
 
 /** Tag data for one browsed file, plus its cover Blob URL. */
-export interface FileBrowserFileInfo {
-  title?: string
-  artist?: string
-  album?: string
-  /** Track length from the file's tags, used for the duration column. */
-  durationMs?: number
+export interface FileBrowserFileInfo extends FileBrowserFileTags {
   /** Blob URL for embedded artwork; owned by this store and revoked on removal. */
   coverArtUrl?: string
-}
-
-/** One rendered row of the flattened tree. */
-export interface FileBrowserRow {
-  path: string
-  name: string
-  kind: 'directory' | 'file'
-  /** Indent level; added folders sit at 0. */
-  depth: number
-  /** True for a folder the user added, which is the only kind that can be removed. */
-  isRoot: boolean
-  expanded: boolean
-  /** True for the audition pinned above the tree while a filter is active. */
-  pinned?: boolean
 }
 
 /** How far a root's crawl has got, for the progress shown against its row. */
@@ -48,7 +33,7 @@ export interface FileBrowserIndexStatus {
   listed: boolean
 }
 
-interface FileBrowserState extends FileSelection {
+export interface FileBrowserState extends FileSelection {
   /** Added folders, in the order the user added them. */
   roots: string[]
   expanded: Record<string, boolean>
@@ -117,22 +102,6 @@ interface FileBrowserState extends FileSelection {
 }
 
 /**
- * Fold a file's indexed tags into what the store already holds. The index is
- * authoritative for the four tag fields, so they are *replaced* rather than
- * merged: a spread would keep an artist the user has since cleared on disk,
- * because `FileBrowserFileTags` omits an empty field instead of carrying an
- * explicit `undefined`. The cover Blob URL is not part of the index and is
- * carried across, or a row would lose the artwork it has already fetched.
- */
-export function fileBrowserInfoWithTags(
-  existing: FileBrowserFileInfo | undefined,
-  tags: FileBrowserFileTags
-): FileBrowserFileInfo {
-  const next: FileBrowserFileInfo = { ...tags }
-  if (existing?.coverArtUrl !== undefined) next.coverArtUrl = existing.coverArtUrl
-  return next
-}
-/**
  * Unsubscribe for the crawl-progress listener. Module-level rather than store
  * state because it is a live IPC handle, not something the tree renders, and one
  * listener serves the whole app for as long as it runs.
@@ -143,26 +112,6 @@ let unsubscribeIndexProgress: (() => void) | null = null
 export function resetFileBrowserIndexProgress(): void {
   unsubscribeIndexProgress?.()
   unsubscribeIndexProgress = null
-}
-
-/** A path is inside `dir` when it starts with `dir` plus a separator. */
-function isUnder(path: string, dir: string): boolean {
-  const prefix = dir.endsWith('\\') || dir.endsWith('/') ? dir : `${dir}\\`
-  return path.toLowerCase().startsWith(prefix.toLowerCase())
-}
-
-/** Folders containing `path`, from `root` down to its immediate parent. */
-function ancestorsOf(path: string, root: string): string[] {
-  const out: string[] = [root]
-  let current = path
-  for (;;) {
-    const cut = Math.max(current.lastIndexOf('\\'), current.lastIndexOf('/'))
-    if (cut <= 0) break
-    current = current.slice(0, cut)
-    if (!isUnder(current, root)) break
-    out.push(current)
-  }
-  return out
 }
 
 export const useFileBrowserStore = defineStore('fileBrowser', {
@@ -194,58 +143,14 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
   }),
 
   getters: {
+    indexedFiles: state => indexedFiles(state.children),
     needsAnalysisFilter: (state) => state.filterTags.some((tag) => tag.field === 'bpm' || tag.field === 'key'),
     activeFilter(state) {
       const query = fileBrowserActiveFilter(state.filter)
       return query || state.filterTags.length ? createFileFilter(query, state.filterTags) : null
     },
-    /**
-     * Depth-first flattening of the expanded tree. Rendering a flat list keeps the
-     * row markup non-recursive and makes the disclosure logic directly testable.
-     * A filter hides non-matching files, and any folder left with nothing matching
-     * anywhere beneath it, so a search narrows to just the folders worth opening.
-     *
-     * A filter also opens every folder it keeps, so a match buried in a branch the
-     * user never opened is still shown. That is done here, by treating folders as
-     * open while filtering, rather than by writing to `expanded`: the tree the
-     * user arranged is never touched, so clearing the filter restores it exactly
-     * with nothing to snapshot and nothing to put back.
-     */
     rows(state): FileBrowserRow[] {
-      const out: FileBrowserRow[] = []
-      const matches = this.activeFilter
-      const needsAnalysis = this.needsAnalysisFilter
-      // Cover reads replace info objects; musical filters don't depend on them.
-      const needsInfo = !!fileBrowserActiveFilter(state.filter) ||
-        state.filterTags.some((tag) => tag.field === 'title' || tag.field === 'artist')
-
-      const walk = (dir: string, depth: number, isRoot: boolean, name: string): void => {
-        const expanded = !!matches || state.expanded[dir] === true
-        const index = out.length
-        out.push({ path: dir, name, kind: 'directory', depth, isRoot, expanded })
-        if (!expanded) return
-        for (const entry of state.children[dir] ?? []) {
-          if (entry.kind === 'directory') {
-            walk(entry.path, depth + 1, false, entry.name)
-          } else {
-            const analysis = needsAnalysis ? analysisRows.get(entry.path.toLowerCase()) : undefined
-            if (matches && !matches(entry.name, needsInfo ? state.info[entry.path] : undefined, analysis)) continue
-            out.push({
-              path: entry.path,
-              name: entry.name,
-              kind: 'file',
-              depth: depth + 1,
-              isRoot: false,
-              expanded: false
-            })
-          }
-        }
-        // Prune empty branches in a single pass, keeping incomplete listings visible.
-        if (matches && out.length === index + 1 && state.children[dir] &&
-          !state.skippedFolders[dir] && !state.unavailable[dir] && !state.indexing[dir]) out.pop()
-      }
-      for (const root of state.roots) walk(root, 0, true, folderDisplayName(root))
-      return out
+      return browserRows(state, this.activeFilter, this.needsAnalysisFilter)
     },
 
     /**
@@ -419,51 +324,14 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
     async loadIndex(root: string, options?: { refresh?: boolean }): Promise<boolean> {
       if (this.indexing[root] !== undefined) return false
       this.indexing[root] = { fileCount: 0, taggedCount: 0, listed: false }
-      // A re-crawl replaces the subtree rather than merging into it, or a folder
-      // deleted on disk would survive as a listing nothing overwrites. Cleared
-      // before the crawl starts, not after it finishes, so the slices arriving
-      // meanwhile are kept rather than thrown away by a late wipe.
-      if (options?.refresh === true) {
-        for (const dir of Object.keys(this.children)) {
-          if (dir === root || isUnder(dir, root)) this.forgetListing(dir)
-        }
-      }
+      if (options?.refresh === true) beginRefresh(this, root)
       try {
         const index =
           options?.refresh === true
             ? await window.silverdaw.refreshFileBrowserIndex(root)
             : await window.silverdaw.getFileBrowserIndex(root)
         if (!this.roots.includes(root)) return false
-        for (const skipped of index.skippedFolders ?? []) {
-          for (const dir of [skipped, ...ancestorsOf(skipped, root)]) {
-            (this.skippedFolders[dir] ??= []).push(skipped)
-          }
-        }
-        // Longer paths first so each subfolder's total is ready before its parent.
-        for (const dir of Object.keys(index.folders).sort((a, b) => b.length - a.length)) {
-          const entries = index.folders[dir]!
-          this.children[dir] = entries
-          if (this.skippedFolders[dir]) {
-            delete this.folderFileCounts[dir]
-            continue
-          }
-          this.folderFileCounts[dir] = entries.reduce(
-            (count, entry) => count + (entry.kind === 'file' ? 1 : this.folderFileCounts[entry.path] ?? 0),
-            0
-          )
-        }
-        // A root that could not be read at all is flagged rather than left
-        // looking like an empty folder; a crawl that worked clears the flag.
-        if (index.unavailable === true) this.unavailable[root] = true
-        else delete this.unavailable[root]
-        for (const [filePath, tags] of Object.entries(index.tags)) {
-          // The index is authoritative for tags, so these replace rather than
-          // merge — a tag cleared on disk has to disappear from the row too.
-          // Any cover URL already fetched is carried across by the helper, so
-          // the Blob is not dropped on the floor and leaked.
-          this.info[filePath] = fileBrowserInfoWithTags(this.info[filePath], tags)
-        }
-        return !index.unavailable && !index.skippedFolders?.length && index.folders[root] !== undefined
+        return applyFolderIndex(this, root, index)
       } catch (err) {
         log.warn('fileBrowser', `index failed for ${root}: ${String(err)}`)
         if (this.roots.includes(root)) this.unavailable[root] = true
@@ -506,40 +374,40 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
         return
       }
       fileAnalysisQueue.removeWhere((path) => !this.roots.some((root) => isUnder(path, root)))
-      this.forgetSubtree(folder)
+      if (!this.roots.some(root => isUnder(folder, root))) this.forgetSubtree(folder)
     },
 
     forgetListing(dir: string): void {
-      delete this.children[dir]
-      delete this.folderFileCounts[dir]
-      delete this.skippedFolders[dir]
+      forgetListing(this, dir)
     },
 
     /** Drop cached listings, metadata and cover URLs for a removed folder. */
     forgetSubtree(folder: string): void {
+      const removed = (path: string): boolean => (path === folder || isUnder(path, folder)) &&
+        !this.roots.some(root => path === root || isUnder(path, root))
       for (const path of Object.keys(this.info)) {
-        if (path !== folder && !isUnder(path, folder)) continue
+        if (!removed(path)) continue
         const url = this.info[path]?.coverArtUrl
         if (url) URL.revokeObjectURL(url)
         delete this.info[path]
         delete this.coverRequested[path]
       }
       for (const path of Object.keys(this.children)) {
-        if (path === folder || isUnder(path, folder)) this.forgetListing(path)
+        if (removed(path)) this.forgetListing(path)
       }
       for (const path of Object.keys(this.expanded)) {
-        if (path === folder || isUnder(path, folder)) delete this.expanded[path]
+        if (removed(path)) delete this.expanded[path]
       }
       for (const path of Object.keys(this.indexing)) {
-        if (path === folder || isUnder(path, folder)) delete this.indexing[path]
+        if (removed(path)) delete this.indexing[path]
       }
       for (const path of Object.keys(this.unavailable)) {
-        if (path === folder || isUnder(path, folder)) delete this.unavailable[path]
+        if (removed(path)) delete this.unavailable[path]
       }
       for (const path of Object.keys(this.playbackPaths)) {
-        if (path === folder || isUnder(path, folder)) delete this.playbackPaths[path]
+        if (removed(path)) delete this.playbackPaths[path]
       }
-      this.forgetSelection((path) => path === folder || isUnder(path, folder))
+      this.forgetSelection(removed)
     },
 
     ...fileSelectionActions,
@@ -841,13 +709,6 @@ export const useFileBrowserStore = defineStore('fileBrowser', {
     }
   }
 })
-
-/** Leaf folder name, falling back to the whole path for a drive root like `D:\`. */
-export function folderDisplayName(dir: string): string {
-  const trimmed = dir.replace(/[\\/]+$/, '')
-  const leaf = trimmed.split(/[\\/]/).pop()
-  return leaf && leaf.length > 0 ? leaf : dir
-}
 
 /**
  * File type for the browser's Type column, taken from the extension. Rows carry

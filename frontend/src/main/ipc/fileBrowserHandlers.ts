@@ -18,6 +18,7 @@ import {
 } from '../audioPaths'
 import { forEachLimited, forgetFolderIndex, getFolderIndex, INDEX_READ_CONCURRENCY } from '../fileBrowserIndex'
 import { logMain } from '../log'
+import { FileTagService } from '../fileTagService'
 import type { PrefsService } from '../prefsService'
 
 export interface FileBrowserHandlersContext {
@@ -37,6 +38,14 @@ export function restoreFileBrowserRoots(folders: readonly string[]): void {
 export function registerFileBrowserHandlers(ctx: FileBrowserHandlersContext): void {
   const { prefs } = ctx
   const userData = app.getPath('userData')
+  const tags = new FileTagService(userData)
+  ipcMain.handle(IPC.fileBrowser.tags, (event, request: unknown) => {
+    const win = ctx.getMainWindow()
+    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) {
+      throw new Error('Tags are only available in the project window.')
+    }
+    return tags.run(request)
+  })
   const analysis = new FileAnalysisCache(fileAnalysisDirectory(userData))
   const writers = new Set<Promise<unknown>>()
   let clearing: Promise<unknown> | undefined
@@ -161,6 +170,7 @@ export function registerFileBrowserHandlers(ctx: FileBrowserHandlersContext): vo
     const target = canonicalisePath(folder).toLowerCase()
     const next = savedFolders().filter((f) => canonicalisePath(f).toLowerCase() !== target)
     unregisterFileBrowserRoot(folder)
+    tags.revoke()
     persistFolders(next)
     // After un-registering, so a cached listing cannot outlive the consent.
     await writeCache(() => forgetFolderIndex(folder))

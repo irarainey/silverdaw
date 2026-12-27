@@ -9,6 +9,12 @@ export default defineConfig({
       // Bundle metadata and its pure-JS tree; the production collector has
       // previously omitted transitives even with hoisted pnpm linking.
       externalizeDeps: { exclude: ['music-metadata'] },
+      rolldownOptions: {
+        input: {
+          index: resolve(__dirname, 'src/main/index.ts'),
+          fileTagWorker: resolve(__dirname, 'src/main/fileTagWorker.ts')
+        }
+      },
       outDir: 'out/main'
     }
   },

@@ -8,6 +8,7 @@ import { DEFAULT_THEME, type AppTheme, type SkipButtonTarget, type WaveformDispl
 import type { AutomationParamId } from '@shared/bridge-protocol'
 import { DEFAULT_SNAP_GRID, toSnapGrid, type SnapGrid } from '@shared/snapGrid'
 import { clampTrackHeaderWidth, MIN_TRACK_HEADER_WIDTH } from '@shared/trackHeaderWidth'
+import { clampFileColumnWidth, sanitiseFileColumnWidths, type FileColumn, type FileColumnWidths } from '@shared/fileBrowserColumns'
 import {
   clampTimelineSelectionToDuration,
   normaliseTimelineSelection,
@@ -45,6 +46,7 @@ export type { TimelineSelection } from '@/lib/timeline/timelineSelection'
 interface UiState {
   theme: AppTheme
   trackHeaderWidth: number
+  fileBrowserColumnWidths: FileColumnWidths
   libraryPanelHeight: number
   followPlayback: boolean
   showLibraryTileImages: boolean
@@ -130,23 +132,11 @@ function clampLibraryHeight(n: number): number {
 }
 
 let pushTimer: ReturnType<typeof setTimeout> | null = null
-let pendingPush: {
-  trackHeaderWidth?: number
-  libraryPanelHeight?: number
-  followPlayback?: boolean
-  showLibraryTileImages?: boolean
-  matchProjectTempoOnDrop?: boolean
-  seedProjectTempoFromFirstClip?: boolean
-  alignClipsToGridOnAnalysis?: boolean
-  cleanupProjectFiles?: boolean
-  skipButtonTarget?: SkipButtonTarget
-  waveformDisplayMode?: WaveformDisplayMode
-  libraryPanelCollapsed?: boolean
-  rulerShowsTime?: boolean
-} = {}
+let pendingPush: UiPushPayload = {}
 
 interface UiPushPayload {
   trackHeaderWidth?: number
+  fileBrowserColumnWidths?: FileColumnWidths
   libraryPanelHeight?: number
   followPlayback?: boolean
   showLibraryTileImages?: boolean
@@ -177,6 +167,7 @@ export const useUiStore = defineStore('ui', {
   state: (): UiState => ({
     theme: DEFAULT_THEME,
     trackHeaderWidth: DEFAULTS.trackHeaderWidth,
+    fileBrowserColumnWidths: {},
     libraryPanelHeight: DEFAULTS.libraryPanelHeight,
     followPlayback: DEFAULTS.followPlayback,
     showLibraryTileImages: DEFAULTS.showLibraryTileImages,
@@ -214,6 +205,7 @@ export const useUiStore = defineStore('ui', {
         const saved = await window.silverdaw.getUiPreferences()
         if (this.theme === initialTheme) this.theme = saved.theme ?? DEFAULT_THEME
         this.trackHeaderWidth = clampTrackHeaderWidth(saved.trackHeaderWidth)
+        this.fileBrowserColumnWidths = sanitiseFileColumnWidths(saved.fileBrowserColumnWidths)
         this.libraryPanelHeight = clampLibraryHeight(saved.libraryPanelHeight)
         this.followPlayback =
           typeof saved.followPlayback === 'boolean' ? saved.followPlayback : DEFAULTS.followPlayback
@@ -274,6 +266,15 @@ export const useUiStore = defineStore('ui', {
       if (next === this.trackHeaderWidth) return
       this.trackHeaderWidth = next
       if (this.hydrated) schedulePush({ trackHeaderWidth: next })
+    },
+
+    setFileBrowserColumnWidth(id: FileColumn, width: number | null): void {
+      const next = { ...this.fileBrowserColumnWidths }
+      if (width === null) delete next[id]
+      else next[id] = clampFileColumnWidth(id, width)
+      if (next[id] === this.fileBrowserColumnWidths[id]) return
+      this.fileBrowserColumnWidths = next
+      if (this.hydrated) schedulePush({ fileBrowserColumnWidths: next })
     },
 
     setLibraryPanelHeight(value: number): void {
