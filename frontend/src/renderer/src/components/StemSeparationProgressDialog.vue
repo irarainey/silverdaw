@@ -119,7 +119,7 @@ function onCancel(): void {
         <div
           v-if="failure"
           id="stem-failure-detail"
-          class="dialog-body max-h-[50vh] overflow-auto whitespace-pre-line break-words text-zinc-200"
+          class="dialog-body max-h-[50vh] overflow-auto whitespace-pre-line wrap-break-word text-zinc-200"
         >
           {{ failure }}
         </div>

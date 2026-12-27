@@ -339,7 +339,10 @@ void addHipRhythmNode(Writer& target, protozero::data_view bytes, const std::str
     {
         const auto inputs = nodeInputs(Reader(bytes));
         if (inputs.size() == 3)
-            return addNode(target, "Identity", nodeOutput(Reader(bytes)), {inputs[1]});
+        {
+            addNode(target, "Identity", nodeOutput(Reader(bytes)), {inputs[1]});
+            return;
+        }
     }
     if (type == "Einsum")
     {
@@ -353,10 +356,14 @@ void addHipRhythmNode(Writer& target, protozero::data_view bytes, const std::str
         if (equation == "b h i d, b h j d -> b h i j")
         {
             addKeyTranspose(target, inputs.at(1), result + "_kt");
-            return addNode(target, "MatMul", result, {inputs.at(0), result + "_kt"});
+            addNode(target, "MatMul", result, {inputs.at(0), result + "_kt"});
+            return;
         }
         if (equation == "b h i j, b h j d -> b h i d")
-            return addNode(target, "MatMul", result, {inputs.at(0), inputs.at(1)});
+        {
+            addNode(target, "MatMul", result, {inputs.at(0), inputs.at(1)});
+            return;
+        }
     }
     target.add_message(node, bytes);
 }

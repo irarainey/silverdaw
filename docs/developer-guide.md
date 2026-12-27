@@ -6251,7 +6251,8 @@ repository root for PowerShell scripts.
   codebase — exclude it and write down why in the config header. Every
   exclusion is a style disagreement, a micro-optimisation, or a check that was
   audited site by site and found not to apply; each records that reasoning.
-  Keep `backend/.clangd` (the IDE-time list) in sync when changing them.
+  clangd reads the same `backend/.clang-tidy` file and runs only checks
+  known to be fast in the editor.
   Run it with:
 
   ```powershell
