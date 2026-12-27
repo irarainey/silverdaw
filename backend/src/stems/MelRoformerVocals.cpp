@@ -9,7 +9,7 @@
 #include <onnxruntime_cxx_api.h>
 
 #include "MelRoformerSpectral.h"
-#include "RoformerPerformance.h"
+#include "RoformerPipeline.h"
 #include "StemAudioPreparation.h"
 #include "StemOnnxSessions.h"
 
@@ -48,8 +48,11 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
         peak = std::max(peak, mixture.getMagnitude(ch, 0, numSamples));
     const float scale = peak > 1.0e-9f ? 0.9f / peak : 1.0f;
 
-    std::vector<float> stft(static_cast<size_t>(Spec::kTensorFloats));
-    std::vector<float> masks(static_cast<size_t>(Spec::kTensorFloats));
+    struct Slot
+    {
+        std::vector<float> stft = std::vector<float>(MelRoformerSpectral::kTensorFloats);
+        std::vector<float> masks = std::vector<float>(MelRoformerSpectral::kTensorFloats);
+    };
     std::vector<float> chunk(static_cast<size_t>(Spec::kChunkFloats));
     std::vector<float> sep(static_cast<size_t>(Spec::kChunkFloats));
     // Accumulate into the output with one shared weight per stereo frame.
@@ -64,31 +67,29 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
                                      static_cast<float>(Spec::kChunkSamples));
 
     const std::array<int64_t, 4> shape{1, Spec::kPackedBins, Spec::kFrames, 2};
-    auto inputTensor = Ort::Value::CreateTensor<float>(memInfo, stft.data(), stft.size(),
-                                                       shape.data(), shape.size());
-    auto outputTensor = Ort::Value::CreateTensor<float>(memInfo, masks.data(), masks.size(),
-                                                        shape.data(), shape.size());
     const auto starts = roformerChunkStarts(numSamples, Spec::kChunkSamples, overlap);
     const StemModelPass pass{performanceJobId, "vocals", modelFile, static_cast<int>(starts.size()),
                              shouldCancel, onModelState, true};
     const int clen = std::min(numSamples, Spec::kChunkSamples);
     performance.setupMs = elapsedMs(setupStarted);
 
-    for (int cstart : starts)
+    const auto prepare = [&](Slot& slot, int cstart)
     {
-        if (shouldCancel && shouldCancel())
-            throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
-
         const auto hostPrepareStarted = Clock::now();
         prepareRoformerChunk(mixture, cstart, scale, chunk);
-
-        spectral->analyze(chunk.data(), stft.data());
+        spectral->analyze(chunk.data(), slot.stft.data());
         performance.hostPrepareMs += elapsedMs(hostPrepareStarted);
-
-        performance.inferenceMs += sessions.run(pass, performance.chunks + 1, &inputTensor, &outputTensor, 1);
-
+    };
+    const auto infer = [&](Slot& slot, int index)
+    {
+        auto input = Ort::Value::CreateTensor<float>(memInfo, slot.stft.data(), slot.stft.size(), shape.data(), shape.size());
+        auto output = Ort::Value::CreateTensor<float>(memInfo, slot.masks.data(), slot.masks.size(), shape.data(), shape.size());
+        return sessions.run(pass, index, &input, &output, 1);
+    };
+    const auto synthesize = [&](Slot& slot, int cstart)
+    {
         const auto synthesisStarted = Clock::now();
-        spectral->synthesize(stft.data(), masks.data(), sep.data());
+        spectral->synthesize(slot.stft.data(), slot.masks.data(), sep.data());
         performance.synthesisMs += elapsedMs(synthesisStarted);
 
         const auto overlapAddStarted = Clock::now();
@@ -105,10 +106,9 @@ juce::AudioBuffer<float> MelRoformerVocals::separate(
             for (int i = 0; i < clen; ++i) c[i] += hwin[static_cast<size_t>(i)];
         }
         performance.overlapAddMs += elapsedMs(overlapAddStarted);
-
-        ++performance.chunks;
-        if (onProgress) onProgress(static_cast<double>(performance.chunks) / static_cast<double>(starts.size()));
-    }
+    };
+    runRoformerChunks<Slot>(starts, sessions.canOverlapSpectralWork(), performance, shouldCancel, onProgress,
+                            prepare, infer, synthesize);
 
     // Finalise the chunk overlap-add and restore the mixture level so the vocal
     // is residual-consistent with the (unnormalised) drums/bass/other.

@@ -19,7 +19,7 @@ export const WAVEFORM_COLORS = {
     background: '#d2d6dd',
     ruler: '#e3e5e9',
     tick: '#76808e',
-    label: '#384352'
+    label: '#28313e'
   }
 } as const
 export type WaveformColors = (typeof WAVEFORM_COLORS)[keyof typeof WAVEFORM_COLORS]

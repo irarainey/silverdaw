@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { describeBackend, type UniqueDevice } from '@/lib/audio/audioOutputPicker'
+import { formatSampleRate, PROJECT_SAMPLE_RATES } from '@/lib/audio/sampleRate'
 import {
   AUTOMATIC_INPUT_DRIVER,
   useRecordingInputDriver
@@ -42,7 +43,7 @@ function onInputDriverChange(event: Event): void {
 <template>
   <section class="space-y-4">
     <div>
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         Default project sample rate
       </h2>
       <p class="mb-3 text-zinc-500">
@@ -55,7 +56,7 @@ function onInputDriverChange(event: Event): void {
         aria-label="Default project sample rate"
       >
         <label
-          v-for="rate in [44100, 48000]"
+          v-for="rate in PROJECT_SAMPLE_RATES"
           :key="rate"
         >
           <input
@@ -65,7 +66,7 @@ function onInputDriverChange(event: Event): void {
             :value="rate"
           >
           <span class="min-w-0 flex-1 truncate leading-tight">
-            <span class="font-medium text-zinc-200">{{ rate.toLocaleString() }} Hz</span>
+            <span class="font-medium text-zinc-200">{{ formatSampleRate(rate) }}</span>
             <span class="text-zinc-500">
               <template v-if="rate === 44100"> — CD quality, lighter load</template>
               <template v-else> — Video and broadcast standard</template>
@@ -76,7 +77,7 @@ function onInputDriverChange(event: Event): void {
     </div>
 
     <div>
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         Output device
       </h2>
       <p class="mb-3 text-zinc-500">
@@ -142,7 +143,7 @@ function onInputDriverChange(event: Event): void {
       <button
         type="button"
         :disabled="rescanning"
-        class="flex items-center gap-1.5 rounded bg-zinc-800 px-3 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-700 focus:ring-2 focus:ring-sky-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+        class="dialog-inline-action flex items-center gap-1.5 px-3 py-1"
         @click="requestRescan"
       >
         <svg
@@ -218,7 +219,7 @@ function onInputDriverChange(event: Event): void {
     </div>
 
     <div>
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         Recording input driver
       </h2>
       <p class="mb-3 text-zinc-500">

@@ -17,6 +17,7 @@ function makeDeps(overrides: Partial<TimelineZoomDeps> = {}): {
     setPxPerSecond: ReturnType<typeof vi.fn>
     applyScroll: ReturnType<typeof vi.fn>
     redraw: ReturnType<typeof vi.fn>
+    scheduleRedraw: ReturnType<typeof vi.fn>
     updatePlayhead: ReturnType<typeof vi.fn>
   }
   pxPerSecond: { value: number }
@@ -25,9 +26,10 @@ function makeDeps(overrides: Partial<TimelineZoomDeps> = {}): {
   const scrollY = ref(0)
   const pxPerSecond = { value: 100 }
   const spies = {
-    setPxPerSecond: vi.fn((v: number) => v),
+    setPxPerSecond: vi.fn((v: number) => (pxPerSecond.value = v)),
     applyScroll: vi.fn(),
     redraw: vi.fn(),
+    scheduleRedraw: vi.fn(),
     updatePlayhead: vi.fn()
   }
   const deps: TimelineZoomDeps = {
@@ -46,6 +48,7 @@ function makeDeps(overrides: Partial<TimelineZoomDeps> = {}): {
     getTrackCount: () => 3,
     applyScroll: spies.applyScroll,
     redraw: spies.redraw,
+    scheduleRedraw: spies.scheduleRedraw,
     updatePlayhead: spies.updatePlayhead,
     ...overrides
   }
@@ -121,13 +124,45 @@ describe('useTimelineZoom — onWheel', () => {
     expect(h.spies.applyScroll).not.toHaveBeenCalled()
   })
 
-  it('Ctrl + vertical wheel zooms in and repaints', () => {
-    h = makeDeps({ setPxPerSecond: vi.fn(() => 110) })
-    const { onWheel } = useTimelineZoom(h.deps)
-    onWheel(wheel({ deltaY: -100, ctrlKey: true }))
-    expect(h.deps.setPxPerSecond).toHaveBeenCalled()
-    expect(h.spies.redraw).toHaveBeenCalledTimes(1)
+  it('coalesces Ctrl-wheel paints while preserving each pointer anchor', () => {
+    h.scrollX.value = 500
+    const { onWheel, flushWheelZoom } = useTimelineZoom(h.deps)
+    onWheel(wheel({ deltaY: -100, ctrlKey: true, clientX: 400 }))
+    onWheel(wheel({ deltaY: -100, ctrlKey: true, clientX: 600 }))
+    expect(h.spies.scheduleRedraw).toHaveBeenCalledOnce()
+    expect(h.spies.redraw).not.toHaveBeenCalled()
+    expect(h.spies.setPxPerSecond).not.toHaveBeenCalled()
+    expect(h.scrollX.value).toBe(500)
+    flushWheelZoom()
+    flushWheelZoom()
+    expect(h.spies.setPxPerSecond).toHaveBeenCalledOnce()
+    expect(h.pxPerSecond.value).toBeCloseTo(144)
+    expect(h.scrollX.value).toBeCloseTo(848)
     expect(h.spies.updatePlayhead).toHaveBeenCalledTimes(1)
+  })
+
+  it('respects intermediate scroll limits even when the burst ends at its starting zoom', () => {
+    h = makeDeps({ getProjectDurationMs: () => 9000 })
+    h.scrollX.value = 100
+    const { onWheel, flushWheelZoom } = useTimelineZoom(h.deps)
+    // At 100 px/s the project is 900 px wide. Zooming out fits it in 800 px.
+    onWheel(wheel({ deltaY: 100, ctrlKey: true }))
+    onWheel(wheel({ deltaY: -100, ctrlKey: true }))
+    flushWheelZoom()
+    expect(h.pxPerSecond.value).toBeCloseTo(100)
+    expect(h.scrollX.value).toBeCloseTo(40)
+  })
+
+  it('clamps a pinch at the zoom ceiling before reversing and panning', () => {
+    h.pxPerSecond.value = 750
+    const { onWheel, flushWheelZoom } = useTimelineZoom(h.deps)
+    onWheel(wheel({ deltaY: -100, ctrlKey: true, clientX: 200 }))
+    onWheel(wheel({ deltaY: 100, ctrlKey: true, clientX: 200 }))
+    onWheel(wheel({ deltaX: 35 }))
+    flushWheelZoom()
+    expect(h.pxPerSecond.value).toBeCloseTo(MAX_PX_PER_SECOND / ZOOM_STEP_FACTOR)
+    expect(h.spies.setPxPerSecond).toHaveBeenCalledOnce()
+    expect(h.scrollX.value).toBe(35)
   })
 
   it('Ctrl + vertical wheel does not scroll vertically', () => {
@@ -138,25 +173,28 @@ describe('useTimelineZoom — onWheel', () => {
   })
 
   it('Ctrl + vertical wheel is a no-op when the zoom clamps to the same value', () => {
-    h = makeDeps({ setPxPerSecond: vi.fn(() => 100) })
+    h = makeDeps({ pxPerSecond: () => MAX_PX_PER_SECOND })
     const { onWheel } = useTimelineZoom(h.deps)
     onWheel(wheel({ deltaY: -100, ctrlKey: true }))
     expect(h.spies.redraw).not.toHaveBeenCalled()
+    expect(h.spies.scheduleRedraw).not.toHaveBeenCalled()
   })
 
   it('Ctrl + wheel zoom-out at a full notch scales proportionally at low zoom', () => {
     const setPxPerSecond = vi.fn((v: number) => v)
     const h = makeDeps({ setPxPerSecond, pxPerSecond: () => 10 })
-    const { onWheel } = useTimelineZoom(h.deps)
+    const { onWheel, flushWheelZoom } = useTimelineZoom(h.deps)
     onWheel(wheel({ deltaY: 100, ctrlKey: true }))
+    flushWheelZoom()
     expect(setPxPerSecond.mock.calls[0]?.[0]).toBeCloseTo(10 / ZOOM_STEP_FACTOR, 8)
   })
 
   it('a small pinch delta moves the zoom by the pinch-scaled fraction of a step', () => {
     const setPxPerSecond = vi.fn((v: number) => v)
     const h = makeDeps({ setPxPerSecond, pxPerSecond: () => 100 })
-    const { onWheel } = useTimelineZoom(h.deps)
+    const { onWheel, flushWheelZoom } = useTimelineZoom(h.deps)
     onWheel(wheel({ deltaY: -5, ctrlKey: true }))
+    flushWheelZoom()
     const next = setPxPerSecond.mock.calls[0]?.[0] as number
     const fractionOfNotch = (5 / ZOOM_WHEEL_NOTCH) * ZOOM_PINCH_SENSITIVITY
     expect(next).toBeCloseTo(100 * Math.pow(ZOOM_STEP_FACTOR, fractionOfNotch), 8)
@@ -164,13 +202,10 @@ describe('useTimelineZoom — onWheel', () => {
 
   it('pinch deltas compose additively, scaled by the pinch sensitivity', () => {
     const h = makeDeps()
-    h.deps.setPxPerSecond = (v: number) => {
-      h.pxPerSecond.value = v
-      return v
-    }
-    const { onWheel } = useTimelineZoom(h.deps)
+    const { onWheel, flushWheelZoom } = useTimelineZoom(h.deps)
     onWheel(wheel({ deltaY: 10, ctrlKey: true }))
     onWheel(wheel({ deltaY: 10, ctrlKey: true }))
+    flushWheelZoom()
     const fractionOfNotch = (20 / ZOOM_WHEEL_NOTCH) * ZOOM_PINCH_SENSITIVITY
     expect(h.pxPerSecond.value).toBeCloseTo(100 / Math.pow(ZOOM_STEP_FACTOR, fractionOfNotch), 8)
   })
@@ -178,8 +213,9 @@ describe('useTimelineZoom — onWheel', () => {
   it('a full-notch wheel is unaffected by the pinch sensitivity', () => {
     const setPxPerSecond = vi.fn((v: number) => v)
     const h = makeDeps({ setPxPerSecond, pxPerSecond: () => 100 })
-    const { onWheel } = useTimelineZoom(h.deps)
+    const { onWheel, flushWheelZoom } = useTimelineZoom(h.deps)
     onWheel(wheel({ deltaY: -ZOOM_WHEEL_NOTCH, ctrlKey: true }))
+    flushWheelZoom()
     expect(setPxPerSecond.mock.calls[0]?.[0]).toBeCloseTo(100 * ZOOM_STEP_FACTOR, 8)
   })
 })

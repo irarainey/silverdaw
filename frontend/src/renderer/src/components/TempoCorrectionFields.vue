@@ -71,7 +71,7 @@ const hasContent = computed(
   >
     <p
       v-if="props.showSummary !== false"
-      class="text-[11px] text-zinc-300"
+      class="field-help text-zinc-300"
     >
       Is {{ bpmText(props.originalBpm) }} BPM wrong? Setting it to
       {{ bpmText(props.correctedBpm) }} BPM keeps every clip start, marker and automation
@@ -79,7 +79,7 @@ const hasContent = computed(
     </p>
     <p
       v-if="props.ownerName"
-      class="text-[10px] text-zinc-400"
+      class="field-help"
     >
       This tempo comes from {{ props.ownerName }}, so the correction is applied there and
       fixes everything cut from it.
@@ -87,7 +87,7 @@ const hasContent = computed(
     <p
       v-if="props.fromMusicalLength"
       data-testid="tempo-correction-musical-length"
-      class="text-[10px] text-amber-400"
+      class="field-help text-amber-400"
     >
       This tempo is measured from a recorded musical length. Correcting it discards
       that measurement, which can change the item's bar length.
@@ -95,7 +95,7 @@ const hasContent = computed(
     <p
       v-if="props.showSummary !== false"
       data-testid="tempo-correction-project-note"
-      class="text-[10px] text-zinc-500"
+      class="field-help"
     >
       The project tempo is separate and is not changed. Set it in the transport bar if it
       needs correcting too.

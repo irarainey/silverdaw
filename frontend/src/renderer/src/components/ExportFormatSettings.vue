@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { useId } from 'vue'
+import { formatSampleRate, PROJECT_SAMPLE_RATES } from '@/lib/audio/sampleRate'
 import { exportBitrates, type ExportBitDepth, type ExportFormat } from '@shared/bridge-protocol'
 
-type ExportSampleRate = 44100 | 48000
+type ExportSampleRate = typeof PROJECT_SAMPLE_RATES[number]
 type ExportBitrate = typeof exportBitrates[number]
 const id = useId()
 
@@ -27,7 +28,7 @@ defineProps<Readonly<{
     <div>
       <label
         :for="`${id}-format`"
-        class="mb-1 block text-[11px] uppercase tracking-wide text-zinc-500"
+        class="field-label mb-1 block"
       >
         Format
       </label>
@@ -53,7 +54,7 @@ defineProps<Readonly<{
     <div>
       <label
         :for="`${id}-rate`"
-        class="mb-1 block text-[11px] uppercase tracking-wide text-zinc-500"
+        class="field-label mb-1 block"
       >
         Sample rate
       </label>
@@ -62,24 +63,25 @@ defineProps<Readonly<{
         v-model.number="sampleRate"
         class="app-select w-full"
       >
-        <option :value="44100">
-          44.1 kHz
-        </option>
-        <option :value="48000">
-          48 kHz
+        <option
+          v-for="rate in PROJECT_SAMPLE_RATES"
+          :key="rate"
+          :value="rate"
+        >
+          {{ formatSampleRate(rate) }}
         </option>
       </select>
       <p
         v-if="effectiveProjectRate"
-        class="mt-1 text-[10px] text-zinc-500"
+        class="field-help mt-1"
       >
-        Project rate: {{ (effectiveProjectRate / 1000).toFixed(1) }} kHz
+        Project rate: {{ formatSampleRate(effectiveProjectRate) }}
       </p>
     </div>
     <div v-if="format === 'mp3'">
       <label
         :for="`${id}-bitrate`"
-        class="mb-1 block text-[11px] uppercase tracking-wide text-zinc-500"
+        class="field-label mb-1 block"
       >
         Bitrate
       </label>
@@ -100,7 +102,7 @@ defineProps<Readonly<{
     <div v-else>
       <label
         :for="`${id}-depth`"
-        class="mb-1 block text-[11px] uppercase tracking-wide text-zinc-500"
+        class="field-label mb-1 block"
       >
         Bit depth
       </label>
@@ -127,7 +129,7 @@ defineProps<Readonly<{
           type="checkbox"
           class="accent-sky-500"
         >
-        <span class="text-[10px] text-zinc-400">Dither</span>
+        <span class="text-xs text-zinc-300">Dither</span>
       </label>
     </div>
     <slot />

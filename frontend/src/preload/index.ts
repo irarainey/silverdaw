@@ -34,8 +34,22 @@ import type {
   ScratchPrefsDto
 } from '../shared/types'
 import { IPC, type BackendStatus } from '../shared/ipc-channels'
+import { DEFAULT_THEME, LIGHT_THEME_ARGUMENT } from '../shared/types'
 
 export type { AudioMetadata, DebugPreferences, FileBrowserEntry, OpenedAudioFile, UiPreferences }
+
+// Preload can run before <html> exists. Set the splash theme before its first paint.
+const startupTheme = process.argv.includes(LIGHT_THEME_ARGUMENT) ? 'light' : DEFAULT_THEME
+if (document.documentElement) {
+  document.documentElement.dataset.theme = startupTheme
+} else {
+  const observer = new MutationObserver(() => {
+    if (!document.documentElement) return
+    observer.disconnect()
+    document.documentElement.dataset.theme = startupTheme
+  })
+  observer.observe(document, { childList: true })
+}
 
 const api = {
   menuAction: (action: string): void => {
@@ -348,9 +362,10 @@ const api = {
   /** Model location + install + located-override status for the preferences UI. */
   getStemModelInfo: (): Promise<StemModelInfo> => ipcRenderer.invoke(IPC.stems.getModelInfo),
 
-  removeStemModel: (kind: StemModelKind): Promise<RemoveStemModelResult> =>
-    ipcRenderer.invoke(IPC.stems.removeModel, kind),
-  /** Whether a hardware GPU is present, gating the "use GPU" preference. */
+  getStemCacheUsage: (): Promise<Record<StemModelKind, number>> => ipcRenderer.invoke(IPC.stems.cacheUsage),
+  removeStemModel: (kind: StemModelKind, target: 'download' | 'cache' = 'download'): Promise<RemoveStemModelResult> =>
+    ipcRenderer.invoke(IPC.stems.removeModel, kind, target),
+  /** Whether GPU separation methods are available. */
   getStemGpuStatus: (): Promise<StemGpuStatus> => ipcRenderer.invoke(IPC.stems.getGpuStatus),
   /** Adopt an existing on-disk model directory instead of downloading. */
   locateStemModel: (dir: string): Promise<LocateStemModelResult> =>
@@ -392,7 +407,7 @@ const api = {
     ipcRenderer.on(IPC.stems.vocalPackDownloadProgress, listener)
     return () => ipcRenderer.removeListener(IPC.stems.vocalPackDownloadProgress, listener)
   },
-  // ─── Optional 4-stem BS-RoFormer "Rhythm Quality Pack" ──────────────────────
+  // ─── Optional BS-RoFormer rhythm pack ───────────────────────────────────────
   /** Install state of the optional higher-quality drums/bass pack. */
   getRhythmPackState: (): Promise<StemModelState> => ipcRenderer.invoke(IPC.stems.getRhythmPackState),
   /** Installed pack core `.onnx` path for the request, or '' when not installed. */

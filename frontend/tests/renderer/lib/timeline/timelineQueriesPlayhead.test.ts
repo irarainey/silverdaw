@@ -15,7 +15,7 @@ vi.mock('@/lib/audioDecode', () => ({ PEAKS_PER_SECOND: 200, decodeAudioToPeaks:
 const HEADER_WIDTH = 100
 const PX_PER_SECOND = 100
 
-function makeQueries(scrollX = 0) {
+function makeQueries(scrollX = 0, getDisplayPositionMs?: () => number) {
   const host = ref({
     getBoundingClientRect: () => ({ left: 0, top: 0 }) as DOMRect
   } as unknown as HTMLElement)
@@ -33,12 +33,20 @@ function makeQueries(scrollX = 0) {
     scrollY: ref(0),
     maxScrollX: computed(() => 0),
     geometry,
+    getDisplayPositionMs,
     getClipHitRegions: () => []
   })
 }
 
 describe('hitTestPlayhead', () => {
   beforeEach(() => setActivePinia(createPinia()))
+
+  it('grabs the displayed line rather than the latest engine position', () => {
+    useTransportStore().positionMs = 1015
+    const q = makeQueries(0, () => 1000)
+    expect(q.hitTestPlayhead(195, 50)).toBe(true)
+    expect(q.hitTestPlayhead(206, 50)).toBe(false)
+  })
 
   it('hits within a few px of the playhead line', () => {
     useTransportStore().positionMs = 1_000 // playhead at x = 100 + 100 = 200

@@ -165,14 +165,17 @@ void testAttenuatesBroadbandNoiseFloor()
     // (mono sum) because the enhancement stage's widener intentionally boosts the
     // side — the spectral cleanup is what must reduce the mid.
     const int n = 88200;
-    auto buf = makeNoise(0.02, n, 777);
-    const double before = rmsMid(buf, n / 4, n / 2);
-    OtherEnhancer::process(buf, kSr, {true, OtherEnhanceStrength::Strong});
-    const double after = rmsMid(buf, n / 4, n / 2);
-    require(allFinite(buf), "output must stay finite");
-    require(dbfs(after) < dbfs(before) - 0.5,
-            "broadband residual noise should be attenuated by >0.5 dB");
-    require(after > 0.0, "the noise floor must be reduced, not gated to silence");
+    for (const auto fast : {false, true})
+    {
+        auto buf = makeNoise(0.02, n, 777);
+        const double before = rmsMid(buf, n / 4, n / 2);
+        OtherEnhancer::process(buf, kSr, {true, OtherEnhanceStrength::Strong, false, fast});
+        const double after = rmsMid(buf, n / 4, n / 2);
+        require(allFinite(buf), "output must stay finite");
+        require(dbfs(after) < dbfs(before) - 0.5,
+                "broadband residual noise should be attenuated by >0.5 dB");
+        require(after > 0.0, "the noise floor must be reduced, not gated to silence");
+    }
 }
 
 void testWidensDecorrelatedStereoImage()

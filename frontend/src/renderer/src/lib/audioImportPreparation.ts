@@ -70,9 +70,10 @@ export async function prepareAudioImport(
     }
   }
 
+  const nativePlayback = isBackendNativeAudioPath(opened.filePath)
   const [decoded, metadata] = await Promise.all([
     webAudioData(opened.filePath, opened.data).then((data) =>
-      decodeAudioToPeaks(data, { includeChannels: cachedKey === undefined || !isBackendNativeAudioPath(opened.filePath) })),
+      decodeAudioToPeaks(data, { includeChannels: cachedKey === undefined || !nativePlayback })),
     window.silverdaw.readAudioMetadata(opened.filePath).catch(() => null)
   ])
   const [probe, playbackFilePath] = await Promise.all([
@@ -86,8 +87,10 @@ export async function prepareAudioImport(
       keyFailed = true
       return undefined
     })
+  // Web Audio can retain MP3 padding that the engine removes from playback.
+  const durationMs = nativePlayback && probe.ok && probe.durationMs > 0 ? probe.durationMs : decoded.durationMs
   return {
-    decoded,
+    decoded: { ...decoded, durationMs },
     metadata,
     detectedKey,
     keyFailed,

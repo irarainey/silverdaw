@@ -27,7 +27,7 @@ function stepInput(delta: number): void {
 
 <template>
   <div
-    class="flex items-center rounded border bg-zinc-950 pr-1 focus-within:border-sky-500"
+    class="flex h-6.5 items-center rounded border bg-zinc-950 pr-1 focus-within:border-sky-500"
     :class="invalid ? 'border-red-600' : 'border-zinc-700'"
   >
     <input
@@ -40,7 +40,7 @@ function stepInput(delta: number): void {
       :step="step"
       :aria-invalid="invalid"
       :aria-describedby="describedBy"
-      class="no-spinner h-6 min-w-0 flex-1 bg-transparent px-2 py-0 text-right font-mono text-xs leading-6 tabular-nums text-zinc-100 outline-none"
+      class="numeric-field no-spinner h-6 min-w-0 flex-1 bg-transparent px-2 py-0 text-xs leading-6 text-zinc-100 outline-none"
       @input="readInput"
     >
     <div class="flex flex-col">
@@ -68,14 +68,3 @@ function stepInput(delta: number): void {
     </div>
   </div>
 </template>
-
-<style scoped>
-.no-spinner {
-  appearance: textfield;
-}
-.no-spinner::-webkit-inner-spin-button,
-.no-spinner::-webkit-outer-spin-button {
-  appearance: none;
-  margin: 0;
-}
-</style>

@@ -4,6 +4,7 @@ import { isStemProgressFor, type StemSeparationActiveState, type StemStage, type
 export const PROVIDER_NOTICES: Record<NonNullable<StemSeparationActiveState['providerNotice']>, string> = {
   initial: 'GPU unavailable. Using the CPU.',
   'gpu-retry': 'Retrying GPU acceleration.',
+  'gpu-switch': 'Switched GPU methods to finish separation.',
   'cpu-fallback': 'Finishing separation on the CPU.'
 }
 
@@ -11,10 +12,10 @@ export const PROVIDER_NOTICES: Record<NonNullable<StemSeparationActiveState['pro
 // wording is unit-testable.
 export const STAGE_LABELS: Record<StemStage, string> = {
   prepare: 'Preparing audio…',
-  'load-model': 'Loading models…',
+  'load-model': 'Loading the stem separation model…',
   separate: 'Processing audio…',
   cleanup: 'Finishing stems…',
-  write: 'Adding stems…'
+  write: 'Adding stems to the library…'
 }
 
 // Friendly labels keep backend stem names out of user-facing text.
@@ -64,20 +65,44 @@ export function stemChunkLabel(stem: StemName, chunks: StemProgressPayload['chun
 export function stemStageLabel(
   stage: StemStage | undefined,
   chunks?: StemProgressPayload['chunks'],
-  detail?: string
+  detail?: string,
+  clipId?: string
 ): string {
   if (!stage) return ''
-  if (stage === 'load-model' && detail === 'preload') return 'Finishing model preload…'
-  if (stage === 'separate' && chunks) {
-    if (chunks.completed >= chunks.total) return STAGE_LABELS.cleanup
-    return `Chunks processed: ${chunks.completed}/${chunks.total}`
+  if (stage === 'prepare' && detail === 'check-models') return 'Checking which stem models are installed…'
+  if (stage === 'prepare' && detail === 'mp3') return 'Decoding the source MP3…'
+  if (stage === 'write' && clipId) return 'Adding stems to the timeline…'
+  const part = stemPart(detail)
+  if (stage === 'load-model') {
+    switch (detail) {
+      case 'preload': return 'Waiting for the stem models to finish loading…'
+      case 'preload-vocals': return 'Waiting for the vocal model to finish loading…'
+      case 'preload-rhythm': return 'Waiting for the rhythm model to finish loading…'
+      case 'provider': return 'Setting up stem processing…'
+      case 'gpu-provider': return 'Setting up GPU acceleration…'
+      case 'gpu-retry': return 'Reloading the model on the GPU…'
+      case 'gpu-fallback': return 'Loading the model on the CPU instead…'
+      case 'vocal-removal': return 'Loading the model that removes vocals…'
+    }
+    if (part) return `Loading the model for ${part}…`
   }
-  if (stage === 'cleanup' && detail) {
-    if (detail === 'drums+bass') return 'Finishing drums and bass…'
-    if (detail === 'other') return 'Finishing the Other stem…'
-    if (detail === 'vocals' || detail === 'drums' || detail === 'bass') return `Finishing ${detail}…`
+  if (stage === 'separate') {
+    if (chunks && chunks.completed >= chunks.total) return STAGE_LABELS.cleanup
+    if (detail === 'vocal-removal') return 'Removing vocals from the mix…'
+    return part ? `Separating ${part}…` : STAGE_LABELS.separate
+  }
+  if (stage === 'cleanup') {
+    if (detail === 'save') return 'Saving the separated audio…'
+    if (part) return `Finishing ${part}…`
   }
   return STAGE_LABELS[stage]
+}
+
+function stemPart(detail?: string): string | undefined {
+  if (detail === 'drums+bass') return 'drums and bass'
+  if (detail === 'other') return 'the Other stem'
+  if (detail === 'vocals' || detail === 'drums' || detail === 'bass') return detail
+  return undefined
 }
 
 export function stemProgressRow(stem: StemName, active: StemSeparationActiveState) {
@@ -90,7 +115,9 @@ export function stemProgressRow(stem: StemName, active: StemSeparationActiveStat
   let message = status ? STEM_STATUS_LABELS[status] : 'Waiting'
   if (cleanup !== undefined) message = 'Cleaning up…'
   else if (status === 'finishing' && !finishing) message = 'Separated'
-  else if (status === 'processing' && active.stage === 'load-model') message = 'Loading…'
+  else if (active.stage === 'load-model' && (status === 'processing' || isStemProgressFor(stem, active.detail))) {
+    message = 'Loading model…'
+  }
   return {
     label: STEM_LABELS[stem],
     chunks: stemChunkLabel(stem, active.chunks),

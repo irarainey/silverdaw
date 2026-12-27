@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   send: vi.fn(),
   pushError: vi.fn(),
   addItem: vi.fn(() => 'stem-item'),
+  setItemAudioDetails: vi.fn(),
   setItemChannelPeaks: vi.fn(),
   setItemMetadata: vi.fn(),
   beginImport: vi.fn(() => 'import-1'),
@@ -57,6 +58,9 @@ vi.mock('@/stores/libraryStore', () => ({
     getItem: mocks.getItem,
     finishImport: mocks.finishImport,
     addItem: mocks.addItem,
+    setItemAudioDetails: mocks.setItemAudioDetails,
+    setItemPeaks: vi.fn(),
+    setItemKey: vi.fn(),
     setItemChannelPeaks: mocks.setItemChannelPeaks,
     setItemMetadata: mocks.setItemMetadata,
     markImportAnalyzing: mocks.markImportAnalyzing,
@@ -169,7 +173,7 @@ describe('importAudioIntoLibrary generated audio', () => {
   })
 })
 
-describe('importAudioIntoTrack undo grouping', () => {
+describe('source audio import and reanalysis', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.importController = new AbortController()
@@ -204,6 +208,31 @@ describe('importAudioIntoTrack undo grouping', () => {
       }
     })
     vi.stubGlobal('crypto', { randomUUID: vi.fn(() => 'new-media') })
+  })
+
+  it('uses the playable MP3 duration rather than Web Audio padding on import and reanalysis', async () => {
+    const opened = { filePath: 'C:\\song.mp3', fileName: 'song.mp3', data: new ArrayBuffer(8) }
+    const durationMs = 3881 / 44100 * 1000
+    mocks.probeAudioFile.mockResolvedValue({ ok: true, sampleRate: 44100, channelCount: 1, durationMs })
+    await importAudioIntoLibrary(opened)
+    expect(mocks.addItem).toHaveBeenCalledWith(expect.objectContaining({ durationMs, sampleRate: 44100 }))
+
+    mocks.getItem.mockReturnValue({ id: 'source', filePath: opened.filePath, fileName: opened.fileName })
+    vi.mocked(window.silverdaw.readAudioFile).mockResolvedValue(opened)
+    mocks.send.mockReturnValueOnce(true)
+    await reanalyseLibraryItem('source')
+    expect(mocks.send).toHaveBeenCalledWith('LIBRARY_REANALYSE', expect.objectContaining({ durationMs }))
+    expect(mocks.setItemAudioDetails).toHaveBeenCalledWith('source', durationMs, 44100, 1)
+    expect(mocks.pushError).not.toHaveBeenCalled()
+  })
+
+  it('keeps the Web Audio duration for a transcoded playback WAV', async () => {
+    mocks.probeAudioFile.mockResolvedValue({ ok: true, sampleRate: 44100, channelCount: 1, durationMs: 88 })
+    vi.mocked(window.silverdaw.writeTempWav).mockResolvedValue('C:\\playback.wav')
+    await importAudioIntoLibrary({ filePath: 'C:\\song.m4a', fileName: 'song.m4a', data: new ArrayBuffer(8) })
+    expect(mocks.addItem).toHaveBeenCalledWith(expect.objectContaining({
+      durationMs: 100, playbackFilePath: 'C:\\playback.wav'
+    }))
   })
 
   it('waits for background detection before opening the global undo group', async () => {
@@ -246,7 +275,9 @@ describe('importAudioIntoTrack undo grouping', () => {
     await importAudioIntoTrack('track-1')
     expect(worker).not.toHaveBeenCalled()
     expect(mocks.decodeAudioToPeaks).toHaveBeenCalledWith(expect.any(ArrayBuffer), { includeChannels: false })
-    expect(mocks.addItem).toHaveBeenCalledWith(expect.objectContaining({ cachedTempo: tempo, key: 'C major' }))
+    expect(mocks.addItem).toHaveBeenCalledWith(expect.objectContaining({
+      cachedTempo: tempo, key: 'C major', durationMs: 100
+    }))
   })
 
   it('ends reanalysis without changing the item when the bridge is unavailable', async () => {

@@ -1,15 +1,19 @@
-import type { IAudioMetadata, IPicture } from 'music-metadata'
+import { getArtist, parseFile, selectCover, type IAudioMetadata, type IPicture } from 'music-metadata'
 import type { AudioMetadata } from '../shared/types'
 
 // Avoid large cover-art blobs in renderer state.
 const MAX_COVER_ART_BYTES = 2 * 1024 * 1024
 
+/** Keep slash-containing names intact in both the Files index and Library. */
+export function parseAudioTags(filePath: string, options: { skipCovers: boolean }): Promise<IAudioMetadata> {
+  return parseFile(filePath, { duration: true, id3v23Separator: '', ...options })
+}
+
 function pickCoverArt(
   pictures: IPicture[] | undefined
 ): { data: ArrayBuffer; mimeType: string } | undefined {
-  if (!pictures || pictures.length === 0) return undefined
-  const front = pictures.find((p) => (p.type ?? '').toLowerCase().includes('cover')) ?? pictures[0]
-  if (!front.data || front.data.length === 0 || front.data.length > MAX_COVER_ART_BYTES) {
+  const front = selectCover(pictures)
+  if (!front?.data.length || front.data.length > MAX_COVER_ART_BYTES) {
     return undefined
   }
   // IPC should receive an owned buffer, not a parser arena view.
@@ -22,30 +26,26 @@ function pickCoverArt(
 export function normalizeMetadata(meta: IAudioMetadata): AudioMetadata {
   const { common, format } = meta
   const out: AudioMetadata = {}
+  const artist = getArtist(common)
+  const albumArtist = getArtist({ artist: common.albumArtist, artists: common.albumArtists })
   if (common.title) out.title = common.title
-  if (common.artist) out.artist = common.artist
-  if (common.albumartist) out.albumArtist = common.albumartist
+  if (artist) out.artist = artist
+  if (albumArtist) out.albumArtist = albumArtist
   if (common.album) out.album = common.album
   if (typeof common.year === 'number') out.year = common.year
-  if (common.genre && common.genre.length > 0) out.genre = common.genre
-  if (common.track) {
-    if (typeof common.track.no === 'number') out.trackNumber = common.track.no
-    if (typeof common.track.of === 'number') out.trackTotal = common.track.of
-  }
-  if (common.disk) {
-    if (typeof common.disk.no === 'number') out.discNumber = common.disk.no
-    if (typeof common.disk.of === 'number') out.discTotal = common.disk.of
-  }
+  if (common.genres?.length) out.genre = common.genres
+  if (typeof common.trackNumber === 'number') out.trackNumber = common.trackNumber
+  if (typeof common.trackTotal === 'number') out.trackTotal = common.trackTotal
+  if (typeof common.discNumber === 'number') out.discNumber = common.discNumber
+  if (typeof common.discTotal === 'number') out.discTotal = common.discTotal
   if (typeof common.bpm === 'number') out.bpm = common.bpm
   if (common.key) out.key = common.key
-  if (common.composer && common.composer.length > 0) out.composer = common.composer.join(', ')
-  if (common.isrc?.length) out.isrc = common.isrc.join(', ')
-  if (common.label?.length) out.label = common.label.join(', ')
+  if (common.composers?.length) out.composer = common.composers.join(', ')
+  if (common.isrcs?.length) out.isrc = common.isrcs.join(', ')
+  if (common.labels?.length) out.label = common.labels.join(', ')
   if (common.copyright) out.copyright = common.copyright
-  if (common.comment && common.comment.length > 0) {
-    const first = common.comment[0]
-    out.comment = typeof first === 'string' ? first : (first?.text ?? undefined)
-  }
+  const comment = common.comments?.[0]?.text
+  if (comment !== undefined) out.comment = comment
   if (format.codec) out.codec = format.codec
   if (format.container) out.container = format.container
   if (typeof format.bitrate === 'number') out.bitrate = format.bitrate

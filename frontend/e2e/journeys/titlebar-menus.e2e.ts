@@ -3,6 +3,44 @@ import { startNewProject } from '../helpers/startup'
 import { closeMenu, menuItem, openMenu } from '../helpers/menu'
 import { windowHitTest } from '../helpers/windowHitTest'
 
+test('Light theme dims the menu shortcut with its disabled command', async ({ launchApp }) => {
+  const { page } = await launchApp({ preferences: { ui: { theme: 'light' } } })
+  await startNewProject(page)
+  await openMenu(page, 'Edit')
+  const undo = menuItem(page, 'Undo')
+  const shortcut = undo.getByText('Ctrl+Z')
+  await expect(undo).toBeDisabled()
+  const disabled = await undo.evaluate(el => getComputedStyle(el).color)
+  await expect(shortcut).toHaveCSS('color', disabled)
+  await closeMenu(page)
+
+  await page.getByRole('button', { name: 'Add Track', exact: true }).click()
+  await openMenu(page, 'Edit')
+  await expect(undo).toBeEnabled()
+  await expect(undo).not.toHaveCSS('color', disabled)
+  await expect(shortcut).not.toHaveCSS('color', disabled)
+})
+
+test('inline links stay borderless and underline on keyboard focus', async ({ silverdaw: { page } }) => {
+  await startNewProject(page)
+  const importLink = page.locator('.library-panel-body').getByRole('button', { name: 'Import', exact: true })
+  await expect(importLink).toHaveCSS('border-top-width', '0px')
+
+  await openMenu(page, 'Help')
+  await menuItem(page, 'About Silverdaw').click()
+  const dialog = page.getByRole('dialog')
+  const website = dialog.getByRole('button', { name: 'Website' })
+  await expect(website).toHaveCSS('border-top-width', '0px')
+  await website.hover()
+  await expect(website).toHaveCSS('text-decoration-line', 'underline')
+  await website.focus()
+  await page.keyboard.press('Tab')
+  const source = dialog.getByRole('button', { name: 'Source code' })
+  await expect(source).toBeFocused()
+  await expect(source).toHaveCSS('text-decoration-line', 'underline')
+  await expect(source).toHaveCSS('box-shadow', 'none')
+})
+
 test('clicking outside the menu dismisses it without consuming the click', async ({ silverdaw }) => {
   const { page, electronApp } = silverdaw
   await startNewProject(page)

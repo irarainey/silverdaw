@@ -12,8 +12,11 @@ test('Stems removes a confirmed download but never offers to delete a located co
   // The real model cache is shared with installed builds, even with isolated userData.
   await electronApp.evaluate(({ ipcMain }, channels) => {
     ipcMain.removeHandler(channels.removeModel)
+    ipcMain.removeHandler(channels.cacheUsage)
     ipcMain.removeHandler(channels.getVocalPackState)
     ipcMain.removeHandler(channels.getRhythmPackState)
+    ipcMain.removeHandler(channels.ensureRhythmPack)
+    ipcMain.removeHandler(channels.ensureVocalPack)
     ipcMain.removeHandler(channels.getModelInfo)
     const installed = {
       installed: true, located: false, presentBytes: 1024 ** 2, removableBytes: 1024 ** 2,
@@ -22,13 +25,26 @@ test('Stems removes a confirmed download but never offers to delete a located co
     const missing = { ...installed, installed: false, presentBytes: 0, removableBytes: 0 }
     let removed = false
     let removedDownload = false
+    let updated = false
+    let cleared = false
+    ipcMain.handle(channels.cacheUsage, () => ({ vocalPack: cleared ? 0 : 512 * 1024 ** 2, rhythmPack: 0, htdemucs: 0 }))
     ipcMain.handle(channels.getVocalPackState, () => removed ? missing : installed)
-    ipcMain.handle(channels.getRhythmPackState, () => ({
+    ipcMain.handle(channels.getRhythmPackState, () => updated ? installed : ({
       ...installed, located: true, presentBytes: 1024 ** 3, totalBytes: 1024 ** 3,
+      upgradeBytes: 170385471,
       removableBytes: removedDownload ? 0 : 256 * 1024 ** 2
     }))
+    ipcMain.handle(channels.ensureVocalPack, () => { throw new Error('Unexpected vocal download') })
+    ipcMain.handle(channels.ensureRhythmPack, () => {
+      updated = true
+      return { ok: true }
+    })
     ipcMain.handle(channels.getModelInfo, () => ({ ...missing, directory: '' }))
-    ipcMain.handle(channels.removeModel, (_event, kind) => {
+    ipcMain.handle(channels.removeModel, (_event, kind, target) => {
+      if (target === 'cache' && kind === 'vocalPack') {
+        cleared = true
+        return { ok: true }
+      }
       if (kind === 'rhythmPack') {
         removedDownload = true
         return { ok: true }
@@ -43,7 +59,21 @@ test('Stems removes a confirmed download but never offers to delete a located co
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('tab', { name: 'Stems' }).click()
   const vocal = dialog.getByRole('group', { name: 'Vocal model' })
+  const update = dialog.getByRole('button', { name: /Download Smaller Model/ })
+  await expect(update).toBeVisible()
+  await expect(dialog).toContainText('leaves your located file untouched')
   const remove = vocal.getByRole('button', { name: 'Remove…', exact: true })
+  const clear = vocal.getByRole('button', { name: 'Clear AMD Cache…' })
+  await expect(vocal).toContainText('512 MB')
+  await clear.click()
+  const cacheDialog = page.getByRole('alertdialog', { name: 'Clear AMD Cache' })
+  await expect(cacheDialog).toContainText('free up 512 MB')
+  await cacheDialog.getByRole('button', { name: 'Cancel' }).click()
+  await clear.click()
+  await cacheDialog.getByRole('button', { name: 'Clear Cache', exact: true }).click()
+  await expect(clear).toHaveCount(0)
+  await expect(vocal).toContainText('Installed')
+  await expect(vocal).toContainText('1 MB')
   const rhythm = dialog.getByRole('group', { name: 'Drums and bass model' })
   await rhythm.getByRole('button', { name: 'Remove Download…' }).click()
   const downloadDialog = page.getByRole('alertdialog', { name: 'Remove Separation Model' })
@@ -82,4 +112,9 @@ test('Stems removes a confirmed download but never offers to delete a located co
   if (!button || !pill || !locate) throw new Error('Missing model controls')
   expect(Math.abs(button.y + button.height / 2 - (pill.y + pill.height / 2))).toBeLessThan(1)
   expect(Math.abs(button.x + button.width - (locate.x + locate.width))).toBeLessThan(1)
+  await update.click()
+  await expect(rhythm).toContainText('Installed')
+  await expect(update).toHaveCount(0)
+  await expect(vocal).toContainText('Not installed')
+  await expect(download).toBeEnabled()
 })

@@ -76,8 +76,10 @@ keeps the tier honest: it cannot pass by agreeing with the implementation.
 
 `preferences-persist-restart.e2e.ts` switches from the default Dark theme to
 Light, checks the startup screen and Preferences after a restart, then
-checks Cancel and switching back to Dark. The launch fixture sets
-`colorScheme: null` so Playwright doesn't override Electron's theme.
+checks Cancel and switching back to Dark. It also emulates the opposite
+browser colour scheme to check that the app keeps its own theme. For Light
+screenshots, choose Light in Preferences or seed `ui.theme` with `light` in
+the test profile rather than changing Playwright's colour scheme.
 
 [`file-browser-audition.e2e.ts`](journeys/file-browser-audition.e2e.ts) checks
 selection and playback without importing. The
@@ -198,8 +200,9 @@ reused profile, since seeding would overwrite the file under test.
 redirected from a test. Accepted as a known gap for local runs alongside another
 instance: session logs are separate, but startup diagnostics are overwritten
 and model caches are shared. Do not clear those directories as test cleanup.
-Stub model state and removal IPC before exercising **Remove…** in Playwright,
-as in the [model removal journey](journeys/stem-model-removal.e2e.ts).
+Stub model state, download and removal IPC before testing model updates or
+**Remove…** in Playwright. An update can replace a real installed model.
+See the [model removal journey](journeys/stem-model-removal.e2e.ts).
 Exercise real deletion only in a temporary directory, as in the
 [main-process tests](../tests/main/stemHandlers.test.ts).
 

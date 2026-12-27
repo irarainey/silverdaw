@@ -4,6 +4,7 @@ import { shallowRef } from 'vue'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { createClipRenderer } from '@/lib/timeline/clipRenderer'
 import { createTimelineSceneResources } from '@/lib/timeline/timeline-scene-resources'
+import { exceedsRebuildThreshold, horizontalBandOrigin, horizontalOverscanPx } from '@/lib/timeline/timelineWindow'
 import { useLibraryStore } from '@/stores/libraryStore'
 import {
   useProjectStore,
@@ -30,6 +31,7 @@ describe('timeline clip selection', () => {
       sceneResources.dispose()
       layer.destroy()
     })
+    const pxPerSecond = shallowRef(100)
     const renderer = createClipRenderer({
       sceneResources,
       tracksLayer: shallowRef(layer),
@@ -38,7 +40,7 @@ describe('timeline clip selection', () => {
       MeshGeometryCtor: shallowRef(MeshGeometry),
       TextCtor: shallowRef(FixedWidthText),
       whiteTexture: shallowRef(Texture.WHITE),
-      geometry: { pxPerSecond: shallowRef(100), headerWidth: () => 0 },
+      geometry: { pxPerSecond, headerWidth: () => 0 },
       clipHitRegions: []
     })
     const clip: Clip = {
@@ -63,8 +65,70 @@ describe('timeline clip selection', () => {
       renderer.beginFrame()
       renderer.drawClip(clip, 0, 120, palette, 0, 100, 0)
     }
-    return { clip, draw, layer, renderer }
+    return { clip, draw, layer, renderer, sceneResources, pxPerSecond }
   }
+
+  it('reuses the overlap during ten seconds of high-zoom playback without gaps', () => {
+    const { clip, layer, renderer, sceneResources, pxPerSecond } = setup()
+    pxPerSecond.value = 800
+    clip.durationMs = 30000
+    clip.peaksPerSecond = 200
+    clip.peaks = new Float32Array(12000).fill(1)
+    let builtAt = Number.NaN
+    let rebuilds = 0
+    let columns = 0
+    const margin = horizontalOverscanPx(1000)
+    for (let frame = 0; frame < 600; frame++) {
+      const scroll = 2000 + frame * pxPerSecond.value / 60
+      if (exceedsRebuildThreshold(scroll, builtAt, 1000)) {
+        builtAt = horizontalBandOrigin(scroll, builtAt, 1000)
+        sceneResources.clearLayer(layer)
+        renderer.beginFrame('scroll')
+        renderer.drawClip(clip, 0, 120, TRACK_PALETTE[0]!, builtAt - margin, builtAt + 1000 + margin, 0)
+        columns += renderer.getFrameStats().columns
+        rebuilds++
+      }
+      const meshes = layer.children.filter((child) => child instanceof Mesh)
+      for (const x of [scroll, scroll + 500, scroll + 1000]) {
+        expect(meshes.some((mesh) => mesh.containsPoint(new Point(x, 50)))).toBe(true)
+      }
+    }
+    expect(columns, `columns across ${rebuilds} rebuilds`).toBeLessThan(12000)
+    expect(rebuilds).toBeLessThan(16)
+  })
+
+  it('retains unchanged buffers on scroll but refreshes them on a reverse edit and zoom', () => {
+    const { clip, layer, renderer, sceneResources, pxPerSecond } = setup()
+    clip.durationMs = 16000
+    clip.peaksPerSecond = 1
+    clip.peaks = new Float32Array(32)
+    clip.peaks.fill(1, 0, 16)
+    function paint(from: number, reason: 'content' | 'scroll') {
+      sceneResources.clearLayer(layer)
+      renderer.beginFrame(reason)
+      renderer.drawClip(clip, 0, 120, TRACK_PALETTE[0]!, from, from + 900, 0)
+      return layer.children.filter((child) => child instanceof Mesh)
+    }
+    function topAt650(meshes: Mesh[]) {
+      for (const mesh of meshes) {
+        const vertices = (mesh.geometry as MeshGeometry).positions
+        for (let i = 0; i < vertices.length; i += 8) {
+          if (vertices[i]! <= 650 && vertices[i + 2]! > 650) return vertices[i + 1]
+        }
+      }
+      throw new Error('Missing waveform at x=650')
+    }
+    const initial = paint(0, 'content')
+    const original = initial.find((mesh) => mesh.containsPoint(new Point(650, 40)))!
+    const top = topAt650(initial)
+    const positions = original.geometry.positions
+    expect(paint(600, 'scroll')).toContain(original)
+    expect(original.geometry.positions).toBe(positions)
+    clip.reversed = true
+    expect(topAt650(paint(600, 'content'))).toBe(60)
+    pxPerSecond.value = 50
+    expect(topAt650(paint(0, 'content'))).toBe(top)
+  })
 
   it('keeps waveform columns visible between the borders of narrow selected clips', () => {
     const { clip, draw, layer } = setup()
@@ -80,6 +144,27 @@ describe('timeline clip selection', () => {
     clip.durationMs = 20
     draw(true)
     expect(layer.getChildAt<Graphics>(2).context.strokeStyle.alpha).toBeLessThan(1)
+  })
+
+  it('rotates only a visible pending warp indicator without replacing its waveform', () => {
+    const { clip, draw, layer, renderer } = setup()
+    clip.pendingAutoWarp = true
+    draw(false)
+    const spinner = layer.children.at(-1)!
+    const waveform = layer.getChildAt<Mesh>(1)
+    const positions = waveform.geometry.positions
+    renderer.advanceWarpSpinners(125, 300, 0, 800, 200)
+    renderer.advanceWarpSpinners(250, 0, 300, 800, 500)
+    expect(spinner.rotation).toBe(0)
+    renderer.advanceWarpSpinners(375, 0, 0, 800, 200)
+    expect(spinner.rotation).not.toBe(0)
+    expect(waveform.geometry.positions).toBe(positions)
+    expect(layer.getChildAt<Mesh>(1)).toBe(waveform)
+    clip.pendingAutoWarp = false
+    draw(false)
+    expect(spinner.destroyed).toBe(true)
+    renderer.advanceWarpSpinners(500, 0, 0, 800, 200)
+    expect(layer.children.every((child) => child.rotation === 0)).toBe(true)
   })
 
   it('bounds the hatch geometry to the visible part of a long overlap', () => {

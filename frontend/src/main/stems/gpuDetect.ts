@@ -1,12 +1,11 @@
-// Pure GPU-detection heuristics for the stem-separation "use GPU" preference.
+// Pure GPU-detection heuristics for stem separation methods.
 //
 // Electron's `app.getGPUInfo` is impure (touches the GPU process), so the
 // side-effecting call lives in the IPC handler while the classification logic
 // lives here, where it can be unit-tested against captured shapes. The handler
 // uses the 'basic' query (the 'complete' query can crash the GPU process in
 // packaged builds), so the GL renderer/vendor strings may be absent — the goal
-// is only to answer "is there a real hardware GPU?" so the preference checkbox
-// can be enabled or disabled, which the device-list fallback below handles.
+// is only to answer "is there a real hardware GPU?" for the method picker.
 
 import type { StemGpuStatus } from '../../shared/types'
 
@@ -71,7 +70,7 @@ function isSoftwareDevice(device: GpuDevice): boolean {
  * machine (the failure mode this replaces).
  */
 export function detectGpuFromInfo(info: unknown): StemGpuStatus {
-  if (!info || typeof info !== 'object') return { available: false, name: null }
+  if (!info || typeof info !== 'object') return { available: false, names: [] }
   const raw = info as RawGpuInfo
 
   const glRenderer = readString(raw.auxAttributes, 'glRenderer')
@@ -93,9 +92,9 @@ export function detectGpuFromInfo(info: unknown): StemGpuStatus {
     !anyRealHardware &&
     ((glRenderer && isSoftwareRenderer(glRenderer)) || (glVendor && isSoftwareRenderer(glVendor)))
   )
-    return { available: false, name: null }
+    return { available: false, names: [] }
   if (devices.length > 0 && devices.every(isSoftwareDevice)) {
-    return { available: false, name: null }
+    return { available: false, names: [] }
   }
 
   // A real hardware GPU is present, or detection is inconclusive (an iGPU
@@ -105,9 +104,6 @@ export function detectGpuFromInfo(info: unknown): StemGpuStatus {
     .filter((d) => !isSoftwareDevice(d))
     .map(deviceName)
     .filter((name) => name.length > 0)
-  // These are detected adapters, not a claim about the backend's selected device.
-  const name =
-    [...new Set(names)].join(', ') ||
-    (glRenderer && !isSoftwareRenderer(glRenderer) ? glRenderer : null)
-  return { available: true, name }
+  if (!names.length && glRenderer && !isSoftwareRenderer(glRenderer)) names.push(glRenderer)
+  return { available: true, names: [...new Set(names)] }
 }

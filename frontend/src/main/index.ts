@@ -18,7 +18,7 @@ import {
   isBridgePortEnvOverridden,
   resolveBridgePort
 } from './bridgePort'
-import { getDefaultDebugLogDirectory, getDiagnosticsDirectory } from './preferences'
+import { getDefaultDebugLogDirectory, getDiagnosticsDirectory, getManagedModelsRoot } from './preferences'
 import { PrefsService } from './prefsService'
 import { createWindow } from './window'
 import { applyChromiumSecuritySwitches, hardenDefaultSession } from './sessionSecurity'
@@ -37,6 +37,7 @@ import { registerMixdownHandlers } from './ipc/mixdownHandlers'
 import { registerRuntimeHandlers } from './ipc/runtimeHandlers'
 import { registerPeaksHandlers } from './ipc/peaksHandlers'
 import { registerStemHandlers } from './ipc/stemHandlers'
+import { StemGpuStorage } from './stems/stemGpuStorage'
 
 let backendSupervisor: BackendSupervisor | null = null
 let mainWindow: BrowserWindow | null = null
@@ -326,7 +327,8 @@ app.whenReady().then(async () => {
 
   registerPeaksHandlers()
 
-  registerStemHandlers({ getMainWindow: () => mainWindow, prefs })
+  const storage = new StemGpuStorage(getManagedModelsRoot(), app.getPath('userData'))
+  registerStemHandlers({ getMainWindow: () => mainWindow, prefs, storage })
 
   // Resolve the port probed in parallel with prefs/logging above.
   const free = await portPromise

@@ -31,8 +31,16 @@ void configureCpuOptions(Ort::SessionOptions& options)
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
 constexpr auto mib = 1024ULL * 1024ULL;
 
+juce::String sampleMemory(IDXGIAdapter3* adapter);
+
 void inspectGpuMemory(StemOnnxProvider& provider, ID3D12Device& device, IDXGIAdapter1& adapter)
 {
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> budget;
+    if (FAILED(adapter.QueryInterface(IID_PPV_ARGS(budget.GetAddressOf()))))
+        log::warn("stem-perf", "Selected adapter does not expose DXGI memory budgets");
+    else if (log::isEnabled(log::Level::Debug))
+        provider.memorySample = [budget] { return sampleMemory(budget.Get()); };
+
     provider.unifiedMemory = true;
     D3D12_FEATURE_DATA_ARCHITECTURE architecture{};
     if (FAILED(device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture))))
@@ -41,13 +49,10 @@ void inspectGpuMemory(StemOnnxProvider& provider, ID3D12Device& device, IDXGIAda
         return;
     }
     provider.unifiedMemory = architecture.UMA != FALSE;
-    if (!provider.unifiedMemory)
+    if (!budget)
         return;
 
-    Microsoft::WRL::ComPtr<IDXGIAdapter3> budget;
-    if (FAILED(adapter.QueryInterface(IID_PPV_ARGS(budget.GetAddressOf()))))
-        return;
-    provider.sharedHeadroom = [budget]() -> StemGpuHeadroom
+    provider.memoryHeadroom = [budget]() -> StemGpuHeadroom
     {
         MEMORYSTATUSEX memory{};
         memory.dwLength = sizeof(memory);
@@ -141,15 +146,6 @@ bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options,
     }
     inspectGpuMemory(provider, *device.Get(), *adapter.Get());
 
-    if (log::isEnabled(log::Level::Debug))
-    {
-        Microsoft::WRL::ComPtr<IDXGIAdapter3> budget;
-        if (FAILED(adapter.As(&budget)))
-            log::warn("stem-perf", "Selected adapter does not expose DXGI memory budgets");
-        else
-            provider.memorySample = [budget] { return sampleMemory(budget.Get()); };
-    }
-
     LARGE_INTEGER version{};
     juce::String driverVersion;
     if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version)))
@@ -169,15 +165,43 @@ bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options,
 #endif
 } // namespace
 
-bool StemOnnxProvider::canPreloadRhythm(bool directMLMemoryRetry) const
+#ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+std::optional<stems::RoformerGpu> StemOnnxProvider::roformerRewrite(stems::RoformerPack pack) const
 {
-    if (!singleGpuModel(directMLMemoryRetry))
-        return true;
-    if (directMLMemoryRetry || !sharedHeadroom)
-        return false;
+    if (isDirectML()) return stems::RoformerGpu::DirectML;
+#ifdef SILVERDAW_WINDOWS_ML
+    if (isAmdHip() && pack == stems::RoformerPack::Rhythm) return stems::RoformerGpu::Hip;
+    if (windowsML == stems::intelProvider) return stems::RoformerGpu::OpenVINO;
+    // TensorRT RTX cannot import the vocal export's Microsoft FastGelu nodes.
+    if (windowsML == stems::nvidiaProvider && pack == stems::RoformerPack::Vocals) return stems::RoformerGpu::TensorRT;
+#else
+    juce::ignoreUnused(pack);
+#endif
+    return std::nullopt;
+}
+#endif
+
+bool StemOnnxProvider::isAmdHip() const noexcept
+{
+#ifdef SILVERDAW_WINDOWS_ML
+    return windowsML == stems::amdHip;
+#else
+    return false;
+#endif
+}
+
+bool StemOnnxProvider::canPreloadRhythm(juce::int64 rhythmBytes) const
+{
+    if (!usesGpu) return true;
+    if (isDirectML() || !memoryHeadroom) return false;
+#ifdef SILVERDAW_WINDOWS_ML
+    if (isAmdHip() && rhythmBytes != stems::compactRhythmBytes) return false;
+#else
+    juce::ignoreUnused(rhythmBytes);
+#endif
     // Leave room for the active model's workspace and the desktop, not just the weights.
     constexpr auto systemReserveMiB = 8ULL * 1024, gpuReserveMiB = 4ULL * 1024;
-    const auto free = sharedHeadroom();
+    const auto free = memoryHeadroom();
     return free.physicalMiB >= systemReserveMiB && free.commitMiB >= systemReserveMiB && free.localMiB >= gpuReserveMiB;
 }
 
@@ -188,60 +212,81 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
     const auto selected = stems::activateInstalledWindowsMLProvider(requested);
     if (!selected || !selected->installed)
     {
-        if (requested != "auto") log::warn("stems", requested + " unavailable; trying DirectML.");
+        log::warn("stems", requested + " unavailable.");
         return {};
     }
 
     const auto& name = selected->name;
-    if (registered != name)
+    if (registered != selected->catalogName)
     {
         if (registered.isNotEmpty())
         {
             env.UnregisterExecutionProviderLibrary(registered.toRawUTF8());
             registered.clear();
         }
-        env.RegisterExecutionProviderLibrary(name.toRawUTF8(), selected->library.toWideCharPointer());
-        registered = name;
+        env.RegisterExecutionProviderLibrary(selected->catalogName.toRawUTF8(), selected->library.toWideCharPointer());
+        registered = selected->catalogName;
     }
-    for (const auto& device : env.GetEpDevices())
+    const auto devices = env.GetEpDevices();
+    const Ort::ConstEpDevice* best = nullptr;
+    for (const auto& device : devices)
     {
-        if (name != device.EpName() || device.Device().Type() != OrtHardwareDeviceType_GPU) continue;
+        if (name != stems::canonicalProviderName(device.EpName()) || device.Device().Type() != OrtHardwareDeviceType_GPU)
+            continue;
+        const auto hardware = device.Device();
+        if (hardware.VendorId() == selected->adapter.vendor && hardware.DeviceId() == selected->adapter.device)
+        {
+            best = &device;
+            break;
+        }
+        // Some providers expose only a generic GPU without PCI IDs.
+        if (!best && (hardware.VendorId() == 0 || hardware.VendorId() == selected->adapter.vendor))
+            best = &device;
+    }
+    if (best)
+    {
+        const auto& device = *best;
         configureCpuOptions(options);
         options.DisableMemPattern();
         options.SetExecutionMode(ORT_SEQUENTIAL);
         options.AddConfigEntry("session.intra_op.allow_spinning", "0");
         options.AddConfigEntry(kOrtSessionOptionsRecordEpGraphAssignmentInfo, "1");
+        StemOnnxProvider provider;
+        provider.usesGpu = true;
+        provider.windowsML = name;
         std::unordered_map<std::string, std::string> settings;
-        if (name == "OpenVINOExecutionProvider")
+        // Automatic routing can start a lengthy MIGraphX compile instead.
+        if (provider.isAmdHip())
+            settings["profile"] = "hip";
+        else if (name == stems::intelProvider)
         {
             options.SetGraphOptimizationLevel(ORT_DISABLE_ALL);
             settings["load_config"] = R"({"GPU":{"PERFORMANCE_HINT":"LATENCY","NUM_STREAMS":"1",)"
                                       R"("GPU_ENABLE_KERNELS_REUSE":"YES","GPU_QUEUE_PRIORITY":"LOW"}})";
         }
         options.AppendExecutionProvider_V2(env, {device}, settings);
-        StemOnnxProvider provider;
-        provider.usesGpu = true;
-        provider.windowsML = name;
         inspectWindowsMLMemory(provider, device.Device().VendorId(), device.Device().DeviceId());
-        log::info("stems", "Windows ML GPU provider=" + name + " vendorId=" + juce::String(device.Device().VendorId()) +
+        log::info("stems", "Windows ML GPU provider=" + name + " version=" + selected->version +
+                               (provider.isAmdHip() ? " requestedProfile=hip" : "") +
+                               " vendorId=" + juce::String(device.Device().VendorId()) +
                                " deviceId=" + juce::String(device.Device().DeviceId()) +
                                " unifiedMemory=" + (provider.unifiedMemory ? "1" : "0"));
-        if (log::isEnabled(log::Level::Debug))
+        if (!provider.memorySample && log::isEnabled(log::Level::Debug))
             provider.memorySample = [] { return sampleMemory(nullptr); };
         return provider;
     }
-    log::warn("stems", "Windows ML provider " + name + " has no GPU device; trying DirectML.");
+    log::warn("stems", "Windows ML provider " + name + " has no GPU device.");
     return {};
 }
 
-void checkWindowsMLAssignment(const Ort::Session& session, const juce::String& model, const juce::String& provider)
+void checkStemGpuAssignment(const Ort::Session& session, const juce::String& model, const juce::String& provider)
 {
     size_t gpu = 0, other = 0, partitions = 0;
     juce::StringArray otherOps;
     for (const auto& graph : session.GetEpGraphAssignmentInfo())
     {
         const auto nodes = graph.GetNodes();
-        if (provider == juce::String(graph.GetEpName()))
+        if (provider == stems::canonicalProviderName(juce::String(graph.GetEpName())))
         {
             ++partitions;
             gpu += nodes.size();
@@ -257,7 +302,7 @@ void checkWindowsMLAssignment(const Ort::Session& session, const juce::String& m
                   " partitions=" + juce::String(static_cast<juce::int64>(partitions)) +
                   " otherNodes=" + juce::String(static_cast<juce::int64>(other)) +
                   " otherOps=" + otherOps.joinIntoString(","));
-    if (gpu == 0) throw Ort::Exception("Windows ML assigned no nodes to the GPU", ORT_EP_FAIL);
+    if (gpu == 0) throw Ort::Exception("The selected GPU provider was assigned no nodes", ORT_EP_FAIL);
 }
 #endif
 

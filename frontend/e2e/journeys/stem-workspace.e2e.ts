@@ -6,6 +6,7 @@ import { createToneWav } from '../helpers/audioFixtures'
 import { stubOpenDialog } from '../helpers/dialogs'
 import { libraryItem } from '../helpers/library'
 import { startNewProject } from '../helpers/startup'
+import { stubVocalPack } from '../helpers/stems'
 import { makeTrackedTempDir } from '../helpers/tempDirs'
 
 test('a blocked stem workspace is isolated and a later write failure stays visible without toasts', async ({ launchApp }) => {
@@ -14,7 +15,7 @@ test('a blocked stem workspace is isolated and a later write failure stays visib
   await writeFile(blocked, 'untouched')
   const { page, electronApp } = await launchApp({
     tempDir,
-    preferences: { toasts: { enabled: false }, stems: { preloadModels: false } }
+    preferences: { toasts: { enabled: false } }
   })
   await startNewProject(page)
   const fileName = 'workspace-test.wav'
@@ -29,26 +30,42 @@ test('a blocked stem workspace is isolated and a later write failure stays visib
   expect((await readdir(join(root, 'metadata'))).length).toBeGreaterThan(0)
   expect(await readFile(blocked, 'utf8')).toBe('untouched')
 
-  // The engine checks the destination before it opens a model. Keep this
-  // independent of the machine's installed packs and never start a download.
+  // The engine checks the destination before it opens a model.
+  await stubVocalPack(electronApp)
   await electronApp.evaluate(({ ipcMain }, channels) => {
-    ipcMain.removeHandler(channels.getVocalPackState)
-    ipcMain.handle(channels.getVocalPackState, () => ({ installed: true }))
-    for (const channel of [channels.getVocalPackPath, channels.getRhythmPackPath]) {
-      ipcMain.removeHandler(channel)
-      ipcMain.handle(channel, () => '')
-    }
+    ipcMain.removeHandler(channels.getRhythmPackState)
+    ipcMain.handle(channels.getRhythmPackState, () => ({
+      installed: true, located: true, totalBytes: 269457840, upgradeBytes: 170385471
+    }))
+    ipcMain.removeHandler(channels.ensureRhythmPack)
+    ipcMain.handle(channels.ensureRhythmPack, () => { throw new Error('Unexpected rhythm download') })
   }, IPC.stems)
   await writeFile(join(root, 'stems'), 'blocked after startup')
   await source.click({ button: 'right' })
   await page.getByText('Separate Stems', { exact: true }).click()
   const picker = page.getByRole('dialog', { name: 'Separate Stems' })
+  await expect(picker.getByRole('status')).toHaveText('Configured for CPU')
   const start = picker.getByRole('button', { name: 'Start', exact: true })
   const vocals = picker.getByRole('checkbox', { name: 'Vocals', exact: true })
   const cleanup = picker.getByRole('checkbox', { name: 'Remove Reverb & Echo' })
   const strength = picker.getByRole('radiogroup', { name: 'Reverb removal strength' })
   await expect(start).toBeDisabled()
   await expect(cleanup).toBeDisabled()
+  const drums = picker.getByRole('checkbox', { name: 'Drums', exact: true })
+  const upgrade = picker.getByRole('checkbox', { name: /Download and use the smaller model/ })
+  await expect(picker.getByText('A smaller drums and bass model is available.')).toBeVisible()
+  await expect(picker).toContainText('Select Drums or Bass to update here')
+  await expect(upgrade).toBeHidden()
+  await drums.check()
+  await expect(upgrade).toBeVisible()
+  await expect(upgrade).not.toBeChecked()
+  await expect(picker).toContainText('leaves your located file untouched')
+  await upgrade.check()
+  await drums.uncheck()
+  await expect(upgrade).toBeHidden()
+  await drums.check()
+  await expect(upgrade).not.toBeChecked()
+  await drums.uncheck()
   await vocals.check()
   await expect(strength).toBeHidden()
   await cleanup.check()

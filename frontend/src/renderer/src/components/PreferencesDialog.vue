@@ -7,6 +7,7 @@ import { useAudioDeviceStore } from '@/stores/audioDeviceStore'
 import { useMidiDeviceStore } from '@/stores/midiDeviceStore'
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import { usePreferencesForm } from '@/lib/preferences/usePreferencesForm'
+import { useStemProviderDraft } from '@/lib/stems/stemProviderStatus'
 import { log } from '@/lib/log'
 import PreferencesAudioTab from './PreferencesAudioTab.vue'
 import PreferencesMidiTab from './PreferencesMidiTab.vue'
@@ -66,9 +67,8 @@ const {
   defaultClipDir,
   autosaveEnabled,
   autosaveIntervalSeconds,
-  useGpuForStems,
-  gpuProvider,
-  preloadModels,
+  stemMethod,
+  gpuPace,
   useBackupModel,
   enhanceVocals,
   vocalEnhanceStrength,
@@ -89,6 +89,7 @@ const {
   save
 } = usePreferencesForm()
 
+const setPendingProvider = useStemProviderDraft(stemMethod)
 const dialogEl = ref<HTMLDivElement | null>(null)
 const saving = ref(false)
 
@@ -287,9 +288,8 @@ function onMidiInputEnabled(identifier: string, enabled: boolean): void {
             />
             <PreferencesStemsTab
               v-else-if="activeTab === 'stems'"
-              v-model:use-gpu-for-stems="useGpuForStems"
-              v-model:gpu-provider="gpuProvider"
-              v-model:preload-models="preloadModels"
+              v-model:stem-method="stemMethod"
+              v-model:gpu-pace="gpuPace"
               v-model:use-backup-model="useBackupModel"
               v-model:enhance-vocals="enhanceVocals"
               v-model:vocal-enhance-strength="vocalEnhanceStrength"
@@ -299,6 +299,7 @@ function onMidiInputEnabled(identifier: string, enabled: boolean): void {
               v-model:bass-enhance-strength="bassEnhanceStrength"
               v-model:enhance-other="enhanceOther"
               v-model:other-enhance-strength="otherEnhanceStrength"
+              @installing="setPendingProvider"
             />
             <PreferencesDeveloperTab
               v-else

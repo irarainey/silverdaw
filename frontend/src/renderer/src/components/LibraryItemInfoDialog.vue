@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { formatSampleRate } from '@/lib/audio/sampleRate'
 import { useLibraryItemInfoController, type LibraryItemInfoEmit, type LibraryItemInfoProps } from '@/lib/library/useLibraryItemInfoController'
 import LibraryTypeBadge from '@/components/LibraryTypeBadge.vue'
 
@@ -196,7 +197,7 @@ const {
               <dt class="text-zinc-500">
                 Sample rate
               </dt>
-              <dd>{{ item.sampleRate > 0 ? `${item.sampleRate.toLocaleString()} Hz` : 'Unknown' }}</dd>
+              <dd>{{ item.sampleRate > 0 ? formatSampleRate(item.sampleRate) : 'Unknown' }}</dd>
               <dt class="text-zinc-500">
                 Channels
               </dt>
@@ -291,7 +292,7 @@ const {
             v-if="item.kind === 'source' || item.kind === 'sample' || item.kind === 'stem'"
             class="mt-5"
           >
-            <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-400">
+            <h3 class="dialog-section-title mb-2">
               Treat as
             </h3>
             <div class="rounded border border-zinc-800 bg-zinc-950/40 px-3 py-2.5">
@@ -344,7 +345,7 @@ const {
             v-if="!clip"
             class="mt-5"
           >
-            <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-400">
+            <h3 class="dialog-section-title mb-2">
               Used on tracks
             </h3>
             <div
@@ -396,7 +397,7 @@ const {
             v-if="item.kind === 'source' || item.kind === 'sample' || isStem"
             class="mt-5"
           >
-            <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-400">
+            <h3 class="dialog-section-title mb-2">
               Metadata{{ isStem ? ' (from original)' : '' }}
             </h3>
             <dl
@@ -427,7 +428,7 @@ const {
             v-if="item.kind === 'source' || item.kind === 'sample' || isStem"
             class="mt-5"
           >
-            <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-400">
+            <h3 class="dialog-section-title mb-2">
               Library details
             </h3>
             <dl class="grid grid-cols-[120px_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded border border-zinc-800 bg-zinc-950/40 px-3 py-2">

@@ -1,6 +1,6 @@
 // Cross-process IPC/contextBridge shapes shared by main, preload and renderer.
 
-import type { StemGpuPreference } from './bridge/stemProviders'
+import type { StemGpuPace, StemGpuPreference } from './bridge/stemProviders'
 import type { StemQuality, VocalEnhanceStrength, DrumEnhanceStrength, BassEnhanceStrength, OtherEnhanceStrength } from './bridge/outbound'
 
 export type DiagnosticLogsResult =
@@ -74,6 +74,7 @@ export interface AudioMetadata {
 
 export type AppTheme = 'dark' | 'light'
 export const DEFAULT_THEME: AppTheme = 'dark'
+export const LIGHT_THEME_ARGUMENT = '--silverdaw-theme=light'
 
 // User-visible UI state persisted across runs; main owns window bounds separately.
 export interface UiPreferences {
@@ -241,6 +242,8 @@ export interface StemModelState {
   presentBytes: number
   /** App-managed bytes that can be removed without deleting a located copy. */
   removableBytes: number
+  /** Optional replacement for a working model, never a required download. */
+  upgradeBytes?: number
   totalBytes: number
   fileCount: number
 }
@@ -263,15 +266,15 @@ export type EnsureStemModelResult =
 export interface StemGpuStatus {
   /** True when a hardware GPU (not a software / basic-render adapter) is present. */
   available: boolean
-  /** Human-readable adapter name when known, else null. */
-  name: string | null
+  /** Detected adapter names, not the engine's execution order. */
+  names: string[]
 }
 
 /** Persisted stem-separation preferences surfaced to the renderer. */
 export interface StemPrefsDto {
   useGpu: boolean
   gpuProvider: StemGpuPreference
-  preloadModels: boolean
+  gpuPace: StemGpuPace
   quality: StemQuality
   useBackupModel: boolean
   enhanceVocals: boolean

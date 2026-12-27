@@ -41,11 +41,18 @@ it('routes only recognised GPU providers to Preferences without changing a separ
   const type = 'STEM_PROVIDER_STATUS'
   const name = 'OpenVINOExecutionProvider'
   const providers = [
-    { name: 'AMDGPUExecutionProvider', installed: true, version: '2.1' },
-    { name, installed: false }
+    { name, installed: true, version: '2.1' },
+    { name: 'NvTensorRtRtxExecutionProvider', installed: false }
   ]
-  for (const payload of [{ providers }, { providers, downloading: name },
-    { providers: [{ name, installed: true }] }, { providers: [], error: 'Check again' }]) {
+  for (const payload of [{ providers }, {
+    providers, preferredProvider: 'NvTensorRtRtxExecutionProvider', preferredAdapterName: 'NVIDIA GPU'
+  }, { providers: [
+    { name, installed: false, download: 'installing' },
+    { name: 'NvTensorRtRtxExecutionProvider', installed: false, download: 'failed' }
+  ] },
+    { providers: [], preferredProvider: 'directml', preferredAdapterName: 'AMD Radeon' },
+    { providers: [...providers, { name: 'amd-hip', installed: true }], preferredProvider: 'amd-hip' },
+    { providers: [], error: 'Check again' }]) {
     const message = validateInbound({ type, payload })
     if (message?.type !== type) throw new Error('Missing provider status')
     stemBridgeHandlers.STEM_PROVIDER_STATUS(message.payload)
@@ -53,8 +60,19 @@ it('routes only recognised GPU providers to Preferences without changing a separ
   }
   expect(snapshotStemSeparationState()?.jobId).toBe('job')
   expect(validateInbound({ type, payload: { providers: [{ name: 'QNNExecutionProvider', installed: true }] } })).toBeNull()
+  expect(validateInbound({ type, payload: { providers, preferredProvider: 'WebGpuExecutionProvider' } })).toBeNull()
+  expect(validateInbound({ type, payload: { providers: [{ name: 'WebGpuExecutionProvider', installed: true }] } })).toBeNull()
   expect(validateInbound({ type, payload: { providers: [{ name }] } })).toBeNull()
+  expect(validateInbound({ type, payload: { providers: [{ name, installed: true, download: 'installing' }] } })).toBeNull()
   expect(validateInbound({ type, payload: { providers: [providers[0], providers[0]] } })).toBeNull()
+})
+
+it.each(['amd-directx', 'AMDGPUExecutionProvider'])('rejects retired method %s in progress and discovery', gpuProvider => {
+  const payload = { jobId: 'job', gpuProvider, stage: 'separate', percent: 5 }
+  expect(validateInbound({ type: 'STEM_PROGRESS', payload })).toBeNull()
+  expect(validateInbound({
+    type: 'STEM_PROVIDER_STATUS', payload: { providers: [{ name: gpuProvider, installed: true }] }
+  })).toBeNull()
 })
 
 it.each(['frame', 'timeout', 'hidden'])('finishes stem imports once (%s)', async (winner) => {

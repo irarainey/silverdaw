@@ -17,14 +17,13 @@ import {
 } from './constants'
 import { trackHeightOf } from './trackLayout'
 import { followFrame } from './playbackFollow'
+import { createPlayheadPresentation } from './playheadPresentation'
 import type { DropPreview } from './useDropZone'
 import type { GridGeometry } from './useGridGeometry'
 
 export interface TimelinePlayheadRendererDeps {
   app: ShallowRef<Application | null>
   playheadLayer: ShallowRef<Container | null>
-  tracksLayer: ShallowRef<Container | null>
-  rulerTicksLayer: ShallowRef<Container | null>
   GraphicsCtor: ShallowRef<typeof Graphics | null>
   geometry: Pick<GridGeometry, 'pxPerSecond' | 'headerWidth'>
   scrollX: Ref<number>
@@ -47,8 +46,6 @@ export function createTimelinePlayheadRenderer(deps: TimelinePlayheadRendererDep
   const {
     app,
     playheadLayer,
-    tracksLayer,
-    rulerTicksLayer,
     GraphicsCtor,
     geometry,
     scrollX,
@@ -65,17 +62,16 @@ export function createTimelinePlayheadRenderer(deps: TimelinePlayheadRendererDep
   } = deps
   const { pxPerSecond, headerWidth } = geometry
 
-  // RAF interpolator writes here to smooth backend playhead ticks.
-  let displayPositionMs = 0
+  const presentation = createPlayheadPresentation(transport, () => isDraggingPlayhead.value)
   // Auto-follow uses wall-clock deltas so scroll feel is refresh-rate independent.
-  let lastUpdateMs = 0
+  let lastUpdateMs: number | undefined
   // Edge-detects the start of a follow so we can recover an off-screen playhead once.
   let wasFollowing = false
   // True while an off-screen recovery scroll is easing toward the playhead.
   let recoveringFollow = false
 
-  function setDisplayPositionMs(ms: number): void {
-    displayPositionMs = ms
+  function playheadX(): number {
+    return headerWidth() + (presentation.positionMs() / 1000) * pxPerSecond.value
   }
 
   // Cached playhead Graphics: rebuild only when height changes.
@@ -122,38 +118,25 @@ export function createTimelinePlayheadRenderer(deps: TimelinePlayheadRendererDep
     return g
   }
 
-  /** Update cached playhead x and run O(1) auto-follow scroll. */
-  function updatePlayhead(): void {
+  /** Only the animation loop may advance follow; scroll repaints must never write scrollX. */
+  function advanceFrame(now: number): void {
     const a = app.value
-    const playhead = playheadLayer.value
-    if (!a || !playhead) return
-    syncPlayheadCacheLayer()
-
-    const width = a.renderer.screen.width - SCROLLBAR_WIDTH
-    const posMs = displayPositionMs || transport.positionMs
-    const absX = headerWidth() + (posMs / 1000) * pxPerSecond.value
-
-    // Auto-follow is a playback affordance only: it keeps the moving playhead in
-    // view during playback (see `playbackFollow.ts` for the scroll maths).
-    // Dragging the playhead never re-centres the view (that felt jarring and
-    // could scroll the wrong way while catching up) — a drag edge-scrolls in
-    // useDragHandlers instead, and a drag inside the visible area leaves the
-    // scroll untouched.
+    if (!a) return
+    presentation.advance(now)
     const shouldFollow =
-      transport.isPlaying && ui.followPlayback && !isDraggingPlayhead.value
+      transport.isPlaying && !transport.isPlaybackHeld && ui.followPlayback && !isDraggingPlayhead.value
     // Only true on the frame follow begins, which can start a smooth recovery
     // scroll for a playhead left off-screen by a zoom or pan while stopped.
     const startedFollowing = shouldFollow && !wasFollowing
     wasFollowing = shouldFollow
     if (!shouldFollow) recoveringFollow = false
-    const now = performance.now()
-    const dtSec = lastUpdateMs === 0 ? 0 : Math.min(0.1, (now - lastUpdateMs) / 1000)
+    const dtSec = lastUpdateMs === undefined ? 0 : Math.min(0.1, (now - lastUpdateMs) / 1000)
     lastUpdateMs = now
     if (shouldFollow) {
       const frame = followFrame({
-        playheadX: absX,
+        playheadX: playheadX(),
         scrollX: scrollX.value,
-        viewportWidth: width,
+        viewportWidth: a.renderer.screen.width - SCROLLBAR_WIDTH,
         headerWidth: headerWidth(),
         pxPerSecond: pxPerSecond.value,
         dtSec,
@@ -163,17 +146,21 @@ export function createTimelinePlayheadRenderer(deps: TimelinePlayheadRendererDep
       recoveringFollow = frame.recovering
 
       if (frame.scrollX !== null) {
+        const before = scrollX.value
         scrollX.value = frame.scrollX
         clampScroll()
-        const tracks = tracksLayer.value
-        const rulerTicks = rulerTicksLayer.value
-        if (tracks) {
-          tracks.x = -Math.round(scrollX.value)
-          tracks.y = -Math.round(scrollY.value)
-        }
-        if (rulerTicks) rulerTicks.x = -Math.round(scrollX.value)
+        // The scroll watcher repaints the line with the translated layers.
+        if (scrollX.value !== before) return
       }
     }
+    updatePlayhead()
+  }
+
+  function updatePlayhead(): void {
+    const a = app.value
+    if (!a || !playheadLayer.value) return
+    syncPlayheadCacheLayer()
+    const width = a.renderer.screen.width - SCROLLBAR_WIDTH
 
     // Rebuild the rare drop-preview ghost on demand.
     if (dropPreview.value) {
@@ -188,7 +175,7 @@ export function createTimelinePlayheadRenderer(deps: TimelinePlayheadRendererDep
       return
     }
 
-    const viewportX = absX - scrollX.value
+    const viewportX = playheadX() - scrollX.value
     const onScreen = viewportX >= headerWidth() && viewportX <= width
 
     if (!onScreen) {
@@ -331,5 +318,5 @@ export function createTimelinePlayheadRenderer(deps: TimelinePlayheadRendererDep
     dropPreviewGfx = g
   }
 
-  return { updatePlayhead, setDisplayPositionMs }
+  return { updatePlayhead, advanceFrame, displayPositionMs: presentation.positionMs }
 }

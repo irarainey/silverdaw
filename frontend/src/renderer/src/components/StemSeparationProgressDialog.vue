@@ -9,7 +9,7 @@ import {
 } from '@/lib/stemSeparationState'
 import { useFocusTrap } from '@/lib/useFocusTrap'
 import { cancelActiveStemSeparation } from '@/lib/stems/stemSeparationFlow'
-import { GPU_PROVIDER_LABELS } from '@/lib/stems/stemProviderStatus'
+import StemProviderBadge from '@/components/StemProviderBadge.vue'
 import {
   PROVIDER_NOTICES,
   stemDurationLabel,
@@ -23,6 +23,10 @@ import { useAppStore } from '@/stores/appStore'
 
 const state = useStemSeparationState()
 
+const fallbackNotice = computed(() => {
+  const notice = state.value?.providerNotice
+  return notice && notice !== 'gpu-retry' ? PROVIDER_NOTICES[notice] : undefined
+})
 const visible = computed(() => state.value !== null || failure.value !== null)
 const { displayPercent, elapsedSeconds } = useSmoothProgress(state, useAppStore().loggingEnabled)
 const rows = computed(() => {
@@ -39,7 +43,7 @@ const canCancel = computed(() => state.value?.stage !== 'write')
 const stageLabel = computed(() => {
   const active = state.value
   if (active?.cancelling) return 'Cancelling…'
-  return stemStageLabel(active?.stage, active?.chunks, active?.detail)
+  return stemStageLabel(active?.stage, active?.chunks, active?.detail, active?.target.clipId)
 })
 const sourceName = computed(() => state.value?.target.sourceName ?? '')
 const sourceDuration = computed(() => {
@@ -90,14 +94,12 @@ function onCancel(): void {
             >
               {{ title }}
             </h1>
-            <span
-              v-if="!confirmingClose && state?.provider"
-              class="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 font-mono text-[11px] font-medium tracking-wide text-zinc-300"
-              role="status"
-            >
-              <span class="sr-only">Separating on </span>{{ state.provider.toUpperCase() }}
-              <template v-if="state.gpuProvider"> · {{ GPU_PROVIDER_LABELS[state.gpuProvider] }}</template>
-            </span>
+            <StemProviderBadge
+              v-if="!confirmingClose && !failure && state"
+              :provider="state.provider"
+              :gpu-provider="state.gpuProvider"
+              :fallback-notice="fallbackNotice"
+            />
           </div>
           <p
             v-if="!confirmingClose && !failure"
@@ -117,7 +119,7 @@ function onCancel(): void {
         <div
           v-if="failure"
           id="stem-failure-detail"
-          class="dialog-body max-h-[50vh] overflow-auto whitespace-pre-line break-words text-zinc-200"
+          class="dialog-body max-h-[50vh] overflow-auto whitespace-pre-line wrap-break-word text-zinc-200"
         >
           {{ failure }}
         </div>
@@ -131,16 +133,16 @@ function onCancel(): void {
           v-else
           class="dialog-body flex flex-col gap-3"
         >
-          <div class="flex items-baseline justify-between gap-3 text-xs text-zinc-300">
+          <div class="flex items-baseline justify-between gap-3">
             <span
               role="status"
-              class="inline-flex items-center gap-1.5 tabular-nums"
+              class="progress-stage inline-flex items-center gap-1.5 tabular-nums"
             >
               {{ stageLabel }}
               <BusySpinner v-if="!cancelling && (state?.stage === 'prepare' || state?.stage === 'load-model')" />
             </span>
             <span
-              class="shrink-0 font-mono tabular-nums"
+              class="shrink-0 font-mono text-xs tabular-nums text-zinc-400"
               role="timer"
               aria-label="Elapsed time"
             >{{ formatTime(elapsedSeconds * 1000) }}</span>
@@ -227,10 +229,11 @@ function onCancel(): void {
           class="dialog-footer"
         >
           <p
+            v-if="state?.providerNotice === 'gpu-retry'"
             class="mr-auto text-xs text-amber-200"
             role="status"
           >
-            {{ state?.providerNotice ? PROVIDER_NOTICES[state.providerNotice] : '' }}
+            {{ PROVIDER_NOTICES[state.providerNotice] }}
           </p>
           <button
             type="button"

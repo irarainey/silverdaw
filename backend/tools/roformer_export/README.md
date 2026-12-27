@@ -1,9 +1,9 @@
 # `roformer_export` — Rhythm Quality Pack export recipe
 
-The reproducible pipeline that produces Silverdaw's **Rhythm Quality Pack** —
-the 4-stem BS-RoFormer ONNX (`drums`, `bass`, `other`, `vocals`) published at
-[`silverdaw/bs-roformer-rhythm-onnx`](https://huggingface.co/silverdaw/bs-roformer-rhythm-onnx)
-and consumed by the backend's `BsRoformerRhythm` runner.
+These scripts produce the two BS-RoFormer ONNX files in Silverdaw's
+[Rhythm Quality Pack](https://huggingface.co/silverdaw/bs-roformer-rhythm-onnx).
+The backend's `BsRoformerRhythm` runner accepts either the smaller drums
+and bass model or the original four-stem model.
 
 This is an **offline build tool**, not part of the backend build. It is plain
 Python (no CMake wiring) and is run by hand when the model needs to be
@@ -29,6 +29,7 @@ for the in-memory changes Silverdaw makes for DirectML and OpenVINO.
 | Path | Purpose |
 | --- | --- |
 | `export_4stem.py` | Trace the checkpoint to a host-STFT fp32 ONNX and save `reference_t<T>.npz` for parity. |
+| `export_2stem.py` | Keep the drums and bass branches of the verified original FP16 graph. |
 | `python/wrapper.py` | The host-STFT `nn.Module` wrapper (STFT/iSTFT removed; complex multiply unrolled for ONNX). Shared by the exporter. |
 | `python/fp16_weights.py` | Store eligible Conv, ConvTranspose, MatMul and Gemm initializers as fp16 with a cast back to fp32 for computation. Produces the downloadable `*_fp16.onnx`. |
 | `python/validate_onnx.py` | Assert ONNX-Runtime (CPU) output matches the PyTorch reference (max abs diff < 1e-3). |
@@ -37,7 +38,20 @@ for the in-memory changes Silverdaw makes for DirectML and OpenVINO.
 | `config_bs_roformer.yaml` | The 4-stem model config (geometry, band split, instruments). |
 | `model-card.md` | The Hugging Face model card for the published pack. |
 
-## Prerequisites
+## Two-stem export
+
+To reproduce the smaller model you only need Python, `onnx` and the exact
+published four-stem file. From `backend\tools\roformer_export`, with that
+file in `artifacts`, run:
+
+```powershell
+python export_2stem.py artifacts\bs_roformer_4stem_rhythm_fp16.onnx `
+  artifacts\bs_roformer_2stem_rhythm_fp16.onnx
+```
+
+The exporter checks the input SHA-256 and requires a new output path.
+
+## Four-stem prerequisites
 
 1. **MSST checkout** — clone
    [`ZFTurbo/Music-Source-Separation-Training`](https://github.com/ZFTurbo/Music-Source-Separation-Training)
@@ -57,7 +71,7 @@ for the in-memory changes Silverdaw makes for DirectML and OpenVINO.
    script does not resample. It writes the stems under `artifacts/` and prints
    the RMS difference between the mixture and their sum.
 
-## Pipeline
+## Four-stem export
 
 Run from the repository root after preparing the prerequisites above:
 
@@ -69,7 +83,7 @@ Set-Location backend\tools\roformer_export
 #     Silverdaw ships the 8 s / 352800-sample window: T = 801.)
 python export_4stem.py 352800
 
-# 2. Fold weights to fp16 -> the shipped, self-contained graph
+# 2. Store weights as FP16 in a self-contained graph
 python python\fp16_weights.py `
   --in-path  artifacts\bs_roformer_4stem_t801_fp32.onnx `
   --out-path artifacts\bs_roformer_4stem_rhythm_fp16.onnx
@@ -83,8 +97,10 @@ python python\validate_onnx.py `
 python full_track_4stem.py artifacts\bs_roformer_4stem_rhythm_fp16.onnx 352800
 ```
 
-The published pack contains the fp16 file from step 2 and `model-card.md`.
-When replacing that file, check the new graph against the CPU, DirectML and
+## Updating the models
+
+Keep both exports available for existing app versions. When replacing
+either file, check the new graph against the CPU, DirectML and
 OpenVINO paths before updating its size and SHA-256 in both the
 [download manifest](../../../frontend/src/main/stems/bsRoformerRhythmModel.ts)
 and the [GPU graph loader](../../src/stems/GpuRoformerGraph.cpp).

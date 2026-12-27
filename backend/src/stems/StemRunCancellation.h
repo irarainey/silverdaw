@@ -1,16 +1,16 @@
 #pragma once
 
+#include "Log.h"
+#include "StemGpuFallback.h"
+#include "StemSeparator.h"
+
 #include <chrono>
 #include <functional>
+#include <onnxruntime_cxx_api.h>
+#include <onnxruntime_run_options_config_keys.h>
 #include <optional>
 #include <thread>
 #include <utility>
-
-#include <onnxruntime_cxx_api.h>
-#include <onnxruntime_run_options_config_keys.h>
-
-#include "Log.h"
-#include "StemSeparator.h"
 
 namespace silverdaw::stems
 {
@@ -29,7 +29,8 @@ struct InferenceTensors
 {
     const Ort::Value* inputs;
     const Ort::Value* outputs;
-    size_t count;
+    size_t inputCount;
+    size_t outputCount = inputCount;
 };
 
 std::optional<size_t> inspectStemTensors(const Ort::Value* tensors, size_t count,
@@ -101,9 +102,11 @@ std::unique_ptr<Ort::Session> loadCancellable(Ort::Env& env, Ort::SessionOptions
         throwIfStemCancelled(shouldCancel);
         return session;
     }
-    catch (const Ort::Exception&)
+    catch (const Ort::Exception& error)
     {
-        throwIfStemCancelled(shouldCancel);
+        // Closing the picker must not hide a lost device from the session cache.
+        if (classifyStemGpuFault(error.what()) != StemGpuFault::DeviceLost)
+            throwIfStemCancelled(shouldCancel);
         throw;
     }
 }
@@ -126,7 +129,7 @@ void runCancellable(const InferenceChunk& chunk, const std::function<bool()>& sh
     };
 
     // Flush the start before entering ONNX so a stalled call leaves a trace.
-    if (inspectStemTensors(tensors.inputs, tensors.count, fields, true))
+    if (inspectStemTensors(tensors.inputs, tensors.inputCount, fields, true))
         throw StemSeparationError(StemFailureCode::Inference, "The input audio contains invalid values.");
     log::info("stem-perf", "inference-start" + fields);
     if (memorySample) sample("before");
@@ -144,16 +147,16 @@ void runCancellable(const InferenceChunk& chunk, const std::function<bool()>& sh
         runFn(runOptions);
         if (memorySample) sample("after");
     }
-    catch (const Ort::Exception&)
+    catch (const Ort::Exception& error)
     {
         const bool cancelled = shouldCancel && shouldCancel();
         finish(cancelled ? "cancelled" : "failed");
-        if (cancelled)
+        if (cancelled && classifyStemGpuFault(error.what()) != StemGpuFault::DeviceLost)
             throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
         throw;
     }
     // DirectML can report success with NaNs that would poison the residual and later passes.
-    if (const auto invalid = inspectStemTensors(tensors.outputs, tensors.count, fields, false))
+    if (const auto invalid = inspectStemTensors(tensors.outputs, tensors.outputCount, fields, false))
     {
         finish("invalid-output");
         throwIfStemCancelled(shouldCancel);

@@ -203,7 +203,8 @@ declare global {
       getStemModelState(): Promise<SharedStemModelState>
       getStemModelDir(): Promise<string>
       getStemModelInfo(): Promise<SharedStemModelInfo>
-      removeStemModel(kind: SharedStemModelKind): Promise<SharedRemoveStemModelResult>
+      getStemCacheUsage(): Promise<Record<SharedStemModelKind, number>>
+      removeStemModel(kind: SharedStemModelKind, target?: 'download' | 'cache'): Promise<SharedRemoveStemModelResult>
       getStemGpuStatus(): Promise<SharedStemGpuStatus>
       locateStemModel(dir: string): Promise<SharedLocateStemModelResult>
       getStemPrefs(): Promise<SharedStemPrefsDto>

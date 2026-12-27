@@ -1,6 +1,7 @@
 // UI/layout preferences persisted via main-process `preferences.json`.
 
 import { defineStore } from 'pinia'
+import { PROJECT_SAMPLE_RATES } from '@/lib/audio/sampleRate'
 import { send as sendBridge } from '@/lib/bridgeService'
 import { log } from '@/lib/log'
 import { DEFAULT_THEME, type AppTheme, type SkipButtonTarget, type WaveformDisplayMode } from '@shared/types'
@@ -112,7 +113,7 @@ const DEFAULTS = {
   rulerShowsTime: false
 } as const
 
-const SUPPORTED_PROJECT_SAMPLE_RATES = new Set([44100, 48000])
+const SUPPORTED_PROJECT_SAMPLE_RATES = new Set<number>(PROJECT_SAMPLE_RATES)
 
 function sanitiseProjectSampleRate(n: unknown): number {
   return typeof n === 'number' && SUPPORTED_PROJECT_SAMPLE_RATES.has(n)
@@ -209,8 +210,9 @@ export const useUiStore = defineStore('ui', {
     async hydrate(): Promise<void> {
       if (this.hydrated) return
       try {
+        const initialTheme = this.theme
         const saved = await window.silverdaw.getUiPreferences()
-        this.theme = saved.theme ?? DEFAULT_THEME
+        if (this.theme === initialTheme) this.theme = saved.theme ?? DEFAULT_THEME
         this.trackHeaderWidth = clampTrackHeaderWidth(saved.trackHeaderWidth)
         this.libraryPanelHeight = clampLibraryHeight(saved.libraryPanelHeight)
         this.followPlayback =
@@ -263,7 +265,7 @@ export const useUiStore = defineStore('ui', {
     setTheme(theme: AppTheme): void {
       if (this.theme === theme) return
       this.theme = theme
-      // Native controls and CSS follow Electron's theme, not the resize debounce.
+      // Keep Electron's native controls in sync without waiting for the resize debounce.
       window.silverdaw.setUiPreferences({ theme })
     },
 

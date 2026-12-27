@@ -101,7 +101,8 @@ function zoomIn(): void {
           v-model="draftPercent"
           type="text"
           inputmode="decimal"
-          class="w-16 rounded border border-zinc-700 bg-zinc-950 px-1 py-px text-right font-mono text-xs tabular-nums text-zinc-100 outline-none focus:border-sky-500"
+          aria-label="Timeline zoom (%)"
+          class="app-input numeric-field h-5 w-16 px-1 py-px"
           @keydown.enter.prevent="commitEdit"
           @keydown.esc.prevent="cancelEdit"
           @blur="commitEdit"
@@ -172,11 +173,11 @@ function zoomIn(): void {
 
     <span
       role="status"
-      class="text-zinc-300"
+      class="flex items-center gap-4 text-zinc-300"
     >
-      <template v-if="project.selectedClipCount > 1">
+      <span v-if="project.selectedClipCount > 1">
         <span class="font-mono tabular-nums">{{ project.selectedClipCount }}</span> clips selected
-      </template>
+      </span>
     </span>
   </footer>
 </template>

@@ -1,15 +1,22 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useStemModelManager } from '@/lib/stems/useStemModelManager'
-import BusySpinner from '@/components/BusySpinner.vue'
 import StemModelRow from '@/components/StemModelRow.vue'
-import StemGpuProvider from '@/components/StemGpuProvider.vue'
+import RhythmModelUpdate from '@/components/RhythmModelUpdate.vue'
+import StemMethodPicker from '@/components/StemMethodPicker.vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
-import type { StemEnhanceStrength, StemGpuPreference } from '@shared/bridge-protocol'
+import type { StemEnhanceStrength, StemMethod, StemProviderName } from '@shared/bridge-protocol'
+import { StemGpuPaceSchema, type StemGpuPace } from '@shared/bridge/stemProviders'
 
-const useGpu = defineModel<boolean>('useGpuForStems', { required: true })
-const gpuProvider = defineModel<StemGpuPreference>('gpuProvider', { required: true })
-const preloadModels = defineModel<boolean>('preloadModels', { required: true })
+const emit = defineEmits<{ installing: [name: StemProviderName, cancelled?: boolean] }>()
+const stemMethod = defineModel<StemMethod>('stemMethod', { required: true })
+const gpuPace = defineModel<StemGpuPace>('gpuPace', { required: true })
+const paces = StemGpuPaceSchema.options
+const paceLabels: Record<StemGpuPace, string> = { gentle: 'Gentle', moderate: 'Moderate', full: 'Full' }
+const paceIndex = computed({
+  get: () => paces.indexOf(gpuPace.value),
+  set: (index: number) => { gpuPace.value = paces[index] ?? 'full' }
+})
 const useBackupModel = defineModel<boolean>('useBackupModel', { required: true })
 const enhanceVocals = defineModel<boolean>('enhanceVocals', { required: true })
 const vocalEnhanceStrength = defineModel<StemEnhanceStrength>('vocalEnhanceStrength', {
@@ -32,12 +39,16 @@ const {
   gpu,
   gpuError,
   models,
+  cacheBytes,
+  cacheError,
+  clearCache,
   busy,
   changing,
   error,
   refresh,
   locate,
   remove,
+  upgradeRhythm,
   qualityBusy,
   qualityPercent,
   qualityError,
@@ -52,42 +63,72 @@ onMounted(refresh)
 
 <template>
   <section class="space-y-5">
-    <StemGpuProvider
-      v-if="gpu"
-      v-model:enabled="useGpu"
-      v-model:provider="gpuProvider"
+    <StemMethodPicker
+      v-model="stemMethod"
       :gpu="gpu"
+      :gpu-error="gpuError"
       :busy="busy"
+      @installing="(name, cancelled) => emit('installing', name, cancelled)"
     />
-    <p
-      v-else-if="gpuError"
-      role="alert"
-      class="text-red-400"
-    >
-      Could not check your GPU. Reopen Preferences to try again.
-    </p>
-    <p
-      v-else
-      class="flex items-center gap-2 text-zinc-400"
-      role="status"
-    >
-      <BusySpinner /> Checking your GPU…
-    </p>
+    <div v-if="gpu?.available && stemMethod !== 'cpu'">
+      <div class="flex items-center gap-3">
+        <label
+          for="stem-gpu-pace"
+          class="field-label"
+        >GPU pace</label>
+        <input
+          id="stem-gpu-pace"
+          v-model.number="paceIndex"
+          type="range"
+          min="0"
+          :max="paces.length - 1"
+          :aria-valuetext="paceLabels[gpuPace]"
+          aria-describedby="stem-gpu-pace-help"
+          class="min-w-0 flex-1 cursor-pointer rounded border border-transparent accent-sky-500 outline-none focus:border-sky-500"
+        >
+        <span class="w-16 text-right text-zinc-200">{{ paceLabels[gpuPace] }}</span>
+      </div>
+      <p
+        id="stem-gpu-pace-help"
+        class="mt-1 text-zinc-400"
+      >
+        Lower the pace to give other apps more time between GPU tasks. Separation takes longer without changing sound quality.
+      </p>
+    </div>
 
     <div class="border-t border-zinc-800 pt-5">
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         Separation models
       </h2>
       <p class="mb-2 text-zinc-500">
         Silverdaw downloads missing models when needed. Use Locate to choose your own copy.
       </p>
 
+      <RhythmModelUpdate
+        v-if="models.rhythmPack && !qualityBusy"
+        v-slot="{ size }"
+        :model="models.rhythmPack"
+        class="mb-2"
+      >
+        <button
+          type="button"
+          class="dialog-btn-primary py-1 text-[11px] outline-none focus:border-sky-400"
+          :disabled="busy"
+          @click="upgradeRhythm"
+        >
+          Download Smaller Model ({{ size }})
+        </button>
+      </RhythmModelUpdate>
+
       <div
         v-if="models.vocalPack && models.rhythmPack && (!qualityInstalled || qualityBusy)"
         class="mb-2 flex items-center gap-2"
       >
         <span class="text-[11px] text-zinc-400">Vocal and rhythm models</span>
-        <span class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-amber-300 uppercase">
+        <span
+          v-if="!qualityBusy"
+          class="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-amber-300 uppercase"
+        >
           {{ qualityPartlyInstalled ? 'Partly installed' : 'Not downloaded' }}
         </span>
         <button
@@ -138,13 +179,22 @@ onMounted(refresh)
           :key="kind"
           :kind="kind"
           :model="model"
+          :cache-bytes="cacheBytes?.[kind]"
           :busy="busy"
           :aria-busy="changing === kind"
           @remove="remove(kind)"
+          @clear-cache="clearCache(kind)"
           @locate="locate(kind)"
         />
         <p class="text-[11px] text-zinc-500">
           The backup model is needed when you choose Other without all four stems.
+        </p>
+        <p
+          v-if="cacheError"
+          role="alert"
+          class="text-[11px] text-amber-300"
+        >
+          Could not check AMD cache sizes. Reopen Preferences to try again.
         </p>
         <p
           v-if="error"
@@ -154,22 +204,6 @@ onMounted(refresh)
           {{ error }}
         </p>
       </div>
-
-      <label class="mt-4 flex cursor-pointer items-start gap-3">
-        <input
-          v-model="preloadModels"
-          type="checkbox"
-          class="mt-0.5 h-4 w-4 cursor-pointer accent-sky-500"
-        >
-        <span class="flex-1">
-          <span class="block font-medium text-zinc-200">
-            Preload models when choosing stems
-          </span>
-          <span class="mt-0.5 block text-zinc-500">
-            Start faster by using more memory while you choose stems.
-          </span>
-        </span>
-      </label>
 
       <label class="mt-4 flex cursor-pointer items-start gap-3">
         <input
@@ -189,7 +223,7 @@ onMounted(refresh)
     </div>
 
     <div class="space-y-3 border-t border-zinc-800 pt-5">
-      <h2 class="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title">
         Cleanup after separation
       </h2>
       <StemCleanupSection

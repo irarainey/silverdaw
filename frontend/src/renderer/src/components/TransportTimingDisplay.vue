@@ -100,6 +100,7 @@ function onBpmWheel(e: WheelEvent): void {
         <div class="flex items-center">
           <input
             v-model="lengthInput"
+            aria-label="Project length"
             type="text"
             inputmode="numeric"
             spellcheck="false"
@@ -167,7 +168,7 @@ function onBpmWheel(e: WheelEvent): void {
             :disabled="!timingEditable"
             :title="projectBpmPending ? 'Detecting tempo for the first clip…' : timingEditable ? 'Tempo (20 – 300 BPM). Scroll or use ↑/↓ / the spinner to adjust by 1; hold Alt for 0.01.' : 'Add a track to edit project tempo'"
             :class="[
-              'w-[6ch] rounded bg-transparent font-mono text-base tabular-nums outline-none focus:text-blue-300 disabled:cursor-not-allowed disabled:text-zinc-500 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
+              'no-spinner w-[6ch] rounded bg-transparent font-mono text-base tabular-nums outline-none focus:text-blue-300 disabled:cursor-not-allowed disabled:text-zinc-500',
               projectBpmPending
                 ? 'animate-pulse bg-blue-500/10 px-1 text-blue-200 ring-1 ring-blue-400/40'
                 : 'text-zinc-100'

@@ -62,6 +62,7 @@ struct OtherEnhanceOptions
     // vocals + rhythm), so it carries less subtraction swirl. The stereo widener
     // and spectral cleanup are then scaled back.
     bool cleanModel = false;
+    bool fast = false;
 };
 
 // Stateless offline residual-stem enhancer. `process` mutates `buffer` in place

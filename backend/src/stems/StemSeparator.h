@@ -64,6 +64,8 @@ struct StemSeparationResult
     std::vector<StemResultFile> stems;
 };
 
+enum class StemGpuPace { Gentle, Moderate, Full };
+
 // Immutable request handed to a worker. The command thread resolves every path
 // before dispatch so the worker never touches the live ProjectState.
 struct StemSeparationRequest
@@ -89,11 +91,7 @@ struct StemSeparationRequest
     // instead of the htdemucs vocal specialist; drums/bass still come from
     // htdemucs and `other` stays the residual. Empty = htdemucs vocals (default).
     juce::File roformerModelFile;
-    // Optional 4-stem BS-RoFormer ("Rhythm Quality Pack") .onnx core. When set
-    // and its file exists, the DRUMS and BASS stems are produced by this
-    // higher-quality model (run once, both extracted) instead of the htdemucs
-    // drums/bass specialists; vocals still come from htdemucs or the vocal pack,
-    // and `other` stays the residual. Empty = htdemucs drums/bass (default).
+    // Optional BS-RoFormer graph for drums and bass. Empty uses htdemucs.
     juce::File rhythmModelFile;
     // Directory the stems are written to (created by the command).
     juce::File outputDir;
@@ -109,6 +107,16 @@ struct StemSeparationRequest
     bool selects(const char* stem) const
     {
         return stems.empty() || std::find(stems.begin(), stems.end(), juce::String(stem)) != stems.end();
+    }
+    juce::String firstStem() const { return stems.empty() ? juce::String("vocals") : stems.front(); }
+    bool requestsRhythmPack() const
+    {
+        return rhythmModelFile != juce::File() && (selects("drums") || selects("bass"));
+    }
+    bool requestsVocalPack() const
+    {
+        // Rhythm uses the vocal pack for bleed removal even without a vocal output.
+        return roformerModelFile != juce::File() && (selects("vocals") || requestsRhythmPack());
     }
     // Higher overlap smooths window joins at the cost of more model runs.
     static constexpr double kBalancedOverlap = 0.15;
@@ -126,7 +134,8 @@ struct StemSeparationRequest
     // command layer resolves this from the renderer's gated `stems.useGpu`
     // preference, so a machine without a GPU never sets it.
     bool useGpu = false;
-    juce::String gpuProvider{"auto"};
+    juce::String gpuProvider{"directml"};
+    StemGpuPace gpuPace = StemGpuPace::Full;
     // Optional post-separation cleanup applied to the VOCALS stem only (other
     // stems are written untouched). Off by default; resolved by the command
     // layer from the `stems.enhanceVocals`/`stems.vocalEnhanceStrength`
@@ -188,7 +197,7 @@ using StemProgressFn = std::function<void(const StemProgress&)>;
 using StemReadyFn = std::function<void(const StemResultFile& stem)>;
 // Polled at safe points so a long separation can bail promptly on cancel.
 using StemCancelFn = std::function<bool()>;
-enum class StemPreloadModel { Next, Vocals, Rhythm, BackupVocals };
+enum class StemPreloadModel { Next, Vocals, Rhythm, Backup };
 using StemPreloadStopFn = std::function<bool(StemPreloadModel)>;
 
 // Thrown by `separate` on any failure; the engine maps it to STEM_FAILED.
@@ -208,6 +217,15 @@ inline void throwIfStemCancelled(const StemCancelFn& shouldCancel)
         throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
 }
 
+class StemJobWatchdog;
+class PendingStemAudio;
+
+struct StemJobContext
+{
+    StemJobWatchdog* watchdog = nullptr;
+    PendingStemAudio* audio = nullptr;
+};
+
 class StemSeparator
 {
   public:
@@ -217,18 +235,12 @@ class StemSeparator
     void preloadAsync(StemSeparationRequest request, juce::ThreadPool& pool);
     void cancelPreload(const juce::String& jobId, juce::ThreadPool& pool);
     void invalidateModelAsync(const juce::String& kind, juce::ThreadPool& pool);
-    void claimPreload(const StemSeparationRequest& request, const std::atomic<bool>& cancelFlag);
+    void claimPreload(const StemSeparationRequest& request);
 
-    // Worker only: hand over the session cache, including on an early decode failure.
-    auto acquirePreload(const StemProgressFn& report = {})
+    // Keep queued removals off the session cache until the worker finishes.
+    auto acquirePreload(const StemProgressFn& report = {}, const StemCancelFn& shouldCancel = {})
     {
-        std::unique_lock lock(preloadMutex, std::try_to_lock);
-        if (!lock.owns_lock())
-        {
-            if (report) report({"load-model", 0.0, "preload"});
-            lock.lock();
-        }
-        // A queued model removal must not destroy sessions during inference.
+        auto lock = waitForPreload(report, shouldCancel);
         return juce::ScopeGuard{[this, held = std::move(lock)] { releasePreloadedModels(); }};
     }
 
@@ -236,22 +248,27 @@ class StemSeparator
     // stems on success or throws StemSeparationError. Implementations must poll
     // `shouldCancel` and throw StemSeparationError{Cancelled, ...} when set, and
     // call `onStemReady` immediately after each stem's file is written.
-    virtual StemSeparationResult separate(const StemSeparationRequest& request,
-                                          const StemProgressFn& onProgress,
-                                          const StemReadyFn& onStemReady,
-                                          const StemCancelFn& shouldCancel) = 0;
+    virtual StemSeparationResult separate(const StemSeparationRequest& request, const StemProgressFn& onProgress,
+                                          const StemReadyFn& onStemReady, const StemCancelFn& shouldCancel,
+                                          StemJobContext context = {}) = 0;
 
   protected:
+    std::atomic<StemPreloadModel> loadingModel{StemPreloadModel::Next};
     virtual int preloadModels(const StemSeparationRequest& /*request*/, const StemPreloadStopFn& /*stop*/) { return 0; }
     virtual void releasePreloadedModels() noexcept {}
     virtual void invalidateModel(const juce::String& /*kind*/) noexcept {}
 
   private:
-    juce::String pickerJobId;
+    std::unique_lock<std::timed_mutex> waitForPreload(const StemProgressFn& report, const StemCancelFn& shouldCancel);
+    void schedulePreload(juce::ThreadPool& pool);
+    void runPreloadWorker();
     struct PreloadSelection;
+    std::mutex selectionMutex;
     std::shared_ptr<PreloadSelection> pickerSelection;
-    std::atomic<unsigned> preloadGeneration{0};
-    std::mutex preloadMutex;
+    std::shared_ptr<PreloadSelection> claimedSelection;
+    bool preloadScheduled = false;
+    bool preloadPending = false;
+    std::timed_mutex preloadMutex;
 };
 
 // Returns the ONNX-backed separator when built with stem separation enabled,

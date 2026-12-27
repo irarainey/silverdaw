@@ -22,11 +22,20 @@ using silverdaw::bridge::tryGetRequiredString;
 
 namespace
 {
-bool readGpuProvider(const juce::var& payload, StemSeparationRequest& request)
+bool readGpuSettings(const juce::var& payload, StemSeparationRequest& request)
 {
+    if (payload.hasProperty("gpuPace"))
+    {
+        const auto pace = tryGetRequiredString(payload, "gpuPace");
+        if (!pace) return false;
+        if (*pace == "gentle") request.gpuPace = StemGpuPace::Gentle;
+        else if (*pace == "moderate") request.gpuPace = StemGpuPace::Moderate;
+        else if (*pace != "full") return false;
+    }
     if (!payload.hasProperty("gpuProvider")) return true;
     const auto name = tryGetRequiredString(payload, "gpuProvider");
-    if (!name || (*name != "auto" && *name != "directml" && !stems::windowsMLGpuSpec(*name))) return false;
+    if (!name || (*name != "directml" && !stems::windowsMLGpuSpec(*name)))
+        return false;
     request.gpuProvider = *name;
     return true;
 }
@@ -105,7 +114,7 @@ void handleStemPreload(const juce::var& payload, StemSeparator& separator, juce:
     const auto gpu = bridge::readOptionalBool(payload, "useGpu");
     if (!jobId) return;
     StemSeparationRequest request;
-    if (!gpu || !readGpuProvider(payload, request))
+    if (!gpu || !readGpuSettings(payload, request))
     {
         log::warn("stems", "Invalid preload GPU preference job=" + *jobId);
         return;
@@ -122,6 +131,7 @@ void handleStemPreload(const juce::var& payload, StemSeparator& separator, juce:
     };
     const bool hasPacks = payload.hasProperty("roformerModelPath") || payload.hasProperty("rhythmModelPath");
     if (hasPacks == payload.hasProperty("modelDir") ||
+        (payload.hasProperty("stems") && (hasPacks || !parseSelectedStems(payload, request.stems))) ||
         !readPath("roformerModelPath", request.roformerModelFile, false) ||
         !readPath("rhythmModelPath", request.rhythmModelFile, false) ||
         !readPath("modelDir", request.modelDir, true))
@@ -176,7 +186,10 @@ void handleStemSeparate(const juce::var& payload,
         silverdaw::log::error("stems", "STEM_SEPARATE rejected job=" + jobId +
                                            " error=already in progress");
         stem_bridge::broadcastFailed(bridge, jobId, clipId, StemFailureCode::Invalid,
-                                     "A stem separation is already in progress.");
+                                     cancelFlag.load()
+                                         ? "The previous separation is still stopping. Try again shortly. "
+                                           "If it does not stop, restart Silverdaw."
+                                         : "A stem separation is already in progress.");
         return;
     }
 
@@ -246,13 +259,13 @@ void handleStemSeparate(const juce::var& payload,
     request.stems = std::move(selectedStems);
     const auto quality = readOptionalString(payload, "quality").value_or(juce::String{});
     request.overlap = overlapForStemQuality(quality);
+    request.otherEnhance.fast = quality == "fast";
     request.shifts = shiftsForStemQuality(quality);
     // Optional Mel-Band RoFormer ("Vocal Quality Pack") core .onnx. When the
     // renderer supplies it (the pack is installed and enabled), vocals use it.
     const auto roformerPath = readOptionalString(payload, "roformerModelPath").value_or(juce::String{});
     if (roformerPath.isNotEmpty()) request.roformerModelFile = juce::File(roformerPath);
-    // Optional 4-stem BS-RoFormer ("Rhythm Quality Pack") core .onnx. When the
-    // renderer supplies it (the pack is installed and enabled), drums + bass use it.
+    // Both rhythm exports supply drums and bass.
     const auto rhythmPath = readOptionalString(payload, "rhythmModelPath").value_or(juce::String{});
     if (rhythmPath.isNotEmpty()) request.rhythmModelFile = juce::File(rhythmPath);
     // Clip-scoped separation: when a timeline clip is named, extract only that
@@ -274,9 +287,9 @@ void handleStemSeparate(const juce::var& payload,
         sourceItemId, request.startMs, request.lengthMs > 0.0 ? request.lengthMs : -1.0, 1.0);
     const juce::var useGpuVar = payload.getProperty("useGpu", juce::var());
     request.useGpu = useGpuVar.isBool() && static_cast<bool>(useGpuVar);
-    if (!readGpuProvider(payload, request))
+    if (!readGpuSettings(payload, request))
     {
-        failInvalid(bridge, jobId, clipId, "Unknown GPU provider. Check Preferences > Stems.");
+        failInvalid(bridge, jobId, clipId, "Invalid GPU settings. Check Preferences > Stems.");
         return;
     }
 
@@ -353,7 +366,7 @@ void handleStemSeparateCancel(const juce::var& payload,
 double overlapForStemQuality(const juce::String& quality)
 {
     if (quality == "fast")
-        return 0.02;
+        return 0.005;
     // Higher overlap added model runs without an audible gain in RoFormer benchmarks.
     if (quality == "best") return 0.25;
     return StemSeparationRequest::kBalancedOverlap;

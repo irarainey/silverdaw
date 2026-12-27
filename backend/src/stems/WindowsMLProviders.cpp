@@ -2,9 +2,9 @@
 
 #include "Log.h"
 #include "WindowsMLRuntime.h"
-#include <WinMLEpCatalog.h>
 #include <algorithm>
-#include <dxgi1_2.h>
+#include <d3d12.h>
+#include <dxgi1_6.h>
 #include <roapi.h>
 #include <wrl/client.h>
 
@@ -14,40 +14,7 @@ namespace
 {
 std::atomic<unsigned> generation{0};
 
-struct CatalogApi
-{
-    const HMODULE module = windowsMLCatalogModule();
-    template <typename T>
-    T resolve(const char* name) const
-    {
-        return module ? reinterpret_cast<T>(GetProcAddress(module, name)) : nullptr;
-    }
-
-    const decltype(&WinMLEpCatalogCreate) create = resolve<decltype(create)>("WinMLEpCatalogCreate");
-    const decltype(&WinMLEpCatalogRelease) release = resolve<decltype(release)>("WinMLEpCatalogRelease");
-    const decltype(&WinMLEpCatalogEnumProviders) enumerate = resolve<decltype(enumerate)>("WinMLEpCatalogEnumProviders");
-    const decltype(&WinMLEpCatalogFindProvider) find = resolve<decltype(find)>("WinMLEpCatalogFindProvider");
-    const decltype(&WinMLEpGetReadyState) state = resolve<decltype(state)>("WinMLEpGetReadyState");
-    const decltype(&WinMLEpEnsureReady) activate = resolve<decltype(activate)>("WinMLEpEnsureReady");
-    const decltype(&WinMLEpEnsureReadyAsync) install = resolve<decltype(install)>("WinMLEpEnsureReadyAsync");
-    const decltype(&WinMLAsyncGetStatus) status = resolve<decltype(status)>("WinMLAsyncGetStatus");
-    const decltype(&WinMLAsyncCancel) cancel = resolve<decltype(cancel)>("WinMLAsyncCancel");
-    const decltype(&WinMLAsyncClose) close = resolve<decltype(close)>("WinMLAsyncClose");
-    const decltype(&WinMLEpGetLibraryPathSize) pathSize = resolve<decltype(pathSize)>("WinMLEpGetLibraryPathSize");
-    const decltype(&WinMLEpGetLibraryPath) path = resolve<decltype(path)>("WinMLEpGetLibraryPath");
-
-    bool available() const
-    {
-        return create && release && enumerate && find && state && activate && install && status && cancel && close &&
-               pathSize && path;
-    }
-};
-
-const CatalogApi& api()
-{
-    static const CatalogApi catalog;
-    return catalog;
-}
+using winml::api;
 
 bool succeeded(HRESULT result, const char* action)
 {
@@ -56,32 +23,38 @@ bool succeeded(HRESULT result, const char* action)
     return false;
 }
 
-BOOL CALLBACK collect(WinMLEpHandle /*provider*/, const WinMLEpInfo* info, void* context)
+juce::String providerVersion(WinMLEpHandle provider, const WinMLEpInfo& info)
 {
-    if (info && info->name && info->packageFamilyName && info->certification == WinMLEpCertification_Certified)
-    {
-        auto& providers = *static_cast<std::vector<WindowsMLProvider>*>(context);
-        providers.push_back({juce::String::fromUTF8(info->name), {}, info->readyState != WinMLEpReadyState_NotPresent,
-                             juce::String::fromUTF8(info->packageFamilyName),
-                             info->version ? juce::String::fromUTF8(info->version) : juce::String{}});
-    }
+    const auto version = juce::String::fromUTF8(info.version).trim();
+    if (version.isNotEmpty() || info.readyState == WinMLEpReadyState_NotPresent ||
+        !provider || !api().versionSize || !api().version)
+        return version;
+
+    size_t size = 0;
+    if (FAILED(api().versionSize(provider, &size)) || size == 0) return {};
+    std::vector<char> buffer(size);
+    if (FAILED(api().version(provider, size, buffer.data(), nullptr))) return {};
+    return juce::String::fromUTF8(buffer.data()).trim();
+}
+
+BOOL CALLBACK collect(WinMLEpHandle provider, const WinMLEpInfo* info, void* context)
+{
+    if (!info || !info->name) return TRUE;
+    const auto name = juce::String::fromUTF8(info->name);
+    log::debug("stems", "Windows ML catalogue provider=" + name + " certification=" +
+                            juce::String(static_cast<int>(info->certification)) +
+                            " readyState=" + juce::String(static_cast<int>(info->readyState)));
+    auto& catalogue = *static_cast<WindowsMLProviderList*>(context);
+    const bool installed = info->readyState != WinMLEpReadyState_NotPresent;
+    if (!info->packageFamilyName || info->certification != WinMLEpCertification_Certified)
+        return TRUE;
+    const auto family = juce::String::fromUTF8(info->packageFamilyName);
+
+    catalogue.rows.push_back({name, {}, installed, family, providerVersion(provider, *info)});
     return TRUE;
 }
 
-// OpenVINO can appear for just an Intel CPU or NPU. Only offer a matching GPU download.
-bool hasAdapter(unsigned vendor)
-{
-    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
-    if (!succeeded(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())), "adapter enumeration")) return false;
-    Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
-    for (UINT index = 0; SUCCEEDED(factory->EnumAdapters1(index, adapter.ReleaseAndGetAddressOf())); ++index)
-    {
-        DXGI_ADAPTER_DESC1 desc{};
-        if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && desc.VendorId == vendor)
-            return true;
-    }
-    return false;
-}
+std::optional<std::vector<WindowsMLAdapter>> windowsMLAdapters();
 
 class Catalog
 {
@@ -98,27 +71,24 @@ public:
         if (SUCCEEDED(apartment)) RoUninitialize();
     }
 
-    std::optional<std::vector<WindowsMLProvider>> list() const
+    std::optional<WindowsMLProviderList> list() const
     {
-        std::vector<WindowsMLProvider> providers;
-        if (!handle || !succeeded(api().enumerate(handle, collect, &providers), "discovery")) return {};
-        auto ordered = orderWindowsMLProviders(providers);
-        ordered.erase(std::remove_if(ordered.begin(), ordered.end(), [](const auto& candidate)
-        {
-            const auto* spec = windowsMLGpuSpec(candidate.name);
-            return !spec || !hasAdapter(spec->vendor);
-        }), ordered.end());
-        return ordered;
+        WindowsMLProviderList catalogue;
+        if (!handle || !succeeded(api().enumerate(handle, collect, &catalogue), "discovery"))
+            return {};
+        const auto adapters = windowsMLAdapters();
+        if (!adapters) return {};
+        return matchWindowsMLProviders(catalogue.rows, *adapters);
     }
 
     std::optional<WindowsMLProvider> lookup(const juce::String& requested, bool activateInstalled = false)
     {
         const auto providers = list();
         if (!providers) return {};
-        auto selected = selectWindowsMLProvider(*providers, requested);
-        if (!selected || !succeeded(api().find(handle, selected->name.toRawUTF8(), selected->family.toRawUTF8(),
-                                               &provider), "lookup") ||
-            !provider)
+        auto selected = providers->select(requested);
+        if (!selected) return {};
+        if (!succeeded(api().find(handle, selected->catalogName.toRawUTF8(), selected->family.toRawUTF8(),
+                                  &provider), "lookup") || !provider)
             return {};
         if (activateInstalled && selected->installed)
         {
@@ -153,7 +123,75 @@ private:
     WinMLEpCatalogHandle handle = nullptr;
     JUCE_DECLARE_NON_COPYABLE(Catalog)
 };
+
+std::optional<std::vector<WindowsMLAdapter>> windowsMLAdapters()
+{
+    Microsoft::WRL::ComPtr<IDXGIFactory6> factory;
+    if (!succeeded(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())), "adapter enumeration")) return {};
+    std::vector<WindowsMLAdapter> adapters;
+    Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+    for (UINT index = 0; ; ++index)
+    {
+        const auto hr = factory->EnumAdapterByGpuPreference(
+            index, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(adapter.ReleaseAndGetAddressOf()));
+        if (hr == DXGI_ERROR_NOT_FOUND) break;
+        if (!succeeded(hr, "adapter preference")) return {};
+        DXGI_ADAPTER_DESC1 desc{};
+        if (FAILED(adapter->GetDesc1(&desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ||
+            FAILED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr)))
+            continue;
+        adapters.push_back({desc.VendorId, desc.DeviceId, juce::String(desc.Description).trim()});
+        log::debug("stems", "Windows ML GPU priority=" + juce::String(static_cast<int>(adapters.size())) +
+                                " adapter=" + adapters.back().description);
+    }
+    return adapters;
+}
 } // namespace
+
+juce::String canonicalProviderName(const juce::String& name)
+{
+    // Keep the retired compiled-model preference distinct from the HIP method.
+    if (name == "AMDGPUExecutionProvider") return amdHip;
+    // Windows ML and ONNX Runtime capitalise TensorRT RTX differently.
+    return name.equalsIgnoreCase(nvidiaProvider) ? juce::String(nvidiaProvider) : name;
+}
+
+WindowsMLProviderList matchWindowsMLProviders(const std::vector<WindowsMLProvider>& providers,
+                                             const std::vector<WindowsMLAdapter>& adapters)
+{
+    WindowsMLProviderList result;
+    if (adapters.empty())
+    {
+        result.discoveryIncomplete = true;
+        return result;
+    }
+    result.preferredAdapterName = adapters.front().description;
+    // Recommend the fast adapter even when only the other vendor's package is installed.
+    for (const auto& spec : gpuProviders)
+        if (spec.vendor == adapters.front().vendor && (adapters.size() > 1 || juce::String(spec.name) == amdHip))
+            result.preferredProvider = spec.name;
+
+    for (const auto& row : providers)
+    {
+        const auto name = canonicalProviderName(row.name);
+        const auto* spec = windowsMLGpuSpec(name);
+        // OpenVINO may appear for an Intel CPU or NPU alone.
+        if (!spec) continue;
+        const auto adapter = std::find_if(adapters.begin(), adapters.end(), [&](const auto& gpu)
+        {
+            return gpu.vendor == spec->vendor;
+        });
+        if (adapter == adapters.end()) continue;
+        auto& match = result.rows.emplace_back(row);
+        match.catalogName = row.name;
+        match.name = name;
+        match.adapter = *adapter;
+    }
+    result.rows = orderWindowsMLProviders(result.rows);
+    if (result.preferredProvider == amdHip && !result.select(amdHip))
+        result.preferredProvider = "directml";
+    return result;
+}
 
 std::vector<WindowsMLProvider> orderWindowsMLProviders(const std::vector<WindowsMLProvider>& providers)
 {
@@ -173,17 +211,22 @@ std::vector<WindowsMLProvider> orderWindowsMLProviders(const std::vector<Windows
     return result;
 }
 
-std::optional<WindowsMLProvider> selectWindowsMLProvider(const std::vector<WindowsMLProvider>& providers,
-                                                       const juce::String& requested)
+std::optional<WindowsMLProvider> WindowsMLProviderList::select(const juce::String& requested) const
 {
-    for (const auto& row : providers)
-        if (requested == row.name || (requested == "auto" && row.installed)) return row;
+    for (const auto& row : rows)
+        if (requested == row.name) return row;
     return {};
 }
 
-std::optional<std::vector<WindowsMLProvider>> findWindowsMLProviders()
+std::optional<WindowsMLProviderList> findWindowsMLProviders()
 {
-    if (!api().available()) return std::vector<WindowsMLProvider>{};
+    if (!api().available())
+    {
+        // A missing runtime is not evidence of an uninstall.
+        WindowsMLProviderList unavailable;
+        unavailable.discoveryIncomplete = true;
+        return unavailable;
+    }
     return Catalog{}.list();
 }
 

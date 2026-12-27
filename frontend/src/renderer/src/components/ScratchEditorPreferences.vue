@@ -11,7 +11,7 @@ const scratchCrossfaderCutKey = defineModel<ScratchCrossfaderCutKeyDto>('scratch
 
 <template>
   <div class="border-t border-zinc-800 pt-4">
-    <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+    <h2 class="dialog-section-title mb-2">
       Scratch realism
     </h2>
     <p class="mb-3 text-zinc-500">
@@ -63,7 +63,7 @@ const scratchCrossfaderCutKey = defineModel<ScratchCrossfaderCutKeyDto>('scratch
   </div>
 
   <div class="border-t border-zinc-800 pt-4">
-    <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+    <h2 class="dialog-section-title mb-2">
       Scratch crossfader cut
     </h2>
     <p class="mb-3 text-zinc-500">

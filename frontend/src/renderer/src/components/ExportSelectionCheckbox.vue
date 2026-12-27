@@ -11,8 +11,8 @@ watch(() => ui.timelineSelection, selection => {
 
 <template>
   <label
-    class="flex items-center gap-2"
-    :class="{ 'text-zinc-500': !ui.timelineSelection }"
+    class="flex items-center gap-2 text-xs"
+    :class="ui.timelineSelection ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'"
     :title="ui.timelineSelection ? 'Stop at the end of the range, without an extra tail.' : 'Drag across the timeline ruler to select a range.'"
   >
     <input

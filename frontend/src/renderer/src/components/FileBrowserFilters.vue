@@ -143,7 +143,7 @@ function clearAll(): void {
           min="0.01"
           step="0.01"
           placeholder="BPM"
-          :class="[inputClass, 'no-spinner w-20 text-right font-mono tabular-nums']"
+          :class="[inputClass, 'numeric-field no-spinner w-20']"
         >
         <template v-if="bpmOp === 'between'">
           <span>and</span>
@@ -154,7 +154,7 @@ function clearAll(): void {
             :min="lower || 0.01"
             step="0.01"
             placeholder="BPM"
-            :class="[inputClass, 'no-spinner w-20 text-right font-mono tabular-nums']"
+            :class="[inputClass, 'numeric-field no-spinner w-20']"
           >
           <span
             v-if="lower !== '' && upper !== '' && upper < lower"

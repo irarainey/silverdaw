@@ -13,6 +13,8 @@ export function useStemModelManager() {
   const gpu = ref<StemGpuStatus | null>(null)
   const gpuError = ref(false)
   const modelInfo = ref<StemModelInfo | null>(null)
+  const cacheBytes = ref<Record<StemModelKind, number>>()
+  const cacheError = ref(false)
   const error = ref<string | null>(null)
   const separation = useStemSeparationState()
   const quality = useStemQualityModels()
@@ -27,6 +29,22 @@ export function useStemModelManager() {
     modelInfo.value = await window.silverdaw.getStemModelInfo()
   }
 
+  let scan = 0
+  async function refreshCache(): Promise<void> {
+    const current = ++scan
+    try {
+      const bytes = await window.silverdaw.getStemCacheUsage()
+      if (scan !== current) return
+      cacheBytes.value = bytes
+      cacheError.value = false
+    } catch (err) {
+      if (scan !== current) return
+      log.warn('stems', `Could not measure AMD caches: ${String(err)}`)
+      cacheBytes.value = undefined
+      cacheError.value = true
+    }
+  }
+
   async function refreshGpu(): Promise<void> {
     gpuError.value = false
     try {
@@ -39,14 +57,26 @@ export function useStemModelManager() {
 
   async function refresh(): Promise<void> {
     try {
-      await Promise.all([refreshGpu(), refreshBackup(), quality.refreshQuality()])
+      await Promise.all([refreshGpu(), refreshBackup(), quality.refreshQuality(), refreshCache()])
     } catch (err) {
       log.warn('stems', `Could not check separation models: ${String(err)}`)
       error.value = 'Could not check installed separation models.'
     }
   }
 
-  async function change(kind: StemModelKind, action: 'remove' | 'locate'): Promise<void> {
+  function invalidate(kind: StemModelKind): void {
+    if (!sendBridge('STEM_MODEL_INVALIDATE', { kind })) {
+      log.warn('stems', `Could not release the cached ${kind} session: engine disconnected`)
+    }
+  }
+
+  async function upgradeRhythm(): Promise<void> {
+    if (busy.value) return
+    error.value = null
+    if (await quality.upgradeRhythmModel()) invalidate('rhythmPack')
+  }
+
+  async function change(kind: StemModelKind, action: 'remove' | 'locate' | 'cache'): Promise<void> {
     if (busy.value) return
     changing.value = kind
     error.value = null
@@ -61,17 +91,16 @@ export function useStemModelManager() {
         if (!dir) return
         result = await MODEL_SOURCES[kind].locate(dir)
       } else {
-        result = await window.silverdaw.removeStemModel(kind)
+        result = action === 'cache'
+          ? await window.silverdaw.removeStemModel(kind, 'cache')
+          : await window.silverdaw.removeStemModel(kind)
       }
       if (!result.ok) error.value = result.error
-      else if (!sendBridge('STEM_MODEL_INVALIDATE', { kind })) {
-        log.warn('stems', `Could not release the cached ${kind} session: engine disconnected`)
-      }
-      if (kind === 'htdemucs') await refreshBackup()
-      else await quality.refreshQuality()
+      else invalidate(kind)
+      await Promise.all([kind === 'htdemucs' ? refreshBackup() : quality.refreshQuality(), refreshCache()])
     } catch (err) {
       log.warn('stems', `Could not ${action} ${kind}: ${String(err)}`)
-      error.value = `Could not ${action} the model. Try again.`
+      error.value = action === 'cache' ? 'Could not clear the AMD cache. Try again.' : `Could not ${action} the model. Try again.`
     } finally {
       changing.value = null
     }
@@ -82,11 +111,15 @@ export function useStemModelManager() {
     gpu,
     gpuError,
     models,
+    cacheBytes,
+    cacheError,
     busy,
     changing,
     error,
     refresh,
+    upgradeRhythm,
     locate: (kind: StemModelKind) => change(kind, 'locate'),
+    clearCache: (kind: StemModelKind) => change(kind, 'cache'),
     remove: (kind: StemModelKind) => change(kind, 'remove')
   }
 }

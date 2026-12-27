@@ -6,6 +6,7 @@ import { app, BrowserWindow } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { IPC } from '../shared/ipc-channels'
+import { LIGHT_THEME_ARGUMENT } from '../shared/types'
 import { logMain, logDiag } from './log'
 import type { PrefsService } from './prefsService'
 
@@ -20,6 +21,7 @@ export interface CreateWindowContext {
 
 export function createWindow(ctx: CreateWindowContext): BrowserWindow {
   const { prefs } = ctx
+  const { theme } = prefs.get().ui
   const bounds = prefs.resolveWindowBounds()
   // Icon is optional; Electron falls back cleanly.
   const iconPath = join(app.getAppPath(), 'resources', 'icons', 'icon.ico')
@@ -31,7 +33,7 @@ export function createWindow(ctx: CreateWindowContext): BrowserWindow {
     // Set bounds after construction to avoid Windows hidden-titlebar DPI drift.
     minWidth: 900,
     minHeight: 600,
-    backgroundColor: WINDOW_BACKGROUND[prefs.get().ui.theme],
+    backgroundColor: WINDOW_BACKGROUND[theme],
     icon,
     show: false,
     titleBarStyle: 'hidden',
@@ -40,6 +42,7 @@ export function createWindow(ctx: CreateWindowContext): BrowserWindow {
     webPreferences: {
       // Sandboxed renderers require the electron-vite CJS preload bundle.
       preload: join(__dirname, '..', 'preload', 'index.cjs'),
+      additionalArguments: theme === 'light' ? [LIGHT_THEME_ARGUMENT] : [],
       contextIsolation: true,
       // Sandbox stays on because preload only needs safe Electron bridge APIs.
       sandbox: true,

@@ -18,8 +18,8 @@
          The installer and uninstaller use the same timestamped signature policy.
 
     Between phases 1 and 2 two guards run. A bundling guard verifies that
-    every runtime binary (*.dll / *.exe) the Release backend drops next to
-    SilverdawBackend.exe is listed in the extraResources filter in
+    every runtime binary (*.dll / *.exe) in the Release backend directory
+    and the Windows ML notices are listed in the extraResources filter in
     frontend/electron-builder.yml. That filter is an allowlist, so a new
     dependency DLL would otherwise be silently dropped from the package
     and only fail at runtime on a clean machine — the guard turns that into
@@ -110,15 +110,26 @@ function Assert-BackendArtefactsBundled([string]$ArtefactsDir, [string]$YmlPath)
     if ($allow.Count -eq 0) {
         throw "Bundling guard: parsed zero filter entries from $YmlPath — the backend extraResources block may have moved. Fix the parser before shipping."
     }
-    $shipped = Get-ChildItem -LiteralPath $ArtefactsDir -File |
-        Where-Object { $_.Extension -in '.dll', '.exe' }
-    $unlisted = $shipped | Where-Object { $allow -notcontains $_.Name }
+    $shipped = @(Get-ChildItem -LiteralPath $ArtefactsDir -File -Recurse |
+        ForEach-Object { [IO.Path]::GetRelativePath($ArtefactsDir, $_.FullName).Replace('\', '/') } |
+        Where-Object { $_ -like 'winml/*' -or [IO.Path]::GetExtension($_) -in '.dll', '.exe' })
+    if ($shipped -contains 'DirectML.dll' -or ($shipped -like 'winml/*')) {
+        if ($shipped -notcontains 'DirectML.dll' -or $shipped -notcontains 'onnxruntime.dll') {
+            throw "Bundling guard: missing the fallback DirectML or ONNX runtime."
+        }
+        foreach ($file in $allow | Where-Object { $_ -like 'winml/*' }) {
+            if (-not (Test-Path -LiteralPath (Join-Path $ArtefactsDir $file) -PathType Leaf)) {
+                throw "Bundling guard: missing $file. Rebuild the backend before packaging."
+            }
+        }
+    }
+    $unlisted = $shipped | Where-Object { $allow -notcontains $_ }
     if ($unlisted) {
-        $names = ($unlisted | ForEach-Object { $_.Name }) -join ', '
+        $names = $unlisted -join ', '
         throw @"
 Bundling guard FAILED — the installer would ship an incomplete backend.
 
-These runtime binaries sit next to SilverdawBackend.exe but are NOT in the
+These files are in the backend directory but are NOT in the
 extraResources filter in frontend/electron-builder.yml, so the packaged app
 would be missing them on a clean machine:
 
@@ -131,8 +142,8 @@ runtime, exclude it deliberately and note why).
   Allowlist : $($allow -join ', ')
 "@
     }
-    $shippedNames = ($shipped | ForEach-Object { $_.Name }) -join ', '
-    Write-Host "Bundling guard OK — all $($shipped.Count) backend binaries are covered by the installer filter ($shippedNames)." -ForegroundColor Green
+    $shippedNames = $shipped -join ', '
+    Write-Host "Bundling guard OK — all $($shipped.Count) backend runtime files are covered by the installer filter ($shippedNames)." -ForegroundColor Green
 }
 
 # Guard against version drift across the app. `frontend/package.json` drives the

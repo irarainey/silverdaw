@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -6,8 +7,10 @@ import { registerStemHandlers } from '@main/ipc/stemHandlers'
 import { logMain } from '@main/log'
 import { getManagedModelsRoot } from '@main/preferences'
 import { PrefsService } from '@main/prefsService'
+import { BS_ROFORMER_RHYTHM_MANIFEST as compactRhythm, ORIGINAL_RHYTHM } from '@main/stems/bsRoformerRhythmModel'
 import { MEL_BAND_ROFORMER_MANIFEST as vocal } from '@main/stems/melBandRoformerModel'
 import { ModelStore } from '@main/stems/modelStore'
+import { StemGpuStorage } from '@main/stems/stemGpuStorage'
 import { IPC } from '@shared/ipc-channels'
 
 let home: string
@@ -20,6 +23,20 @@ vi.mock('electron', () => ({
   }
 }))
 vi.mock('@main/log', () => ({ logMain: vi.fn() }))
+vi.mock(import('@main/stems/bsRoformerRhythmModel'), async (importOriginal) => {
+  const original = await importOriginal()
+  function fixture(manifest: typeof original.ORIGINAL_RHYTHM, data: string) {
+    const sha256 = createHash('sha256').update(data).digest('hex')
+    return {
+      ...manifest, totalBytes: data.length,
+      files: [{ ...manifest.files[0], sizeBytes: data.length, sha256 }]
+    }
+  }
+  return {
+    ORIGINAL_RHYTHM: fixture(original.ORIGINAL_RHYTHM, 'dbov'),
+    BS_ROFORMER_RHYTHM_MANIFEST: fixture(original.BS_ROFORMER_RHYTHM_MANIFEST, 'db')
+  }
+})
 vi.mock(import('@main/stems/melBandRoformerModel'), async (importOriginal) => {
   const original = await importOriginal()
   const manifest = original.MEL_BAND_ROFORMER_MANIFEST
@@ -51,13 +68,87 @@ describe('stem model removal IPC', () => {
   beforeEach(async () => {
     home = await mkdtemp(join(tmpdir(), 'silverdaw-stems-'))
     dir = join(getManagedModelsRoot(), vocal.id)
-    registerStemHandlers({ getMainWindow: () => null, prefs: new PrefsService() })
+    const storage = new StemGpuStorage(getManagedModelsRoot(), home)
+    registerStemHandlers({ getMainWindow: () => null, prefs: new PrefsService(), storage })
   })
 
   afterEach(async () => {
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     handlers.clear()
     await rm(home, { recursive: true, force: true })
+  })
+
+  it('prefers the compact graph when both versions are present and counts both for removal', async () => {
+    const folder = join(getManagedModelsRoot(), ORIGINAL_RHYTHM.id)
+    await mkdir(folder, { recursive: true })
+    const current = join(folder, compactRhythm.files[0].fileName)
+    await writeFile(current, 'db')
+    await writeFile(join(folder, ORIGINAL_RHYTHM.files[0].fileName), 'dbov')
+    const state = await invoke(channels.getRhythmPackState)
+    expect(state).toMatchObject({ installed: true, totalBytes: 2, removableBytes: 6 })
+    expect(state).not.toHaveProperty('upgradeBytes')
+    expect(await invoke(channels.getRhythmPackPath)).toBe(current)
+    expect(await invoke(channels.removeModel, 'rhythmPack')).toEqual({ ok: true })
+    expect(await readdir(folder)).toEqual([])
+  })
+
+  it.each([false, true])('keeps a working rhythm pack until the smaller file verifies (located: %s)', async located => {
+    const managed = join(getManagedModelsRoot(), ORIGINAL_RHYTHM.id)
+    const folder = located ? join(home, 'external') : managed
+    const legacy = join(folder, ORIGINAL_RHYTHM.files[0].fileName)
+    const compact = join(managed, compactRhythm.files[0].fileName)
+    const fetch = vi.fn().mockResolvedValueOnce(new Response('xx')).mockResolvedValueOnce(new Response('db'))
+    vi.stubGlobal('fetch', fetch)
+    expect(await invoke(channels.getRhythmPackState)).toMatchObject({ installed: false, totalBytes: 2 })
+    await mkdir(folder, { recursive: true })
+    await writeFile(legacy, 'dbov')
+    if (located) expect(await invoke(channels.locateRhythmPack, folder)).toMatchObject({ ok: true })
+    expect(await invoke(channels.getRhythmPackState)).toMatchObject({
+      installed: true, located, totalBytes: 4, presentBytes: 4, upgradeBytes: 2
+    })
+    expect(await invoke(channels.getRhythmPackPath)).toBe(legacy)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await invoke(channels.ensureRhythmPack)).toMatchObject({ ok: false })
+    expect(await invoke(channels.getRhythmPackPath)).toBe(legacy)
+    expect(await invoke(channels.ensureRhythmPack)).toEqual({ ok: true })
+    expect(await invoke(channels.getRhythmPackPath)).toBe(compact)
+    const state = await invoke(channels.getRhythmPackState)
+    expect(state).toMatchObject({ installed: true, located: false, totalBytes: 2, removableBytes: 2 })
+    expect(state).not.toHaveProperty('upgradeBytes')
+    expect(await invoke(channels.removeModel, 'rhythmPack')).toEqual({ ok: true })
+    expect(await invoke(channels.getRhythmPackPath)).toBe('')
+    if (located) expect(await readFile(legacy, 'utf8')).toBe('dbov')
+  })
+
+  it('counts and clears only AMD artifacts for the chosen model, including previous locations', async () => {
+    await seedVocal(dir)
+    const graph = vocal.files[0].fileName
+    const current = join(dir, 'AMD Cache', graph, 'b12')
+    const legacy = join(home, 'stem-gpu-cache', graph, 'fa22')
+    for (const path of [current, legacy]) {
+      await mkdir(path, { recursive: true })
+      await writeFile(join(path, 'cached.mxr'), 'model')
+      await writeFile(join(path, 'ready'), 'ok')
+    }
+    await writeFile(join(current, 'song.wav'), 'keep')
+    expect(await invoke(channels.cacheUsage)).toEqual({ vocalPack: 14, rhythmPack: 0, htdemucs: 0 })
+    expect(await invoke(channels.removeModel, 'vocalPack', 'other')).toMatchObject({ ok: false })
+    expect(await invoke(channels.removeModel, 'vocalPack', 'cache')).toEqual({ ok: true })
+    expect(await invoke(channels.cacheUsage)).toMatchObject({ vocalPack: 0 })
+    expect(await readdir(current)).toEqual(['song.wav'])
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({ installed: true, removableBytes: vocal.totalBytes })
+  })
+
+  it('does not follow a redirected AMD cache when clearing files', async () => {
+    await seedVocal(dir)
+    const external = join(home, 'outside')
+    const revision = join(external, vocal.files[0].fileName, 'abc')
+    await mkdir(revision, { recursive: true })
+    await writeFile(join(revision, 'keep.mxr'), 'keep')
+    await symlink(external, join(dir, 'AMD Cache'), 'junction')
+    expect(await invoke(channels.removeModel, 'vocalPack', 'cache')).toMatchObject({ ok: false })
+    expect(await readFile(join(revision, 'keep.mxr'), 'utf8')).toBe('keep')
   })
 
   it('removes only the selected manifest, its partial files and sentinel', async () => {

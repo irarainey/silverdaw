@@ -1,6 +1,6 @@
 // Transactional form model for the Export Mixdown dialog.
 
-import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
 import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
@@ -10,8 +10,8 @@ import { beginMixdown, clearMixdownState } from '@/lib/mixdownState'
 import { exportSampleRate } from './exportSampleRate'
 import { parseRequiredExportNumber } from './parseRequiredExportNumber'
 import { flushExportPreferences, mergeExportSettings, readProjectExportSettings } from './projectExportSettings'
-import { formatTime, parseTime, msPerSubBeat, DEFAULT_SUBS_PER_BEAT, DEFAULT_BEATS_PER_BAR } from '@/lib/musicTime'
-import { effectiveClipDurationMs } from '@/stores/projectStore'
+import { formatTime } from '@/lib/musicTime'
+import { DEFAULT_FADE_SECONDS_TEXT, DEFAULT_LENGTH_MODE, useMixdownLength } from './useMixdownLength'
 import { log } from '@/lib/log'
 
 import { ExportFormatSchema, type ExportFormat } from '@shared/bridge-protocol'
@@ -36,6 +36,8 @@ interface PersistedExportSettings {
   bitDepth: 16 | 24 | 32
   dither: boolean
   tailSecondsText: string
+  fadeOut: boolean
+  fadeOutSecondsText: string
   bitrate: 128 | 192 | 320
   loudnessPreset: LoudnessPreset
   customTargetText: string
@@ -54,50 +56,9 @@ export interface ExportMixdownFormDeps {
   requestClose: () => void
 }
 
-export interface ExportMixdownForm {
-  selectionOnly: Ref<boolean>
-  draftOutputPath: Ref<string>
-  draftFormat: Ref<ExportFormat>
-  draftSampleRate: Ref<44100 | 48000>
-  draftBitDepth: Ref<16 | 24 | 32>
-  draftDither: Ref<boolean>
-  draftTailSecondsText: Ref<string>
-  draftBitrate: Ref<128 | 192 | 320>
-  draftLoudnessPreset: Ref<LoudnessPreset>
-  draftCustomTargetText: Ref<string>
-  draftCustomCeilingText: Ref<string>
-  draftLengthMode: Ref<'trim-to-last-clip' | 'fixed-duration'>
-  draftDurationText: Ref<string>
-  draftMixdownStartBar: Ref<number>
-  mixdownStartMs: ComputedRef<number>
-  draftTitle: Ref<string>
-  draftArtist: Ref<string>
-  draftAlbum: Ref<string>
-  draftYear: Ref<string>
-  draftGenre: Ref<string>
-  draftComment: Ref<string>
-  submitting: Ref<boolean>
-  loudnessAvailable: ComputedRef<boolean>
-  customLoudnessActive: ComputedRef<boolean>
-  customTargetValid: ComputedRef<boolean>
-  customCeilingValid: ComputedRef<boolean>
-  loudnessValid: ComputedRef<boolean>
-  availableBitDepths: ComputedRef<readonly (16 | 24 | 32)[]>
-  ditherApplies: ComputedRef<boolean>
-  tailValid: ComputedRef<boolean>
-  effectiveProjectRate: ComputedRef<44100 | 48000>
-  lastClipEndMs: ComputedRef<number>
-  duration: ComputedRef<number>
-  durationValid: ComputedRef<boolean>
-  pathValid: ComputedRef<boolean>
-  formIsValid: ComputedRef<boolean>
-  expectedFileExtension: ComputedRef<ExportFormat>
-  reseedOnOpen: () => Promise<void>
-  onBrowseClick: () => Promise<void>
-  onSave: () => void
-}
+export type ExportMixdownForm = ReturnType<typeof useExportMixdownForm>
 
-export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdownForm {
+export function useExportMixdownForm(deps: ExportMixdownFormDeps) {
   const project = useProjectStore()
   const transport = useTransportStore()
   const ui = useUiStore()
@@ -109,8 +70,11 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
   const draftSampleRate = ref<44100 | 48000>(44100)
   const draftBitDepth = ref<16 | 24 | 32>(16)
   const draftDither = ref<boolean>(true)
-  /** Tail as editable text; blank means no tail. */
-  const draftTailSecondsText = ref('0')
+  const timing = useMixdownLength(draftSampleRate)
+  const {
+    draftLengthMode, draftDurationText, draftMixdownStartBar, draftTailSecondsText,
+    draftFadeOut, draftFadeOutSecondsText, selectionOnly
+  } = timing
   const draftBitrate = ref<128 | 192 | 320>(192)
   // ── Loudness / normalization ───────────────────────────────────────────
   const draftLoudnessPreset = ref<LoudnessPreset>('off')
@@ -162,10 +126,6 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
         }
     }
   }
-  const draftLengthMode = ref<'trim-to-last-clip' | 'fixed-duration'>('fixed-duration')
-  const draftDurationText = ref('')
-  // Displayed bar marker the mixdown begins from; converted to a project-time offset below.
-  const draftMixdownStartBar = ref(0)
   const draftTitle = ref('')
   const draftArtist = ref('')
   const draftAlbum = ref('')
@@ -174,7 +134,6 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
   const draftComment = ref('')
 
   const submitting = ref(false)
-  const selectionOnly = ref(false)
 
   // ── Derived ────────────────────────────────────────────────────────────
 
@@ -186,57 +145,9 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
     () => draftFormat.value !== 'mp3' && draftBitDepth.value === 16
   )
 
-  const tailSeconds = computed<number>(() => {
-    const raw = draftTailSecondsText.value.trim()
-    if (raw.length === 0) return 0
-    const n = Number(raw)
-    if (!Number.isFinite(n)) return NaN
-    return n
-  })
-
-  const tailValid = computed<boolean>(() => {
-    const t = tailSeconds.value
-    return Number.isFinite(t) && t >= 0 && t <= 60
-  })
-
   /** Project sample rate with user default fallback. */
   const effectiveProjectRate = computed<44100 | 48000>(() => {
     return exportSampleRate(project.targetSampleRate, ui.defaultProjectSampleRate)
-  })
-
-  /** Latest clip end in timeline ms, accounting for warp. */
-  const lastClipEndMs = computed<number>(() => {
-    let maxEnd = 0
-    for (const clipId in project.clips) {
-      const clip = project.clips[clipId]
-      if (!clip) continue
-      const effective = effectiveClipDurationMs(clip)
-      maxEnd = Math.max(maxEnd, clip.startMs + effective)
-    }
-    return maxEnd
-  })
-
-  const duration = computed<number>(() => {
-    if (draftLengthMode.value === 'trim-to-last-clip') return lastClipEndMs.value
-    const parsed = parseTime(draftDurationText.value)
-    return parsed ?? 0
-  })
-
-  const durationValid = computed<boolean>(() => {
-    if (draftLengthMode.value === 'trim-to-last-clip') return lastClipEndMs.value > 0
-    return duration.value > 0
-  })
-
-  // Convert the displayed start bar to a project-time offset. The ruler labels internal bar
-  // index i as `i + barCounterStart`, so the inverse gives the internal index to skip to.
-  // Clamp to the persisted property's range so an out-of-range typed value can't drive the
-  // render past what `PROJECT.mixdownStartBar` will store.
-  const mixdownStartMs = computed<number>(() => {
-    const msPerBar =
-      msPerSubBeat(transport.bpm) * DEFAULT_SUBS_PER_BEAT * DEFAULT_BEATS_PER_BAR
-    const clampedStartBar = Math.min(4096, Math.max(-64, Math.round(draftMixdownStartBar.value)))
-    const internalBarIndex = Math.max(0, clampedStartBar - project.barCounterStart)
-    return internalBarIndex * msPerBar
   })
 
   const pathValid = computed<boolean>(
@@ -246,7 +157,7 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
   const formIsValid = computed<boolean>(
     () =>
       pathValid.value &&
-      (selectionOnly.value ? ui.timelineSelection !== null : durationValid.value && tailValid.value) &&
+      timing.lengthValid.value &&
       loudnessValid.value &&
       !submitting.value
   )
@@ -270,6 +181,8 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
     }
     if (typeof obj.dither === 'boolean') draftDither.value = obj.dither
     if (typeof obj.tailSecondsText === 'string') draftTailSecondsText.value = obj.tailSecondsText
+    if (typeof obj.fadeOut === 'boolean') draftFadeOut.value = obj.fadeOut
+    if (typeof obj.fadeOutSecondsText === 'string') draftFadeOutSecondsText.value = obj.fadeOutSecondsText
     if (obj.bitrate === 128 || obj.bitrate === 192 || obj.bitrate === 320) {
       draftBitrate.value = obj.bitrate
     }
@@ -315,6 +228,8 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
       bitDepth: draftBitDepth.value,
       dither: draftDither.value,
       tailSecondsText: draftTailSecondsText.value,
+      fadeOut: draftFadeOut.value,
+      fadeOutSecondsText: draftFadeOutSecondsText.value,
       bitrate: draftBitrate.value,
       loudnessPreset: draftLoudnessPreset.value,
       customTargetText: draftCustomTargetText.value,
@@ -341,11 +256,13 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
     draftBitDepth.value = 16
     draftDither.value = true
     draftTailSecondsText.value = '0'
+    draftFadeOut.value = false
+    draftFadeOutSecondsText.value = DEFAULT_FADE_SECONDS_TEXT
     draftBitrate.value = 192
     draftLoudnessPreset.value = 'off'
     draftCustomTargetText.value = '-14'
     draftCustomCeilingText.value = '-1'
-    draftLengthMode.value = 'fixed-duration'
+    draftLengthMode.value = DEFAULT_LENGTH_MODE
     draftDurationText.value = formatTime(project.durationMs)
     draftMixdownStartBar.value = project.mixdownStartBar
     draftTitle.value = project.projectName?.trim() ?? ''
@@ -406,7 +323,7 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
       }
 
       const rangeOnly = selectionOnly.value
-      const lengthMs = duration.value
+      const lengthMs = timing.duration.value
       if (!rangeOnly && lengthMs <= 0) {
         notifications.pushError('Mixdown duration must be greater than zero.')
         return
@@ -449,9 +366,11 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
         sampleRate: draftSampleRate.value,
         format: draftFormat.value,
         lengthMode: draftLengthMode.value,
-        ...(rangeOnly ? { selectionOnly: true } : { lengthMs, tailSeconds: tailSeconds.value })
+        ...(rangeOnly ? { selectionOnly: true } : { lengthMs })
       }
-      const startMs = mixdownStartMs.value
+      if (draftFadeOut.value) payload.fadeOutSeconds = timing.fadeOutSeconds.value
+      else if (!rangeOnly) payload.tailSeconds = timing.tailSeconds.value
+      const startMs = timing.mixdownStartMs.value
       if (!rangeOnly && startMs > 0) payload.startMs = startMs
       if (draftFormat.value === 'mp3') {
         payload.bitrateKbps = draftBitrate.value
@@ -484,21 +403,16 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
   }
 
   return {
-    selectionOnly,
+    ...timing,
     draftOutputPath,
     draftFormat,
     draftSampleRate,
     draftBitDepth,
     draftDither,
-    draftTailSecondsText,
     draftBitrate,
     draftLoudnessPreset,
     draftCustomTargetText,
     draftCustomCeilingText,
-    draftLengthMode,
-    draftDurationText,
-    draftMixdownStartBar,
-    mixdownStartMs,
     draftTitle,
     draftArtist,
     draftAlbum,
@@ -513,11 +427,7 @@ export function useExportMixdownForm(deps: ExportMixdownFormDeps): ExportMixdown
     loudnessValid,
     availableBitDepths,
     ditherApplies,
-    tailValid,
     effectiveProjectRate,
-    lastClipEndMs,
-    duration,
-    durationValid,
     pathValid,
     formIsValid,
     expectedFileExtension,

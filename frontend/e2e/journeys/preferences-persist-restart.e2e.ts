@@ -53,6 +53,11 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
   await dialog.getByRole('tab', { name: 'General' }).click()
   const darkPanel = await dialog.locator('.dialog-card').evaluate(el => getComputedStyle(el).backgroundColor)
   await expect(dialog.getByRole('radio', { name: 'Dark' })).toBeChecked()
+  // Screenshot tools can override Chromium's colour scheme independently of Electron.
+  await first.page.emulateMedia({ colorScheme: 'light' })
+  await expect(dialog.locator('.dialog-card')).toHaveCSS('background-color', darkPanel)
+  await expect(dialog.getByRole('radio', { name: 'Dark' })).toHaveCSS('color-scheme', 'dark')
+  await first.page.emulateMedia({ colorScheme: null })
   await dialog.getByRole('radio', { name: 'Light' }).check()
   expect(await first.page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(true)
   // Both defaults are the opposite of what is chosen below, so "still set after
@@ -81,6 +86,7 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(dialog).toBeHidden()
   await first.page.waitForFunction(() => matchMedia('(prefers-color-scheme: light)').matches)
+  await expect(first.page.locator('html')).toHaveCSS('color-scheme', 'light')
 
   // The main process owns the write, so wait for the file rather than assuming
   // the dialog closing means it landed.
@@ -112,12 +118,15 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
   const startup = second.page.getByRole('dialog')
   await expect(startup).not.toHaveCSS('background-color', darkPanel)
   const lightPanel = await startup.evaluate(el => getComputedStyle(el).backgroundColor)
+  await second.page.emulateMedia({ colorScheme: 'dark' })
+  await expect(startup).toHaveCSS('background-color', lightPanel)
   await startNewProject(second.page)
 
   const reopened = await openPreferences(second)
 
   await reopened.getByRole('tab', { name: 'General' }).click()
   await expect(reopened.locator('.dialog-card')).toHaveCSS('background-color', lightPanel)
+  await expect(reopened.getByRole('radio', { name: 'Light' })).toHaveCSS('color-scheme', 'light')
   await expect(reopened.getByRole('radio', { name: 'Light' })).toBeChecked()
   await reopened.getByRole('radio', { name: 'Dark' }).check()
   await expect(reopened.getByRole('radio', { name: 'Single waveform' })).toBeChecked()
@@ -146,6 +155,8 @@ test('preferences chosen in the dialog are still in force after a restart', asyn
 
   const again = await openPreferences(second)
   await expect(again.getByRole('radio', { name: 'Light' })).toBeChecked()
+  await expect(again.locator('.dialog-card')).toHaveCSS('background-color', lightPanel)
+  await second.page.emulateMedia({ colorScheme: null })
   await again.getByRole('radio', { name: 'Dark' }).check()
   await again.getByRole('button', { name: 'Save' }).click()
   await expect(again).toBeHidden()

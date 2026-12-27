@@ -4,9 +4,9 @@ import { detectGpuFromInfo } from '@main/stems/gpuDetect'
 
 describe('detectGpuFromInfo', () => {
   it('returns unavailable for non-object input', () => {
-    expect(detectGpuFromInfo(undefined)).toEqual({ available: false, name: null })
-    expect(detectGpuFromInfo(null)).toEqual({ available: false, name: null })
-    expect(detectGpuFromInfo('gpu')).toEqual({ available: false, name: null })
+    expect(detectGpuFromInfo(undefined)).toEqual({ available: false, names: [] })
+    expect(detectGpuFromInfo(null)).toEqual({ available: false, names: [] })
+    expect(detectGpuFromInfo('gpu')).toEqual({ available: false, names: [] })
   })
 
   it('detects a real GPU from a named GL renderer', () => {
@@ -15,42 +15,42 @@ describe('detectGpuFromInfo', () => {
     }
     expect(detectGpuFromInfo(info)).toEqual({
       available: true,
-      name: 'ANGLE (NVIDIA GeForce RTX 4070)'
+      names: ['ANGLE (NVIDIA GeForce RTX 4070)']
     })
   })
 
   it('rejects a software renderer string', () => {
     const info = { auxAttributes: { glRenderer: 'Google SwiftShader' } }
-    expect(detectGpuFromInfo(info)).toEqual({ available: false, name: null })
+    expect(detectGpuFromInfo(info)).toEqual({ available: false, names: [] })
   })
 
   it('rejects the Microsoft Basic Render Driver', () => {
     const info = { auxAttributes: { glRenderer: 'Microsoft Basic Render Driver' } }
-    expect(detectGpuFromInfo(info)).toEqual({ available: false, name: null })
+    expect(detectGpuFromInfo(info)).toEqual({ available: false, names: [] })
   })
 
   it('falls back to an active hardware device when no GL renderer string', () => {
     const info = { gpuDevice: [{ active: true, vendorId: 0x10de, deviceId: 0x2786 }] }
-    expect(detectGpuFromInfo(info)).toEqual({ available: true, name: null })
+    expect(detectGpuFromInfo(info)).toEqual({ available: true, names: [] })
   })
 
   it('treats a software-vendor-only device list as unavailable', () => {
     const info = { gpuDevice: [{ active: true, vendorId: 0x1414 }] }
-    expect(detectGpuFromInfo(info)).toEqual({ available: false, name: null })
+    expect(detectGpuFromInfo(info)).toEqual({ available: false, names: [] })
   })
 
   it('still enables an inactive hardware device (DirectML can use any DX12 adapter)', () => {
     const info = { gpuDevice: [{ active: false, vendorId: 0x10de }] }
-    expect(detectGpuFromInfo(info)).toEqual({ available: true, name: null })
+    expect(detectGpuFromInfo(info)).toEqual({ available: true, names: [] })
   })
 
   it('enables when the device list is empty or vendorId is unknown (inconclusive)', () => {
-    expect(detectGpuFromInfo({ gpuDevice: [] })).toEqual({ available: true, name: null })
+    expect(detectGpuFromInfo({ gpuDevice: [] })).toEqual({ available: true, names: [] })
     expect(detectGpuFromInfo({ gpuDevice: [{ active: true }] })).toEqual({
       available: true,
-      name: null
+      names: []
     })
-    expect(detectGpuFromInfo({})).toEqual({ available: true, name: null })
+    expect(detectGpuFromInfo({})).toEqual({ available: true, names: [] })
   })
 
   it('keeps a real adapter available even alongside a software adapter', () => {
@@ -60,7 +60,7 @@ describe('detectGpuFromInfo', () => {
         { active: true, vendorId: 0x8086 }
       ]
     }
-    expect(detectGpuFromInfo(info)).toEqual({ available: true, name: null })
+    expect(detectGpuFromInfo(info)).toEqual({ available: true, names: [] })
   })
 
   it('names both adapters from the captured hybrid-laptop basic probe', () => {
@@ -79,7 +79,7 @@ describe('detectGpuFromInfo', () => {
       })
     ).toEqual({
       available: true,
-      name: 'Intel(R) Graphics, NVIDIA GeForce RTX 5070 Ti Laptop GPU'
+      names: ['Intel(R) Graphics', 'NVIDIA GeForce RTX 5070 Ti Laptop GPU']
     })
   })
 
@@ -95,7 +95,7 @@ describe('detectGpuFromInfo', () => {
           { deviceString: 'Microsoft Basic Render Driver' }
         ]
       })
-    ).toEqual({ available: true, name: 'GPU' })
+    ).toEqual({ available: true, names: ['GPU'] })
   })
 
   it('does not confuse Chromium software rendering with DirectML hardware availability', () => {
@@ -104,19 +104,19 @@ describe('detectGpuFromInfo', () => {
         auxAttributes: { glRenderer: 'Google SwiftShader' },
         gpuDevice: [{ vendorId: 0x10de, deviceString: 'NVIDIA GPU' }]
       })
-    ).toEqual({ available: true, name: 'NVIDIA GPU' })
+    ).toEqual({ available: true, names: ['NVIDIA GPU'] })
   })
 
   it('treats vendor zero as unknown rather than software', () => {
     expect(detectGpuFromInfo({ gpuDevice: [{ vendorId: 0 }] })).toEqual({
       available: true,
-      name: null
+      names: []
     })
     expect(
       detectGpuFromInfo({
         gpuDevice: [{ vendorId: 0 }, { vendorId: 0x1414 }]
       })
-    ).toEqual({ available: true, name: null })
+    ).toEqual({ available: true, names: [] })
   })
 
   it.each([0, undefined])('recognises a named adapter with unknown vendor %s', (vendorId) => {
@@ -125,7 +125,7 @@ describe('detectGpuFromInfo', () => {
         auxAttributes: { glRenderer: 'Google SwiftShader' },
         gpuDevice: [{ vendorId, deviceString: 'Intel(R) Graphics' }]
       })
-    ).toEqual({ available: true, name: 'Intel(R) Graphics' })
+    ).toEqual({ available: true, names: ['Intel(R) Graphics'] })
   })
 
   it('still rejects named software devices with an unknown vendor', () => {
@@ -133,6 +133,6 @@ describe('detectGpuFromInfo', () => {
       detectGpuFromInfo({
         gpuDevice: [{ vendorId: 0, deviceString: 'Microsoft Basic Render Driver' }]
       })
-    ).toEqual({ available: false, name: null })
+    ).toEqual({ available: false, names: [] })
   })
 })

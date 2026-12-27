@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
+import StemProviderBadge from '@/components/StemProviderBadge.vue'
+import { preparationMessage, stemModelsReady } from '@/lib/stems/stemProviderStatus'
+import RhythmModelUpdate from '@/components/RhythmModelUpdate.vue'
 import {
   useStemSelection,
+  checkRhythmUpgrade,
   toggleStemSelection,
   toggleStemDereverb,
   setStemDereverbStrength,
@@ -11,8 +15,24 @@ import {
   cancelStemSelection
 } from '@/lib/stems/stemSeparationFlow'
 import type { StemName, StemQuality } from '@shared/bridge-protocol'
+import type { StemModelState } from '@shared/types'
 
 const selection = useStemSelection()
+const upgrade = ref<StemModelState>()
+const upgradeRhythm = ref(false)
+const rhythmSelected = computed(() => selection.value?.selected.drums || selection.value?.selected.bass)
+watch(rhythmSelected, selected => {
+  if (!selected) upgradeRhythm.value = false
+})
+watch(() => stemModelsReady.value && selection.value?.jobId, async (jobId, _, onCleanup) => {
+  upgrade.value = undefined
+  upgradeRhythm.value = false
+  if (!jobId) return
+  let current = true
+  onCleanup(() => { current = false })
+  const offer = await checkRhythmUpgrade()
+  if (current) upgrade.value = offer
+}, { immediate: true })
 
 const STEM_ROWS: ReadonlyArray<{ stem: StemName; label: string }> = [
   { stem: 'vocals', label: 'Vocals' },
@@ -28,11 +48,11 @@ const QUALITY_OPTIONS: ReadonlyArray<{ value: StemQuality; label: string; hint: 
 ]
 
 const canStart = computed(() =>
-  STEM_ROWS.some((row) => selection.value?.selected[row.stem])
+  stemModelsReady.value && STEM_ROWS.some((row) => selection.value?.selected[row.stem])
 )
 
 function onStart(): void {
-  void confirmStemSelection()
+  void confirmStemSelection(upgradeRhythm.value)
 }
 </script>
 
@@ -51,12 +71,15 @@ function onStart(): void {
         class="dialog-card w-[min(440px,88vw)]"
       >
         <div class="dialog-header">
-          <h1
-            id="stem-selection-title"
-            class="dialog-title"
-          >
-            Separate Stems
-          </h1>
+          <div class="flex items-center justify-between gap-2">
+            <h1
+              id="stem-selection-title"
+              class="dialog-title"
+            >
+              Separate Stems
+            </h1>
+            <StemProviderBadge />
+          </div>
           <p
             id="stem-selection-source"
             class="mt-1 truncate text-xs text-zinc-400"
@@ -67,8 +90,15 @@ function onStart(): void {
         </div>
 
         <div class="dialog-body space-y-4 text-xs">
+          <p
+            v-if="preparationMessage"
+            role="status"
+            class="text-xs text-zinc-300"
+          >
+            {{ preparationMessage }}
+          </p>
           <fieldset>
-            <legend class="mb-1.5 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
+            <legend class="dialog-section-title mb-1.5">
               Stems to extract
             </legend>
             <div class="radio-group radio-group-inline">
@@ -87,8 +117,32 @@ function onStart(): void {
             </div>
           </fieldset>
 
+          <RhythmModelUpdate
+            v-if="upgrade"
+            v-slot="{ size }"
+            :model="upgrade"
+          >
+            <label
+              v-if="rhythmSelected"
+              class="flex cursor-pointer items-center gap-2"
+            >
+              <input
+                v-model="upgradeRhythm"
+                type="checkbox"
+                class="h-4 w-4 accent-sky-500"
+              >
+              Download and use the smaller model ({{ size }})
+            </label>
+            <p
+              v-else
+              class="text-[11px] text-zinc-300"
+            >
+              Select Drums or Bass to update here, or go to Preferences ▸ Stems.
+            </p>
+          </RhythmModelUpdate>
+
           <div>
-            <h2 class="mb-1.5 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
+            <h2 class="dialog-section-title mb-1.5">
               Quality
             </h2>
             <div
@@ -119,7 +173,7 @@ function onStart(): void {
           </div>
 
           <div>
-            <h2 class="mb-1.5 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
+            <h2 class="dialog-section-title mb-1.5">
               Vocal cleanup
             </h2>
             <StemCleanupSection

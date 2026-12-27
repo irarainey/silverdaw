@@ -56,6 +56,15 @@ describe('breakpointsEqual', () => {
 })
 
 describe('sampleBreakpoints', () => {
+  it('uses the outgoing side of repeated times at both ends and inside a long curve', () => {
+    const points = Array.from({ length: 5000 }, (_, i) => ({ timeMs: Math.floor(i / 2), value: i }))
+    expect(sampleBreakpoints(points, -1)).toBe(0)
+    expect(sampleBreakpoints(points, 0)).toBe(1)
+    expect(sampleBreakpoints(points, 2497.5)).toBe(4995.5)
+    expect(sampleBreakpoints(points, 2498)).toBe(4997)
+    expect(sampleBreakpoints(points, 2499)).toBe(4999)
+  })
+
   it('linear-interpolates and clamps to endpoints', () => {
     const pts: Breakpoint[] = [
       { timeMs: 0, value: -1 },

@@ -5,7 +5,10 @@
 #define Product "Silverdaw"
 #define WindowsAppId "com.silverdaw.app"
 #define Resources "..\frontend\resources"
+#define WizardWelcome Resources + "\wizard-welcome.png"
+#define WizardHeader Resources + "\wizard-header.png"
 #define ProjectType "Silverdaw.Project"
+#define WinMLDir AppSource + "\resources\backend\winml"
 
 [Setup]
 SignTool=SilverdawRelease
@@ -24,17 +27,26 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
+#if FileExists(WinMLDir + "\Microsoft.Windows.AI.MachineLearning.dll")
+LicenseFile={#WinMLDir}\license.txt
+#endif
 SetupIconFile={#Resources}\icons\icon.ico
 DisableWelcomePage=no
 WizardStyle=modern dynamic polar
-WizardImageFile={#Resources}\wizard-welcome.png
-WizardSmallImageFile={#Resources}\wizard-header.png
+WizardImageFile={#WizardWelcome}
+WizardImageFileDynamicDark={#WizardWelcome}
+WizardSmallImageFile={#WizardHeader}
+WizardSmallImageFileDynamicDark={#WizardHeader}
 WizardImageBackColor=#eaf2f8
 WizardImageBackColorDynamicDark=#203043
 UninstallDisplayName={#Product}
 UninstallDisplayIcon={app}\{#Product}.exe
 ChangesAssociations=yes
 SolidCompression=yes
+
+[Messages]
+WizardLicense=Microsoft Windows ML Runtime licence
+LicenseLabel3=These terms apply to the bundled Microsoft Windows ML Runtime only. Silverdaw is licensed separately under the GNU AGPL v3 or later.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

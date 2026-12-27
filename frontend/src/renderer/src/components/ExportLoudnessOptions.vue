@@ -23,7 +23,7 @@ defineProps<Readonly<{
   >
     <label
       :for="id"
-      class="mb-1 block text-[11px] uppercase tracking-wide text-zinc-500"
+      class="field-label mb-1 block"
     >
       Loudness
     </label>
@@ -60,7 +60,7 @@ defineProps<Readonly<{
         <div class="flex items-center gap-1.5">
           <label
             :for="`${id}-target`"
-            class="text-zinc-400"
+            class="field-label"
           >Target LUFS</label>
           <ExportNumberField
             v-model="customTargetText"
@@ -77,7 +77,7 @@ defineProps<Readonly<{
         <div class="flex items-center gap-1.5">
           <label
             :for="`${id}-ceiling`"
-            class="text-zinc-400"
+            class="field-label"
           >Ceiling dBTP</label>
           <ExportNumberField
             v-model="customCeilingText"
@@ -93,7 +93,7 @@ defineProps<Readonly<{
         </div>
         <span
           :id="`${id}-range`"
-          class="text-[10px] text-zinc-500"
+          class="field-help"
         >
           Range: target [-30, -6] LUFS, ceiling [-9, 0] dBTP.
         </span>

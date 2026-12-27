@@ -10,6 +10,8 @@ interface TransportState {
   midiPlaybackHoldSources: string[]
   /** Master-clock playhead position in ms. */
   positionMs: number
+  /** Distinguishes even a small local seek from a regular engine tick. */
+  seekRevision: number
   bpm: number
   /**
    * True once the project tempo is established (backend-owned `bpmSeeded`).
@@ -61,6 +63,7 @@ export const useTransportStore = defineStore('transport', {
     isPlaying: false,
     midiPlaybackHoldSources: [],
     positionMs: 0,
+    seekRevision: 0,
     bpm: 100,
     bpmSeeded: false,
     connected: false,
@@ -88,7 +91,7 @@ export const useTransportStore = defineStore('transport', {
       }
       this.isPlaying = isPlaying
       this.playIntentAt = performance.now()
-      if (typeof positionMs === 'number') this.positionMs = positionMs
+      if (typeof positionMs === 'number') this.setPosition(positionMs)
     },
 
     /**
@@ -140,8 +143,9 @@ export const useTransportStore = defineStore('transport', {
       this.isPlaying = isPlaying
       this.playIntentAt = null
     },
-    setPosition(positionMs: number): void {
+    setPosition(positionMs: number, source: 'seek' | 'playhead' = 'seek'): void {
       this.positionMs = positionMs
+      if (source === 'seek') this.seekRevision++
     },
     beginMidiPlaybackHold(source: string): boolean {
       if (this.midiPlaybackHoldSources.includes(source)) return false

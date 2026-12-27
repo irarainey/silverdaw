@@ -14,6 +14,7 @@ import type {
   LibraryItemKind,
   RecordingAttribution,
   StemName,
+  StemGpuPace,
   StemGpuPreference,
   StemProviderName,
   TransitionRecipe
@@ -718,7 +719,7 @@ export interface BridgeOutboundMap {
   MIXDOWN_CANCEL: undefined
   STEM_PROVIDER_QUERY: undefined
   STEM_PROVIDER_INSTALL: { name: StemProviderName }
-  STEM_PROVIDER_CANCEL: undefined
+  STEM_PROVIDER_CANCEL: BridgeOutboundMap['STEM_PROVIDER_INSTALL']
   STEM_PRELOAD: StemPreloadPayload
   STEM_PRELOAD_CANCEL: StemSeparateCancelPayload
   STEM_MODEL_INVALIDATE: { kind: StemModelKind }
@@ -995,6 +996,8 @@ export interface MixdownStartPayload {
   dither?: boolean
   /** Extra silence-tail after the timeline (s), range [0,60]. Default 0. */
   tailSeconds?: number
+  /** Positive seconds fading to silence at the export endpoint, replacing any tail. */
+  fadeOutSeconds?: number
   /** BS.1770-4 loudness. 'off' = no analysis; 'analyze' = measure LUFS+true-peak (reported on
    *  MIXDOWN_DONE); 'normalize' = two-pass gain to `targetLufs`, capped at `ceilingDbtp - 0.2 dB`.
    *  `targetLufs` required for 'normalize'; fields clamped to [-30,-6] and [-9,0]. */
@@ -1057,7 +1060,8 @@ export type StemModelKind = 'vocalPack' | 'rhythmPack' | 'htdemucs'
 
 /** Installed models only. No source, output directory or inference is needed while picking stems. */
 export type StemPreloadPayload = Pick<StemSeparatePayload,
-  'jobId' | 'roformerModelPath' | 'rhythmModelPath' | 'useGpu' | 'gpuProvider'> & { modelDir?: string }
+  'jobId' | 'roformerModelPath' | 'rhythmModelPath' | 'useGpu' | 'gpuProvider' | 'gpuPace'> &
+  Partial<Pick<StemSeparatePayload, 'modelDir' | 'stems'>>
 
 export interface StemSeparatePayload {
   jobId: string
@@ -1075,7 +1079,7 @@ export interface StemSeparatePayload {
    */
   roformerModelPath?: string
   /**
-   * Optional 4-stem BS-RoFormer ("Rhythm Quality Pack") core `.onnx` path. When
+   * Optional BS-RoFormer rhythm pack `.onnx` path. When
    * present (the pack is installed and the user enabled it), the backend
    * produces the DRUMS and BASS stems with this higher-quality model (one run,
    * both extracted) instead of the htdemucs drums/bass specialists; vocals and
@@ -1096,6 +1100,7 @@ export interface StemSeparatePayload {
    */
   useGpu: boolean
   gpuProvider?: StemGpuPreference
+  gpuPace?: StemGpuPace
   /**
    * Apply post-separation cleanup to the VOCALS stem only (sub-bass high-pass +
    * gentle downward expander to tame inter-phrase bleed). Off by default;
@@ -1441,7 +1446,7 @@ export const bridgeOutboundPayloadKinds: {
   MIXDOWN_CANCEL: 'none',
   STEM_PROVIDER_QUERY: 'none',
   STEM_PROVIDER_INSTALL: 'payload',
-  STEM_PROVIDER_CANCEL: 'none',
+  STEM_PROVIDER_CANCEL: 'payload',
   STEM_PRELOAD: 'payload',
   STEM_PRELOAD_CANCEL: 'payload',
   STEM_MODEL_INVALIDATE: 'payload',

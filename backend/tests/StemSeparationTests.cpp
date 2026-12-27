@@ -13,6 +13,7 @@
 #include "MelRoformerSpectral.h"
 #include "Mp3Export.h"
 #include "PeaksCache.h"
+#include "PendingStemAudio.h"
 #include "ProjectSession.h"
 #include "ProjectState.h"
 #include "StemAudioFiles.h"
@@ -57,16 +58,19 @@ class FakeSeparator : public silverdaw::StemSeparator
     bool sawProgress = false;
     bool sawStemReady = false;
     bool cancelObserved = false;
+    int preparedSamples = 0;
     juce::File sourceFile;
     std::function<void()> beforeCancelCheck;
 
     silverdaw::StemSeparationResult separate(const silverdaw::StemSeparationRequest& request,
                                              const silverdaw::StemProgressFn& onProgress,
                                              const silverdaw::StemReadyFn& onStemReady,
-                                             const silverdaw::StemCancelFn& shouldCancel) override
+                                             const silverdaw::StemCancelFn& shouldCancel,
+                                             silverdaw::StemJobContext context) override
     {
         ++calls;
         sourceFile = request.sourceFile;
+        if (context.audio) preparedSamples = context.audio->take().mixture.getNumSamples();
         onProgress({"prepare", 0.0, ""});
         sawProgress = true;
         if (beforeCancelCheck) beforeCancelCheck();
@@ -188,6 +192,37 @@ void testStemMp3Decode()
             "the worker must supply the current decoded WAV, never the raw MP3");
     requireEqual(resolveEnginePlaybackPath(source.getFullPathName(), project, cache), current.getFullPathName(),
                  "playback and separation share the new decode");
+    request.useGpu = true;
+    request.startMs = 250;
+    request.lengthMs = 500;
+    busy.store(true);
+    runStemSeparationJob(request, separator, bridge, cache, cancel, busy);
+    require(separator.preparedSamples == kModelSampleRate / 2 && !busy.load(),
+            "GPU jobs consume the clip window from the shared MP3 cache");
+}
+
+void testPendingAudioCancellation()
+{
+    auto request = makeRequest(makeTempDir("stem-pending"));
+    const DecodedCache cache;
+    juce::WaitableEvent reading, resume;
+    PendingStemAudio pending(request, cache, [&]
+    {
+        reading.signal();
+        resume.wait(5000);
+        return true;
+    });
+    require(reading.wait(5000) && pending.pending(), "audio starts independently of session loading");
+    resume.signal();
+    try
+    {
+        pending.take();
+        require(false, "a cancelled decoder cannot supply an empty mixture");
+    }
+    catch (const StemSeparationError& error)
+    {
+        require(error.code == StemFailureCode::Cancelled, "preserve decoder cancellation at handoff");
+    }
 }
 
 void testStemCleanupCancellation()
@@ -893,7 +928,7 @@ void testOverlapForStemQuality()
         require(roformerChunkStarts(trackSamples, BsRoformerSpectral::kChunkSamples, overlap).size() == rhythmChunks,
                 "preset schedules the expected shared rhythm windows");
     };
-    check("fast", 0.02, 27, 37);
+    check("fast", 0.005, 27, 36);
     check("balanced", 0.15, 31, 42);
     check("best", 0.25, 35, 48);
 
@@ -1020,6 +1055,7 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem job runs separator and clears busy", testJobRunsSeparatorAndClearsBusy});
     tests.push_back({"stem job propagates cancel", testJobPropagatesCancel});
     tests.push_back({"stem MP3 separation decodes the current source revision", testStemMp3Decode});
+    tests.push_back({"stem audio preparation overlaps loading and propagates cancellation", testPendingAudioCancellation});
     tests.push_back({"stem job observes pool shutdown", testStemShutdownCancelsWorker});
     tests.push_back({"stem cleanup honours cancellation during DSP", testStemCleanupCancellation});
     tests.push_back({"stem progress coalesces without hiding transitions", testProgressCoalescing});

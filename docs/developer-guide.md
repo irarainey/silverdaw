@@ -196,36 +196,11 @@ out of monolithic implementation files.
 
 ## Current status and roadmap
 
-**Latest version: [2.0.0](development-plan.md#release-acceptance-200)**
-(not yet released).
-It adds a choice of [Dark and Light themes](#preferences) and
-[Files](#file-browser-files-tab) filters that combine text, BPM and key.
-You can analyse folders before import, reuse results across projects and
-[clear the saved results](#clear-application-caches). The
-[2.0.0 changelog](../CHANGELOG.md#200) also covers stem model management,
-GPU processing, progress reporting and startup fixes.
-See the [1.14.0 changelog](../CHANGELOG.md#1140) for changes to clip selection,
-project recovery, rendering, effects, automation and export.
-**1.13.0** added [timeline zoom and ruler controls](#timeline-zoom-and-ruler)
-and fixed development-tool security issues.
-**1.12.1** fixed Volume Shape and scratch editing, scratch playback and report scrolling.
-**1.12.0** added the [Audio Sample Report](#audio-sample-report) and let users edit
-track automation points independently at the same time position.
-**1.11.0** added aligned per-track audio export and selected-range rendering
-in both export dialogs. The
-[1.11.0 release record](development-plan.md#release-acceptance-1110) describes
-the local rebuild; it did not run tests or establish publication or manual
-sign-off. The [1.10.1 checks](development-plan.md#release-acceptance-1101)
-apply to that earlier version.
-
-For **1.10.0**, dependency maintenance, four packaged performance changes and the
-native processing follow-up are implemented. Its historical release record
-retains the 2026-11-06 manual testing/listening sign-off separately. Optimisation
-scope remains frozen, with further work limited to concrete regressions.
-Incomplete benchmark comparisons still limit performance claims; the release
-designation does not confirm unreported device/upgrade checks. The minimatch
-finding recorded then was addressed in the 1.13.0 dependency update. See the
-[performance evidence](../frontend/performance/README.md).
+This guide describes **2.0.0 (unreleased)**. For changes by version, see the
+[changelog](../CHANGELOG.md). The [development plan](development-plan.md)
+separates release checks from proposed work. The
+[performance review](../frontend/performance/README.md) records the
+measurements and their limits. Further optimisation needs a concrete regression.
 
 Silverdaw currently supports the core arrangement workflow:
 
@@ -249,8 +224,8 @@ Silverdaw currently supports the core arrangement workflow:
   imported items get independent destination assets and one undo step. Tracks,
   timeline clips, markers, automation, and settings are not imported.
 - Play, pause, seek, move, split, duplicate, cut, copy, paste, trim, delete and colour clips.
-  Clip moves and non-linked edge trims snap to the beat grid by default; holding
-  `Alt` switches either drag to freeform 1 ms placement.
+  Moves and unlinked edge trims use the [timeline snap grid](#timeline-snap-grid)
+  (quarter beat by default). Hold `Alt` for 1 ms precision.
 - Enable a recognised MIDI deck controller from **Preferences ▸ MIDI** to drive
   transport, timeline and marker navigation, jog movement, clip browsing, and
   selected-track fader/Tone/Filter controls, plus master level where mapped.
@@ -262,8 +237,8 @@ Silverdaw currently supports the core arrangement workflow:
   delete, and cut/copy/paste the whole selection from a dedicated right-click menu. Each
   multi-clip edit is a single undo step.
 - Extend a clip edge over an adjacent clip to create a transition. Right-click
-  the resulting fade to choose the **Smooth** or **Fade out/in** recipe, or
-  remove it; every change is undoable.
+  the clip and use **Crossfade** to select **Smooth blend** or **Fade out / in**,
+  or remove the transition. You can undo each change.
 - [Separate stems](#stem-separation) from a timeline clip onto aligned
   tracks or from a whole file into the Library.
 - Use **Transform ▸ Split Stereo Channels…** to put either or both sides
@@ -271,8 +246,8 @@ Silverdaw currently supports the core arrangement workflow:
   both channels and uses the source grid and drop-time warp settings.
 - Move clips across tracks with grid snapping, source-beat snapping and `Alt` bypass.
 - Loop-slice a timeline clip into adjacent clips or saved samples:
-  **Transform ▸ Chop to Grid** (whole bar down to 1/32) for a quick grid chop, or open the Clip
-  Editor's **Slice** mode for grid plus hand-placed markers.
+  **Transform ▸ Chop to Grid** offers one bar down to 1/16. The Clip
+  Editor's **Slice** mode also offers 1/32 and hand-placed markers.
 - Analyse imported audio for key, BPM, beat positions and variable-tempo status.
 - Non-destructive per-clip warp and pitch settings via Rubber Band. Dropped
   music auto-matches the project tempo by default, including variable-tempo
@@ -442,8 +417,16 @@ Silverdaw currently supports the core arrangement workflow:
   loudness analysis with optional two-pass normalisation to a target LUFS with
   true-peak ceiling. A **Start from bar** field renders only from a chosen bar
   onward (the displayed bar number, defaulting to `1`); earlier bars are skipped
-  from the output. Dialog choices (format, sample rate, bit depth or MP3 bitrate,
-  dither, length, tail, loudness mode and target, tags, output path) are
+  from the output. **End time** defaults to **Trim to end of last clip**
+  unless the project has a saved **Fixed time** choice.
+  **Fade out** fades the final stereo mix to silence over
+  a positive number of seconds, including fractions. It ends at the last
+  audible clip, the fixed endpoint or the end of the selected range. The
+  fade cannot exceed the export range or the final audible clip's duration
+  after trimming and warping. It disables **Tail** without
+  discarding its value and runs before loudness analysis and normalisation.
+  Dialog choices (format, sample rate, bit depth or MP3 bitrate,
+  dither, length, tail, fade, loudness mode and target, tags, output path) are
   persisted at the *project* level via `PROJECT_SET_EXPORT_SETTINGS`, while the
   start bar persists separately as `PROJECT.mixdownStartBar`
   (`PROJECT_SET_MIXDOWN_START_BAR`), so a reopened project remembers how it was
@@ -577,8 +560,7 @@ Silverdaw currently supports the core arrangement workflow:
   full path as the hover hint.
 - Relink a missing source file at the **library item** level — every clip
   referencing that item picks up the new file automatically. The Relink dialog
-  groups missing references by file path so the same broken path used by ten
-  clips is fixed with a single Locate File click.
+  groups missing references by path. Use **Locate file…** once per path.
 - Choose any installed audio output device — selection is always an explicit
   named device (there is no "System default" option); hot-swap from the
   transport bar without leaving the timeline. The selection
@@ -764,7 +746,7 @@ The two export modes share one render slot and cancellation path:
 
 | Renderer → backend | Backend → renderer |
 | --- | --- |
-| `MIXDOWN_START` specifies the output file, encoding, length and optional loudness settings. | `MIXDOWN_DONE { filePath, durationMs, warning?, loudness? }` identifies the finished file. |
+| `MIXDOWN_START` specifies the output file, encoding, length, optional `fadeOutSeconds` instead of `tailSeconds`, and loudness settings. | `MIXDOWN_DONE { filePath, durationMs, warning?, loudness? }` identifies the finished file. |
 | `TRACK_EXPORT_START` specifies selected track IDs mapped to display names (`trackLabels`), encoding, tail, `includeEffects` and optional `outputFolder`. | `TRACK_EXPORT_READY { folder, trackCount }` identifies the completed batch, not each file. |
 | `MIXDOWN_CANCEL` cancels either render. | Both send `MIXDOWN_PROGRESS { percent, stage, track? }` and use `MIXDOWN_FAILED { code, error }` for failure or cancellation (`code: "cancelled"`). |
 
@@ -1848,7 +1830,7 @@ each clip's library item and stat()s the underlying source path. Anything that's
 gets an `unresolved: true` flag in the `PROJECT_STATE` snapshot. The renderer:
 
 - Draws affected clips in a muted grey fill + red border so they're visibly broken.
-- Auto-pops the **RelinkDialog** listing each missing clip with a *Locate file…* button.
+- Opens the **Relink** dialog with one **Locate file…** button per missing path.
   Each successful pick emits `LIBRARY_ITEM_RELINK { itemId, filePath }`; the backend
   updates the library item's filePath, clears its cached WAV path (so the new source
   gets re-decoded) and rebuilds every clip referencing that item against the new file,
@@ -2354,8 +2336,8 @@ the consistency gate). A final **whole-track ODF-peak refit**
 sub-frame-interpolated ODF onset points across the *entire* track; the long lever arm
 pins the period far more tightly than a 60 s fit, which is what stops the rigid grid
 from drifting late→early across a long track (adopted only when it stays within 5 % of
-BTrack's octave, so a spurious fit can't hijack the tempo). This keeps the project grid
-we later seed lined up with the source's beats from the first beat to the last. A
+BTrack's octave, so a spurious fit can't hijack the tempo). This reduces drift
+in the source grid without changing an established project tempo. A
 `variableTempo` flag triggers the library tile's amber `~ BPM` warning when the
 post-settling spread of per-beat tempo samples exceeds 5 % of the mean. After
 the tracking window, the detector also checks the onset function in overlapping
@@ -2377,9 +2359,9 @@ estimate away. That fraction is calibrated, not arbitrary: it minimises mean |of
 across click, drum and pad material (2.6 ms → 0.6 ms) and collapses the difference
 between those materials to under 1 ms.
 
-The grid is rendered as a **rigid metronome** from a single `(bpm, beatAnchorSec)`
-pair, so the anchor's phase matters as much as the period. Before the final
-ODF-peak refit, the detector runs a guarded **phase correction**:
+The source grid uses a single tempo and anchor (`bpm`, `beatAnchorSec`),
+even for variable-tempo audio. Before the final fit to onset starts, the
+detector runs a guarded **phase correction**:
 `estimateGridPhaseOffset`
 measures, for each grid beat across the whole track, the offset to the strongest nearby
 ODF peak and takes the **median**. The anchor is shifted by that median
@@ -2414,11 +2396,10 @@ Setting the tempo by hand (`PROJECT_SET_BPM`, and the Transport bar / Project
 Properties controls that send it) also marks the project seeded, so the next clip
 analysed cannot seed over a deliberate choice. At that point the renderer also beat-aligns the just-analysed
 clips to the project **bar** grid when the **Align clips to the beat grid after
-analysis** preference is on (see that preference for the mechanics). Seeding runs even for variable-tempo and low-confidence sources
-(an approximate tempo is more useful than the default 100) but is suppressed for
-items **explicitly classified as a sample**, so a rain ambience the user has
-marked as a sample can't drag the project tempo. The user can fine-tune from the
-Transport bar afterwards.
+analysis** preference is on. A variable or low-confidence tempo can still
+set the initial BPM. **Music** samples with a known tempo qualify;
+**Simple** items have no tempo and cannot set it. You can change the
+project tempo later in the transport bar.
 
 **Source BPM: one resolver per process.** A clip or library item has exactly one
 original BPM and one warp target, and neither process may derive its own version
@@ -2940,14 +2921,10 @@ instance first.
 
 ### Timeline snap grid
 
-The snap-grid dropdown in the status bar is the single setting behind both the
-density of the drawn grid lines and the interval every timeline-time edit
-quantises to, so what the user sees is what they snap to. It offers **Bar**,
-**Beat**, **Half beat**, **Quarter beat** and **Free**, and defaults to Quarter
-beat, which is the behaviour that shipped before the grid became selectable.
-The control blurs itself once a choice is made — a focused `<select>` swallows
-the global shortcuts, so keeping focus would leave the keyboard dead until the
-user clicked away.
+The status bar's **Snap** control sets the spacing for timeline edits and
+the detail of the visible grid. Choose **Bar**, **Beat**, **Half beat**,
+**Quarter beat** (default) or **Free**. It releases keyboard focus after
+selection so global shortcuts still work.
 
 The vocabulary and its pure helpers live in `shared/snapGrid.ts` — the value
 crosses the bridge, so both sides share one definition. `BEATS_PER_BAR` is
@@ -3023,8 +3000,10 @@ For setup, see [Stem separation models](../README.md#stem-separation-models).
 For the build switches and bundled files, see the
 [development plan](development-plan.md#6-stem-separation).
 
-**Separate Stems** opens with nothing selected. **Start** requires at least
-one part. The renderer uses `requiredModelKinds` in
+**Separate Stems** opens with nothing selected. The header shows the configured
+CPU or GPU method. The progress dialog reports the
+actual provider, including any fallback. **Start** requires at least one part.
+The renderer uses `requiredModelKinds` in
 [`stemSeparationFlow.ts`](../frontend/src/renderer/src/lib/stems/stemSeparationFlow.ts)
 to combine the following requirements and prompt only for missing models:
 
@@ -3045,8 +3024,9 @@ when a user removes a pack.
 ### Model downloads and removal
 
 In **Preferences ▸ Stems**, **Download Models (~1 GB)** fetches both
-RoFormer packs. If one is installed, **Download Remaining Model**
-fetches the other. The backup (about 1.3 GB) is available on demand from
+RoFormer packs (about 920 MB for a new install). If one is installed,
+**Download Remaining Model** fetches the other. The backup (about 1.3 GB)
+is available on demand from
 **Separate Stems**, not through that button.
 
 Electron main's [ModelStore](../frontend/src/main/stems/modelStore.ts)
@@ -3054,6 +3034,19 @@ checks the size and SHA-256 of each new download before moving it into
 place. **Locate…** checks file names and sizes, not hashes. A complete
 located copy takes priority. If it's missing or incomplete, Silverdaw looks
 in the [managed model folder](#preferences) instead.
+
+New rhythm downloads use the two-stem BS-RoFormer export (162 MiB instead
+of 257 MiB). The original four-stem export still works offline. When it's
+active, there are two ways to update:
+
+- **Preferences ▸ Stems ▸ Download Smaller Model** updates only the drums
+  and bass model, even if the vocal model is missing.
+- **Separate Stems** shows the offer on opening unless **Always use the
+  backup model** is on. Select **Drums** or **Bass**, tick the optional
+  download box and press **Start** to confirm the download.
+
+Silverdaw checks the new file before replacing its own download. If the
+user chose the original with **Locate…**, Silverdaw keeps that file.
 
 Preferences and the separation dialog share active transfers and progress.
 Queued models count as busy. Cancelling one request stops a transfer only
@@ -3066,25 +3059,46 @@ and the revision marker. A separate located copy and existing stems stay
 intact. With a located copy, the button reads **Remove Download…**. If the
 located and managed folders are the same, removal is unavailable.
 
+Each row shows the size of the managed download separately from its AMD
+cache. **Clear AMD Cache…** removes that model's compiled files and approval
+markers, including older driver versions and incomplete builds. It leaves
+the model, located files and separated audio alone. Removing a managed model
+also clears its cache unless a separate located copy is active. These are
+leftovers from earlier builds. No current method uses them.
+
 ### Model preloading
 
-**Preferences ▸ Stems ▸ Preload models when choosing stems** is on by default
-(`stems.preloadModels`). Opening the picker sends `STEM_PRELOAD` for installed
-packs only, or for the vocal specialist when the backup is forced. A worker
-creates ONNX sessions without running inference. On a shared-memory GPU it
-can preload rhythm alongside vocals if Windows reports at least 8 GiB each
-of available RAM and commit and 4 GiB of unused local GPU budget. The worker
-rechecks after loading rhythm and before each vocal inference. If headroom
-falls it releases the speculative rhythm session. Unknown budgets and
-low-memory retries keep the one-model limit.
+Opening the picker checks for a rhythm update but doesn't load models.
+Selecting a stem sends `STEM_PRELOAD` for the installed models it uses.
+Vocals needs only the vocal pack. Drums and Bass share the rhythm pack and
+use the vocal pack first if installed. For Other alone or a forced backup,
+the picker sends `modelDir` and the first selected specialist in `stems`.
+The worker creates ONNX sessions without running inference. Changing the
+selection keeps shared sessions and releases unused speculative loads.
+Clearing the selection sends `STEM_PRELOAD_CANCEL`.
+
+The CPU can preload both packs. At **Full** GPU pace, Intel and NVIDIA
+Windows ML providers can load the rhythm session alongside vocals. AMD HIP
+can do this with the smaller two-output rhythm model. The worker checks
+for at least 8 GiB each of free RAM and commit and 4 GiB of GPU budget
+before and after loading, and again during inference. If the budget is
+unknown or too low, or the provider is DirectML, it can prepare just the
+rhythm graph in system memory instead. Moderate and Gentle load one GPU
+session at a time.
+
+The engine reuses verified graph rewrites in memory by provider, pack and
+file identity. Staging requires at least 2 GiB each of available RAM and
+commit. The engine retains a graph only within that budget and a 320 MiB
+per-graph limit. The rewritten graphs are not saved to disk.
 
 **Start** checks for missing models. Once the worker receives the job,
 it won't start another preload. If a model the job needs is still loading,
-the dialog shows **Finishing model preload…**.
+the dialog identifies the pending pass when known. GPU jobs can decode and
+resample the source window while waiting for the first session.
 The job reuses matching sessions and loads any remaining models when it
 needs them. An in-flight load that the job doesn't need gets a cancellation
 request. Closing the picker or opening a download prompt sends
-`STEM_PRELOAD_CANCEL`. Turning off preloading defers loading until **Start**.
+`STEM_PRELOAD_CANCEL`.
 
 Removing or locating a model sends `STEM_MODEL_INVALIDATE` for that pack.
 The worker checks file identity, size and modification time at preload and
@@ -3095,16 +3109,25 @@ cancellation while reading, verifying and rewriting the GPU graph. The
 ### Stem quality and inference
 
 The `quality` field on `STEM_SEPARATE` sets the overlap between windows:
-**Fast** 2%, **Balanced** 15%, **Best** 25%. The picker starts on Balanced
+**Fast** 0.5%, **Balanced** 15%, **Best** 25%. The picker starts on Balanced
 and remembers the last choice. More overlap gives adjacent estimates more
 audio to blend and usually takes longer. It doesn't change the model.
 Short clips can require the same number of windows at every setting.
+Fast also uses 50% rather than 75% frame overlap for optional Other cleanup.
+
+At Full GPU pace, multi-window RoFormer passes can overlap CPU audio work
+with inference when free RAM, commit and GPU budget are each at least 2 GiB.
+One buffer holds the running inference. A worker reconstructs the previous
+result in the other buffer before preparing the next input there. Inference
+is still serial. The `roformer-profile` times overlap; `estimatedOverlapMs`
+estimates the shared time for progress weighting.
 
 Both RoFormer models use a 2,048-point STFT with a 441-sample hop at
 44.1 kHz with a periodic Hann window. `MelRoformerVocals` applies a complex
 mask and blends 11-second chunks with Hamming weights. `BsRoformerRhythm`
-receives four masked spectrograms per 8-second chunk. It reconstructs only
-the requested drums and bass outputs. Selecting both shares one pass.
+reads the two- or four-stem output shape from the session and reconstructs
+only the requested drums and bass outputs per 8-second chunk.
+Selecting both shares one pass.
 Both spectral engines have identity tests.
 
 Each htdemucs specialist processes a normalised 7.8-second stereo window
@@ -3146,14 +3169,25 @@ placed stems. Playback or closing the dialog resumes continuous animation.
 
 **Separating Stems** shows the trimmed clip length or full library item
 length, elapsed time since preparation began, and the processor in use.
-The CPU/GPU badge follows the engine, not the saved preference. A GPU
-retry or a switch to CPU appears as a notice. The dialog stays open during
+The CPU/GPU badge shows the configured processor during setup and switches
+to the one reported by the engine when processing starts. A retry on the
+same GPU method shows a temporary footer notice. When separation switches
+to another GPU method or to the CPU, the badge stays amber for the rest of
+the job and its tooltip explains the change. The dialog stays open during
 **Adding stems…** until imports and placement requests settle.
 
 `STEM_SEPARATE_CANCEL` asks the worker to stop. Source reads, resampling,
 cleanup and WAV writes check for cancellation between blocks. During ONNX
 inference, `runCancellable()` checks every 50 ms and calls `SetTerminate()`
-on cancellation. The current operator can take longer to return.
+on cancellation. The current operator can take longer to return. The preload
+wait also checks for cancellation every 50 ms. If a driver blocks, a watchdog
+reports cancellation after a two-second grace period. Model loading and
+each DirectML inference attempt have separate 90-second deadlines.
+Other providers have no inference deadline. A timeout requests
+cancellation and reports failure without waiting for the driver. The worker
+retains its sessions until it returns. Late results are discarded, and the
+engine rejects overlapping jobs. If DirectML inference times out, subsequent
+jobs bypass DirectML for the rest of the engine process.
 
 Closing the app during active processing asks for confirmation. During
 **Adding stems…**, cancellation is disabled. The renderer waits for the
@@ -3215,35 +3249,69 @@ another decoded copy.
 
 ### Stem GPU providers
 
-The CPU is the default (`stems.useGpu` off). With GPU acceleration on,
-**Automatic** prefers an installed Windows ML provider, then DirectML,
-then CPU. Choosing a specific Windows ML provider tries only that provider
-before DirectML and CPU. Choosing **DirectML** bypasses Windows ML provider
-selection. A retry changes the provider or its settings, not the model.
+**Preferences ▸ Stems ▸ Stem separation method** offers one choice:
+**CPU** (default), built-in **DirectML** or a compatible Windows ML provider.
+An installable method stays disabled until installation succeeds. Selecting
+CPU turns off GPU inference without uninstalling anything. DirectML bypasses
+Windows ML provider discovery for inference.
 
-The MSVC GPU build can load ONNX Runtime and the Windows ML catalogue
-from the same compatible x64 Windows App Runtime 2 framework installed by
-Windows or the Store. Its ONNX Runtime can be newer than the bundled 1.24.4
-ABI. If the framework is absent or incompatible, the bundled ONNX Runtime
-and `DirectML.dll` still support offline CPU and GPU use on Windows 10.
+If the catalogue confirms a saved provider is no longer installed,
+Silverdaw switches to **DirectML** and names the missing provider once.
+A failed catalogue check doesn't change the preference. If an installed
+provider can't load a model, separation doesn't start on another provider.
+An inference retry changes the provider or its settings, not the model.
+
+When Windows ranks a Radeon GPU first, Silverdaw recommends **AMD HIP**
+if the catalogue offers the AMD GPU provider, otherwise **DirectML**.
+`amd-hip` selects `AMDGPUExecutionProvider` with `profile=hip` for all
+passes, including rhythm-only jobs and backup models. This avoids automatic
+MIGraphX compilation. Each model must have GPU node assignments. HIP
+[preloading](#model-preloading) follows the memory budget and releases
+each session after its pass. No card-specific export or compiled model
+cache is required.
+See the [Radeon 8060S measurements](stem-separation-baseline.md#amd-hip-benchmarks-on-the-radeon-8060s).
+
+The MSVC GPU build prefers a compatible x64 Windows App Runtime 2 installed
+by Windows or the Store. If it cannot load that framework, Windows 10
+1903 and later can use the self-contained `winml` directory beside the
+backend. It holds the Windows ML catalogue, ONNX Runtime 1.28.3 and its
+matching DirectML DLL. The backend selects one runtime per process before
+ONNX caches its API. Windows 10 1809 and machines without a usable Windows
+ML runtime retain the separate ONNX Runtime 1.24.4 and DirectML fallback
+beside the executable. Neither path bundles vendor GPU providers.
 
 With a GPU available and the engine connected, **Preferences ▸ Stems**
 sends `STEM_PROVIDER_QUERY`. `STEM_PROVIDER_STATUS`
-lists certified providers matching a hardware adapter, installed first in
-automatic selection order (NVIDIA TensorRT RTX, AMD GPU, Intel OpenVINO).
-It includes versions when available, the current download and any error.
-Only **Install** sends `STEM_PROVIDER_INSTALL` with an offered name. The
-worker checks it against the catalogue again before asking Windows to
-install it. `STEM_PROVIDER_CANCEL` requests cancellation. Installation
-is immediate; **Save** applies the choice without removing any provider.
-Disabling acceleration disables provider selection and installation without
-forgetting the selection. An active download can still be cancelled.
+lists compatible certified vendor packages, installed first (NVIDIA
+TensorRT RTX, Intel OpenVINO and AMD HIP). `preferredProvider` can name `directml`
+or the preferred vendor even if Windows ML has no matching download.
+Preferences puts the adapter matching `preferredAdapterName` first and
+highlights the recommended method independently of the saved choice.
+Each row includes the version when available and a `download` state while
+installing or after a failure. If a refresh omits the version, the engine
+keeps the last reported version for the same installed package.
+**Install** sends `STEM_PROVIDER_INSTALL`
+with an offered name. Each worker checks the catalogue again before asking
+Windows to install it. Providers can download concurrently, once per name.
+`STEM_PROVIDER_CANCEL` targets only the named download. The last provider
+requested is selected in the open form when it finishes unless the user
+changed their choice. **Save** applies the choice. **Cancel** keeps downloads
+and the previous setting. An active download can still be cancelled.
 
-`STEM_PRELOAD` and `STEM_SEPARATE` share the same `gpuProvider` preference
+`STEM_PRELOAD` and `STEM_SEPARATE` share `gpuProvider` and `gpuPace`
 and never request installation. `STEM_PROGRESS.gpuProvider` identifies
-the actual GPU provider, including switches to DirectML during recovery.
+the active GPU provider. A change of GPU method shows a fallback warning.
 Neither the provider nor the runtime is a separate model or a replacement
 for the graphics driver.
+
+**GPU pace** controls the pauses between inference calls, not GPU priority,
+memory allocation or sound quality. **Full** adds no delay. **Moderate**
+waits a third of the preceding call's duration and **Gentle** waits its full
+duration, capped at one second and cancellable every 25 ms. `gpu-pause`
+records the requested delay. Reduced paces keep one GPU session at a time,
+skip parallel spectral work and release the session after its last chunk.
+They cannot shorten an individual driver operation. CPU inference doesn't
+use these pauses.
 
 An installed provider can be `NotReady` in a fresh process. The backend
 activates it before registering the library. `StemOnnxProvider.cpp` selects
@@ -3251,12 +3319,12 @@ a GPU device, not a CPU or NPU, and logs the vendor and device IDs, assigned
 node counts and partitions. Check the **backend** process's GPU engines;
 OpenVINO work can appear on Compute instead of 3D. For OpenVINO, Silverdaw
 requests one low-priority GPU stream with kernel reuse to leave room for
-desktop rendering. A Windows ML provider failure, no assigned GPU nodes
-or non-finite output triggers a retry via DirectML if available, otherwise
+desktop rendering. Once a model is loaded, a Windows ML inference failure
+or non-finite output can trigger a retry via DirectML if available, otherwise
 on CPU. Installing or switching providers invalidates cached GPU settings
 at the next configuration, not mid-inference.
 
-The Preferences ▸ Stems toggle is enabled unless a GPU probe
+The DirectML option is enabled unless a GPU probe
 positively reports software-only rendering (`detectGpuFromInfo`). An integrated
 GPU that Chromium reports as inactive or without a vendor ID may still work
 with DirectML. DirectML requests a high-performance hardware GPU rather than
@@ -3284,14 +3352,20 @@ Recovery happens before synthesis or overlap-add, so a failed load or run
 retries only the current chunk with the same input. Completed chunks, vocal
 subtraction, cleanup and published stems are not repeated.
 
-On a DirectML memory error, the backend drops all sessions and provider options
-and retries once with a fresh DirectML provider. It disables CPU arena
-caching for that provider's CPU operators and releases each model after its
-last chunk. On unified-memory GPUs, Windows ML and DirectML release each
-model after its last chunk even before a failure. The engine checks memory
-architecture through Direct3D 12 and keeps the one-model limit if it cannot
-identify the adapter or its memory type. The [preload budget](#model-preloading)
-permits a second session in memory, not two concurrent inference passes.
+DirectML keeps one GPU model loaded at a time on dedicated and shared-memory
+GPUs. It releases the session after the last chunk of each pass.
+At Full pace, Intel and NVIDIA providers can keep RoFormer sessions
+on shared-memory GPUs for up to 30 seconds after a successful job. The
+worker checks the [preload budget](#model-preloading) once a second while
+idle and again before reuse. Unknown memory architecture, low headroom or
+a changed provider prevents reuse. Dedicated vendor GPUs retain their
+normal session cache at Full pace.
+
+On a DirectML memory error, the backend drops all sessions and provider
+options. It retries once with a fresh DirectML provider and disables arena
+caching for that provider's CPU operators. If the first failure occurred
+during preload, the next load uses those settings. Another memory error in
+that mode disables DirectML for the rest of the process.
 
 Every input and output tensor is checked for non-finite values. Invalid
 input fails before inference rather than retrying the same corrupt input. A
@@ -3299,10 +3373,11 @@ successful GPU call can still return invalid numbers, which would otherwise
 spread from the vocal estimate into the rhythm input and residual. Silence is
 valid. Invalid CPU output fails the job.
 
-DirectML device loss or non-finite DirectML output sends the chunk to the CPU.
-If the low-memory retry also fails with a recoverable error, the same chunk
-runs on CPU. DirectML stays disabled for the rest of the process, including
-later jobs. A newly selected or installed Windows ML provider can still run.
+If a GPU provider reports device loss during preload or separation, the
+engine uses the CPU for the affected chunk and all later jobs until restart.
+Non-finite DirectML output or a repeated memory failure also sends the
+chunk to the CPU but disables only DirectML. In those cases a newly selected
+or installed Windows ML provider can still run.
 Cancellation, invalid models and unrelated errors don't trigger a DirectML
 memory retry.
 
@@ -3312,8 +3387,8 @@ pattern caching to avoid a second large workspace.
 
 ### Stem memory and threading
 
-The RoFormer engines process one chunk at a time. Both reuse ONNX tensor
-wrappers, FFT buffers and a precomputed synthesis envelope. Only the
+The RoFormer engines run one inference at a time. Both reuse tensor
+storage, FFT buffers and a precomputed synthesis envelope. Only the
 requested rhythm stems need full-length output buffers.
 
 When both packs are available, the rhythm engine subtracts the vocal
@@ -3340,7 +3415,12 @@ They disable idle thread spinning so workers sleep while waiting for work.
 
 ### GPU graph optimisations
 
-DirectML and OpenVINO use provider-specific
+AMD HIP uses the original vocal graph. For both verified rhythm exports,
+the engine removes the empty outer slices of 32 rotary concatenations and
+replaces the 32 attention `Einsum` operations with `MatMul`, transposing the
+key for the score product. This happens in memory without changing weights.
+
+DirectML, OpenVINO and NVIDIA TensorRT RTX use provider-specific
 [graph optimisations](../backend/src/stems/GpuRoformerGraph.cpp)
 at session creation, including preload. The engine converts the pinned
 Mel-Band graph from ONNX opset 23 to 21 in memory.
@@ -3349,16 +3429,19 @@ The 96 `RMSNormalization` nodes use equivalent FP32 operations with the
 original last-axis reduction, epsilon and learned scales. The external weights
 still load from the model folder. Neither file is rewritten.
 
-OpenVINO uses standard attention operations on the original four-dimensional
-tensors and tanh-approximated `Gelu` instead of the Microsoft extensions.
-This lets the GPU compile the vocal network as one partition. The rhythm
-graph floors L2 denominators at the smallest normal FP16 number (2⁻¹⁴)
+OpenVINO and TensorRT RTX use standard attention operations on the
+four-dimensional vocal tensors and tanh-approximated `Gelu` instead of the
+Microsoft extensions. This lets OpenVINO compile the vocal network as one
+partition and avoids the `FastGelu` plugin TensorRT RTX could not find.
+TensorRT RTX loads the original rhythm graph. On OpenVINO the
+rhythm graph floors L2 denominators at the smallest normal FP16 number (2⁻¹⁴)
 instead of 1e-12. This keeps the reciprocal finite for quiet bands after
 vocal subtraction. It can slightly change the output near silence.
-Unverified packs or rejected conversions go to DirectML rather than compiling
-the high-memory original vocal graph with OpenVINO.
+If one of these vendor providers rejects the rewritten graph, loading fails rather
+than silently switching providers.
 
-On DirectML the largest temporal attention calculations run in four groups
+Backup models still load from disk unchanged. On DirectML,
+the largest temporal attention calculations run in four groups
 of independent bands for vocals or independent heads for rhythm. Each group
 still sees every frame. This reduces temporary storage without shortening
 the audio window or changing overlap. On integrated GPUs this storage
@@ -3433,8 +3516,9 @@ infinities, the first invalid index (zero-based) and the peak and RMS of
 finite values. They don't include the tensor contents.
 
 `gpu-sample` records RAM and commit headroom before and after successful
-GPU inference and roughly every 500 ms during the call. DirectML can also
-report DXGI usage and budget. On unified memory, local usage can be shared
+GPU inference and roughly every 500 ms during the call. DirectML and Windows
+ML can also report DXGI usage and budget for an identified adapter. On
+unified memory, local usage can be shared
 system RAM. Samples can miss brief peaks.
 
 Compare those timings with `frame-gap` entries in `renderer.log`. The job
@@ -3461,11 +3545,9 @@ them, discarding up to a twentieth of a second that was quietly accepted as a
 at the same speed (about 330 ms for a five-minute track), and it was already
 shipped for MP3 export.
 
-The current bundle is LAME 4.0 with mpg123 1.33.7. Its sibling
-`libmpg123-0.dll` is required for both import and export. Decode-cache generation
-4 lazily replaces output from the previous decoder without changing saved
-project or preference fields. The earlier speed observation is not a benchmark
-of this new bundle.
+The standalone LAME 4.1 executable includes mpg123 1.34.1 for decoding.
+It reuses generation 4 of the decode cache from LAME 4.0. The earlier speed
+observation is not a benchmark of this bundle.
 
 Two consequences worth knowing:
 
@@ -3478,7 +3560,7 @@ Two consequences worth knowing:
   still runs, so this can only add coverage. The chosen decoder is recorded in
   the `decodedcache` log line for each file.
 
-Both `lame.exe` and `libmpg123-0.dll` are required at configure time
+The standalone `lame.exe` is required at configure time
 (see *Continuous integration*).
 
 Decoding is validated by reading the result back with `WavAudioFormat` directly
@@ -3583,22 +3665,24 @@ leading `~` for a variable tempo), tag metadata, cover art, the item **type**
 (source / stem / sample / clip) and, for stems and samples, a banner
 naming the source it derives from (**Separated from** for stems, **Saved from**
 for samples, and **Source** for clips / other items), plus which tracks currently
-use the library item — pick **Show information** from the tile's right-click context menu.
-The right-click context menu also includes **Reanalyse file** (source, stem, and
-sample items only), which refreshes the decoded cache, BPM/beat analysis and
-musical key; **Auto-classify** / **Treat as Music** / **Treat as Simple** for the
-simple-vs-music classification override (source, stem, and sample items only — see
-[Confidence and audio type classification](#confidence-and-audio-type-classification));
-**Save as Sample (Music)** and **Save as Sample (Simple)** (clip items only); and
-**Remove**. Removal is gated
-for source items while they're in use by a timeline clip; saved clip
-items can always be removed (every linked timeline clip is silently unlinked
-first and continues playing from the underlying source).
+use the library item. Right-click the tile and choose **Show Information**.
 
-**Clip Editor** — the same dialog opens from four entry surfaces:
+Other commands depend on the item:
 
-- Double-click a **library tile**, or pick **Preview** / **Open in editor** from
-  its **Open** menu: source, stem, and sample items open a **read-only
+- **Edit BPM…** corrects a known source tempo. **Reanalyse File** refreshes
+  the decoded cache, BPM, beats and key for a source, stem or sample.
+  These files also offer [classification controls](#confidence-and-audio-type-classification)
+  and **Update Image…**, **Remove Image** or **Restore Image**.
+- **Separate Stems** works on sources and samples. Saved clips instead
+  offer **Save as Sample (Music)** and **Save as Sample (Simple)**.
+- **Remove** is disabled while a source, stem or sample is in use. Removing
+  a saved clip unlinks its timeline copies. They keep playing from the
+  underlying file.
+
+**Clip Editor** — open it from the Library or timeline:
+
+- Double-click a **library tile**, or right-click and choose **Preview** or
+  **Open in Editor**. Sources, stems and samples open a **read-only
   preview** (select a section there to **Save Selection to Library**), while a
   saved **clip** item opens the editable editor.
 - Double-click a **timeline clip body** (anywhere other than the title strip,
@@ -3693,14 +3777,12 @@ Within the dialog:
   and the narrowed view; switching back from Source carries the most recently
   selected range with you so a wider selection on the source can be tightened
   up at clip-level zoom.
-- **Warp + Pitch inspector** (existing-clip targets only): a right-hand panel
-  exposes draft controls for **Enable Warp**, **Playback tempo** (**Follow
-  project BPM**, **Pin to** a specific
-  BPM, or a free **Stretch %** for material with no source tempo — e.g. spoken
-  word, and **samples**, which are committed free-form audio that expose no
-  source tempo to the warp controls so they offer Stretch only), pitch
-  **Semitones** / **Cents** range sliders, and **Key presets**
-  computed from the source's detected key. The mode (rhythmic / tonal /
+- **Warp + Pitch inspector** (existing clips only): select **Enable Warp**.
+  If the clip has a source BPM, including a **Music** sample with a known
+  tempo, choose **Follow project BPM** or **Pin to** a specific BPM. For
+  clips without a tempo, including **Simple** samples, use **Stretch** as
+  a percentage instead. Adjust pitch with **Semitones** and **Cents** or
+  use **Key presets** based on the detected key. The mode (rhythmic / tonal /
   complex) is shared by warp and pitch and has its own rack module — see below.
   The resulting **Playback BPM** +
   ratio and the current pitched key are shown alongside the controls (the source
@@ -4945,7 +5027,7 @@ The sidebar has eight tabs:
   preference (`scratch.crossfaderCutKey`, values `KeyZ` / `KeyM`) that is never
   sent to the backend; an unrecognised persisted value falls back to `KeyZ`.
 - **Stems** — [model downloads, location and removal](#stem-separation),
-  preloading, forced backup, per-stem cleanup and optional GPU acceleration.
+  forced backup, per-stem cleanup and optional GPU acceleration.
 - **Developer** — diagnostic logging, log folder, DevTools access, MIDI Monitor
   and **Clear Caches…**.
 
@@ -5133,9 +5215,11 @@ Persisted fields:
 - **Show Developer Tools** — enables DevTools shortcuts independently of file
   logging.
 - **Stem-separation settings** — `stems.useGpu` (GPU acceleration, default off),
-  `stems.gpuProvider` (`auto` by default, `directml` or a supported Windows ML
-  execution provider name),
-  `stems.preloadModels` (load installed models in the picker, default on),
+  `stems.gpuProvider` (`directml`, `amd-hip` or the Intel or NVIDIA provider name;
+  `amd-hybrid` migrates to `amd-hip` without changing `useGpu`;
+  `auto`, `WebGpuExecutionProvider`, `AMDGPUExecutionProvider` and
+  `amd-directx` map to `directml` without changing `useGpu`),
+  `stems.gpuPace` (`full` by default, `moderate` or `gentle`),
   `stems.quality` (last preset, initially Balanced),
   `stems.useBackupModel` (force the htdemucs backup for every stem,
   default off), and the per-stem cleanup toggles + strengths (`enhanceVocals` /
@@ -5432,8 +5516,8 @@ multi-selection and empty-track menus show only actions relevant to that target.
 | Double-click on a **clip body** (off the title strip) | Open the **Clip Editor** for that timeline clip. Trim, warp and pitch are held as a draft until **Save**; **Cancel** discards. Save scope follows the linked/unlinked state of the clip — see the [Clip Editor](#clip-editor) section. |
 | Double-click on a **clip title strip** (top of the clip block) | Inline-rename the clip. Enter commits, Escape cancels, clicking outside also commits. The name is shown on the clip and used as the default name when the clip is saved to the library. |
 | Double-click a **library tile name** | Inline-rename the library item (same gesture as the project title). |
-| Double-click a **library tile** (off the name) | **Preview** source / stem / sample items (read-only; select a section to Save Selection to Library), or open the editable **Clip Editor** for a saved **clip** item. Use **Show information** from the right-click menu for the read-only info dialog. |
-| Right-click a **library tile** | Open the library tile context menu with **Show information**, **Rename**, **Reanalyse file** (source, stem, and sample items only), **Auto-classify** / **Treat as Music** / **Treat as Simple** (source, stem, and sample items only), **Update Image…** (source, stem, and sample tiles — pick a new cover image, copied into the project as a per-item override), **Remove Image** / **Restore Image** (source, stem, and sample tiles — hides or restores the tile's cover art without deleting the shared image file), **Save as Sample (Music)** / **Save as Sample (Simple)** (clip items only), and **Remove**. Removal is gated only for sources that are still in use by a timeline clip; saved clip removal silently unlinks dependent clips. |
+| Double-click a **library tile** (off the name) | Preview a source, stem or sample, or edit a saved clip. In preview, select a region and choose **Save Selection to Library** to make an editable clip. |
+| Right-click a **library tile** | Open the [Library menu](#library-panel) to inspect, rename or remove the item. Other commands depend on its type and whether it has a tempo. |
 
 ### Timeline zoom and ruler
 
@@ -5699,13 +5783,28 @@ parent-level visibility gates. Their component code is requested only when the
 corresponding dialog or progress state becomes active, keeping it out of the
 initial renderer module graph.
 
-The timeline canvas is PixiJS. World-space content is built only for the visible
-rows and a horizontal viewport band with overscan, not the whole arrangement.
-Horizontal scrolling and playback auto-follow translate the existing layers
-in O(1) until `horizontalRebuildNeeded()` requests a coalesced rebuild of that
-band. Vertical scrolling rebuilds the visible rows. Content changes, zoom,
-peaks arrival, BPM, project length and header-column resize also request a
-repaint (`useTimelineRepaintWatches.ts`).
+The PixiJS timeline builds a band around the viewport with extra space on both
+axes. Scrolling and playback follow translate the existing layers until
+`scrollRebuildNeeded()` requests a rebuild. Horizontal rebuilds favour the
+direction of travel. Vertical scrolling moves the row dividers with the tracks
+while the ruler stays fixed. A jump past either margin forces an immediate
+rebuild so the next frame has no empty strip.
+
+`useTimelineZoom.ts` applies each Ctrl-wheel or pinch delta to a pending zoom
+and scroll position, preserving the pointer anchor and limits at each step.
+The redraw scheduler commits the result once before rebuilding the scene and
+its hit regions. Keyboard and menu zoom requests first apply any pending input.
+
+`waveformTiles.ts` builds meshes on clip-local column boundaries. Scrolling
+reuses overlapping tiles from the previous band without resampling or
+uploading their buffers. Any content repaint in the same frame takes precedence
+and rebuilds the geometry. Automation lanes draw the points in the band plus
+the adjoining segments. Binary searches retain both sides of equal-time steps;
+the value at the step itself is the last point at that time.
+
+`warpSpinners.ts` rotates the dots of visible pending warp badges without
+rebuilding the tracks. An `IntersectionObserver` pauses each off-screen track
+meter's animation loop. The shared level source and master meter stay active.
 
 `timeline-scene-resources.ts` separates transient layer children from retained
 clip-renderer pools. Rebuilding destroys frame-owned children and graphics
@@ -5757,10 +5856,13 @@ library changes). `drawClip` resolves the parent library item and source BPM onc
 and threads them into `drawClipHeader`, so the per-clip per-redraw cost is two
 O(1) lookups rather than four O(n) array scans.
 
-The playhead Graphics is built once (vertical line + two triangular heads at local x = 0)
-and re-positioned via `.x = viewportX` on every `requestAnimationFrame` tick. The visual
-position mirrors `transport.positionMs` directly (no client-side interpolation), so the audio
-engine's authoritative position is always what the user sees — no jumps on seek + play.
+The animation frame advances the cached playhead and follow scroll once.
+Repainting after a scroll never advances follow. `playheadPresentation.ts`
+spreads confirmed movement over display frames, at most one nominal 60 Hz
+update behind the latest engine position. It never predicts future audio.
+Seeks, loop wraps, dragging, holds and stops reset the display. Playhead hit
+testing and zoom use the displayed line, while edits and playback boundaries
+still use `transport.positionMs`.
 
 Auto-follow during playback uses a smooth catch-up:
 
@@ -5826,12 +5928,11 @@ Silverdaw is Windows-only. Developed in Visual Studio Code.
   and ESLint 10 needs at least 22.13 on the Node 22 line. Use the supported
   Node 24 line rather than treating Node's major version alone as sufficient.
 - **Corepack** activates **pnpm**, pinned by `frontend/package.json`'s
-  `packageManager` field. The Node 24 installer includes Corepack; newer Node
-  majors may not. Ensure it is available before setup; do not install a
-  separate global pnpm or change the project's pin.
+  `packageManager` field. Node 24 includes Corepack, but Node 25 and later
+  do not. If Corepack is missing, setup offers to install it globally via
+  npm. Do not install a separate global pnpm or change the project's pin.
 
-JUCE 8.0.17-security and IXWebSocket are fetched automatically by CMake `FetchContent`; nothing to
-install by hand.
+CMake `FetchContent` fetches JUCE 8.0.18-security and IXWebSocket automatically.
 
 CMake applies guarded Windows source patches from `backend/cmake/` to JUCE's
 buffer-preparation wait, exact-unity resampling and IXWebSocket's writer polling.
@@ -5853,18 +5954,18 @@ Run local native configure, build, CTest and clang-tidy commands through
 ### One-shot setup (recommended)
 
 `scripts/Setup-Dev.ps1` brings a fresh Windows machine to a buildable checkout in a single
-command. It checks for prerequisites, offers to install missing tools via `winget`,
+command. It checks for prerequisites, offers to install missing tools via `winget` or npm,
 activates `pnpm` via `corepack`, runs `pnpm install` in `frontend/`, and configures the
 backend CMake cache in `backend/build/` with the Visual Studio 17 2022 generator and
 `SILVERDAW_BUILD_TESTS=ON` (CMake creates that directory itself — no
 manual `mkdir` is required).
 
-Install Node 24 first: the helper's older Node presence/version check does not
+Install Node 24 first to match CI: the helper's Node version check does not
 enforce all current package-engine requirements. It also fetches the required
-LAME executable and decoder DLL before configuring CMake.
+standalone LAME executable before configuring CMake.
 
 ```powershell
-# Interactive: prompts before each winget install
+# Interactive: prompts before each prerequisite install
 pwsh -NoProfile -File scripts/Setup-Dev.ps1
 
 # Non-interactive: silently install missing prereqs and also build the Debug backend
@@ -5888,8 +5989,13 @@ winget install --id Microsoft.VisualStudio.2022.BuildTools `
 winget install --id Kitware.CMake
 winget install --id Ninja-build.Ninja
 
-# After installing Node 24 LTS, cache the pinned pnpm from inside frontend
-corepack enable
+# After installing Node.js, install Corepack only if missing
+if (-not (Get-Command corepack -ErrorAction SilentlyContinue)) {
+    npm.cmd install --global corepack
+}
+
+# Cache the pinned pnpm from inside frontend
+corepack enable pnpm
 Push-Location frontend
 corepack install
 Pop-Location
@@ -5965,13 +6071,12 @@ Previous releases' test and manual sign-offs are not evidence
 for this build.
 
 `scripts/Build-Release.ps1` is the canonical local packaging path. It expects
-the [prerequisites](#prerequisites), including the LAME runtime pair fetched
+the [prerequisites](#prerequisites), including the LAME executable fetched
 during setup, and the [signing setup](#one-time-signing-setup). It:
 
 1. Configures + builds the JUCE backend (`SilverdawBackend.exe`) in **Release**.
-2. Runs a **bundling guard** that fails early if any runtime binary the backend
-   drops next to `SilverdawBackend.exe` is missing from the `extraResources`
-   allowlist in `electron-builder.yml`.
+2. Runs a **bundling guard** that checks backend runtime binaries and Windows ML
+   notices against the `extraResources` allowlist in `electron-builder.yml`.
 3. Runs a **version guard** that fails if `frontend/package.json`, the
    `project()` version in `backend/CMakeLists.txt`, and the version the built
    `SilverdawBackend.exe` actually reports are not all identical.
@@ -5982,6 +6087,11 @@ during setup, and the [signing setup](#one-time-signing-setup). It:
 6. Packages those files into the portable ZIP and Inno Setup installer.
    Setup and its uninstaller use the same signer. The script checks the final
    installer signature before moving either direct download into `dist/`.
+
+The interactive installer presents Microsoft's terms for the bundled Windows
+ML runtime separately from Silverdaw's AGPL licence. Before distribution,
+check the [Windows ML runtime terms](../THIRD_PARTY_LICENSES.md),
+including section 3's distributor and end-user requirements, for each channel.
 
 Close any app instance running from `dist/win-unpacked/` before packaging.
 The script reports its process IDs and stops the build if that output is in
@@ -6141,7 +6251,8 @@ repository root for PowerShell scripts.
   codebase — exclude it and write down why in the config header. Every
   exclusion is a style disagreement, a micro-optimisation, or a check that was
   audited site by site and found not to apply; each records that reasoning.
-  Keep `backend/.clangd` (the IDE-time list) in sync when changing them.
+  clangd reads the same `backend/.clang-tidy` file and runs only checks
+  known to be fast in the editor.
   Run it with:
 
   ```powershell
@@ -6382,17 +6493,17 @@ reuse a tree configured by a different generator).
 
 Six details are worth knowing before changing it:
 
-- **The LAME runtime files are not in the repository.** Both C++ jobs run
+- **The LAME executable is not in the repository.** Both C++ jobs run
   `.github/actions/setup-lame` after checkout. They share a ZIP cache keyed
   by `scripts/Fetch-Lame.ps1`, which contains the SHA-256 pin. Each runner
   verifies the archive before extraction and checks the staged runtime.
   On a cache miss, a successful download is cached immediately. If a runner
   cannot reach RareWares after retries, it checks once more for the other
   job's cached download. A checksum mismatch fails immediately.
-  The script installs the hash-pinned LAME 4.0 bundle,
-  including `libmpg123-0.dll`; CMake requires and copies both files beside the
-  backend and test executable. The native MP3 regressions exercise the real
-  encoder and decoder, not a JUCE fallback.
+  The script installs standalone LAME 4.1 from the hash-pinned archive.
+  CMake copies it beside the backend and test executables.
+  The native MP3 regressions exercise the real encoder and decoder, not a
+  JUCE fallback.
 - **Two build trees, two generators.** The test job uses the multi-config
   Visual Studio generator; clang-tidy needs `compile_commands.json`, which only
   Ninja emits, so it configures `backend/build-release` separately and through

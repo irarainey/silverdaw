@@ -83,14 +83,14 @@ double softGate(double ratio, double floorGain) noexcept
 // untouched beyond the high-pass already applied) when the stem is silent or the
 // predicted change is inaudible.
 bool applySpectralCleanup(juce::AudioBuffer<float>& buffer, double sampleRate,
-                          const StrengthParams& params, const std::function<void(double)>& checkpoint)
+                          const StrengthParams& params, bool fast, const std::function<void(double)>& checkpoint)
 {
     const int numCh = buffer.getNumChannels();
     const int numSamples = buffer.getNumSamples();
 
     const int order = sampleRate <= 48000.0 ? 11 : 12; // 2048 @ <=48k, else 4096
     const int fftSize = 1 << order;
-    const int hop = fftSize / 4; // 75% overlap
+    const int hop = fftSize / (fast ? 2 : 4);
     const int numBins = fftSize / 2 + 1;
     if (numSamples < fftSize) return false; // too short for a single frame
 
@@ -425,7 +425,7 @@ void OtherEnhancer::process(juce::AudioBuffer<float>& buffer, double sampleRate,
         return;
 
     applyHighPass(buffer, sampleRate, params.highPassHz, beforeSpectral);
-    applySpectralCleanup(buffer, sampleRate, params, checkpoint);
+    applySpectralCleanup(buffer, sampleRate, params, options.fast, checkpoint);
     const enhancer_dsp::Checkpoint afterSpectral = [&]
     {
         if (checkpoint)

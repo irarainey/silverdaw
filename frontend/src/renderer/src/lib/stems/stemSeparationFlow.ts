@@ -1,7 +1,7 @@
 // Pick stems first so the download prompt covers only missing models this run needs.
 // Once dispatched, the running job's progress lives in `stemSeparationState`.
 
-import { ref, readonly, type Ref } from 'vue'
+import { ref, readonly, watch, type Ref } from 'vue'
 import { send as sendBridge } from '@/lib/bridgeService'
 import {
   beginStemSeparation,
@@ -20,8 +20,9 @@ import {
   startDownloadRun,
   type DownloadRunHandle
 } from '@/lib/stems/stemModelDownloadRunner'
-import { MODEL_SOURCES, type StemModelKind, type StemModelSource } from '@/lib/stems/stemModelSources'
+import { MODEL_SOURCES, replacementDownload, type StemModelKind, type StemModelSource } from '@/lib/stems/stemModelSources'
 import { resolveStemRuntime, startStemPreload } from '@/lib/stems/stemModelPreload'
+import { restoreStemProvider, preparationMessage, stemModelsReady } from '@/lib/stems/stemProviderStatus'
 import { useProjectStore } from '@/stores/projectStore'
 import { useLibraryStore, libraryItemDisplayName } from '@/stores/libraryStore'
 import { useNotificationsStore } from '@/stores/notificationsStore'
@@ -76,6 +77,7 @@ export async function loadStemQualityPreference(): Promise<void> {
   try {
     const prefs = await window.silverdaw.getStemPrefs()
     preferredQuality = prefs.quality
+    restoreStemProvider(prefs, () => sendBridge('STEM_PROVIDER_QUERY'))
   } catch (err) {
     log.warn(
       'stems',
@@ -142,8 +144,21 @@ function openPicker(target: StemSeparationTarget): void {
     dereverbStrength: 'medium'
   }
   logSelection('open')
-  preload = startStemPreload(selection.value.jobId)
+  updatePickerPreload()
 }
+
+function updatePickerPreload(): void {
+  const picker = selection.value
+  if (!picker || !stemModelsReady.value) return
+  preload ??= startStemPreload(picker.jobId)
+  preload.select(ALL_STEMS.filter(stem => picker.selected[stem]))
+}
+
+watch(stemModelsReady, ready => {
+  if (!selection.value) return
+  if (ready) updatePickerPreload()
+  else releasePickerPreload()
+})
 
 function logSelection(action: string): void {
   const picker = selection.value
@@ -222,6 +237,7 @@ export function toggleStemSelection(stem: StemName): void {
     selected: { ...selection.value.selected, [stem]: !selection.value.selected[stem] }
   }
   logSelection('toggle')
+  updatePickerPreload()
 }
 
 /** Set the quality preset in the picker and persist it as the new default so the
@@ -257,9 +273,9 @@ export function cancelStemSelection(): void {
 
 /** Start: collect the ticked stems and proceed to the model gate. No-op when
  *  nothing is ticked (the dialog disables Start in that case too). */
-export async function confirmStemSelection(): Promise<void> {
+export async function confirmStemSelection(upgradeRhythm = false): Promise<void> {
   const current = selection.value
-  if (!current) return
+  if (!current || !stemModelsReady.value) return
   const stems = ALL_STEMS.filter((s) => current.selected[s])
   if (stems.length === 0) return
   const quality = current.quality
@@ -274,28 +290,29 @@ export async function confirmStemSelection(): Promise<void> {
   const started = performance.now()
   const action = `model-check job=${jobId} requested=${stems.length}`
   log.info('stem-perf', `${action} outcome=start`)
-  resolvingGate.value = gate
+  activePreparation = gate
+  beginStemSeparation(jobId, current.target, stems, started)
   try {
     // Use the same backup preference for the download decision and the eventual job.
-    const prefs = await (pending?.confirm() ?? window.silverdaw.getStemPrefs())
-    if (resolvingGate.value !== gate) return
+    const handoff = pending?.confirm()
+    const prefs = await (handoff?.prefs ?? window.silverdaw.getStemPrefs())
+    if (activePreparation !== gate) return
     const request = { jobId, target: current.target, stems, quality, dereverb, prefs }
-    const missing = await resolveMissingModels(request)
-    if (resolvingGate.value !== gate) return
+    const missing = await resolveModelDownloads(request, upgradeRhythm)
+    if (activePreparation !== gate) return
     log.info('stem-perf', `${action} missing=${missing.length} durationMs=${(performance.now() - started).toFixed(1)}`)
-    if (missing.length) showDownloadFlow(request, missing)
-    else {
-      // Preparation owns cancellation once the model check has finished.
-      resolvingGate.value = null
-      await dispatchSeparation(request)
-    }
+    if (missing.length) {
+      clearStemSeparationState('download-required')
+      showDownloadFlow(request, missing)
+    } else await dispatchSeparation(request, gate, handoff?.resolving)
   } catch (err) {
-    if (resolvingGate.value !== gate) return
+    if (activePreparation !== gate) return
+    clearStemSeparationState('model-check-failed')
     showStemSeparationFailure('Could not check the stem-separation models. Try again.')
     log.error('stem-perf', `${action} outcome=failed durationMs=${(performance.now() - started).toFixed(1)} error=${String(err)}`)
   } finally {
     if (preload === pending) releasePickerPreload()
-    if (resolvingGate.value === gate) resolvingGate.value = null
+    if (activePreparation === gate) activePreparation = null
   }
 }
 
@@ -324,18 +341,16 @@ export interface StemModelFlowState {
 
 const flow: Ref<StemModelFlowState | null> = ref(null)
 let flowNext: SeparationRequest | null = null
-const resolvingGate = ref<symbol | null>(null)
 
 /** Include the gap between dismissing the picker and resolving the model check. */
 export function isStemFlowBusy(): boolean {
-  return selection.value !== null || resolvingGate.value !== null || flow.value !== null ||
+  return selection.value !== null || flow.value !== null ||
     snapshotStemSeparationState() !== null || stemSeparationFailure.value !== null
 }
 
 /** A replacement snapshot invalidates every continuation from the previous project. */
 export function resetStemFlowForProject(): void {
   dismissStemSeparationFailure()
-  resolvingGate.value = null
   cancelStemSelection()
   cancelModelFlow()
   const active = snapshotStemSeparationState()
@@ -377,16 +392,29 @@ let pendingSources: ReadonlyArray<{
   readonly presentBytes: number
 }> = []
 
-/** Required models for the given selection that are not yet installed, paired
- *  with their current on-disk state (for the combined size / progress display). */
-async function resolveMissingModels(
-  request: SeparationRequest
+/** Check for the upgrade before the first selection, using the same preferences as Start. */
+export async function checkRhythmUpgrade(): Promise<StemModelState | undefined> {
+  try {
+    const prefs = await preload?.prefs
+    if (!prefs || prefs.useBackupModel) return
+    const state = await MODEL_SOURCES.rhythmPack.getState()
+    if (state.installed && state.upgradeBytes) return state
+  } catch (err) {
+    log.warn('stems', `Could not check for a smaller rhythm model: ${String(err)}`)
+  }
+}
+
+async function resolveModelDownloads(
+  request: SeparationRequest,
+  upgradeRhythm: boolean
 ): Promise<Array<{ src: StemModelSource; state: StemModelState }>> {
   const kinds = requiredModelKinds(request.stems, request.prefs.useBackupModel)
   const states = await Promise.all(
     kinds.map(async (kind) => {
       const src = MODEL_SOURCES[kind]
-      return { src, state: await src.getState() }
+      const state = await src.getState()
+      const replacement = kind === 'rhythmPack' && upgradeRhythm ? replacementDownload(state) : undefined
+      return { src, state: replacement ?? state }
     })
   )
   return states.filter(({ state }) => !state.installed)
@@ -461,15 +489,18 @@ export async function confirmModelDownload(): Promise<void> {
   if (activeRunId !== runToken) return
 
   activeRunHandle = null
-  activeRunId = null
-
-  if (result.outcome === 'cancelled' || !flow.value) return
+  if (result.outcome === 'cancelled' || !flow.value) {
+    activeRunId = null
+    return
+  }
 
   if (result.outcome === 'error') {
+    activeRunId = null
     flow.value = { ...flow.value, phase: 'error', error: result.error }
     return
   }
 
+  activeRunId = null
   flow.value = null
   flowNext = null
   pendingSources = []
@@ -494,30 +525,40 @@ export function cancelModelFlow(): void {
   flow.value = null
 }
 
-async function dispatchSeparation(request: SeparationRequest): Promise<void> {
+async function dispatchSeparation(
+  request: SeparationRequest,
+  gate?: symbol,
+  resolving?: ReturnType<typeof resolveStemRuntime>
+): Promise<void> {
   const { jobId, target, stems, prefs, quality, dereverb } = request
+  if (!stemModelsReady.value) {
+    if (gate) clearStemSeparationState('preparation-unavailable')
+    showStemSeparationFailure(preparationMessage.value)
+    return
+  }
   // Reject a duplicate before it reaches the single-slot backend. The check-and-set is
   // synchronous (no await between), so a second concurrent call is blocked; `state`
   // covers the window after the job is registered.
-  if (activePreparation !== null || snapshotStemSeparationState() !== null) {
+  if (!gate && (activePreparation !== null || snapshotStemSeparationState() !== null)) {
     log.warn('stems', 'ignored duplicate stem separation (one is already in progress)')
     return
   }
-  const preparation = Symbol('stem-preparation')
+  const preparation = gate ?? Symbol('stem-preparation')
   activePreparation = preparation
   const preparationStarted = performance.now()
   registerStemJob(jobId, target, stems)
-  beginStemSeparation(jobId, target, stems)
+  if (!gate) beginStemSeparation(jobId, target, stems)
   try {
     const [modelDir, runtime] = await Promise.all([
       window.silverdaw.getStemModelDir(),
-      resolveStemRuntime(prefs)
+      resolving ?? resolveStemRuntime(prefs)
     ])
     const { useGpu } = runtime
     if (activePreparation !== preparation || snapshotStemSeparationState()?.jobId !== jobId) {
       log.info('stems', `skipped dispatch for abandoned preparation jobId=${jobId}`)
       return
     }
+    if (!stemModelsReady.value) throw new Error(preparationMessage.value)
     const clip = target.clipId ? useProjectStore().clips[target.clipId] : undefined
     if (clip && clip.libraryItemId === target.sourceItemId) Object.assign(target, stemClipTiming(clip))
     if (

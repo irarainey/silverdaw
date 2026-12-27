@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import StemProviderBadge from '@/components/StemProviderBadge.vue'
 import { formatModelSize, MODEL_LABELS } from '@/lib/stems/stemModelSources'
 import {
   useStemModelFlow,
@@ -48,12 +49,15 @@ function onCancel(): void {
         class="dialog-card w-[min(460px,90vw)]"
       >
         <div class="dialog-header">
-          <h1
-            id="stem-model-title"
-            class="dialog-title"
-          >
-            Stem Separation Models
-          </h1>
+          <div class="flex items-center justify-between gap-2">
+            <h1
+              id="stem-model-title"
+              class="dialog-title"
+            >
+              Stem Separation Models
+            </h1>
+            <StemProviderBadge />
+          </div>
         </div>
 
         <div class="dialog-body flex flex-col gap-3">
@@ -76,7 +80,7 @@ function onCancel(): void {
 
           <template v-else-if="phase === 'downloading'">
             <div class="flex items-baseline justify-between gap-3">
-              <span class="text-zinc-300">Downloading models…</span>
+              <span class="progress-stage">Downloading models…</span>
               <span class="font-mono text-xs tabular-nums text-zinc-400">{{ percent }}%</span>
             </div>
             <div

@@ -185,6 +185,9 @@ Pass1Result runPass1(const MixdownSnapshot& snapshot,
                     juce::String("Cannot init output resampler: ") + finalResampler.error());
 
     const auto window = options.exactOutputWindow();
+    const int64_t fadeFrames = options.fadeOutSeconds
+        ? juce::jlimit<int64_t>(1, window->getLength(), std::llround(*options.fadeOutSeconds * options.outputSampleRate))
+        : 0;
     const int64_t alignmentFrames = busGraph.getLatencyCompensationSamples();
     const double projectFramesPerMs = snapshot.projectSampleRate / 1000.0;
     int64_t lastInsertFrame = 0;
@@ -253,11 +256,11 @@ Pass1Result runPass1(const MixdownSnapshot& snapshot,
         totalProjectFrames = alignmentFrames + static_cast<int64_t>(std::ceil(
             static_cast<double>(window->getEnd()) * snapshot.projectSampleRate / options.outputSampleRate));
     const int64_t minRenderFrames = totalProjectFrames - sharedFxMaxTailFrames;
-    // Render from frame 0 so clip positions and FX tails advance correctly, but only
-    // push frames at/after the start offset into the output (earlier audio discarded).
+    // An exact range skips the head after resampling, never twice.
+    const double skipProjectMs = options.outputFrameRange ? 0.0 : options.startMs;
     const int64_t startFrames = juce::jlimit<int64_t>(
         0, juce::jmax<int64_t>(0, totalProjectFrames),
-        static_cast<int64_t>(std::round(options.startMs * projectFramesPerMs)) + alignmentFrames);
+        static_cast<int64_t>(std::round(skipProjectMs * projectFramesPerMs)) + alignmentFrames);
     int64_t projectFramesRendered = 0;
     int64_t outputFramesWritten = 0;
     int64_t skipOutputFrames = window ? window->getStart() : 0;
@@ -307,12 +310,22 @@ Pass1Result runPass1(const MixdownSnapshot& snapshot,
             writerError = "Resampler produced an oversized output block.";
             return false;
         }
-        // Loudness normalization uses a measured pass before final gain, limiting, dither, and
-        // encode.
         for (int i = 0; i < frames; ++i)
         {
             writeL[static_cast<size_t>(i)] = interleaved[static_cast<size_t>(i) * 2 + 0];
             writeR[static_cast<size_t>(i)] = interleaved[static_cast<size_t>(i) * 2 + 1];
+        }
+        if (fadeFrames > 0)
+        {
+            const auto remaining = window->getLength() - outputFramesWritten;
+            const auto first = std::max<int64_t>(0, remaining - fadeFrames);
+            const auto span = static_cast<double>(std::max<int64_t>(1, fadeFrames - 1));
+            for (auto i = first; i < frames; ++i)
+            {
+                const auto gain = static_cast<float>(static_cast<double>(remaining - i - 1) / span);
+                writeL[static_cast<size_t>(i)] *= gain;
+                writeR[static_cast<size_t>(i)] *= gain;
+            }
         }
         if (analyzer)
         {

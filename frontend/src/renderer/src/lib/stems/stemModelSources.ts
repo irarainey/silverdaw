@@ -23,6 +23,12 @@ export function formatModelSize(bytes: number): string {
   return `${(mb / 1024).toFixed(2)} GB`
 }
 
+export function replacementDownload(state: StemModelState): StemModelState | undefined {
+  if (!state.installed || !state.upgradeBytes) return
+  // The original graph contributes no bytes to its replacement.
+  return { ...state, installed: false, totalBytes: state.upgradeBytes, presentBytes: 0 }
+}
+
 export interface StemModelSource {
   readonly kind: StemModelKind
   getState(): Promise<StemModelState>

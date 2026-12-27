@@ -31,7 +31,7 @@
   },
   "dependencies": {
     "@vue/devtools-api": "^8.2.1",
-    "music-metadata": "^11.16.1",
+    "music-metadata": "^13.6.4",
     "pinia": "^4.1.0",
     "pixi.js": "^8.22.0",
     "vue": "^3.5.44",
@@ -46,7 +46,7 @@
     "@typescript-eslint/parser": "^8.66.0",
     "@vitejs/plugin-vue": "^6.0.8",
     "@vitest/coverage-v8": "^5.1.0",
-    "electron": "^45.2.2",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "eslint": "^10.14.0",

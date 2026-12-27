@@ -57,7 +57,7 @@ export interface StemSeparationActiveState {
   detail?: string
   provider?: 'cpu' | 'gpu'
   gpuProvider?: StemProgressPayload['gpuProvider']
-  providerNotice?: 'initial' | 'gpu-retry' | 'cpu-fallback'
+  providerNotice?: 'initial' | 'gpu-retry' | 'gpu-switch' | 'cpu-fallback'
   chunks?: StemProgressPayload['chunks']
   vocalCleanupPercent?: StemProgressPayload['vocalCleanupPercent']
   status: Partial<Record<StemName, StemStatus>>
@@ -118,15 +118,16 @@ export function useStemSeparationState(): Readonly<Ref<StemSeparationActiveState
 export function beginStemSeparation(
   jobId: string,
   target: StemSeparationTarget,
-  stems: readonly StemName[]
+  stems: readonly StemName[],
+  startedAt = performance.now()
 ): void {
   dismissStemSeparationFailure()
-  state.value = { jobId, startedAt: performance.now(), target, stems: [...stems], percent: 0, stage: 'prepare', status: {} }
+  state.value = { jobId, startedAt, target, stems: [...stems], percent: 0, stage: 'prepare', detail: 'check-models', status: {} }
   logStemAction(state.value, 'prepare')
 }
 
 export function isStemProgressFor(stem: StemName, detail?: string): boolean {
-  return detail === stem || (detail === 'drums+bass' && (stem === 'drums' || stem === 'bass'))
+  return detail === stem || ((detail === 'drums+bass' || detail === 'vocal-removal') && (stem === 'drums' || stem === 'bass'))
 }
 
 /**
@@ -144,9 +145,13 @@ export function applyStemProgress(payload: StemProgressPayload): void {
     providerNotice = payload.stage === 'prepare' ? 'initial' : 'cpu-fallback'
   } else if (payload.detail === 'gpu-retry') {
     provider = 'gpu'
-    providerNotice = 'gpu-retry'
+    if (providerNotice !== 'gpu-switch') providerNotice = 'gpu-retry'
   } else if (providerNotice === 'gpu-retry' && payload.chunks?.completed !== active.chunks?.completed) {
     providerNotice = undefined
+  }
+  const gpuProvider = provider === 'gpu' ? payload.gpuProvider ?? active.gpuProvider : undefined
+  if (active.gpuProvider && gpuProvider && active.gpuProvider !== gpuProvider) {
+    providerNotice = 'gpu-switch'
   }
   const status: StemSeparationActiveState['status'] = payload.stage === 'prepare' ? {} : { ...active.status }
   for (const stem of active.stems) {
@@ -167,14 +172,15 @@ export function applyStemProgress(payload: StemProgressPayload): void {
     ...active,
     status,
     provider,
-    gpuProvider: provider === 'gpu' ? payload.gpuProvider ?? active.gpuProvider : undefined,
+    gpuProvider,
     providerNotice,
-    chunks: payload.chunks,
+    chunks: payload.chunks ?? active.chunks,
     vocalCleanupPercent: payload.vocalCleanupPercent,
     percent: Math.max(active.percent, payload.percent),
     stage: payload.stage,
     detail: payload.detail
   }
+  if (!active.chunks?.completed && payload.chunks?.completed) logStemAction(state.value, 'first-chunk')
   if (active.stage !== payload.stage || active.detail !== payload.detail ||
       active.chunks?.completed !== payload.chunks?.completed) {
     logStemAction(state.value, `progress detail=${payload.detail || '-'}`)
@@ -184,6 +190,10 @@ export function applyStemProgress(payload: StemProgressPayload): void {
 export function setStemImportStatus(jobId: string, stem: StemName, status: StemImportStatus): void {
   const active = state.value
   if (active?.jobId === jobId && !active.cancelling && active.stems.includes(stem)) {
+    const usable = active.target.clipId ? 'placed' : 'library'
+    if (status === usable && !Object.values(active.status).includes(usable)) {
+      logStemAction(active, `first-usable stem=${stem}`)
+    }
     active.status[stem] = status
   }
 }

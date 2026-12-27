@@ -1,6 +1,6 @@
 # Project Context — Silverdaw
 
-_Last reviewed: 2026-12-24 · Owner: @irarainey_
+_Last reviewed: 2026-12-27 · Owner: @irarainey_
 
 The small, always-on source of truth. Read this first. It is mostly an index —
 inline only what is `CRITICAL`; open the linked documents only when a task
@@ -16,108 +16,14 @@ WebSocket.
 
 ## Current state
 
-**Latest version: [2.0.0](docs/development-plan.md#release-acceptance-200)**
-(not yet released). The [Files tab](docs/developer-guide.md#file-browser-files-tab)
-can analyse files and folders before import, reuse results across projects and
-combine BPM, key and text filters.
-[Clear Caches…](docs/developer-guide.md#clear-application-caches) in Developer
-preferences removes the Files index, saved analysis and unused temporary
-stems, tags and covers when safe. Version 2.0.0 also adds a
-[Light theme](docs/developer-guide.md#preferences) alongside the default Dark
-theme. [Stem separation](docs/developer-guide.md#stem-separation) gains
-individual model removal and improvements to downloads, GPU processing and
-progress reporting.
+Silverdaw is **publicly released** through the Microsoft Store and direct
+[downloads](INSTALL.md). **[2.0.0](docs/development-plan.md#release-acceptance-200)
+is in development**, not yet released. See the [changelog](CHANGELOG.md) for
+changes by version and the [developer guide](docs/developer-guide.md) for
+current behaviour.
 
-Core arrangement, mixing, analysis, stem separation, supported MIDI deck
-control, Scratch Editor, and out-of-process engine recovery are all shipped, as
-are the **1.4.x** additions — multiple automation parameter lanes per track,
-timeline range selection with one-shot or looped playback, importing stems and
-samples from another project, range-auditioning polish, and the Playwright
-end-to-end test tier. **1.5.0** added a selectable timeline snap grid,
-exact-position markers, Clear All Markers, smooth playhead-follow scrolling,
-`Enter` to accept a dialog, restyled dropdowns, an immediate timeline paint on
-project open, and a set of beat-grid, marker, MIDI-jog, audio-driver and
-loop-playback fixes. **1.5.1** was a patch covering undo and clip-split
-correctness and performance. **1.5.3** was a patch fixing warped clips: a
-stretched clip now plays and exports for its full stretched
-length, and saved music samples auto-warp to the project tempo on drop and offer
-Follow project BPM / Pin in the warp controls. It also settles what a one-shot
-is: a simple sample cannot hold a BPM at all, and no surface draws a beat grid
-over one, and it makes a clip's original BPM a single fact resolved the same way
-in both processes (ADR 0024), so a clip can no longer be drawn stretched while
-playing back dry. A clip cut to a number of bars now stays that number of bars
-however its tempo is later re-detected, and changing the project tempo keeps the
-arrangement's musical shape — clips, their warps, an active timeline selection,
-the markers and the playhead all move with it; a reanalysis likewise brings the
-clips already using that source onto its new tempo. It also detects an audio
-output device that has silently stopped delivering audio and restarts it, rather
-than leaving the transport showing playback with a playhead that never moves.
-**1.6.0** added a user-scoped **file browser** (the library panel's Files tab)
-for browsing folders of audio on disk, auditioning a file before importing it,
-and importing it — see `docs/development-plan.md` §1.6.0.
-**1.6.1** settled the project tempo box — a tempo applies once the edit settles
-rather than on every spinner tick, typing a tempo commits, and entering the box
-selects what is there — and tidied the file browser, where the now-playing bar
-clears when the audition stops and a whole row is the click target.
-**1.7.0** let a track carry the user's own
-**VST3 effect plugins** as per-track inserts from a new Plugins tab: scanned out
-of process so a plugin that fails to load cannot take the app down, saved with
-the project and held in place when one is not installed, and rendered on export
-exactly as the arrangement plays, with delay compensation and tempo/playhead
-sync keeping them in time — see `docs/development-plan.md` §1.7.0. It also
-dragged a file from the Files tab straight onto a track, and reopened the lower
-panel on the tab it was left on.
-Release **1.7.1** fixed clip timing arithmetic: a trimmed
-edge no longer slides the audio inside the clip, the waveform is drawn from the
-clip's exact position in the source so identical windows render identically, and
-a clip's beat-grid phase became a per-clip fact, so correcting one clip's markers
-moves the audio inside that clip alone and leaves both its position and its
-siblings' markers where they were — see `docs/development-plan.md` §1.7.1.
-The **1.8.0** release closed the gap between changing a tempo and
-correcting one: **Edit BPM** — reached from a library item's context menu, the
-Edit button on its information dialog, or the beat grid in the Clip Editor
-opened on a timeline clip — rewrites the source tempo alone in one undoable step,
-respacing that file's beat markers without moving a single clip, marker or
-automation point, and reports what it re-warped and what it left alone. The
-project tempo is never touched: it is the user's number, set in the transport
-(ADR 0027, `docs/development-plan.md` §1.8.0). Detection itself also got more
-accurate, so the correction is needed less often: the audio is conditioned to
-emphasise percussive content before beat tracking, a disputed tempo is settled
-by an independent second engine, and the grid is fitted to onset starts rather
-than to onset-function peaks, which had been leaving markers a few milliseconds
-late on bass-heavy material (ADR 0028). Underneath both, MP3 is now decoded by
-the bundled LAME rather than JUCE's own reader, which mis-parsed some files
-badly enough that they could not be played or analysed at all.
-Release **1.9.0** added **Record Audio**, which captures live input
-against the running arrangement and commits the take as an ordinary library item
-or clip — never onto a track as it records, so the clip-first, non-destructive
-model is untouched. A take is kept as **Music**, carrying the project tempo as a
-known BPM, or **Simple** with no grid at all (ADR 0030,
-`docs/development-plan.md` §1.9.0). It also reworked **pitch-shift quality**:
-Rubber Band's transient and pitch options are now derived from the shift itself
-rather than from the warp mode alone, which changes how an already-released
-project that uses pitch shift sounds (ADR 0031).
-**1.14.0** added a selected clip count and fixed project saving, waveform
-rendering, effects, automation and export issues.
-**1.13.0** added finer timeline zoom and an optional elapsed-time ruler.
-**1.12.1** fixed clip and scratch point editing, scratch playback and Audio Sample Report scrolling.
-**1.12.0** added the offline [Audio Sample Report](docs/developer-guide.md#audio-sample-report)
-and let track automation points share a time without losing independent selection.
-**1.11.0** added aligned individual track exports and selected-range export for
-both tracks and mixdowns.
-**1.10.1** was a GPU/stem-separation and diagnostic-log reliability patch;
-its checks belong to the [1.10.1 record](docs/development-plan.md#release-acceptance-1101).
-Release **1.10.0** completed dependency migrations and measured
-opening, waveform-memory, viewport-resource, Save As snapshot and focused backend
-processing improvements. The stress-memory follow-up did not
-consistently reproduce the initial increase; it is not proof of no regression.
-Optimisation scope remains frozen; further work requires concrete regressions,
-not speculative profiling. Measurements and retained limitations are in
-`frontend/performance/README.md`.
-Per-release detail lives in `CHANGELOG.md`.
-Silverdaw is **publicly released** — installable from the
-**Microsoft Store** (auto-updating), so existing installs, saved preferences,
-and saved projects must keep working across every update (see ADR 0019).
+The [performance review](frontend/performance/README.md) is closed. Further
+optimisation needs a concrete regression, not speculative profiling.
 
 ## Goals and non-goals
 

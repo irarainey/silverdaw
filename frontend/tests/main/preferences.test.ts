@@ -126,19 +126,39 @@ describe('sanitiseUiPrefs', () => {
 describe('sanitiseStemPrefs', () => {
   const stemBase = buildDefaultPrefs().stems
 
-  it('defaults older GPU preferences to automatic and preserves a valid provider on partial updates', () => {
-    expect(sanitiseStemPrefs({ useGpu: true }, stemBase).gpuProvider).toBe('auto')
+  it.each(['auto', 'WebGpuExecutionProvider', 'AMDGPUExecutionProvider', 'amd-directx'])(
+    'migrates %s without enabling acceleration for CPU users', gpuProvider => {
+      const base = sanitiseStemPrefs({ gpuProvider: 'OpenVINOExecutionProvider' }, stemBase)
+      for (const useGpu of [false, true]) {
+        expect(sanitiseStemPrefs({ useGpu, gpuProvider }, base)).toMatchObject({ useGpu, gpuProvider: 'directml' })
+      }
+    }
+  )
+
+  it.each([false, true])('migrates AMD Hybrid to HIP with useGpu=%s', useGpu => {
+    const migrated = sanitiseStemPrefs({ useGpu, gpuProvider: 'amd-hybrid' }, stemBase)
+    expect(migrated).toMatchObject({ useGpu, gpuProvider: 'amd-hip' })
+    expect(sanitiseStemPrefs(migrated, stemBase)).toEqual(migrated)
+  })
+
+  it('defaults older GPU preferences to DirectML and preserves a valid provider on partial updates', () => {
+    expect(sanitiseStemPrefs({ useGpu: true }, stemBase).gpuProvider).toBe('directml')
     const selected = sanitiseStemPrefs({ gpuProvider: 'OpenVINOExecutionProvider' }, stemBase)
     expect(sanitiseStemPrefs({ quality: 'fast' }, selected).gpuProvider).toBe('OpenVINOExecutionProvider')
     expect(sanitiseStemPrefs({ gpuProvider: 'unknown' }, selected).gpuProvider).toBe('OpenVINOExecutionProvider')
     expect(sanitiseStemPrefs({ gpuProvider: 'directml' }, selected).gpuProvider).toBe('directml')
   })
 
-  it('enables preloading for older preferences and preserves an explicit opt-out', () => {
-    expect(sanitiseStemPrefs({ useGpu: true }, stemBase).preloadModels).toBe(true)
-    const disabled = sanitiseStemPrefs({ preloadModels: false }, stemBase)
-    expect(sanitiseStemPrefs({ quality: 'fast' }, disabled).preloadModels).toBe(false)
-    expect(sanitiseStemPrefs({ preloadModels: 'yes' }, disabled).preloadModels).toBe(false)
+  it('defaults old preferences to full pace and rejects unsupported values without losing the setting', () => {
+    expect(sanitiseStemPrefs({ useGpu: true }, stemBase).gpuPace).toBe('full')
+    const gentle = sanitiseStemPrefs({ gpuPace: 'gentle' }, stemBase)
+    expect(sanitiseStemPrefs({ gpuPace: 0 }, gentle).gpuPace).toBe('gentle')
+    expect(sanitiseStemPrefs({ quality: 'fast' }, gentle).gpuPace).toBe('gentle')
+  })
+
+  it('ignores the retired preload switch without resetting other stem settings', () => {
+    expect(sanitiseStemPrefs({ preloadModels: false, quality: 'fast' }, stemBase))
+      .toEqual({ ...stemBase, quality: 'fast' })
   })
 
   it('keeps the base for a non-object partial', () => {

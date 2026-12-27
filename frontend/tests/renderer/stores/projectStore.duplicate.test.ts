@@ -52,6 +52,42 @@ describe('projectStore — duplicateClip carries clip settings', () => {
     sendMock.mockClear()
   })
 
+  it.each([
+    ['brake', 'CLIP_SET_BRAKE', 'backspin'],
+    ['backspin', 'CLIP_SET_BACKSPIN', 'brake']
+  ] as const)('preserves %s on repeated locked, warped duplicates', (effect, command, other) => {
+    const project = useProjectStore()
+    seedTrack(project)
+    project.clips = {
+      c1: makeClip({ [effect]: true, locked: true, warpEnabled: true, tempoRatio: 2, effectiveDurationMs: 500 })
+    }
+    for (const startMs of [500, 1000]) {
+      sendMock.mockClear()
+      const id = project.duplicateClip('c1')!
+      const copy = project.clips[id]!
+      expect(copy).toMatchObject({ [effect]: true, locked: true, startMs })
+      expect(copy[other]).toBeUndefined()
+      expect(project.clips.c1![effect]).toBe(true)
+      const calls = sendMock.mock.calls
+      expect(calls[0]?.[0]).toBe('EDIT_GROUP_BEGIN')
+      expect(calls.at(-1)?.[0]).toBe('EDIT_GROUP_END')
+      expect(calls.filter(([type]) => type === 'CLIP_SET_BRAKE' || type === 'CLIP_SET_BACKSPIN'))
+        .toEqual([[command, { clipId: id, on: true }]])
+      const commands = calls.map(([type]) => type)
+      expect(commands.indexOf(command)).toBeGreaterThan(commands.indexOf('CLIP_ADD'))
+      expect(commands.indexOf(command)).toBeLessThan(commands.indexOf('CLIP_SET_LOCKED'))
+    }
+  })
+
+  it.each([true, false])('adds no turntable effect when reversed is %s', (reversed) => {
+    const project = useProjectStore()
+    seedTrack(project)
+    project.clips = { c1: makeClip({ reversed }) }
+    const copy = project.clips[project.duplicateClip('c1')!]!
+    expect(copy.reversed).toBe(reversed)
+    expect(sendMock.mock.calls.some(([type]) => type === 'CLIP_SET_BRAKE' || type === 'CLIP_SET_BACKSPIN')).toBe(false)
+  })
+
   it('copies the volume envelope onto the duplicate and replays it to the backend', () => {
     const project = useProjectStore()
     seedTrack(project)

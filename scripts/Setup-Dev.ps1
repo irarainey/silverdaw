@@ -15,14 +15,14 @@
            - CMake (>= 3.22)
            - Ninja
            - Node.js 24 LTS (install first, matching CI)
-         The older presence/version check does not enforce every current
-         package-engine requirement. pnpm is activated via `corepack`,
-         included with Node 24; it must already be available.
+         Corepack activates the project's pinned pnpm. If it is missing
+         (Node.js 25 and later no longer bundle it), setup offers to
+         install it via npm.
 
       2. Frontend — runs `pnpm install` in `frontend/`.
 
-      3. Backend — fetches the required LAME executable/decoder DLL when
-         absent, then configures the Debug CMake cache in `backend/build/`
+      3. Backend — fetches LAME if missing or outdated, then configures
+         the Debug CMake cache in `backend/build/`
          (via scripts/Invoke-DevShell.ps1 so cl.exe is on PATH). CMake
          creates the build directory itself; no manual mkdir needed.
          Pass -BuildBackend to also compile the Debug binary.
@@ -31,7 +31,7 @@
     will run end-to-end.
 
 .PARAMETER SkipPrereqs
-    Skip the tool-detection / winget install phase.
+    Skip tool detection and prerequisite installs.
 
 .PARAMETER SkipFrontend
     Skip `pnpm install` in `frontend/`.
@@ -44,9 +44,8 @@
     VS Code `backend: build` task).
 
 .PARAMETER Yes
-    Auto-accept winget installs (passes --silent --accept-package-agreements
-    --accept-source-agreements). Without this flag, missing tools are
-    reported and you are prompted before each install.
+    Auto-accept prerequisite installs, including Corepack via npm. For winget
+    this passes --silent --accept-package-agreements --accept-source-agreements.
 
 .EXAMPLE
     pwsh -NoProfile -File scripts/Setup-Dev.ps1
@@ -202,8 +201,8 @@ if (-not $SkipPrereqs) {
         $nodeVersion = & node --version
         Write-Ok "Node.js found: $nodeVersion"
         $major = [int](($nodeVersion -replace '^v','') -split '\.' | Select-Object -First 1)
-        if ($major -lt 20) {
-            Write-Warn2 "Node $nodeVersion is older than the required v20. Consider upgrading via 'winget upgrade OpenJS.NodeJS.LTS'."
+        if ($major -lt 24) {
+            Write-Warn2 "Node $nodeVersion may not meet all tool requirements. Use Node.js 24 LTS to match CI."
         }
     } else {
         Write-Warn2 "Node.js not on PATH."
@@ -220,13 +219,30 @@ if (-not $SkipPrereqs) {
     }
 
     # pnpm (via corepack) -------------------------------------------------
-    # The Node 24 toolchain includes Corepack, used to activate the pnpm pin.
-    # to the version declared in frontend/package.json's `packageManager`.
     if (-not (Test-CommandOnPath 'corepack')) {
-        throw "corepack not found. Your Node.js install is too old; please upgrade to Node >= 20."
+        Write-Warn2 'Corepack not on PATH. Node.js 25 and later no longer bundle it.'
+        if (-not (Test-CommandOnPath 'npm.cmd')) {
+            throw 'Neither Corepack nor npm was found. Install Node.js 24 LTS with Corepack, then re-run setup.'
+        }
+        if (-not (Confirm-Action '    Install Corepack globally via npm now?')) {
+            throw "Corepack is required. Run 'npm install --global corepack' and re-run setup."
+        }
+        Write-Step 'npm install --global corepack'
+        & npm.cmd install --global corepack
+        if ($LASTEXITCODE -ne 0) {
+            throw "Corepack installation failed with exit code $LASTEXITCODE. Check the npm error above."
+        }
+        Update-PathFromMachine
+        if (-not (Test-CommandOnPath 'corepack')) {
+            throw "Corepack installed but not on PATH. Add the directory printed by 'npm prefix -g' to PATH and re-run setup."
+        }
+        Write-Ok 'Corepack installed.'
     }
-    Write-Step 'corepack enable'
-    & corepack enable | Out-Null
+    Write-Step 'corepack enable pnpm'
+    & corepack enable pnpm
+    if ($LASTEXITCODE -ne 0) {
+        throw "Corepack could not enable pnpm (exit code $LASTEXITCODE)."
+    }
     $packageManager = (Get-Content (Join-Path $frontendDir 'package.json') -Raw |
         ConvertFrom-Json).packageManager
     if ($packageManager -notmatch '^pnpm@') {
@@ -240,7 +256,7 @@ if (-not $SkipPrereqs) {
     Push-Location $frontendDir
     try {
         Write-Step "corepack install ($packageManager)"
-        & corepack install | Out-Null
+        & corepack install
         if ($LASTEXITCODE -ne 0) {
             throw "corepack could not install $packageManager."
         }
@@ -275,14 +291,10 @@ if (-not $SkipFrontend) {
 
 # 3. Backend ---------------------------------------------------------------
 if (-not $SkipBackend) {
-    $lameExe = Join-Path $repoRoot 'backend/third_party/lame/lame.exe'
-    $lameDecoder = Join-Path $repoRoot 'backend/third_party/lame/libmpg123-0.dll'
-    if (-not (Test-Path -LiteralPath $lameExe) -or -not (Test-Path -LiteralPath $lameDecoder)) {
-        Write-Section '3. Fetch bundled LAME and libmpg123'
-        & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'scripts/Fetch-Lame.ps1')
-        if ($LASTEXITCODE -ne 0) {
-            throw "Fetch-Lame.ps1 failed with exit code $LASTEXITCODE. lame.exe and libmpg123-0.dll are required for MP3 import/export and CMake configuration."
-        }
+    Write-Section '3. Check bundled LAME'
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'scripts/Fetch-Lame.ps1')
+    if ($LASTEXITCODE -ne 0) {
+        throw "Fetch-Lame.ps1 failed with exit code $LASTEXITCODE. LAME is required for MP3 import/export and CMake configuration."
     }
 
     Write-Section '3a. Backend CMake configure'

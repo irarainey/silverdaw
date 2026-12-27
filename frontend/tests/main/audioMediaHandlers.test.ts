@@ -20,7 +20,8 @@ vi.mock('node:fs/promises', () => ({
     return value
   }
 }))
-vi.mock('music-metadata', () => ({
+vi.mock('music-metadata', async (importOriginal) => ({
+  ...await importOriginal<typeof import('music-metadata')>(),
   parseFile: async () => ({ common: { title: 'Song' }, format: { duration: 2, container: 'WAVE' } })
 }))
 vi.mock('@main/log', () => ({ logMain: vi.fn() }))

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 #include "AudioEngine.h"
 #include "BridgeServer.h"
@@ -38,17 +37,7 @@ static juce::Result applyExportSelection(const juce::var& payload, const Project
     if (!static_cast<bool>(requested)) return juce::Result::ok();
     const auto selection = project.getViewTimelineSelection();
     if (!selection) return juce::Result::fail("Select a range on the timeline before exporting.");
-    const auto toFrame = [&](double ms) { return ms * options.outputSampleRate / 1000.0; };
-    const auto end = toFrame(selection->endMs);
-    if (end >= static_cast<double>(std::numeric_limits<int64_t>::max()) || options.outputSampleRate <= 0)
-        return juce::Result::fail("Invalid export range or sample rate.");
-    const juce::Range<int64_t> frames{std::llround(toFrame(selection->startMs)), std::llround(end)};
-    if (frames.isEmpty()) return juce::Result::fail("The selected range is shorter than one output sample.");
-    options.outputFrameRange = frames;
-    options.lengthMs = selection->endMs - selection->startMs;
-    options.startMs = 0;
-    options.tailSeconds = 0;
-    return juce::Result::ok();
+    return options.setOutputRange(selection->startMs, selection->endMs);
 }
 
 static void resolveRenderSources(MixdownSnapshot& snapshot, AudioEngine& engine, ProjectState& project,
@@ -284,6 +273,15 @@ void handleMixdownStart(const juce::var& payload, silverdaw::AudioEngine& engine
         return;
     }
     options.tailSeconds = tailSecondsRaw;
+    if (payload.hasProperty("fadeOutSeconds"))
+    {
+        options.fadeOutSeconds = bridge::tryGetNumber(payload, "fadeOutSeconds");
+        if (!options.fadeOutSeconds)
+        {
+            rejectInvalid("Enter a fade duration in seconds.");
+            return;
+        }
+    }
     options.dither = ditherRaw;
     options.bitrateKbps = bitrateKbps;
 

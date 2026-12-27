@@ -12,13 +12,14 @@
 import { app } from 'electron'
 import { readdir, readFile, mkdir, writeFile, rename, unlink } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
-import { parseFile } from 'music-metadata'
+import { getArtist } from 'music-metadata'
 import type {
   FileBrowserEntry,
   FileBrowserFileTags,
   FileBrowserFolderIndex,
   FileBrowserIndexProgress
 } from '../shared/types'
+import { parseAudioTags } from './audioMetadata'
 import { AUDIO_FILE_EXTENSIONS, canonicalisePath, isWithinFileBrowserRoot } from './audioPaths'
 import { logMain } from './log'
 
@@ -89,10 +90,10 @@ async function listOne(dir: string): Promise<{ entries: FileBrowserEntry[]; ok: 
 /** Tags only: cover art is left for the rows that actually display one. */
 async function readTags(filePath: string): Promise<FileBrowserFileTags> {
   try {
-    const meta = await parseFile(filePath, { duration: true, skipCovers: true })
+    const meta = await parseAudioTags(filePath, { skipCovers: true })
     const tags: FileBrowserFileTags = {}
     const title = meta.common.title?.trim()
-    const artist = meta.common.artist?.trim()
+    const artist = getArtist(meta.common)?.trim()
     const album = meta.common.album?.trim()
     if (title) tags.title = title
     if (artist) tags.artist = artist

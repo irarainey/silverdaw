@@ -1,66 +1,103 @@
 # Changelog
 
-**Latest version: [2.0.0](#200)** (not yet released).
-
 ## 2.0.0
 
 ### Added
 
+- **Export Mixdown** can fade the mix to silence over the last few seconds.
 - You can switch between **Dark** and **Light** in **Preferences ▸ General ▸ Theme**.
 - In **Files**, you can detect BPM and key for selected tracks or entire
   folders without importing them.
+- You can retry failed analyses individually or by folder in **Files**.
 - Folders in **Files** show their file count and analysis progress.
+- **Files** lists subfolders it couldn't scan.
 - In **Files**, you can combine filters for BPM, key, track name, artist and
   file name.
 - The Library reuses saved BPM and key results across projects.
-- **Preferences ▸ Developer** can clear Files caches and unused temporary
-  stems, tags and cover art from unsaved projects.
-- In **Preferences ▸ Stems**, you can install and select a GPU provider for
-  stem separation.
+- Silverdaw now includes the Windows ML runtime for stem separation.
+- Stem separation supports **AMD HIP**, **Intel OpenVINO** and
+  **NVIDIA TensorRT RTX** on compatible GPUs.
+- In **Preferences ▸ Stems**, you can choose the CPU or a compatible GPU
+  method in one step.
+- **GPU pace** in **Preferences ▸ Stems** lets you give other apps more time
+  during separation.
+- **Preferences ▸ Stems** highlights the recommended GPU method.
+- You can download multiple GPU providers at once in **Preferences ▸ Stems**.
+- **Preferences ▸ Stems** shows installed Windows ML provider versions
+  when available.
+- **Preferences ▸ Stems** lets you check and clear AMD caches left by
+  earlier builds without removing the models.
 - In **Preferences ▸ Stems**, you can free up disk space by removing individual
   stem model downloads, including incomplete ones.
-- Silverdaw can load installed models while you choose which stems to separate.
-- The **New Project** button shows a spinner while the project opens.
+- Silverdaw starts loading the installed models you need as you select stems.
+- **Separate Stems** and **Preferences ▸ Stems** let you switch to the
+  smaller drums and bass model for stem separation.
+- The stem selection and download dialogs show the selected CPU or GPU method.
+- **Separating Stems** shows the audio length, elapsed time and each
+  stem's progress in chunks.
+- **Separating Stems** shows which CPU or GPU method is in use and
+  highlights any switch during separation.
+- **Preferences ▸ Developer** can clear Files caches and unused temporary
+  stems, tags and cover art from unsaved projects.
 
 ### Changed
 
-- With GPU acceleration set to **Automatic**, stem separation tries an
-  installed Windows ML provider before DirectML.
-- The **Fast** and **Balanced** presets speed up stem separation by reducing
-  the overlap between sections of audio.
-- Stem cleanup can now run on several stems at once and process the left
-  and right vocal channels together.
+- The timeline scrolls more smoothly during playback, especially when zoomed in.
+- Scrolling through tracks and zooming the timeline need fewer redraws.
+- Off-screen track meters pause until they come back into view.
+- Pending warp indicators animate without redrawing the timeline.
+- **Export Mixdown** now defaults to **Trim to end of last clip**.
+- The **New Project** button shows a spinner while the project opens.
+- The drums and bass model for stem separation is 37% smaller and uses
+  less memory.
+- **Separate Stems** now lets you choose stems before asking you to
+  download any missing models they need.
+- DirectML releases each stem model from GPU memory after use.
+- On supported shared-memory GPUs, Silverdaw releases idle stem models
+  within 30 seconds of finishing separation.
+- GPU stem separation can prepare audio while models load.
+- At **Full** GPU pace, Silverdaw can prepare the next audio section
+  while separating the current one.
+- The **Fast** and **Balanced** presets can separate long tracks faster.
+- Vocal cleanup can run alongside drum and bass cleanup.
+- Silverdaw can reduce noise in both vocal channels at once.
 - Stem separation uses less memory on long recordings and when separating
   just drums or bass.
-- New stem tracks reuse the waveforms created when Silverdaw imports the stems.
+- New stem tracks reuse waveforms generated during separation.
 - When you separate a clip on the GPU, stems appear on the timeline as
   they become ready.
-- If GPU stem separation fails partway through a track, Silverdaw can retry
-  just the affected section.
-- **Separate Stems** asks you to download only the missing models needed
-  for your selection.
-- **Separating Stems** shows the audio length, elapsed time, progress for
-  each stem and whether the CPU or a named GPU provider is doing the work.
-- The **Separating Stems** progress bar now moves while models load and
-  accounts for stem cleanup.
-- Cancelling stem separation stops processing sooner and keeps finished
-  stems in the library.
+- After a GPU error, Silverdaw can retry just the affected section
+  instead of restarting separation.
+- If DirectML runs out of memory, Silverdaw can retry on the GPU before
+  switching to the CPU.
+- **Separating Stems** identifies which model is loading.
+- The stem progress bar accounts for model loading and overlapping cleanup.
+- Cancelling stem separation stops cleanup sooner.
+- Silverdaw waits for completed stems to finish importing after cancellation.
 - If you close Silverdaw during stem separation, it asks you to confirm
   cancellation before exiting.
 - Stem separation errors stay on screen until you dismiss them.
-- Stem separation logs show how long each step takes and the input and
-  output levels for each model.
+- Silverdaw tells you which stems it couldn't import or place on the timeline.
+- Stem separation logs now include per-chunk timings and each model's input
+  and output levels.
 - Radio buttons in **Preferences** and other dialogs now share a single
   box per group to save space.
+- Font sizes, labels, dropdowns and text boxes are more consistent across
+  dialogs and panels.
+- MP3 import and export now use LAME 4.1.
+- Updated JUCE to 8.0.18-security and Electron to 45.8.2.
+- Audio imports and the Files browser now read tags with music-metadata 13.6.4.
 
 ### Fixed
 
-- AIFF files can be analysed and imported from **Files**.
-- **Files** shows which folders could not be scanned.
-- Failed BPM or key detection stays available to retry.
+- Imported MP3 clips and their stems no longer extend past the end of the audio.
+- Stem separation reports when DirectML stops responding.
+- Duplicated clips now keep **Brake** or **Backspin**.
+- Fixed AIFF imports failing in **Files**.
+- **Files** no longer replaces a saved folder listing with an incomplete scan.
 - Pending imports no longer follow you into another project.
-- Fixed crashes and silent output during stem separation on some graphics
-  cards.
+- Fixed crashes and silent output during DirectML stem separation on some
+  graphics cards.
 - If a stem model you chose with **Locate** is missing, Silverdaw uses
   the downloaded copy when available.
 - New stem tracks appear on the timeline in the order shown in
@@ -70,13 +107,12 @@
 - In older projects, new stems stay aligned with the source clip's beats.
 - Stems from trimmed clips stay in sync and inherit the source clip's
   pitch, warp and reverse settings.
-- Stem separation no longer cuts off audio at the start or end of a clip.
+- Stem separation preserves the start and end of clips when resampling.
 - If you replace an MP3, stem separation uses the new audio instead of
   the old copy.
-- Silverdaw tells you which stems it couldn't import or place on the timeline.
 - Long track names no longer cause stem files to overwrite one another.
-- Minimising Silverdaw or opening a project from File Explorer no longer
-  interrupts stem separation.
+- Minimising Silverdaw no longer stalls the final stem imports.
+- Projects opened from File Explorer wait for stem separation to finish.
 - Startup logs no longer report false errors about the audio engine
   connection or the Clip Editor metronome.
 

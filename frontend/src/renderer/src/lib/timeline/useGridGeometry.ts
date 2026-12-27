@@ -10,12 +10,8 @@ import { useTransportStore } from '@/stores/transportStore'
 import { useUiStore } from '@/stores/uiStore'
 import { snapMs } from '@/lib/musicTime'
 import { gridSubdivisionsPerBeat } from '@shared/snapGrid'
-import {
-  DEFAULT_PX_PER_SECOND,
-  MAX_PX_PER_SECOND,
-  MIN_PX_PER_SECOND,
-  TIME_SIG_NUM
-} from './constants'
+import { DEFAULT_PX_PER_SECOND, TIME_SIG_NUM } from './constants'
+import { clampPxPerSecond, timelineContentWidth } from './timelineWindow'
 
 export interface GridGeometry {
   /** Current horizontal zoom level. Writable so the wheel handler can mutate. */
@@ -50,7 +46,7 @@ export function useGridGeometry(): GridGeometry {
   const headerWidthRef = computed(() => ui.trackHeaderWidth)
   const headerWidth = (): number => ui.trackHeaderWidth
 
-  const contentPx = computed(() => Math.max(0, (project.durationMs / 1000) * pxPerSecond.value))
+  const contentPx = computed(() => timelineContentWidth(project.durationMs, pxPerSecond.value))
 
   const pxPerBeat = computed(() => (60 / transport.bpm) * pxPerSecond.value)
   const subsPerBeat = computed(() => gridSubdivisionsPerBeat(ui.snapGrid))
@@ -69,7 +65,7 @@ export function useGridGeometry(): GridGeometry {
     // sizes the project to the track area — so snapping to the coarse step
     // would distort the fine steps below it and round a fit target away from
     // the window size.
-    const clamped = Math.min(MAX_PX_PER_SECOND, Math.max(MIN_PX_PER_SECOND, next))
+    const clamped = clampPxPerSecond(next)
     pxPerSecond.value = clamped
     return clamped
   }

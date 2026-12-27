@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { formatSampleRate, PROJECT_SAMPLE_RATES } from '@/lib/audio/sampleRate'
 import {
   useProjectPropertiesController,
   type ProjectPropertiesProps
@@ -71,13 +72,13 @@ const {
 
         <div class="dialog-body flex flex-col gap-4">
           <label class="flex flex-col gap-1.5">
-            <span class="text-xs font-medium text-zinc-300">Project name</span>
+            <span class="field-label">Project name</span>
             <input
               ref="nameInputRef"
               v-model="draftName"
               type="text"
               maxlength="120"
-              class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-100 focus:border-sky-500 focus:outline-none"
+              class="app-input"
               :class="nameError ? 'border-red-500' : ''"
             >
             <span
@@ -87,14 +88,14 @@ const {
           </label>
 
           <label class="flex flex-col gap-1.5">
-            <span class="text-xs font-medium text-zinc-300">Tempo (BPM)</span>
+            <span class="field-label">Tempo (BPM)</span>
             <input
               v-model.number="draftBpm"
               type="number"
               :min="BPM_MIN"
               :max="BPM_MAX"
               step="0.01"
-              class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-right font-mono text-sm text-zinc-100 focus:border-sky-500 focus:outline-none"
+              class="app-input numeric-field no-spinner w-20"
               :class="bpmError ? 'border-red-500' : ''"
             >
             <span
@@ -103,18 +104,18 @@ const {
             >{{ bpmError }}</span>
             <span
               v-else
-              class="text-[11px] text-zinc-500"
+              class="field-help"
             >Range {{ BPM_MIN }} – {{ BPM_MAX }}. Affects warp + grid layout immediately.</span>
           </label>
 
           <label class="flex flex-col gap-1.5">
-            <span class="text-xs font-medium text-zinc-300">Project duration</span>
+            <span class="field-label">Project duration</span>
             <input
               v-model="draftDurationText"
               type="text"
               inputmode="numeric"
               placeholder="mm:ss or h:mm:ss"
-              class="w-20 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-right font-mono text-sm text-zinc-100 focus:border-sky-500 focus:outline-none"
+              class="app-input numeric-field w-20"
               :class="durationError ? 'border-red-500' : ''"
             >
             <span
@@ -123,35 +124,40 @@ const {
             >{{ durationError }}</span>
             <span
               v-else
-              class="text-[11px] text-zinc-500"
+              class="field-help"
             >Minimum {{ minDurationLabel }} (the end of the last clip).</span>
           </label>
 
           <!-- Project sample rate; engine resampling covers playback today. -->
           <label class="flex flex-col gap-1.5">
-            <span class="text-xs font-medium text-zinc-300">Sample rate</span>
+            <span class="field-label">Sample rate</span>
             <select
               v-model.number="draftSampleRate"
-              class="app-select w-32 text-sm"
+              class="app-select w-32"
             >
-              <option :value="44100">44 100 Hz</option>
-              <option :value="48000">48 000 Hz</option>
+              <option
+                v-for="rate in PROJECT_SAMPLE_RATES"
+                :key="rate"
+                :value="rate"
+              >
+                {{ formatSampleRate(rate) }}
+              </option>
             </select>
-            <span class="text-[11px] text-zinc-500">
+            <span class="field-help">
               Set the application default for new projects in <span class="text-zinc-300">Preferences ▸ Audio</span>.
             </span>
           </label>
 
           <!-- Bar counter start: the first bar's number; 0 or lower adds lead-in bars before bar one. -->
           <label class="flex flex-col gap-1.5">
-            <span class="text-xs font-medium text-zinc-300">Bar counter start</span>
+            <span class="field-label">Bar counter start</span>
             <input
               v-model.number="draftBarCounterStart"
               type="number"
               :min="BAR_COUNTER_START_MIN"
               :max="BAR_COUNTER_START_MAX"
               step="1"
-              class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-right font-mono text-sm text-zinc-100 focus:border-sky-500 focus:outline-none"
+              class="app-input numeric-field no-spinner w-20"
               :class="barCounterStartError ? 'border-red-500' : ''"
             >
             <span
@@ -160,16 +166,16 @@ const {
             >{{ barCounterStartError }}</span>
             <span
               v-else
-              class="text-[11px] text-zinc-500"
+              class="field-help"
             >The number shown for the first bar. 1 is the default; set 0 or lower to add lead-in bars before bar one.</span>
           </label>
 
           <!-- Audio output: device primary, driver override secondary. -->
           <label class="flex flex-col gap-1.5">
-            <span class="text-xs font-medium text-zinc-300">Audio output device</span>
+            <span class="field-label">Audio output device</span>
             <select
               v-model="draftAudioDeviceValue"
-              class="app-select w-full text-sm"
+              class="app-select w-full"
             >
               <option
                 v-for="opt in deviceOptions"
@@ -179,17 +185,17 @@ const {
                 {{ opt.label }}
               </option>
             </select>
-            <span class="text-[11px] text-zinc-500">
+            <span class="field-help">
               Applied on every project load. Selecting <span class="text-zinc-300">Use Application Settings</span> clears the project override so the global Preferences ▸ Audio ▸ Output device applies instead.
             </span>
           </label>
 
           <label class="flex flex-col gap-1.5">
-            <span class="text-xs font-medium text-zinc-300">Audio output driver</span>
+            <span class="field-label">Audio output driver</span>
             <select
               v-model="draftAudioTypeValue"
               :disabled="draftAudioDeviceName === null"
-              class="app-select w-full text-sm disabled:opacity-60"
+              class="app-select w-full"
             >
               <option
                 v-for="opt in driverOptions"
@@ -223,16 +229,3 @@ const {
     </div>
   </Transition>
 </template>
-
-<style scoped>
-/* Hide native number spinners; TransportBar already provides nudges. */
-.no-spinner::-webkit-outer-spin-button,
-.no-spinner::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-.no-spinner {
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
-</style>

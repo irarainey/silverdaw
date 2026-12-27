@@ -14,12 +14,12 @@ const cleanupProjectFiles = defineModel<boolean>('cleanupProjectFiles', { requir
 <template>
   <section class="space-y-6">
     <div>
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         Default paths
       </h2>
       <div class="space-y-3">
         <div>
-          <div class="mb-1 font-medium text-zinc-200">
+          <div class="field-label mb-1">
             Project folder
           </div>
           <p class="mb-1.5 text-zinc-500">
@@ -27,12 +27,12 @@ const cleanupProjectFiles = defineModel<boolean>('cleanupProjectFiles', { requir
           </p>
           <div class="flex items-center gap-2">
             <code
-              class="selectable-text flex-1 truncate rounded border border-zinc-700 bg-zinc-950/60 px-2 py-1 text-[11px] text-zinc-300"
+              class="selectable-text flex-1 truncate rounded border border-zinc-700 bg-zinc-950/60 px-2 py-1 font-mono text-xs text-zinc-300"
               :title="defaultProjectDir"
             >{{ defaultProjectDir || '(home)' }}</code>
             <button
               type="button"
-              class="shrink-0 rounded bg-zinc-700 px-3 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-600 hover:text-zinc-50 focus:ring-2 focus:ring-sky-500 focus:outline-none"
+              class="dialog-btn-cancel shrink-0 py-1 outline-none focus:border-sky-500"
               @click="chooseProjectDir"
             >
               Change…
@@ -40,7 +40,7 @@ const cleanupProjectFiles = defineModel<boolean>('cleanupProjectFiles', { requir
           </div>
         </div>
         <div>
-          <div class="mb-1 font-medium text-zinc-200">
+          <div class="field-label mb-1">
             Clip folder
           </div>
           <p class="mb-1.5 text-zinc-500">
@@ -50,12 +50,12 @@ const cleanupProjectFiles = defineModel<boolean>('cleanupProjectFiles', { requir
           </p>
           <div class="flex items-center gap-2">
             <code
-              class="selectable-text flex-1 truncate rounded border border-zinc-700 bg-zinc-950/60 px-2 py-1 text-[11px] text-zinc-300"
+              class="selectable-text flex-1 truncate rounded border border-zinc-700 bg-zinc-950/60 px-2 py-1 font-mono text-xs text-zinc-300"
               :title="defaultClipDir"
             >{{ defaultClipDir || '(home)' }}</code>
             <button
               type="button"
-              class="shrink-0 rounded bg-zinc-700 px-3 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-600 hover:text-zinc-50 focus:ring-2 focus:ring-sky-500 focus:outline-none"
+              class="dialog-btn-cancel shrink-0 py-1 outline-none focus:border-sky-500"
               @click="chooseClipDir"
             >
               Change…
@@ -66,7 +66,7 @@ const cleanupProjectFiles = defineModel<boolean>('cleanupProjectFiles', { requir
     </div>
 
     <div>
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         Autosave
       </h2>
       <label class="flex cursor-pointer items-start gap-3">
@@ -89,7 +89,7 @@ const cleanupProjectFiles = defineModel<boolean>('cleanupProjectFiles', { requir
       <div class="mt-3 flex items-center gap-2 pl-7">
         <label
           for="autosave-interval"
-          class="text-zinc-400"
+          class="field-label"
         >Save every</label>
         <input
           id="autosave-interval"
@@ -99,14 +99,14 @@ const cleanupProjectFiles = defineModel<boolean>('cleanupProjectFiles', { requir
           max="600"
           step="5"
           :disabled="!autosaveEnabled"
-          class="w-20 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-right text-zinc-200 focus:border-sky-500 focus:outline-none disabled:opacity-40"
+          class="app-input numeric-field no-spinner w-20"
         >
         <span class="text-zinc-500">seconds (5..600)</span>
       </div>
     </div>
 
     <div>
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         File cleanup
       </h2>
       <label class="flex cursor-pointer items-start gap-3">

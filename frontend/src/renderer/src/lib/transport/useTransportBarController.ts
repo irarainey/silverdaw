@@ -9,6 +9,7 @@ import { useNotificationsStore } from '@/stores/notificationsStore'
 import { send as sendBridge } from '@/lib/bridgeService'
 import { log } from '@/lib/log'
 import { MAX_MASTER_DB, taperPositionToLinear } from '@/lib/audio/db'
+import { formatSampleRate } from '@/lib/audio/sampleRate'
 import { barPositionDisplay, formatTime, parseTime } from '@/lib/musicTime'
 import { useAudioQuickSwitch } from '@/lib/transport/useAudioQuickSwitch'
 import { useProjectBpmEditor } from '@/lib/transport/useProjectBpmEditor'
@@ -79,10 +80,9 @@ export function useTransportBarController() {
   const effectiveSampleRateLabel = computed(() => {
     const projectRate = project.targetSampleRate
     if (projectRate === 44100 || projectRate === 48000) {
-      return `${(projectRate / 1000).toFixed(1)} kHz`
+      return formatSampleRate(projectRate)
     }
-    const fallback = ui.defaultProjectSampleRate
-    return `${(fallback / 1000).toFixed(1)} kHz`
+    return formatSampleRate(ui.defaultProjectSampleRate)
   })
 
   // Length input mirrors the store while not focused, then parses on commit.

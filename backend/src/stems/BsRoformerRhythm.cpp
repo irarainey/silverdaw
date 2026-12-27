@@ -8,7 +8,7 @@
 #include <onnxruntime_cxx_api.h>
 
 #include "BsRoformerSpectral.h"
-#include "RoformerPerformance.h"
+#include "RoformerPipeline.h"
 #include "StemAudioPreparation.h"
 #include "StemOnnxSessions.h"
 
@@ -17,9 +17,6 @@ namespace silverdaw
 namespace
 {
 using Spec = BsRoformerSpectral;
-// The 4-stem model emits [drums, bass, other, vocals]; we keep drums + bass.
-constexpr int kDrumsIndex = 0;
-constexpr int kBassIndex = 1;
 } // namespace
 
 struct BsRoformerRhythm::Impl
@@ -53,10 +50,14 @@ struct BsRoformerRhythm::Impl
         if (selection.drums) prepareOutput(out.drums);
         if (selection.bass) prepareOutput(out.bass);
 
-        std::vector<float> specReal(static_cast<size_t>(Spec::kSpecFloats));
-        std::vector<float> specImag(static_cast<size_t>(Spec::kSpecFloats));
-        std::vector<float> outReal(static_cast<size_t>(Spec::kOutFloats));
-        std::vector<float> outImag(static_cast<size_t>(Spec::kOutFloats));
+        struct Slot
+        {
+            explicit Slot(size_t outputFloats) : outReal(outputFloats), outImag(outputFloats) {}
+
+            std::vector<float> specReal = std::vector<float>(Spec::kSpecFloats);
+            std::vector<float> specImag = std::vector<float>(Spec::kSpecFloats);
+            std::vector<float> outReal, outImag;
+        };
         std::vector<float> chunk(static_cast<size_t>(Spec::kChunkFloats));
         std::vector<float> sep(static_cast<size_t>(Spec::kChunkFloats));
         // Accumulate directly into the two outputs; the weights are common to both.
@@ -65,30 +66,39 @@ struct BsRoformerRhythm::Impl
         const auto hwin = rhythmOverlapWindow(Spec::kChunkSamples);
 
         const std::array<int64_t, 4> inShape{1, Spec::kChannels, Spec::kBins, Spec::kFrames};
-        const std::array<int64_t, 5> outShape{1, Spec::kNumStems, Spec::kChannels, Spec::kBins,
-                                              Spec::kFrames};
-        std::array<Ort::Value, 2> inputs{
-            Ort::Value::CreateTensor<float>(memInfo, specReal.data(), specReal.size(),
-                                            inShape.data(), inShape.size()),
-            Ort::Value::CreateTensor<float>(memInfo, specImag.data(), specImag.size(),
-                                            inShape.data(), inShape.size())};
-        std::array<Ort::Value, 2> outputs{
-            Ort::Value::CreateTensor<float>(memInfo, outReal.data(), outReal.size(),
-                                            outShape.data(), outShape.size()),
-            Ort::Value::CreateTensor<float>(memInfo, outImag.data(), outImag.size(),
-                                            outShape.data(), outShape.size())};
         const auto starts = roformerChunkStarts(numSamples, Spec::kChunkSamples, overlap);
         const StemModelPass pass{performanceJobId, "rhythm", modelFile, static_cast<int>(starts.size()),
                                  shouldCancel, onModelState, true};
+        const auto outShape = sessions.outputShape(pass, 2);
+        if (outShape.size() != 5 || outShape[0] != 1 || (outShape[1] != 2 && outShape[1] != 4) ||
+            !std::equal(inShape.begin() + 1, inShape.end(), outShape.begin() + 2))
+            throw StemSeparationError(StemFailureCode::Inference, "Unsupported drums and bass model output shape.");
+        const auto outFloats = static_cast<size_t>(outShape[1]) * Spec::kSpecFloats;
         const int clen = std::min(numSamples, Spec::kChunkSamples);
         performance.setupMs = elapsedMs(setupStarted);
 
-        // The model output is fixed, but only selected stems need full-track accumulators.
-        const auto reconstruct = [&](juce::AudioBuffer<float>& acc, int index, int cstart)
+        const auto prepare = [&](Slot& slot, int cstart)
+        {
+            const auto started = Clock::now();
+            prepareRoformerChunk(mixture, cstart, 1.0f, chunk);
+            spectral.analyze(chunk.data(), slot.specReal.data(), slot.specImag.data());
+            performance.hostPrepareMs += elapsedMs(started);
+        };
+        const auto infer = [&](Slot& slot, int number)
+        {
+            const auto tensor = [&](std::vector<float>& data, const auto& shape)
+            {
+                return Ort::Value::CreateTensor<float>(memInfo, data.data(), data.size(), shape.data(), shape.size());
+            };
+            std::array inputs{tensor(slot.specReal, inShape), tensor(slot.specImag, inShape)};
+            std::array outputs{tensor(slot.outReal, outShape), tensor(slot.outImag, outShape)};
+            return sessions.run(pass, number, inputs.data(), outputs.data(), inputs.size());
+        };
+        const auto reconstruct = [&](const Slot& slot, juce::AudioBuffer<float>& acc, int index, int cstart)
         {
             const auto synthesisStarted = Clock::now();
             const auto offset = static_cast<size_t>(index) * Spec::kSpecFloats;
-            spectral.synthesizeStem(outReal.data() + offset, outImag.data() + offset, sep.data());
+            spectral.synthesizeStem(slot.outReal.data() + offset, slot.outImag.data() + offset, sep.data());
             performance.synthesisMs += elapsedMs(synthesisStarted);
             const auto overlapAddStarted = Clock::now();
             for (int ch = 0; ch < Spec::kChannels; ++ch)
@@ -101,31 +111,20 @@ struct BsRoformerRhythm::Impl
             performance.overlapAddMs += elapsedMs(overlapAddStarted);
         };
 
-        for (int cstart : starts)
+        const auto synthesize = [&](Slot& slot, int cstart)
         {
-            if (shouldCancel && shouldCancel())
-                throw StemSeparationError(StemFailureCode::Cancelled, "Cancelled");
-
-            const auto hostPrepareStarted = Clock::now();
-            prepareRoformerChunk(mixture, cstart, 1.0f, chunk);
-
-            spectral.analyze(chunk.data(), specReal.data(), specImag.data());
-            performance.hostPrepareMs += elapsedMs(hostPrepareStarted);
-
-            performance.inferenceMs += sessions.run(pass, performance.chunks + 1,
-                                                     inputs.data(), outputs.data(), inputs.size());
-
-            if (selection.drums) reconstruct(out.drums, kDrumsIndex, cstart);
-            if (selection.bass) reconstruct(out.bass, kBassIndex, cstart);
+            if (selection.drums)
+                reconstruct(slot, out.drums, Spec::kDrumsIndex, cstart);
+            if (selection.bass)
+                reconstruct(slot, out.bass, Spec::kBassIndex, cstart);
 
             const auto overlapAddStarted = Clock::now();
             for (int i = 0; i < clen; ++i)
                 counter[static_cast<size_t>(cstart + i)] += hwin[static_cast<size_t>(i)];
             performance.overlapAddMs += elapsedMs(overlapAddStarted);
-
-            ++performance.chunks;
-            if (onProgress) onProgress(static_cast<double>(performance.chunks) / static_cast<double>(starts.size()));
-        }
+        };
+        runRoformerChunks<Slot>(starts, sessions.canOverlapSpectralWork(), performance, shouldCancel, onProgress,
+                                prepare, infer, synthesize, outFloats);
 
         const auto finalise = [&](juce::AudioBuffer<float>& dst)
         {

@@ -78,7 +78,7 @@ export class ModelDownloadError extends Error {
 }
 
 export class ModelStore {
-  private readonly manifest: ModelManifest
+  readonly manifest: ModelManifest
   private readonly modelDir: string
   private readonly fetchImpl: FetchLike
 
@@ -89,7 +89,7 @@ export class ModelStore {
   }
 
   /** Never follow a redirected model folder or remove unrelated files beside a download. */
-  static async removeDownload(root: string, manifest: ModelManifest): Promise<void> {
+  static async removeDownload(root: string, manifest: ModelManifest, keepSentinel = false): Promise<void> {
     const dir = join(root, manifest.id)
     // realpath also expands Windows 8.3 names, which are aliases, not redirects.
     for (let path = dir; path !== dirname(path); path = dirname(path)) {
@@ -98,7 +98,7 @@ export class ModelStore {
       }
     }
     for (const path of downloadPaths(dir, manifest)) await rm(path, { force: true })
-    await rm(join(dir, SENTINEL_FILE), { force: true })
+    if (!keepSentinel) await rm(join(dir, SENTINEL_FILE), { force: true })
   }
 
   /** Absolute path a committed model file resolves to. */

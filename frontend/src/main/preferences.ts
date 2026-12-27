@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { isAbsolute, join } from 'node:path'
 import { DEFAULT_MIDI_DEVICE_PREFERENCES, DEFAULT_THEME } from '../shared/types'
-import { StemGpuPreferenceSchema, type StemGpuPreference } from '../shared/bridge/stemProviders'
+import { StemGpuPaceSchema, StemGpuProviderSchema, type StemGpuPace, type StemGpuPreference } from '../shared/bridge/stemProviders'
 import { clampTrackHeaderWidth, MIN_TRACK_HEADER_WIDTH } from '../shared/trackHeaderWidth'
 import type {
   DebugPreferences,
@@ -66,7 +66,7 @@ export interface PathPrefs {
 export interface StemPrefs {
   useGpu: boolean
   gpuProvider: StemGpuPreference
-  preloadModels: boolean
+  gpuPace: StemGpuPace
   quality: StemQuality
   // The MIT RoFormer quality packs (Vocal + Rhythm) are the primary separation
   // engine and are used automatically whenever they are installed. htdemucs is
@@ -333,8 +333,8 @@ export function buildDefaultPrefs(): Preferences {
     scratch: { crossfaderCutKey: 'KeyZ' },
     stems: {
       useGpu: false,
-      gpuProvider: 'auto',
-      preloadModels: true,
+      gpuProvider: 'directml',
+      gpuPace: 'full',
       quality: 'balanced',
       useBackupModel: false,
       enhanceVocals: false,
@@ -423,10 +423,13 @@ export function sanitiseRecentList(input: unknown): RecentProject[] {
 // update or a corrupt prefs file can never inject a wrong-typed value.
 export function sanitiseStemPrefs(partial: unknown, base: StemPrefs): StemPrefs {
   const p = (partial && typeof partial === 'object' ? partial : {}) as Partial<Record<keyof StemPrefs, unknown>>
+  const retired = p.gpuProvider === 'AMDGPUExecutionProvider' || p.gpuProvider === 'amd-directx' ||
+    p.gpuProvider === 'auto' || p.gpuProvider === 'WebGpuExecutionProvider'
+  const provider = p.gpuProvider === 'amd-hybrid' ? 'amd-hip' : p.gpuProvider
   return {
     useGpu: boolOr(p.useGpu, base.useGpu),
-    gpuProvider: StemGpuPreferenceSchema.safeParse(p.gpuProvider).data ?? base.gpuProvider,
-    preloadModels: boolOr(p.preloadModels, base.preloadModels),
+    gpuProvider: retired ? 'directml' : StemGpuProviderSchema.safeParse(provider).data ?? base.gpuProvider,
+    gpuPace: StemGpuPaceSchema.safeParse(p.gpuPace).data ?? base.gpuPace,
     quality: STEM_QUALITIES.includes(p.quality as StemQuality)
       ? (p.quality as StemQuality)
       : base.quality,

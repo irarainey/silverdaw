@@ -32,9 +32,11 @@
         is invisible to the user — they see one consistent loading
         screen from `BrowserWindow` open through the bridge handshake.
       */
-      /* Electron sets the application's colour scheme before creating this window. */
       :root {
-        color-scheme: light dark;
+        color-scheme: dark;
+      }
+      :root[data-theme='light'] {
+        color-scheme: light;
       }
       html, body {
         margin: 0;

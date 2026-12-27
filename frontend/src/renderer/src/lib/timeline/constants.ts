@@ -90,7 +90,7 @@ export const TIMELINE_THEME = {
   light: {
     background: 0xd2d6dd,
     panel: 0xe3e5e9,
-    label: 0x384352,
+    label: 0x28313e,
     divider: 0x798491,
     bar: 0x76808e,
     beat: 0x9ca5b1,

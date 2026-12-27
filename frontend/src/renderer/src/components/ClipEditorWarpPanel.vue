@@ -121,7 +121,7 @@ function onPinnedBpmWheel(e: WheelEvent): void {
             step="0.01"
             :disabled="draftTempoMode !== 'pin'"
             title="Scroll to adjust by 1 BPM; hold Alt for 0.01"
-            class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none disabled:opacity-50"
+            class="app-input app-input-compact numeric-field no-spinner w-20"
             @focus="onPinnedBpmFocus"
             @input="onPinnedBpmInput"
             @blur="onPinnedBpmBlur"
@@ -148,7 +148,7 @@ function onPinnedBpmWheel(e: WheelEvent): void {
             max="400"
             step="0.01"
             :disabled="draftTempoMode !== 'stretch'"
-            class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none disabled:opacity-50"
+            class="app-input app-input-compact numeric-field no-spinner w-20"
             @focus="onStretchPercentFocus"
             @input="onStretchPercentInput"
             @blur="onStretchPercentBlur"
@@ -158,23 +158,10 @@ function onPinnedBpmWheel(e: WheelEvent): void {
       </div>
       <p
         v-if="!sourceBpm"
-        class="text-[10px] text-zinc-500"
+        class="field-help"
       >
         No source tempo — use Stretch to fit non-beat material like vocals.
       </p>
     </fieldset>
   </div>
 </template>
-
-<style scoped>
-.no-spinner::-webkit-outer-spin-button,
-.no-spinner::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.no-spinner {
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
-</style>

@@ -10,7 +10,7 @@ const toastsEnabled = defineModel<boolean>('toastsEnabled', { required: true })
 <template>
   <section>
     <div class="mb-4">
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         Theme
       </h2>
       <div
@@ -45,7 +45,7 @@ const toastsEnabled = defineModel<boolean>('toastsEnabled', { required: true })
       </div>
     </div>
     <div>
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         Waveform display
       </h2>
       <p class="mb-3 text-zinc-500">
