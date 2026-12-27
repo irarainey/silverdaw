@@ -1,12 +1,37 @@
 import { expect, it } from 'vitest'
-import { fileGenres, fileTagRequest, tagKey } from '@shared/fileTags'
-import { countTags, distinctFiles, editFiles, valuesOf, type EditableFile } from '@/lib/library/fileTagEditing'
+import { fileGenres, fileTagRequest, TAG_NAME_LIMIT, tagKey } from '@shared/fileTags'
+import { countTags, distinctFiles, editFiles, genreDraftError, valuesOf, type EditableFile } from '@/lib/library/fileTagEditing'
 import { createFileFilter, remapTagFilters, type FileFilterTag } from '@/lib/library/fileBrowserFilter'
 
 const files: EditableFile[] = [
-  { path: 'a', stamp: '1', embedded: ['House', 'Disco'], choice: { genre: null, tags: ['FX'] } },
-  { path: 'b', stamp: '2', embedded: ['Breaks'], choice: { genre: null, tags: [] } }
+  { path: 'a', stamp: '1', embedded: () => ['House', 'Disco'], choice: { genre: null, tags: ['FX'] } },
+  { path: 'b', stamp: '2', embedded: () => ['Breaks'], choice: { genre: null, tags: [] } }
 ]
+
+it('uses newly indexed genres after a personal tag edit without changing explicit overrides', () => {
+  let embedded: string[] | undefined
+  const draft = editFiles([{ ...files[0]!, embedded: () => embedded }], { action: 'add', field: 'tags', name: 'Intro' })
+  const selection = [...draft, files[1]!]
+  expect(editFiles(selection, { action: 'add', field: 'genre', name: 'Techno' })).toEqual(selection)
+  expect(editFiles(selection, { action: 'replace', genres: ['Techno'] }).map(file => file.choice.genre))
+    .toEqual([['Techno'], ['Techno']])
+  embedded = ['Disco']
+  expect(valuesOf(draft[0]!, 'genre')).toEqual(['Disco'])
+  const edited = editFiles(draft, { action: 'add', field: 'genre', name: 'Techno' })
+  embedded = ['House']
+  expect(edited[0]!.choice).toEqual({ genre: ['Disco', 'Techno'], tags: ['FX', 'Intro'] })
+  expect(valuesOf(editFiles(edited, { action: 'reset' })[0]!, 'genre')).toEqual(['House'])
+})
+
+it('only flags oversized file genres when the draft would save them as personal values', () => {
+  const long = { ...files[1]!, path: 'Long.wav', embedded: () => ['x'.repeat(TAG_NAME_LIMIT + 1)] }
+  const selection = [files[0]!, long]
+  const added = editFiles(selection, { action: 'add', field: 'genre', name: 'Techno' })
+  expect(genreDraftError(added)).toContain(long.path)
+  expect(genreDraftError(added)).toContain(`${TAG_NAME_LIMIT} characters`)
+  expect(genreDraftError(editFiles(added, { action: 'reset' }))).toBe('')
+  expect(genreDraftError(editFiles(selection, { action: 'add', field: 'tags', name: 'Intro' }))).toBe('')
+})
 
 it('preserves partial values per file and distinguishes a cleared genre from following the file', () => {
   const add = editFiles(files, { action: 'add', field: 'genre', name: 'Garage' })

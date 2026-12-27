@@ -88,6 +88,40 @@ it('rejects revoked or non-audio targets without disturbing the previous edit', 
   expect(run({ action: 'undo', revision }).files).toHaveLength(2)
 })
 
+it('loads files starting with dots alongside other files but still rejects parent paths', () => {
+  const intro = join(root, '..Intro.wav')
+  writeFileSync(intro, 'intro')
+  const paths = [a, intro, b]
+  expect(run({ action: 'read', paths }).files.map(file => file.path)).toEqual(paths)
+  expect(() => run({ action: 'read', paths: [join(root, '..', 'outside.wav')] })).toThrow(/outside/)
+})
+
+it('upgrades bare IDs and old timestamp keys, retaining the latest edit after metadata changes', () => {
+  const { files } = run({ action: 'capture', paths: [a, b] })
+  const id = files[0].stamp.split('|')[1]
+  const stamp = files[1].stamp
+  const older = stamp.replace(/\|[^|]+$/, '|1:1')
+  db.exec(`PRAGMA user_version = 2;
+    INSERT INTO labels VALUES (1, 'tags', 'Intro', 'INTRO', 1), (2, 'genre', 'House', 'HOUSE', 2)`)
+  const insertFile = db.prepare('INSERT INTO files VALUES (?, ?, ?)')
+  const assign = db.prepare('INSERT INTO assignments VALUES (?, ?, 0)')
+  insertFile.run(id, a, 0)
+  assign.run(id, 1)
+  insertFile.run(older, b, 0)
+  assign.run(older, 1)
+  insertFile.run(stamp, b, 1)
+  assign.run(stamp, 2)
+  db.close()
+  writeFileSync(b, 'updated metadata')
+  open()
+  expect(run({ action: 'read', paths: [a, b] }).files.map(file => file.choice)).toEqual([
+    { genre: null, tags: ['Intro'] }, { genre: ['House'], tags: [] }
+  ])
+  expect(run({ action: 'list' }).values?.map(label => label.count)).toEqual([1, 1])
+  expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  expect(readdirSync(root).some(name => name.endsWith('.bak'))).toBe(true)
+})
+
 it('counts retained records, merges within a field and undoes deletes without restoring embedded genres', () => {
   run(batch())
   const { values, revision } = run({ action: 'list' }, [])

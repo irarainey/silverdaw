@@ -26,6 +26,7 @@ const buttonClass = 'rounded border border-transparent px-1.5 py-0.5 text-zinc-3
 
 watch(() => browser.filterEditorOpen, (open) => {
   if (open) fieldSelect.value?.focus()
+  else selected.value = []
 }, { flush: 'post' })
 
 const draft = computed<FileFilterTag | null>(() => {
@@ -70,7 +71,6 @@ function apply(): void {
   browser.setFilterTags([...browser.filterTags, tag])
   lower.value = upper.value = ''
   text.value = ''
-  selected.value = []
   close()
 }
 

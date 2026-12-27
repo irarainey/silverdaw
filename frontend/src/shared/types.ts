@@ -133,6 +133,8 @@ export interface FileBrowserEntry {
  * something only the handful of rows actually on screen ever display.
  */
 export interface FileBrowserFileTags {
+  /** File version when the embedded genres were read. */
+  genreStamp?: string
   /** Absent until read; an empty array means the file has no genres. */
   genres?: string[]
   title?: string

@@ -7,10 +7,7 @@ const tags = useFileTagStore()
 const browser = useFileBrowserStore()
 watch([() => Object.keys(browser.indexing).length ? null : browser.indexedFiles, () => tags.retry],
   ([files], _, onCleanup) => {
-    if (!files) {
-      tags.choices.clear()
-      return
-    }
+    if (!files) return
     let cancelled = false
     onCleanup(() => { cancelled = true })
     void tags.load(files, () => cancelled)

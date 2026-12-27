@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
 import { sameChoice, type TagValue } from '@shared/fileTags'
 import { useFileBrowserStore } from '@/stores/fileBrowserStore'
 import { useFileTagStore, type TagDialog } from '@/stores/fileTagStore'
-import { editFiles, type EditableFile, type TagEdit, type ValueChange } from '@/lib/library/fileTagEditing'
+import { editFiles, genreDraftError, type EditableFile, type TagEdit, type ValueChange } from '@/lib/library/fileTagEditing'
 import { useFocusTrap } from '@/lib/useFocusTrap'
 import { log } from '@/lib/log'
 import FileTagField from './FileTagField.vue'
@@ -24,10 +24,14 @@ const original = shallowRef<EditableFile[]>([])
 const draft = shallowRef<EditableFile[]>([])
 const values = shallowRef<TagValue[]>([])
 const change = shallowRef<ValueChange | null>(null)
+const genreInput = ref('')
+const tagInput = ref('')
+const pendingInput = computed(() => !!(genreInput.value.trim() || tagInput.value.trim()))
+const draftError = computed(() => genreDraftError(draft.value))
 let revision = 0
 
 const enabled = computed(() => {
-  if (loading.value || failed.value || tags.saving) return false
+  if (loading.value || failed.value || tags.saving || pendingInput.value || draftError.value) return false
   if (mode === 'manage') return !!change.value
   return draft.value.some((file, i) => !sameChoice(file.choice, original.value[i]!.choice))
 })
@@ -40,7 +44,11 @@ async function load(): Promise<void> {
     revision = result.revision
     values.value = result.values ?? []
     draft.value = original.value = result.files.map(file => ({
-      ...file, get embedded() { return browser.info[file.path]?.genres }
+      ...file,
+      embedded: () => {
+        const info = browser.info[file.path]
+        return info?.genreStamp === file.stamp ? info.genres : undefined
+      }
     }))
   } catch (err) {
     log.warn('fileTags', `Cannot open tags: ${String(err)}`)
@@ -127,12 +135,14 @@ async function apply(): Promise<void> {
           </div>
           <template v-else-if="mode === 'edit'">
             <FileTagField
+              v-model="genreInput"
               field="genre"
               :files="draft"
               :vocabulary="values"
               @edit="edit"
             />
             <FileTagField
+              v-model="tagInput"
               field="tags"
               :files="draft"
               :vocabulary="values"
@@ -145,14 +155,19 @@ async function apply(): Promise<void> {
             :values="values"
           />
           <p
-            v-if="tags.error"
+            v-if="draftError || tags.error"
             role="alert"
-            class="text-xs text-red-400"
+            class="break-all text-xs text-red-400"
           >
-            {{ tags.error }}
+            {{ draftError || tags.error }}
           </p>
         </div>
         <div class="dialog-footer">
+          <span
+            v-if="pendingInput"
+            class="mr-auto text-xs text-zinc-300"
+            role="status"
+          >Press Enter to add the value or clear the field.</span>
           <button
             type="button"
             class="dialog-btn-cancel"

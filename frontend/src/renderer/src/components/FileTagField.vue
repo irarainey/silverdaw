@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { distinctTags, TAG_NAME_LIMIT, tagFields, tagKey, tagName, type TagField, type TagValue } from '@shared/fileTags'
-import { countTags, genrePresets, valuesOf, type EditableFile, type TagEdit } from '@/lib/library/fileTagEditing'
+import { countTags, genrePresets, needsFileGenres, valuesOf, type EditableFile, type TagEdit } from '@/lib/library/fileTagEditing'
 
 const props = defineProps<{
   field: TagField
@@ -9,24 +9,23 @@ const props = defineProps<{
   vocabulary: TagValue[]
 }>()
 const emit = defineEmits<{ edit: [edit: TagEdit] }>()
-const input = ref('')
+const input = defineModel<string>({ required: true })
 const expanded = ref(false)
 const active = ref(0)
 const list = ref<HTMLElement | null>(null)
 const replacing = ref(false)
-const waiting = computed(() => props.field === 'genre' &&
-  props.files.some(file => file.choice.genre === null && file.embedded === undefined))
+const waiting = computed(() => props.field === 'genre' && needsFileGenres(props.files))
 const counts = computed(() => countTags(props.files.map(file => valuesOf(file, props.field))))
 const common = computed(() => counts.value.filter(item => item.count === props.files.length))
 const partial = computed(() => counts.value.filter(item => item.count !== props.files.length))
 const fromFile = computed(() => {
-  const lists = new Set(props.files.map(file => file.embedded?.join(', ') ?? 'Unknown'))
+  const lists = new Set(props.files.map(file => file.embedded()?.join(', ') ?? 'Unknown'))
   return lists.size > 1 ? 'Various' : [...lists][0] || 'None'
 })
 const available = computed(() => distinctTags([
   ...props.vocabulary.filter(label => label.field === props.field).map(label => label.name),
   ...partial.value.map(item => item.name),
-  ...(props.field === 'genre' ? props.files.flatMap(file => file.embedded ?? []) : []),
+  ...(props.field === 'genre' ? props.files.flatMap(file => file.embedded() ?? []) : []),
   ...(props.field === 'genre' ? genrePresets : [])
 ]))
 const suggestions = computed(() => {
@@ -41,7 +40,7 @@ const suggestions = computed(() => {
   else if (key) items.unshift({ name, label: `Create “${name}”` })
   return items
 })
-const showing = computed(() => expanded.value && suggestions.value.length > 0)
+const showing = computed(() => !waiting.value && expanded.value && suggestions.value.length > 0)
 const listId = computed(() => `suggestions-${props.field}`)
 watch([input, expanded], () => { active.value = 0 })
 
@@ -55,7 +54,7 @@ watch([list, active, input], () => {
 
 function change(name: string, add: boolean): void {
   emit('edit', { action: add ? 'add' : 'remove', field: props.field, name })
-  input.value = ''
+  if (add) input.value = ''
   expanded.value = false
   active.value = 0
 }
@@ -71,6 +70,7 @@ function onKey(event: KeyboardEvent): void {
     const item = suggestions.value[active.value]
     if (item && (showing.value || tagName(input.value))) change(item.name, true)
     else if (item) expanded.value = true
+    else if (tagName(input.value)) input.value = ''
   } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
     event.preventDefault()
     const size = suggestions.value.length
@@ -80,6 +80,7 @@ function onKey(event: KeyboardEvent): void {
 }
 
 function setGenres(reset: boolean): void {
+  if (reset) input.value = ''
   replacing.value = !reset
   emit('edit', reset ? { action: 'reset' } : { action: 'replace', genres: [] })
 }

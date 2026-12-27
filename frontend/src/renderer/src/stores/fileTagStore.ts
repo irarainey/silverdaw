@@ -40,8 +40,8 @@ export const useFileTagStore = defineStore('fileTags', () => {
   }
 
   async function load(files: FileBrowserEntry[], cancelled: () => boolean): Promise<void> {
-    if (lastIndex === files && lastRetry === retry.value) return
-    lastRetry = retry.value
+    const attempt = retry.value
+    if (lastIndex === files && lastRetry === attempt) return
     loading.value = true
     failed.value = incomplete.value = false
     // Publish once: a filter would otherwise rescan the entire tree for every batch.
@@ -51,21 +51,24 @@ export const useFileTagStore = defineStore('fileTags', () => {
       for (let i = 0; i < files.length; i += TAG_BATCH_SIZE) {
         const paths = files.slice(i, i + TAG_BATCH_SIZE).map(file => file.path)
         const result = await window.silverdaw.fileTags({ action: 'read', paths })
-        if (cancelled()) return
+        if (cancelled() || pending !== next) return
         incomplete.value ||= !!result.incomplete
         publish(result, next)
       }
-      lastIndex = files
     } catch (err) {
-      if (cancelled()) return
+      if (cancelled() || pending !== next) return
       log.warn('fileTags', `Cannot load personal tags: ${String(err)}`)
       failed.value = true
     } finally {
       if (pending === next) {
         pending = undefined
         loading.value = false
-        if (!cancelled()) choices.value = shallowReactive(next)
       }
+    }
+    choices.value = shallowReactive(next)
+    if (!failed.value) {
+      lastIndex = files
+      lastRetry = attempt
     }
   }
 

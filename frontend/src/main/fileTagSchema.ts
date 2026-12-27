@@ -1,7 +1,9 @@
 import { existsSync, statSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { stableTagKey } from './fileTagIdentity'
 
-const VERSION = 2
+const VERSION = 3
 const schema = `
   CREATE TABLE files (
     identity TEXT PRIMARY KEY, path TEXT NOT NULL, override INTEGER NOT NULL
@@ -20,6 +22,22 @@ const schema = `
   INSERT INTO state VALUES(0);
 `
 
+function migrateFileKeys(db: DatabaseSync): void {
+  db.exec('PRAGMA defer_foreign_keys = ON')
+  // Saves reinsert the file. If several timestamps refer to it, keep the last saved choice.
+  const files = db.prepare('SELECT identity, path FROM files ORDER BY rowid').all()
+  const rename = db.prepare('UPDATE OR REPLACE files SET identity = ? WHERE identity = ?')
+  const reassign = db.prepare('UPDATE assignments SET identity = ? WHERE identity = ?')
+  for (const { identity, path } of files) {
+    // Earlier keys were either a bare file ID or path|ID|size:mtime.
+    const [first, id] = String(identity).split('|')
+    const key = stableTagKey(resolve(String(path)).toLowerCase(), id ?? first)
+    if (!key) continue
+    rename.run(key, identity)
+    reassign.run(key, identity)
+  }
+}
+
 /** SQLite's snapshot includes committed changes even after an interrupted write. */
 export function openTagDatabase(path: string): DatabaseSync {
   const existing = existsSync(path)
@@ -33,6 +51,7 @@ export function openTagDatabase(path: string): DatabaseSync {
       db.exec('BEGIN IMMEDIATE')
       if (!existing) db.exec(schema)
       if (version < 2) db.exec('ALTER TABLE labels ADD COLUMN recent INTEGER NOT NULL DEFAULT 0')
+      if (existing && version < 3) migrateFileKeys(db)
       db.exec(`PRAGMA user_version = ${VERSION}; COMMIT`)
     }
     // TEMP tables participate in rollback but never become persistent undo history.

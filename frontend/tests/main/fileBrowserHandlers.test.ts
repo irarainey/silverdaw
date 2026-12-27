@@ -20,6 +20,7 @@ vi.mock('electron', () => ({
 
 vi.mock('node:fs/promises', () => ({
   readdir: readdirMock,
+  stat: vi.fn().mockResolvedValue({ dev: 1n, ino: 2n, birthtimeNs: 3n, size: 4n, mtimeNs: 5n }),
   readFile: vi.fn().mockRejectedValue(new Error('ENOENT')),
   writeFile: vi.fn().mockResolvedValue(undefined),
   mkdir: vi.fn().mockResolvedValue(undefined),
@@ -256,6 +257,7 @@ describe('file browser IPC', () => {
       title: 'Night Drive',
       artist: 'The Band, Guest',
       album: 'Neon Roads',
+      genreStamp: expect.any(String),
       genres: [],
       durationMs: 12500
     })

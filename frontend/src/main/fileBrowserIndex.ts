@@ -10,7 +10,7 @@
 // cannot widen what the app will read.
 
 import { app } from 'electron'
-import { readdir, readFile, mkdir, writeFile, rename, unlink } from 'node:fs/promises'
+import { readdir, readFile, mkdir, writeFile, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { getArtist } from 'music-metadata'
 import type {
@@ -20,6 +20,7 @@ import type {
   FileBrowserIndexProgress
 } from '../shared/types'
 import { parseAudioTags } from './audioMetadata'
+import { tagIdentityFromStat } from './fileTagIdentity'
 import { distinctTags } from '../shared/fileTags'
 import { AUDIO_FILE_EXTENSIONS, canonicalisePath, isWithinFileBrowserRoot } from './audioPaths'
 import { logMain } from './log'
@@ -47,7 +48,7 @@ const AUDIO_EXTENSIONS_SET: ReadonlySet<string> = new Set<string>(AUDIO_FILE_EXT
 
 /** Roots indexed this session, keyed by lower-cased path so lookups are stable. */
 const indexes = new Map<string, FileBrowserFolderIndex>()
-const INDEX_VERSION = 2
+const INDEX_VERSION = 3
 
 function keyFor(root: string): string {
   return canonicalisePath(root).toLowerCase()
@@ -89,11 +90,12 @@ async function listOne(dir: string): Promise<{ entries: FileBrowserEntry[]; ok: 
   }
 }
 
-/** Tags only: cover art is left for the rows that actually display one. */
 async function readTags(filePath: string): Promise<FileBrowserFileTags> {
   try {
+    // Stamp before parsing so a replacement during the read cannot inherit these genres.
+    const { stamp: genreStamp } = tagIdentityFromStat(filePath, await stat(filePath, { bigint: true }))
     const meta = await parseAudioTags(filePath, { skipCovers: true })
-    const tags: FileBrowserFileTags = { genres: distinctTags(meta.common.genres ?? []) }
+    const tags: FileBrowserFileTags = { genreStamp, genres: distinctTags(meta.common.genres ?? []) }
     const title = meta.common.title?.trim()
     const artist = getArtist(meta.common)?.trim()
     const album = meta.common.album?.trim()
@@ -105,8 +107,7 @@ async function readTags(filePath: string): Promise<FileBrowserFileTags> {
     }
     return tags
   } catch (err) {
-    // A file with no readable tags still belongs in the index: it is browsable
-    // and importable, and its row falls back to the file name.
+    // Unreadable metadata doesn't prevent browsing or importing the file.
     logMain('WARN ', 'fileBrowser:index', 'tag read failed:', filePath, String(err))
     return {}
   }
@@ -304,7 +305,8 @@ function reviveIndex(value: unknown): FileBrowserFolderIndex | null {
   for (const [filePath, entry] of Object.entries(raw.tags ?? {})) {
     if (!entry || typeof entry !== 'object') continue
     const { genres, ...metadata } = entry as FileBrowserFileTags
-    if (genres !== undefined && (!Array.isArray(genres) || !genres.every(item => typeof item === 'string'))) return null
+    if (genres !== undefined && (typeof metadata.genreStamp !== 'string' ||
+      !Array.isArray(genres) || !genres.every(item => typeof item === 'string'))) return null
     tags[filePath] = genres ? { ...metadata, genres: distinctTags(genres) } : metadata
   }
 

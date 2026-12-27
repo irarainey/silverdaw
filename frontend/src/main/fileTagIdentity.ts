@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs'
+import { realpathSync, statSync, type BigIntStats } from 'node:fs'
 import { extname, parse, resolve } from 'node:path'
 import { withinRoots } from './browserRoots'
 
@@ -24,11 +24,20 @@ export function checkTarget(path: string, access: TagAccess): void {
       path.slice(parse(path).root.length).includes(':')) throw new Error('File outside the Files folders.')
 }
 
-// Unlike main, Windows workers have a case-sensitive copy of the environment.
-const driveVariable = Object.keys(process.env).find(key => key.toLowerCase() === 'systemdrive')
-const systemDrive = driveVariable && process.env[driveVariable]?.toLowerCase()
+/** Include the path so that moves and distinct hard links never share choices. */
+export function stableTagKey(canonical: string, id: string): string | undefined {
+  if (!/^[a-z]:\\/.test(canonical) || !/^[1-9]\d*:[1-9]\d*:-?[1-9]\d*$/.test(id)) return undefined
+  return `${canonical}|${id}`
+}
 
-/** Stable local IDs tolerate in-place metadata edits. The database also checks the saved path. */
+/** The edit stamp detects changes even when the saved identity stays the same. */
+export function tagIdentityFromStat(path: string, stat: BigIntStats): TagIdentity {
+  const canonical = resolve(path).toLowerCase()
+  const id = `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`
+  const stamp = `${canonical}|${id}|${stat.size}:${stat.mtimeNs}`
+  return { path, key: stableTagKey(canonical, id) ?? stamp, stamp }
+}
+
 export function identifyFile(path: string, access: TagAccess): TagIdentity | null {
   checkTarget(path, access)
   try {
@@ -36,12 +45,7 @@ export function identifyFile(path: string, access: TagAccess): TagIdentity | nul
     if (canonical !== resolve(path).toLowerCase() || !withinRoots(canonical, access.roots)) return null
     const stat = statSync(canonical, { bigint: true })
     if (!stat.isFile()) return null
-    const id = `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`
-    const change = `${stat.size}:${stat.mtimeNs}`
-    const local = systemDrive && canonical.startsWith(`${systemDrive}\\`) &&
-      stat.dev && stat.ino && stat.birthtimeNs && stat.nlink === 1n
-    const stamp = `${canonical}|${id}|${change}`
-    return { path, key: local ? id : stamp, stamp }
+    return tagIdentityFromStat(path, stat)
   } catch {
     return null
   }
