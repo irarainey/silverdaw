@@ -51,9 +51,9 @@ describe('stemStageLabel', () => {
     expect(stemStageLabel('load-model', undefined, 'vocal-removal')).toBe('Loading the model that removes vocals…')
   })
 
-  it('shows only confirmed completions and never invents a next chunk during cleanup', () => {
-    expect(stemStageLabel('separate', { completed: 0, total: 3 }, 'vocal-removal')).toBe('Removing vocals from the mix… 0/3 chunks complete')
-    expect(stemStageLabel('separate', { completed: 2, total: 3 }, 'drums+bass')).toBe('Separating drums and bass… 2/3 chunks complete')
+  it('keeps chunk counts out of the stage label and switches to finishing after the last chunk', () => {
+    expect(stemStageLabel('separate', { completed: 0, total: 3 }, 'vocal-removal')).toBe('Removing vocals from the mix…')
+    expect(stemStageLabel('separate', { completed: 2, total: 3 }, 'drums+bass')).toBe('Separating drums and bass…')
     expect(stemStageLabel('separate', { completed: 3, total: 3 })).toBe('Finishing stems…')
   })
 

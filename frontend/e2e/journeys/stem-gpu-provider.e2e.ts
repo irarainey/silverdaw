@@ -222,8 +222,12 @@ test('Switching GPU methods highlights the active method just like CPU fallback'
   await expect(progress).not.toContainText('Retrying GPU acceleration')
   const fallback = await pill.evaluate(el => getComputedStyle(el).backgroundColor)
   expect(fallback).not.toBe(normal)
-  await report({ stage: 'separate', detail: 'vocals', percent: 20, chunks: { completed: 1, total: 5 } })
-  await expect(progress).toContainText('1/5 chunks complete')
+  await report({
+    stage: 'separate', detail: 'vocals', percent: 20,
+    chunks: { completed: 1, total: 5, byStem: { vocals: 5, drums: 0, bass: 0, other: 0 } }
+  })
+  await expect(progress.getByRole('status').filter({ hasText: 'Separating vocals' })).toHaveText('Separating vocals…')
+  await expect(progress.getByRole('list', { name: 'Stem status' })).toContainText('1/5 chunks')
   await expect(pill).toHaveCSS('background-color', fallback)
   await report({ stage: 'load-model', detail: 'gpu-fallback', percent: 20 })
   await expect(pill).toHaveText('Switched to CPU')

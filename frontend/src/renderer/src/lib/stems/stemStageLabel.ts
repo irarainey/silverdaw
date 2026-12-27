@@ -88,9 +88,8 @@ export function stemStageLabel(
   }
   if (stage === 'separate') {
     if (chunks && chunks.completed >= chunks.total) return STAGE_LABELS.cleanup
-    const action = detail === 'vocal-removal' ? 'Removing vocals from the mix…'
-      : part ? `Separating ${part}…` : STAGE_LABELS.separate
-    return chunks && chunks.total > 1 ? `${action} ${chunks.completed}/${chunks.total} chunks complete` : action
+    if (detail === 'vocal-removal') return 'Removing vocals from the mix…'
+    return part ? `Separating ${part}…` : STAGE_LABELS.separate
   }
   if (stage === 'cleanup') {
     if (detail === 'save') return 'Saving the separated audio…'
