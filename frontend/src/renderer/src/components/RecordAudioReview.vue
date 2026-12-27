@@ -286,7 +286,7 @@ onBeforeUnmount(() => {
     </label>
 
     <label class="flex items-center gap-3">
-      <span class="w-28 shrink-0 text-zinc-400">Backing volume</span>
+      <span class="field-label w-28 shrink-0">Backing volume</span>
       <input
         type="range"
         class="app-range min-w-0 flex-1"
@@ -351,11 +351,11 @@ onBeforeUnmount(() => {
     </div>
 
     <label class="flex items-center gap-3">
-      <span class="text-[11px] uppercase tracking-wider text-zinc-500">Name</span>
+      <span class="field-label w-28 shrink-0">Name</span>
       <input
         v-model="name"
         type="text"
-        class="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 outline-none focus:border-sky-500"
+        class="app-input min-w-0 flex-1"
       >
     </label>
 

@@ -1,6 +1,7 @@
 // UI/layout preferences persisted via main-process `preferences.json`.
 
 import { defineStore } from 'pinia'
+import { PROJECT_SAMPLE_RATES } from '@/lib/audio/sampleRate'
 import { send as sendBridge } from '@/lib/bridgeService'
 import { log } from '@/lib/log'
 import { DEFAULT_THEME, type AppTheme, type SkipButtonTarget, type WaveformDisplayMode } from '@shared/types'
@@ -112,7 +113,7 @@ const DEFAULTS = {
   rulerShowsTime: false
 } as const
 
-const SUPPORTED_PROJECT_SAMPLE_RATES = new Set([44100, 48000])
+const SUPPORTED_PROJECT_SAMPLE_RATES = new Set<number>(PROJECT_SAMPLE_RATES)
 
 function sanitiseProjectSampleRate(n: unknown): number {
   return typeof n === 'number' && SUPPORTED_PROJECT_SAMPLE_RATES.has(n)

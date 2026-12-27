@@ -40,6 +40,35 @@ function readPreferences(userDataDir: string): PreferencesDocument {
   ) as PreferencesDocument
 }
 
+test('project and preference fields share sizing and sample-rate labels', async ({ silverdaw: { page } }) => {
+  await startNewProject(page)
+  await invokeMenuItem(page, 'File', 'Project Properties')
+  const properties = page.getByRole('dialog', { name: 'Project Properties' })
+  const rate = properties.getByRole('combobox', { name: /Sample rate/i })
+  await expect(rate.locator('option')).toHaveText(['44.1 kHz', '48 kHz'])
+  const name = properties.getByRole('textbox', { name: 'Project name' })
+  await expect(name).toHaveCSS('font-size', '12px')
+  await expect(name).toHaveCSS('height', '26px')
+  await expect(rate).toHaveCSS('height', '26px')
+  await properties.getByRole('button', { name: 'Cancel' }).click()
+  await expect(properties).toBeHidden()
+
+  await invokeMenuItem(page, 'Edit', 'Preferences')
+  const preferences = page.getByRole('dialog', { name: 'Preferences' })
+  await preferences.getByRole('tab', { name: 'Audio' }).click()
+  await expect(preferences.getByRole('radio', { name: /44\.1 kHz/ })).toBeVisible()
+  await expect(preferences.getByRole('radio', { name: /48 kHz/ })).toBeVisible()
+  await preferences.getByRole('tab', { name: 'Project' }).click()
+  const interval = preferences.getByLabel('Save every')
+  await expect(interval).toHaveCSS('height', '26px')
+  await expect(interval).toHaveCSS('appearance', 'textfield')
+  await preferences.getByRole('tab', { name: 'Developer' }).click()
+  const folder = preferences.getByRole('textbox', { name: 'Log folder' })
+  await expect(folder).toHaveCSS('height', '26px')
+  await expect(folder).toHaveCSS('font-family', /monospace/)
+  await preferences.getByRole('button', { name: 'Cancel' }).click()
+})
+
 test('a legacy preferences file survives launch and is rewritten in the current shape', async ({
   launchApp
 }) => {

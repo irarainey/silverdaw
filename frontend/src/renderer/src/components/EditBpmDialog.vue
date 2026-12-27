@@ -110,7 +110,7 @@ function onCancel(): void {
           <div class="flex items-center gap-2">
             <label
               for="edit-bpm-input"
-              class="text-xs text-zinc-300"
+              class="field-label"
             >Tempo</label>
             <input
               id="edit-bpm-input"
@@ -122,14 +122,14 @@ function onCancel(): void {
               step="0.01"
               data-testid="edit-bpm-input"
               aria-label="BPM"
-              class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+              class="app-input app-input-compact numeric-field no-spinner w-20"
             >
             <span class="text-[10px] text-zinc-500">BPM</span>
           </div>
 
           <p
             v-if="isVariable"
-            class="text-[10px] text-amber-400"
+            class="field-help text-amber-400"
           >
             Tempo varies across this file, so the number detected is a rough average.
           </p>
@@ -174,18 +174,3 @@ function onCancel(): void {
     </div>
   </Teleport>
 </template>
-
-<style scoped>
-/* Number fields carry their own value; the browser's spin buttons add a control the
- * rest of the app does not use. */
-.no-spinner::-webkit-outer-spin-button,
-.no-spinner::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.no-spinner {
-  appearance: textfield;
-  -moz-appearance: textfield;
-}
-</style>

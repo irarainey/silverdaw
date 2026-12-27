@@ -162,7 +162,7 @@ async function submit(): Promise<void> {
             >
               <label
                 for="track-export-tail"
-                class="mb-1 block whitespace-nowrap text-[11px] uppercase tracking-wide text-zinc-500"
+                class="field-label mb-1 block whitespace-nowrap"
               >Tail (seconds)</label>
               <ExportNumberField
                 v-model="tailSecondsText"
@@ -184,7 +184,7 @@ async function submit(): Promise<void> {
             Enter a whole number of tail seconds between 0 and 60.
           </p>
           <ExportSelectionCheckbox v-model="selectionOnly" />
-          <label class="flex items-center gap-2">
+          <label class="flex cursor-pointer items-center gap-2 text-xs">
             <input
               v-model="includeEffects"
               type="checkbox"

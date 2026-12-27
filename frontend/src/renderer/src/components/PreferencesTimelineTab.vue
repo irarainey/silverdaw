@@ -82,7 +82,7 @@ const rulerLabelOptions = [
       </span>
     </label>
     <fieldset class="mt-4">
-      <legend class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <legend class="dialog-section-title mb-2">
         Ruler labels
       </legend>
       <p class="mb-3 text-zinc-500">
@@ -107,7 +107,7 @@ const rulerLabelOptions = [
       </div>
     </fieldset>
     <div class="mt-4">
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         Previous / next buttons
       </h2>
       <p class="mb-3 text-zinc-500">

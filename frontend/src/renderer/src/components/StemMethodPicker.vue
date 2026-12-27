@@ -54,7 +54,7 @@ watch([() => transport.connected, () => props.gpu?.available], check, { immediat
 
 <template>
   <fieldset class="min-w-0 space-y-2 text-xs text-zinc-400">
-    <legend class="mb-1 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+    <legend class="dialog-section-title mb-1">
       Stem separation method
     </legend>
     <div

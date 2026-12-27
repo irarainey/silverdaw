@@ -10,58 +10,58 @@ const comment = defineModel<string>('comment', { required: true })
 <template>
   <section class="mb-2 rounded border border-zinc-800 bg-zinc-950/60">
     <header
-      class="flex items-center justify-between px-3 py-2 text-[11px] uppercase tracking-wide text-zinc-500"
+      class="dialog-section-title flex items-center justify-between px-3 py-2"
     >
       <span>Tags (optional)</span>
     </header>
     <div class="grid grid-cols-2 gap-2 px-3 pb-3 text-xs">
       <label class="flex flex-col gap-0.5">
-        <span class="text-zinc-500">Title</span>
+        <span class="field-label">Title</span>
         <input
           v-model="title"
           type="text"
-          class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100 outline-none focus:border-sky-500"
+          class="app-input"
         >
       </label>
       <label class="flex flex-col gap-0.5">
-        <span class="text-zinc-500">Artist</span>
+        <span class="field-label">Artist</span>
         <input
           v-model="artist"
           type="text"
-          class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100 outline-none focus:border-sky-500"
+          class="app-input"
         >
       </label>
       <label class="flex flex-col gap-0.5">
-        <span class="text-zinc-500">Album</span>
+        <span class="field-label">Album</span>
         <input
           v-model="album"
           type="text"
-          class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100 outline-none focus:border-sky-500"
+          class="app-input"
         >
       </label>
       <label class="flex flex-col gap-0.5">
-        <span class="text-zinc-500">Year</span>
+        <span class="field-label">Year</span>
         <input
           v-model="year"
           type="text"
           inputmode="numeric"
-          class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100 outline-none focus:border-sky-500"
+          class="app-input numeric-field"
         >
       </label>
       <label class="flex flex-col gap-0.5">
-        <span class="text-zinc-500">Genre</span>
+        <span class="field-label">Genre</span>
         <input
           v-model="genre"
           type="text"
-          class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100 outline-none focus:border-sky-500"
+          class="app-input"
         >
       </label>
       <label class="col-span-2 flex flex-col gap-0.5">
-        <span class="text-zinc-500">Comment</span>
+        <span class="field-label">Comment</span>
         <input
           v-model="comment"
           type="text"
-          class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100 outline-none focus:border-sky-500"
+          class="app-input"
         >
       </label>
     </div>

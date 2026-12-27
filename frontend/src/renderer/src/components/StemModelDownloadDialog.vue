@@ -80,7 +80,7 @@ function onCancel(): void {
 
           <template v-else-if="phase === 'downloading'">
             <div class="flex items-baseline justify-between gap-3">
-              <span class="text-zinc-300">Downloading models…</span>
+              <span class="progress-stage">Downloading models…</span>
               <span class="font-mono text-xs tabular-nums text-zinc-400">{{ percent }}%</span>
             </div>
             <div

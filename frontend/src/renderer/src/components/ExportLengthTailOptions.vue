@@ -22,7 +22,7 @@ const props = defineProps<Readonly<{
   mixdownStartMs: number
 }>>()
 
-const inputClass = 'h-6 w-20 rounded border border-zinc-700 bg-zinc-950 px-2 text-right font-mono text-xs tabular-nums text-zinc-100 outline-none focus:border-sky-500 aria-invalid:border-red-600 disabled:cursor-not-allowed disabled:opacity-50'
+const inputClass = 'app-input numeric-field w-20 aria-invalid:border-red-600'
 const tailDisabled = computed(() => selectionOnly.value || fadeOut.value)
 const endingError = computed(() => {
   if (!tailDisabled.value && !props.tailValid) return 'Enter a tail between 0 and 60 seconds.'
@@ -35,11 +35,12 @@ const endingError = computed(() => {
 
 <template>
   <section class="mb-5 grid items-start gap-3 text-xs sm:grid-cols-2">
-    <div
-      class="flex items-center gap-2"
-      :class="{ 'text-zinc-500': selectionOnly }"
-    >
-      <label :for="`${id}-start`">Start from bar</label>
+    <div class="flex items-center gap-2">
+      <label
+        :for="`${id}-start`"
+        class="field-label"
+        :class="{ 'opacity-50': selectionOnly }"
+      >Start from bar</label>
       <input
         :id="`${id}-start`"
         v-model.number="mixdownStartBar"
@@ -65,11 +66,11 @@ const endingError = computed(() => {
       :disabled="selectionOnly"
       class="min-w-0 disabled:opacity-50"
     >
-      <legend class="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
+      <legend class="dialog-section-title mb-1">
         End time
       </legend>
       <div class="radio-group">
-        <label class="h-8">
+        <label class="h-8.5">
           <input
             v-model="lengthMode"
             type="radio"
@@ -104,7 +105,7 @@ const endingError = computed(() => {
     </fieldset>
 
     <fieldset class="min-w-0">
-      <legend class="mb-1 text-[11px] uppercase tracking-wide text-zinc-500">
+      <legend class="dialog-section-title mb-1">
         Tail or fade
       </legend>
       <div class="radio-group">
@@ -120,7 +121,8 @@ const endingError = computed(() => {
           </label>
           <label
             :for="`${id}-tail`"
-            :class="tailDisabled ? 'text-zinc-500' : 'text-zinc-400'"
+            class="field-label"
+            :class="{ 'opacity-50': tailDisabled }"
           >Tail</label>
           <input
             :id="`${id}-tail`"
@@ -171,16 +173,3 @@ const endingError = computed(() => {
     </fieldset>
   </section>
 </template>
-
-<style scoped>
-/* Hide native number spinners to match the other Silverdaw numeric inputs. */
-.no-spinner::-webkit-outer-spin-button,
-.no-spinner::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-.no-spinner {
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
-</style>

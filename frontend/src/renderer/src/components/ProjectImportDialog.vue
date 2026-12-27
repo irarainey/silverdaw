@@ -140,7 +140,7 @@ watch(
           <div class="flex items-center justify-between gap-3">
             <h2
               id="project-import-files-title"
-              class="text-[11px] font-medium uppercase tracking-wider text-zinc-400"
+              class="dialog-section-title"
             >
               Files
             </h2>

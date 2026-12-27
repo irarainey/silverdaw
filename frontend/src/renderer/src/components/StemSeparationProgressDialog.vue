@@ -133,16 +133,16 @@ function onCancel(): void {
           v-else
           class="dialog-body flex flex-col gap-3"
         >
-          <div class="flex items-baseline justify-between gap-3 text-xs text-zinc-300">
+          <div class="flex items-baseline justify-between gap-3">
             <span
               role="status"
-              class="inline-flex items-center gap-1.5 tabular-nums"
+              class="progress-stage inline-flex items-center gap-1.5 tabular-nums"
             >
               {{ stageLabel }}
               <BusySpinner v-if="!cancelling && (state?.stage === 'prepare' || state?.stage === 'load-model')" />
             </span>
             <span
-              class="shrink-0 font-mono tabular-nums"
+              class="shrink-0 font-mono text-xs tabular-nums text-zinc-400"
               role="timer"
               aria-label="Elapsed time"
             >{{ formatTime(elapsedSeconds * 1000) }}</span>

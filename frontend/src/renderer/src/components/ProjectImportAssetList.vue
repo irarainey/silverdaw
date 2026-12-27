@@ -50,7 +50,7 @@ function isSelected(entry: ProjectImportEntry): boolean {
         :key="group.label"
         class="mb-3 last:mb-0"
       >
-        <h3 class="px-2 pb-1 pt-1 text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+        <h3 class="dialog-section-title px-2 py-1">
           {{ group.label }}
         </h3>
         <p

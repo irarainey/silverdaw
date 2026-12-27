@@ -233,6 +233,7 @@ const HANDLE_PX = 5
       <div class="mb-1.5 flex items-center gap-1">
         <select
           class="app-select app-select-dense min-w-0 flex-1 truncate border-sky-700 text-sky-200 focus:border-sky-400"
+          aria-label="Automation parameter"
           :title="'Automation parameter — ' + AUTOMATION_PARAMS[lane.paramId].label"
           :value="lane.paramId"
           @change="onLaneParamChange(lane.paramId, $event)"
@@ -365,7 +366,7 @@ const HANDLE_PX = 5
         </button>
       </div>
       <div class="flex items-start justify-between text-[9px] leading-none text-zinc-400">
-        <div class="flex flex-col gap-1">
+        <div class="flex flex-col gap-1 text-right font-mono tabular-nums">
           <span>{{ lane.max }}</span>
           <input
             v-if="editingParamId === lane.paramId"
@@ -375,14 +376,15 @@ const HANDLE_PX = 5
             autofocus
             :title="editHint(lane.paramId)"
             :placeholder="editHint(lane.paramId)"
-            class="relative top-px w-16 rounded border border-sky-500 bg-zinc-950 px-1 text-[10px] text-sky-200 outline-none"
+            :aria-label="`${AUTOMATION_PARAMS[lane.paramId].label} at playhead`"
+            class="app-input numeric-field relative top-px h-auto w-16 px-1 py-0 text-[10px] leading-none text-sky-200"
             @keydown.enter.prevent="commitEditValue(lane.paramId)"
             @keydown.esc.prevent="editingParamId = null"
             @blur="commitEditValue(lane.paramId)"
           >
           <span
             v-else
-            class="relative top-px cursor-text text-sky-300"
+            class="relative top-px w-16 cursor-text border border-transparent px-1 text-[10px] text-sky-300"
             :title="'Double-click to set the value at the playhead. ' + editHint(lane.paramId)"
             @dblclick="startEditValue(lane.paramId)"
           >{{ lane.format(laneValue(lane.paramId)) }}</span>

@@ -164,7 +164,7 @@ const currentPitchKey = computed(() =>
       </div>
       <p
         v-else
-        class="text-[11px] text-zinc-500"
+        class="field-help"
       >
         {{ sourceIsRecording
           ? 'Recordings have no detected key, so set the shift by ear.'

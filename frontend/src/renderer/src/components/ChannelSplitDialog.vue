@@ -73,11 +73,11 @@ function onCancel(): void {
               :key="row.channel"
             >
               <label
-                class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800"
+                class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs text-zinc-200 hover:bg-zinc-800"
               >
                 <input
                   type="checkbox"
-                  class="accent-sky-500"
+                  class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500"
                   :checked="selection?.selected[row.channel] ?? false"
                   @change="onToggle(row.channel)"
                 >

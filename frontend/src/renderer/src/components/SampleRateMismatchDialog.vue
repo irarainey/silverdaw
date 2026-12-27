@@ -6,6 +6,7 @@
 // Batched imports are summarised by rate bucket so the policy is set once.
 
 import { computed, ref, watch } from 'vue'
+import { formatSampleRate } from '@/lib/audio/sampleRate'
 import { useUiStore } from '@/stores/uiStore'
 
 export type SampleRateMismatchChoice = 'switch-project' | 'convert' | 'cancel'
@@ -19,9 +20,7 @@ export interface RateBucket {
 
 const props = defineProps<{
   open: boolean
-  /** Current project `targetSampleRate` (Hz). The prompt always offers
-   *  a "Convert to {projectRate} Hz" path that records the project
-   *  rate as-is. */
+  /** Current project `targetSampleRate` (Hz). */
   projectSampleRate: number
   /** Per-rate breakdown of the batch. Sorted high-to-low when rendered. */
   buckets: RateBucket[]
@@ -54,10 +53,6 @@ const switchProjectTargetHz = computed(() => {
   }
   return null
 })
-
-function formatHz(hz: number): string {
-  return `${hz.toLocaleString()} Hz`
-}
 
 function onSwitch(): void {
   emit('choose', 'switch-project')
@@ -120,10 +115,10 @@ watch(
 
         <div class="dialog-body flex flex-col gap-3 text-zinc-300">
           <p>
-            This project runs at <span class="font-medium text-zinc-100">{{ formatHz(projectSampleRate) }}</span>.
+            This project runs at <span class="font-medium text-zinc-100">{{ formatSampleRate(projectSampleRate) }}</span>.
           </p>
           <p v-if="exceedsCap">
-            One or more files are above Silverdaw's <span class="font-medium text-zinc-100">{{ formatHz(MAX_SUPPORTED_HZ) }}</span> maximum.
+            One or more files are above Silverdaw's <span class="font-medium text-zinc-100">{{ formatSampleRate(MAX_SUPPORTED_HZ) }}</span> maximum.
           </p>
           <p v-else>
             One or more files are at a different rate than the project.
@@ -135,17 +130,17 @@ watch(
             >
               <span class="text-zinc-100">{{ b.fileCount }}</span> ×
               <span :class="b.sampleRate > MAX_SUPPORTED_HZ ? 'text-amber-300' : 'text-zinc-300'">
-                {{ formatHz(b.sampleRate) }}
+                {{ formatSampleRate(b.sampleRate) }}
               </span>
               <span
                 v-if="b.sampleRate > MAX_SUPPORTED_HZ"
                 class="text-amber-400"
-              > (above {{ formatHz(MAX_SUPPORTED_HZ) }} cap)</span>
+              > (above {{ formatSampleRate(MAX_SUPPORTED_HZ) }} cap)</span>
             </li>
           </ul>
-          <p class="text-[12px] text-zinc-400">
+          <p class="text-xs text-zinc-400">
             <template v-if="switchProjectTargetHz !== null">
-              Switch this project to <span class="text-zinc-200">{{ formatHz(switchProjectTargetHz) }}</span> to play these files at their native rate, or convert each file to the project's current rate.
+              Switch this project to <span class="text-zinc-200">{{ formatSampleRate(switchProjectTargetHz) }}</span> to play these files at their native rate, or convert each file to the project's current rate.
             </template>
             <template v-else>
               The files will be converted to the project's current rate on import.
@@ -166,7 +161,7 @@ watch(
             class="dialog-btn-cancel"
             @click="onConvert"
           >
-            Convert to {{ formatHz(projectSampleRate) }}
+            Convert to {{ formatSampleRate(projectSampleRate) }}
           </button>
           <button
             v-if="switchProjectTargetHz !== null"
@@ -174,7 +169,7 @@ watch(
             class="dialog-btn-primary"
             @click="onSwitch"
           >
-            Switch Project to {{ formatHz(switchProjectTargetHz) }}
+            Switch Project to {{ formatSampleRate(switchProjectTargetHz) }}
           </button>
         </div>
       </div>

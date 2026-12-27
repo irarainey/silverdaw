@@ -32,7 +32,7 @@ const emit = defineEmits<{
       <div class="dialog-body">
         <p
           v-if="phase === 'saving'"
-          class="flex items-center gap-2 text-xs text-zinc-400"
+          class="progress-stage flex items-center gap-2"
         >
           <svg
             class="h-4 w-4 animate-spin text-sky-400"

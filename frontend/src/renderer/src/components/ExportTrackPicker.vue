@@ -33,7 +33,7 @@ function onEscape(event: KeyboardEvent): void {
 <template>
   <div
     ref="picker"
-    class="relative"
+    class="relative text-xs"
     @focusout="closeOnBlur"
     @keydown.esc="onEscape"
   >

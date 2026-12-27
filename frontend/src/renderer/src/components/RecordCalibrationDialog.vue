@@ -236,7 +236,7 @@ onBeforeUnmount(() => {
           <div class="flex flex-col gap-1.5 border-t border-zinc-800 pt-3">
             <div class="flex items-center gap-3">
               <label
-                class="w-24 shrink-0 text-zinc-400"
+                class="field-label w-24 shrink-0"
                 for="record-calibration-manual"
               >Or enter it</label>
               <input
@@ -247,7 +247,7 @@ onBeforeUnmount(() => {
                 :max="MAX_CALIBRATION_ROUND_TRIP_MS"
                 step="1"
                 inputmode="numeric"
-                class="w-24 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100 outline-none hover:border-zinc-600 focus:border-sky-500 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                class="app-input numeric-field no-spinner w-24"
                 :class="{ 'border-red-500': manualError !== null }"
                 @input="onManualInput"
               >

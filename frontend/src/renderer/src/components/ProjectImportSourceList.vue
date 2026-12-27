@@ -18,7 +18,7 @@ const emit = defineEmits<{ (event: 'select', sourcePath: string): void }>()
   >
     <h2
       id="project-import-sources-title"
-      class="text-[11px] font-medium uppercase tracking-wider text-zinc-400"
+      class="dialog-section-title"
     >
       Projects
     </h2>

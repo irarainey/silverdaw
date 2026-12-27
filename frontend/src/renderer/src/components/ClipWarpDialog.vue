@@ -226,7 +226,7 @@ const {
                   max="300"
                   step="0.01"
                   :disabled="draftTempoMode !== 'pin'"
-                  class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none disabled:opacity-50"
+                  class="app-input app-input-compact numeric-field no-spinner w-20"
                 >
                 <span class="text-[10px] text-zinc-500">BPM</span>
               </div>
@@ -249,7 +249,7 @@ const {
                   max="400"
                   step="0.01"
                   :disabled="draftTempoMode !== 'stretch'"
-                  class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none disabled:opacity-50"
+                  class="app-input app-input-compact numeric-field no-spinner w-20"
                   @focus="onStretchPercentFocus"
                   @input="onStretchPercentInput"
                   @blur="onStretchPercentBlur"
@@ -259,7 +259,7 @@ const {
             </div>
             <p
               v-if="!sourceBpm"
-              class="mt-1 text-[10px] text-zinc-500"
+              class="field-help mt-1"
             >
               No source tempo — use Stretch to fit non-beat material like vocals.
             </p>
@@ -372,7 +372,7 @@ const {
               </div>
               <p
                 v-else
-                class="text-[11px] text-zinc-500"
+                class="field-help"
               >
                 {{ sourceIsRecording
                   ? 'Recordings have no detected key, so set the shift by ear.'
@@ -441,16 +441,5 @@ input[type='range']::-moz-range-track {
   height: 3px;
   border-radius: 9999px;
   background: var(--color-zinc-700);
-}
-
-.no-spinner::-webkit-outer-spin-button,
-.no-spinner::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.no-spinner {
-  -moz-appearance: textfield;
-  appearance: textfield;
 }
 </style>

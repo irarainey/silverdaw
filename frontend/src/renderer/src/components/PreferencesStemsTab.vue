@@ -73,7 +73,7 @@ onMounted(refresh)
       <div class="flex items-center gap-3">
         <label
           for="stem-gpu-pace"
-          class="font-medium text-zinc-200"
+          class="field-label"
         >GPU pace</label>
         <input
           id="stem-gpu-pace"
@@ -96,7 +96,7 @@ onMounted(refresh)
     </div>
 
     <div class="border-t border-zinc-800 pt-5">
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         Separation models
       </h2>
       <p class="mb-2 text-zinc-500">
@@ -219,7 +219,7 @@ onMounted(refresh)
     </div>
 
     <div class="space-y-3 border-t border-zinc-800 pt-5">
-      <h2 class="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title">
         Cleanup after separation
       </h2>
       <StemCleanupSection

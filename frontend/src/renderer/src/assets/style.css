@@ -238,6 +238,12 @@
   .dialog-body {
     @apply flex-1 overflow-y-auto px-6 py-5 text-sm;
   }
+  .dialog-section-title {
+    @apply text-[11px] leading-4 font-semibold tracking-wider text-zinc-400 uppercase;
+  }
+  .progress-stage {
+    @apply text-sm text-zinc-300;
+  }
   /* Bottom strip with Cancel + primary buttons right-aligned. Same
    * background as the card body — divider line carries the separation. */
   .dialog-footer {
@@ -259,6 +265,47 @@
    * choices so the colour signals intent. */
   .dialog-btn-destructive {
     @apply rounded border border-red-700 bg-red-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-600;
+  }
+}
+
+@layer components {
+  .field-label {
+    @apply text-xs font-medium text-zinc-300;
+  }
+  .field-help {
+    @apply text-[11px] leading-4 text-zinc-400;
+  }
+  /* Fractional Windows scaling rounds borders, so size the whole control. */
+  .app-input,
+  .app-select {
+    @apply h-6.5;
+  }
+  .app-input {
+    @apply rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  /* Disabled fieldsets already dim the whole group. */
+  fieldset:disabled .app-input {
+    @apply opacity-100;
+  }
+  .app-input-compact {
+    @apply h-5.5 px-1.5 py-0.5;
+  }
+  .numeric-field {
+    @apply text-right font-mono tabular-nums;
+  }
+  .inline-rename {
+    @apply min-w-0 rounded border border-zinc-600 bg-zinc-950 px-1 py-px font-medium text-zinc-100 outline-none focus:border-sky-500;
+  }
+  .dialog-inline-action {
+    @apply rounded border border-transparent bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-100 outline-none hover:bg-zinc-700 focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .no-spinner {
+    appearance: textfield;
+  }
+  .no-spinner::-webkit-inner-spin-button,
+  .no-spinner::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
   }
 }
 

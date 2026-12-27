@@ -229,12 +229,12 @@ const calibrationLabel = computed(() => {
            The headings stay tight to what follows them: any slack collects at
            `mt-auto`, above the row that has to stay pinned to the bottom. -->
       <section class="flex min-w-0 flex-col gap-2">
-        <h2 class="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+        <h2 class="dialog-section-title">
           Input
         </h2>
         <div class="flex min-w-0 items-center gap-2">
           <select
-            class="app-select min-w-0 flex-1 bg-zinc-950/40 text-zinc-300 hover:bg-zinc-900"
+            class="app-select min-w-0 flex-1"
             :class="{ 'cursor-wait': store.rescanningInputs && deviceOptions.length === 0 }"
             :disabled="locked || deviceOptions.length === 0"
             :aria-busy="store.rescanningInputs"
@@ -273,7 +273,7 @@ const calibrationLabel = computed(() => {
             :disabled="locked || store.rescanningInputs"
             :aria-busy="store.rescanningInputs"
             aria-label="Rescan audio input devices"
-            class="flex shrink-0 items-center gap-1.5 rounded bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-100 hover:bg-zinc-700 focus:ring-2 focus:ring-sky-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            class="dialog-inline-action flex shrink-0 items-center gap-1.5"
             :class="{ 'cursor-wait': store.rescanningInputs }"
             @click="props.session.rescanInputs()"
           >
@@ -285,7 +285,7 @@ const calibrationLabel = computed(() => {
         </div>
 
         <select
-          class="app-select w-full bg-zinc-950/40 text-zinc-300 hover:bg-zinc-900"
+          class="app-select w-full"
           :class="{ 'cursor-wait': store.awaitingSession }"
           :disabled="locked || channelOptions.length === 0"
           :aria-busy="store.awaitingSession"
@@ -313,7 +313,7 @@ const calibrationLabel = computed(() => {
         </select>
 
         <div class="flex min-w-0 items-center gap-2">
-          <span class="w-16 shrink-0 text-zinc-400">Timing</span>
+          <span class="field-label w-16 shrink-0">Timing</span>
           <span
             class="min-w-0 flex-1 truncate"
             :class="calibration === null || store.isCalibrationStale ? 'text-amber-300' : 'text-zinc-300'"
@@ -324,7 +324,7 @@ const calibrationLabel = computed(() => {
           <button
             type="button"
             :disabled="locked || store.current?.input == null"
-            class="shrink-0 rounded bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-100 hover:bg-zinc-700 focus:ring-2 focus:ring-sky-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            class="dialog-inline-action shrink-0"
             @click="emit('calibrate')"
           >
             {{ calibration === null ? 'Calibrate' : 'Recalibrate' }}
@@ -332,7 +332,7 @@ const calibrationLabel = computed(() => {
         </div>
 
         <div class="mt-auto flex items-center gap-3">
-          <span class="w-16 shrink-0 text-zinc-400">Level</span>
+          <span class="field-label w-16 shrink-0">Level</span>
           <PeakMeter
             :source="meterSource"
             orientation="horizontal"
@@ -344,7 +344,7 @@ const calibrationLabel = computed(() => {
         </div>
 
         <label class="flex items-center gap-3">
-          <span class="w-16 shrink-0 text-zinc-400">Gain</span>
+          <span class="field-label w-16 shrink-0">Gain</span>
           <input
             type="range"
             class="app-range min-w-0 flex-1"
@@ -366,7 +366,7 @@ const calibrationLabel = computed(() => {
 
       <section class="flex min-w-0 flex-col gap-2">
         <div class="flex items-center justify-between">
-          <h2 class="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+          <h2 class="dialog-section-title">
             Backing
           </h2>
           <div class="flex items-center gap-1.5">
@@ -375,7 +375,7 @@ const calibrationLabel = computed(() => {
             </span>
             <button
               type="button"
-              class="rounded bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-100 hover:bg-zinc-700 focus:ring-2 focus:ring-sky-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              class="dialog-inline-action"
               :disabled="locked || backingTracks.length === 0"
               @click="selectAllBacking"
             >
@@ -383,7 +383,7 @@ const calibrationLabel = computed(() => {
             </button>
             <button
               type="button"
-              class="rounded bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-100 hover:bg-zinc-700 focus:ring-2 focus:ring-sky-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              class="dialog-inline-action"
               :disabled="locked || backingTracks.length === 0"
               @click="selectNoBacking"
             >
@@ -405,7 +405,7 @@ const calibrationLabel = computed(() => {
             :key="track.id"
             class="flex items-center gap-3 rounded px-2 py-1.5 text-xs"
             :class="locked
-              ? 'cursor-not-allowed text-zinc-600'
+              ? 'cursor-not-allowed opacity-50'
               : 'cursor-pointer text-zinc-200 hover:bg-zinc-900'"
           >
             <input
@@ -424,7 +424,7 @@ const calibrationLabel = computed(() => {
         </div>
 
         <label class="mt-auto flex items-center gap-3">
-          <span class="w-16 shrink-0 text-zinc-400">Volume</span>
+          <span class="field-label w-16 shrink-0">Volume</span>
           <input
             type="range"
             class="app-range min-w-0 flex-1"
@@ -446,7 +446,7 @@ const calibrationLabel = computed(() => {
 
       <div class="flex min-w-0 flex-col justify-between gap-5">
         <section class="flex min-w-0 flex-col gap-2">
-          <h2 class="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+          <h2 class="dialog-section-title">
             Record Window
           </h2>
           <div
@@ -500,7 +500,7 @@ const calibrationLabel = computed(() => {
         </section>
 
         <section class="flex min-w-0 flex-col gap-2">
-          <h2 class="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+          <h2 class="dialog-section-title">
             Metronome
           </h2>
           <div class="space-y-2">
@@ -542,7 +542,7 @@ const calibrationLabel = computed(() => {
 
       <div class="flex min-w-0 flex-col justify-between gap-5">
         <section class="flex min-w-0 flex-col gap-2">
-          <h2 class="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+          <h2 class="dialog-section-title">
             Monitor
           </h2>
           <label
@@ -576,7 +576,7 @@ const calibrationLabel = computed(() => {
         </section>
 
         <section class="flex min-w-0 flex-col gap-2">
-          <h2 class="text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+          <h2 class="dialog-section-title">
             Recording
           </h2>
           <div

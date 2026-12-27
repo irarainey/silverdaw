@@ -34,26 +34,30 @@ const { confirming, clearing, blocked, keepWorkspace, message, failed, clear } =
     </label>
 
     <div class="space-y-1">
-      <label class="block text-xs font-medium text-zinc-300">Log folder</label>
+      <label
+        for="log-directory"
+        class="field-label block"
+      >Log folder</label>
       <div class="flex gap-2">
         <input
+          id="log-directory"
           v-model="logDirectory"
           type="text"
           spellcheck="false"
           :disabled="!loggingEnabled"
           placeholder="Default Silverdaw logs folder"
-          class="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:text-zinc-500"
+          class="app-input min-w-0 flex-1 font-mono"
         >
         <button
           type="button"
           :disabled="!loggingEnabled"
-          class="rounded bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
+          class="dialog-btn-cancel py-1 outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
           @click="chooseLogDir"
         >
           Browse…
         </button>
       </div>
-      <p class="text-[11px] text-zinc-500">
+      <p class="field-help">
         Silverdaw creates a timestamped subfolder here for each
         session. By default this is a <span class="font-mono">Silverdaw\Logs</span>
         folder in your user folder.
@@ -76,7 +80,7 @@ const { confirming, clearing, blocked, keepWorkspace, message, failed, clear } =
     </label>
 
     <div class="border-t border-zinc-800 pt-4">
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         MIDI diagnostics
       </h2>
       <p class="mb-3 text-zinc-500">
@@ -92,7 +96,7 @@ const { confirming, clearing, blocked, keepWorkspace, message, failed, clear } =
     </div>
 
     <div class="border-t border-zinc-800 pt-4">
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         Application caches
       </h2>
       <p class="mb-3 text-zinc-400">
@@ -103,7 +107,7 @@ const { confirming, clearing, blocked, keepWorkspace, message, failed, clear } =
         type="button"
         aria-haspopup="dialog"
         :disabled="blocked || clearing"
-        class="dialog-btn-cancel outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+        class="dialog-btn-cancel outline-none focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
         @click="confirming = true"
       >
         Clear Caches…

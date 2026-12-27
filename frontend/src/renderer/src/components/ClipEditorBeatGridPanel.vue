@@ -55,7 +55,7 @@ function onBpmWheel(e: WheelEvent): void {
           placeholder="BPM"
           aria-label="Beat grid BPM"
           title="Scroll to adjust by 1 BPM; hold Alt for 0.01"
-          class="no-spinner w-20 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-1 text-right font-mono text-sm text-zinc-100 focus:border-sky-500 focus:outline-none"
+          class="app-input app-input-compact numeric-field no-spinner w-20"
           @focus="props.grid.beginTempoEdit()"
           @keydown.enter.prevent="props.grid.commitTempoEdit()"
           @blur="props.grid.commitTempoEdit(true)"
@@ -94,7 +94,7 @@ function onBpmWheel(e: WheelEvent): void {
         </button>
       </div>
       <div
-        class="text-[10px] text-zinc-500"
+        class="field-help"
         :class="{ invisible: !props.grid.canRestore() }"
       >
         Original {{ originalBpm !== null ? originalBpm.toFixed(2) : '—' }} BPM · press Enter to set a new tempo
@@ -138,7 +138,7 @@ function onBpmWheel(e: WheelEvent): void {
       >
         {{ alignActive ? 'Aligning — drag the waveform' : 'Slide grid to align' }}
       </button>
-      <p class="text-[10px] text-zinc-500">
+      <p class="field-help">
         Drag left/right across the waveform to slide the beat grid onto the beats.
       </p>
       <div class="mt-1 flex items-center gap-1.5">
@@ -168,22 +168,9 @@ function onBpmWheel(e: WheelEvent): void {
           ½ beat
         </button>
       </div>
-      <p class="text-[10px] text-zinc-500">
+      <p class="field-help">
         Fine-nudge by 5 ms, or shift a half beat if the grid sits on the off-beat.
       </p>
     </fieldset>
   </div>
 </template>
-
-<style scoped>
-.no-spinner::-webkit-outer-spin-button,
-.no-spinner::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.no-spinner {
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
-</style>

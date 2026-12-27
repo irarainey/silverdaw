@@ -71,6 +71,8 @@
   and output levels.
 - Radio buttons in **Preferences** and other dialogs now share a single
   box per group to save space.
+- Font sizes, labels, dropdowns and text boxes are more consistent across
+  dialogs and panels.
 - MP3 import and export now use LAME 4.1.
 - Updated JUCE to 8.0.18-security and Electron to 45.8.2.
 - Audio imports and the Files browser now read tags with music-metadata 13.6.4.

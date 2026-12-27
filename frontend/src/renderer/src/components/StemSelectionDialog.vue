@@ -80,7 +80,7 @@ function onStart(): void {
             {{ preparationMessage }}
           </p>
           <fieldset>
-            <legend class="mb-1.5 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
+            <legend class="dialog-section-title mb-1.5">
               Stems to extract
             </legend>
             <div class="radio-group radio-group-inline">
@@ -100,7 +100,7 @@ function onStart(): void {
           </fieldset>
 
           <div>
-            <h2 class="mb-1.5 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
+            <h2 class="dialog-section-title mb-1.5">
               Quality
             </h2>
             <div
@@ -131,7 +131,7 @@ function onStart(): void {
           </div>
 
           <div>
-            <h2 class="mb-1.5 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
+            <h2 class="dialog-section-title mb-1.5">
               Vocal cleanup
             </h2>
             <StemCleanupSection

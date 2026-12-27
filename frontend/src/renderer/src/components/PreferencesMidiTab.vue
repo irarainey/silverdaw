@@ -65,7 +65,7 @@ function onScrubAudioChange(identifier: string, event: Event): void {
 <template>
   <section class="space-y-4">
     <div>
-      <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+      <h2 class="dialog-section-title mb-2">
         MIDI input devices
       </h2>
       <p class="mb-3 text-zinc-500">
@@ -127,7 +127,7 @@ function onScrubAudioChange(identifier: string, event: Event): void {
                     enabledByIdentifier[input.identifier] === true
                 "
                 :disabled="input.controllerProfile === null"
-                class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+                class="h-4 w-4 shrink-0 cursor-pointer accent-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
                 @change="onEnabledChange(input.identifier, $event)"
               >
               <span class="min-w-0 flex-1 leading-tight">
@@ -256,7 +256,7 @@ function onScrubAudioChange(identifier: string, event: Event): void {
       <button
         type="button"
         :disabled="rescanning"
-        class="flex items-center gap-1.5 rounded bg-zinc-800 px-3 py-1 text-[11px] font-medium text-zinc-100 hover:bg-zinc-700 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+        class="dialog-inline-action flex items-center gap-1.5 px-3 py-1"
         @click="requestRescan"
       >
         <svg
