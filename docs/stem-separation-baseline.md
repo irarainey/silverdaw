@@ -76,8 +76,8 @@ respectively. These are single-window timings, not whole-track results.
 
 On the same 4:45.48 input, the fastest standalone run used the Windows ML
 AMD GPU provider's `profile=hip` for vocals and built-in DirectML for rhythm.
-It used both existing packs unchanged. Neither HIP combination is an app
-setting. Only the Radeon 8060S was tested.
+It used both existing packs unchanged. **AMD Hybrid** uses this combination.
+HIP for both passes remains experimental. Only the Radeon 8060S was tested.
 
 Each row is one fresh Release process, with Fast overlap, no preload and no
 cleanup. Times include provider setup, model loading, both RoFormer passes

@@ -8,6 +8,7 @@
 #include <cmath>
 #ifdef SILVERDAW_WINDOWS_ML
 #include "WindowsMLProviders.h"
+#include <onnxruntime_session_options_config_keys.h>
 #endif
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
 #include "GpuRoformerGraph.h"
@@ -32,7 +33,7 @@ std::unique_ptr<Ort::Session> StemOnnxSessions::createStemSession(const StemMode
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
     if (provider.usesGpu && pass.roformer)
     {
-        const auto pack = pass.model == "vocals" ? stems::RoformerPack::Vocals : stems::RoformerPack::Rhythm;
+        const auto pack = pass.isVocalPack() ? stems::RoformerPack::Vocals : stems::RoformerPack::Rhythm;
         if (const auto gpu = provider.roformerRewrite(pack))
         {
             auto session = stems::tryGpuRoformerSession(env, options, pass.file, pack, *gpu, pass.shouldCancel,
@@ -131,11 +132,16 @@ StemOnnxSessions::StemOnnxSessions(ProviderSetup setup) : setupProvider(setup), 
 
 void StemOnnxSessions::clear() noexcept
 {
-    idle.take();
+    resetSessions();
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
     graphs.invalidate(stems::RoformerPack::Vocals);
     graphs.invalidate(stems::RoformerPack::Rhythm);
 #endif
+}
+
+void StemOnnxSessions::resetSessions() noexcept
+{
+    idle.take();
     models.clear();
     options = Ort::SessionOptions{nullptr};
     provider = {};
@@ -148,12 +154,14 @@ bool StemOnnxSessions::configure(const StemSeparationRequest& request)
     pace = request.gpuPace;
 #ifdef SILVERDAW_WINDOWS_ML
     const auto generation = stems::windowsMLGeneration();
-    if (request.useGpu && (generation != providerGeneration || requestedProvider != request.gpuProvider || skipWindowsML))
+    const bool directOnly = request.gpuProvider == stems::amdHybrid && !request.requestsVocalPack();
+    if (request.useGpu && (generation != providerGeneration || requestedProvider != request.gpuProvider ||
+                           skipWindowsML != directOnly))
     {
         requestedProvider = request.gpuProvider;
         providerGeneration = generation;
         configured = false;
-        skipWindowsML = false;
+        skipWindowsML = directOnly;
     }
 #endif
     const StemStepTimer setup(request.jobId, "provider-setup", "requested=" +
@@ -174,7 +182,11 @@ bool StemOnnxSessions::configure(bool requestGpu)
 #endif
     const bool useGpu = fallback.shouldUseGpu(requestGpu, tryWindowsProvider);
     if (configured && provider.usesGpu == useGpu) return provider.usesGpu;
-    clear();
+    // Preserve the staged DirectML rhythm graph across the HIP handoff.
+    if (provider.isAmdHybrid() && useGpu && !tryWindowsProvider)
+        resetSessions();
+    else
+        clear();
 #ifdef SILVERDAW_WINDOWS_ML
     if (useGpu && tryWindowsProvider)
     {
@@ -197,6 +209,10 @@ bool StemOnnxSessions::configure(bool requestGpu)
     const bool allowDirectML = fallback.shouldUseGpu(requestGpu);
     if (!provider.usesGpu)
         provider = setupProvider(options, allowDirectML);
+#ifdef SILVERDAW_WINDOWS_ML
+    if (provider.isDirectML() && requestedProvider == stems::amdHybrid)
+        options.AddConfigEntry(kOrtSessionOptionsRecordEpGraphAssignmentInfo, "1");
+#endif
     const bool usesGpu = provider.usesGpu;
     // DirectML also runs some operators on CPU. Avoid retaining their arena after memory pressure.
     const bool disableArena = provider.isDirectML() && fallback.lowMemoryMode();
@@ -211,7 +227,7 @@ bool StemOnnxSessions::configure(bool requestGpu)
 
 bool StemOnnxSessions::Model::matches(const StemModelPass& pass) const
 {
-    return session && stamp == StemModelStamp(pass.file, pass.model == "vocals");
+    return session && stamp == StemModelStamp(pass.file, pass.isVocalPack());
 }
 
 void StemOnnxSessions::invalidate(const juce::String& kind) noexcept
@@ -311,14 +327,14 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
         if (!retry && pass.onModelState) pass.onModelState(StemModelState::Loading, gpuProvider());
         model = {};
         Model loaded;
-        loaded.stamp = StemModelStamp(pass.file, pass.model == "vocals");
+        loaded.stamp = StemModelStamp(pass.file, pass.isVocalPack());
         log::info("stem-perf", "session-start job=" + pass.jobId + " model=" + pass.model +
                       " configuredProvider=" + provider.name());
         loaded.session = createStemSession(pass);
         throwIfStemCancelled(pass.shouldCancel);
 #ifdef SILVERDAW_WINDOWS_ML
-        if (provider.windowsML.isNotEmpty())
-            checkWindowsMLAssignment(*loaded.session, pass.model, provider.windowsML);
+        if (provider.windowsML.isNotEmpty() || (provider.isDirectML() && requestedProvider == stems::amdHybrid))
+            checkStemGpuAssignment(*loaded.session, pass.model, provider.name());
 #endif
 
         Ort::AllocatorWithDefaultOptions allocator;
@@ -414,6 +430,17 @@ double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Va
 bool StemOnnxSessions::withRecovery(const StemModelPass& pass, int chunk,
                                     const std::function<void(bool)>& operation)
 {
+#ifdef SILVERDAW_WINDOWS_ML
+    // The vocal pass always runs first. Never submit rhythm or backup graphs to HIP.
+    if (provider.isAmdHybrid() && !pass.isVocalPack())
+    {
+        throwIfStemCancelled(pass.shouldCancel);
+        skipWindowsML = true;
+        configured = false;
+        if (!configure(true) && pass.onModelState)
+            pass.onModelState(StemModelState::CpuFallback, {});
+    }
+#endif
     bool retry = false;
     const auto attempt = [&] { operation(retry); };
     const auto reconfigure = [&](bool retryGpu, const juce::String& error)

@@ -240,6 +240,40 @@ void testVendorChunkRecovery()
     require(!sessions.configure(request), "manual selection cannot revive a lost device");
 }
 
+void testAmdHybridPasses()
+{
+    StemOnnxProvider hip;
+    hip.usesGpu = true;
+    hip.windowsML = stems::amdHybrid;
+    hip.memoryHeadroom = [] { return StemGpuHeadroom{16000, 16000, 16000}; };
+    require(!hip.roformerRewrite(stems::RoformerPack::Vocals) &&
+                hip.roformerRewrite(stems::RoformerPack::Rhythm) == stems::RoformerGpu::DirectML,
+            "keep the original HIP vocal model and stage the DirectML rhythm graph");
+    require(hip.releaseAfterPass() && !hip.canPreloadRhythm(), "release HIP before opening DirectML even on discrete GPUs");
+    hip.unifiedMemory = true;
+    require(!stems::canKeepWarm(hip, StemGpuPace::Full), "never park HIP on shared-memory GPUs");
+
+    StemOnnxSessions sessions([](Ort::SessionOptions& options, bool gpu)
+    {
+        options = Ort::SessionOptions{};
+        StemOnnxProvider provider;
+        provider.usesGpu = gpu;
+        return provider;
+    });
+    StemSeparationRequest request;
+    request.useGpu = true;
+    request.gpuProvider = stems::amdHybrid;
+    request.stems = {"bass"};
+    request.roformerModelFile = juce::File::getCurrentWorkingDirectory().getChildFile("vocals.onnx");
+    require(sessions.configure(request) && sessions.gpuProvider() == "directml",
+            "backup bass without a rhythm pack must skip HIP");
+    request.rhythmModelFile = request.roformerModelFile.getSiblingFile("rhythm.onnx");
+    require(request.requestsVocalPack(), "bass with both packs starts with vocal removal");
+    request.roformerModelFile = juce::File();
+    require(sessions.configure(request) && sessions.gpuProvider() == "directml",
+            "a rhythm model alone must not require the AMD provider");
+}
+
 void testTensorRtVocalGraph()
 {
     StemOnnxProvider provider;
@@ -333,11 +367,15 @@ void testWindowsMLProviderSelection()
     const stems::WindowsMLProvider duplicate{"OpenVINOExecutionProvider", {}, false, {}};
     const auto list = stems::matchWindowsMLProviders({npu, missing, webGpu, duplicate, ready, amd},
                                                     {{0x1002, 1}, {0x8086, 2}, {0x10de, 3}});
-    require(list.rows.size() == 2 && list.rows.front().name == ready.name && !list.select(amd.name) &&
-                list.preferredProvider == "directml", "recommend DirectML on Radeon even with another installed GPU");
+    require(list.rows.size() == 3 && list.rows.front().name == ready.name && !list.select(amd.name) &&
+                list.preferredProvider == stems::amdHybrid, "prefer the matching Radeon method over another GPU");
     const auto radeon = stems::matchWindowsMLProviders({amd, ready}, {{0x1002, 1}});
-    require(radeon.rows.empty() && radeon.preferredProvider == "directml" && !radeon.discoveryIncomplete,
-            "a Radeon alone needs no Windows ML download");
+    const auto hybrid = radeon.select(stems::amdHybrid);
+    require(radeon.rows.size() == 1 && hybrid && hybrid->catalogName == amd.name && hybrid->installed &&
+                radeon.preferredProvider == stems::amdHybrid, "activate the AMD package under the distinct hybrid method");
+    require(stems::matchWindowsMLProviders({ready}, {{0x1002, 1}}).preferredProvider == "directml" &&
+                !stems::matchWindowsMLProviders({amd}, {{0x8086, 2}}).select(stems::amdHybrid),
+            "require both a Radeon and an AMD catalogue entry");
     const auto offer = list.select(missing.name);
     require(offer && !offer->installed, "offer a download even when another provider is installed");
     const auto chosen = list.select(ready.name);
@@ -388,6 +426,7 @@ void addStemGpuTests(std::vector<TestCase>& tests)
 #ifdef SILVERDAW_WINDOWS_ML
     tests.push_back({"stem Windows ML device loss blocks GPU retries", testVendorDeviceLoss});
     tests.push_back({"stem Windows ML chunk recovery uses the original CPU model", testVendorChunkRecovery});
+    tests.push_back({"stem AMD Hybrid reserves HIP for the vocal pack", testAmdHybridPasses});
     tests.push_back({"stem TensorRT vocal graph preserves FastGelu without a plugin", testTensorRtVocalGraph});
     tests.push_back({"stem Windows ML downloads finish and cancel independently", testParallelProviderDownloads});
     tests.push_back({"stem Windows ML selects an installed GPU provider before offering downloads", testWindowsMLProviderSelection});

@@ -473,18 +473,18 @@ void testVocalGraphConversion()
 #endif
     Ort::Session session(env, model.data(), model.size(), options);
 #ifdef SILVERDAW_WINDOWS_ML
-    for (const auto* provider : {"OpenVINOExecutionProvider", "NvTensorRtRtxExecutionProvider"})
+    for (const auto* provider : {"OpenVINOExecutionProvider", "NvTensorRtRtxExecutionProvider", "amd-hybrid", "directml"})
     {
         bool rejected = false;
         try
         {
-            checkWindowsMLAssignment(session, "vocals", provider);
+            checkStemGpuAssignment(session, "vocals", provider);
         }
         catch (const Ort::Exception& error)
         {
             rejected = error.GetOrtErrorCode() == ORT_EP_FAIL;
         }
-        require(rejected, "a CPU-only graph must not count as a Windows ML GPU session");
+        require(rejected, "a CPU-only graph must not count as a GPU session");
     }
 #endif
     require(session.GetOpset("") == 21 && session.GetOpset("com.microsoft") == 1,

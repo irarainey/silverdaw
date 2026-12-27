@@ -10,6 +10,10 @@ const props = defineProps<{
 }>()
 
 const gpu = computed(() => props.provider ? props.gpuProvider : configuredGpuProvider.value)
+const gpuLabel = computed(() => {
+  if (!gpu.value) return ''
+  return props.provider && gpu.value === 'amd-hybrid' ? 'AMD HIP' : GPU_PROVIDER_LABELS[gpu.value]
+})
 const processor = computed(() => props.provider ?? (gpu.value ? 'gpu' : 'cpu'))
 </script>
 
@@ -21,6 +25,6 @@ const processor = computed(() => props.provider ?? (gpu.value ? 'gpu' : 'cpu'))
     role="status"
   >
     <span class="sr-only">{{ !provider ? 'Configured for ' : fallbackNotice ? 'Switched to ' : 'Separating on ' }}</span>
-    {{ processor.toUpperCase() }}{{ gpu ? ` · ${GPU_PROVIDER_LABELS[gpu]}` : '' }}
+    {{ processor.toUpperCase() }}{{ gpuLabel ? ` · ${gpuLabel}` : '' }}
   </span>
 </template>

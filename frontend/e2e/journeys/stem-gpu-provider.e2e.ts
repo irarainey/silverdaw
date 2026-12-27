@@ -17,7 +17,7 @@ async function openGpuPreferences(
   preferredProvider?: StemProviderStatus['preferredProvider']
 ) {
   await startNewProject(page)
-  const names = preferredProvider === 'directml' ? ['AMD Radeon 8060S']
+  const names = preferredProvider === 'directml' || preferredProvider === 'amd-hybrid' ? ['AMD Radeon 8060S']
     : preferredProvider ? ['Intel(R) Graphics', 'NVIDIA GeForce RTX 5070 Ti Laptop GPU'] : ['Test graphics']
   await electronApp.evaluate(({ ipcMain }, { channel, names }) => {
     ipcMain.removeHandler(channel)
@@ -136,10 +136,16 @@ test('Stems recommends the high-performance GPU even when Intel is listed and in
   await expect(gpu.getByRole('radio').nth(1)).toHaveAccessibleName('NVIDIA TensorRT RTX')
 })
 
-async function openGpuStemPicker(silverdaw: SilverdawApp) {
-  const { dialog, gpu } = await openGpuPreferences(silverdaw, [{ name: 'OpenVINOExecutionProvider', installed: true }])
+async function openGpuStemPicker(silverdaw: SilverdawApp, amd = false) {
+  const name = amd ? 'amd-hybrid' : 'OpenVINOExecutionProvider'
+  const method = amd ? 'AMD Hybrid' : 'Intel OpenVINO'
+  const { dialog, gpu } = await openGpuPreferences(silverdaw, [{ name, installed: true }], false, amd ? name : undefined)
   const { electronApp, page } = silverdaw
-  await gpu.getByRole('radio', { name: 'Intel OpenVINO' }).check()
+  await gpu.getByRole('radio', { name: method }).check()
+  if (amd) {
+    await expect(gpu.locator('label').filter({ hasText: method })).toContainText('Recommended')
+    await expect(gpu).toContainText('Uses AMD HIP for the vocal model')
+  }
   const pace = dialog.getByRole('slider', { name: 'GPU pace' })
   await expect(pace).toHaveAttribute('aria-valuetext', 'Full')
   await pace.press('ArrowLeft')
@@ -156,7 +162,7 @@ async function openGpuStemPicker(silverdaw: SilverdawApp) {
   await libraryItem(page, fileName).click({ button: 'right' })
   await page.getByText('Separate Stems', { exact: true }).click()
   const picker = page.getByRole('dialog', { name: 'Separate Stems' })
-  const badge = 'Configured for GPU · Intel OpenVINO'
+  const badge = `Configured for GPU · ${method}`
   await expect(picker.getByRole('status').filter({ hasText: badge })).toBeVisible()
   await picker.getByRole('checkbox', { name: 'Vocals', exact: true }).check()
   const start = picker.getByRole('button', { name: 'Start' })
@@ -183,6 +189,22 @@ test('Stem dialogs show the configured GPU method while checking and downloading
   const download = page.getByRole('alertdialog', { name: 'Stem Separation Models' })
   await expect(download.getByRole('status').filter({ hasText: badge })).toBeVisible()
   await download.getByRole('button', { name: 'Cancel' }).click()
+})
+
+test('AMD Hybrid shows each active GPU without a fallback warning on the rhythm pass', async ({ silverdaw }) => {
+  const { start, progress } = await openGpuStemPicker(silverdaw, true)
+  await stubVocalPack(silverdaw.electronApp)
+  const report = await stubStemProgress(silverdaw.page)
+  await start.click()
+  const pill = progress.locator('.dialog-header').getByRole('status')
+  await expect(pill).toHaveText('Separating on GPU · AMD HIP')
+  const normal = await pill.evaluate(el => getComputedStyle(el).backgroundColor)
+  await report({ stage: 'load-model', detail: 'drums+bass', gpuProvider: 'directml', percent: 45 })
+  await expect(pill).toHaveText('Separating on GPU · DirectML')
+  await expect(pill).toHaveCSS('background-color', normal)
+  expect(JSON.parse(readFileSync(join(silverdaw.userDataDir, 'preferences.json'), 'utf8'))).toMatchObject({
+    stems: { useGpu: true, gpuProvider: 'amd-hybrid' }
+  })
 })
 
 test('Switching GPU methods highlights the active method just like CPU fallback', async ({ silverdaw }) => {

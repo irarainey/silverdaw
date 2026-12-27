@@ -162,12 +162,10 @@ struct StemSeparator::PreloadSelection
         if (!claimed || abandoned || selected.useGpu != picker.useGpu ||
             (selected.useGpu && (selected.gpuProvider != picker.gpuProvider || selected.gpuPace != picker.gpuPace)))
             return false;
-        const bool rhythm = selected.rhythmModelFile != juce::File() &&
-                            (selected.selects("drums") || selected.selects("bass"));
         if (model == StemPreloadModel::Rhythm)
-            return rhythm && selected.rhythmModelFile == picker.rhythmModelFile;
+            return selected.requestsRhythmPack() && selected.rhythmModelFile == picker.rhythmModelFile;
         if (model == StemPreloadModel::Vocals)
-            return (selected.selects("vocals") || rhythm) && selected.roformerModelFile == picker.roformerModelFile;
+            return selected.requestsVocalPack() && selected.roformerModelFile == picker.roformerModelFile;
         return selected.selects("vocals") && selected.roformerModelFile == juce::File() &&
                selected.modelDir == picker.modelDir;
     }

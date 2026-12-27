@@ -184,7 +184,9 @@ In **Preferences ▸ Stems**, choose a **Stem separation method** and click
 a compatible GPU method that isn't installed, click **Install** to download
 it. The **Separating Stems** dialog shows which method is running.
 
-On AMD Radeon graphics, choose **DirectML**. It needs no extra GPU download.
+On AMD Radeon graphics, choose **AMD Hybrid** when offered. It uses AMD HIP
+for the vocal model and DirectML for the rest, without a long model compilation
+step. **DirectML** is also available without an extra GPU download.
 
 ## Documentation
 

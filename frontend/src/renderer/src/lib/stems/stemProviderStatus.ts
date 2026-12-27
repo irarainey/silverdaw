@@ -7,6 +7,7 @@ import type { StemPrefsDto } from '@shared/types'
 export const GPU_PROVIDER_LABELS: Record<StemMethod, string> = {
   cpu: 'CPU',
   directml: 'DirectML',
+  'amd-hybrid': 'AMD Hybrid',
   OpenVINOExecutionProvider: 'Intel OpenVINO',
   NvTensorRtRtxExecutionProvider: 'NVIDIA TensorRT RTX'
 }

@@ -112,6 +112,15 @@ struct StemSeparationRequest
     {
         return stems.empty() || std::find(stems.begin(), stems.end(), juce::String(stem)) != stems.end();
     }
+    bool requestsRhythmPack() const
+    {
+        return rhythmModelFile != juce::File() && (selects("drums") || selects("bass"));
+    }
+    bool requestsVocalPack() const
+    {
+        // Rhythm uses the vocal pack for bleed removal even without a vocal output.
+        return roformerModelFile != juce::File() && (selects("vocals") || requestsRhythmPack());
+    }
     // Higher overlap smooths window joins at the cost of more model runs.
     static constexpr double kBalancedOverlap = 0.15;
     double overlap = kBalancedOverlap;

@@ -27,6 +27,8 @@ struct StemModelPass
     const StemCancelFn& shouldCancel;
     const StemModelStateFn& onModelState;
     bool roformer;
+
+    bool isVocalPack() const { return roformer && model == "vocals"; }
 };
 
 void runWithStemRetry(bool usingGpu, StemGpuFallbackState& fallback, const StemCancelFn& shouldCancel,
@@ -77,6 +79,7 @@ public:
     std::unique_ptr<Ort::Session> createStemSession(const StemModelPass& pass);
     Model& load(const StemModelPass& pass, int chunk, size_t tensorCount, bool retry);
     void trimInactiveModels(const StemModelPass& pass);
+    void resetSessions() noexcept;
     bool configure(bool requestGpu);
     bool tryWindowsML(const StemModelPass& pass, const std::function<void()>& attempt);
     bool withRecovery(const StemModelPass& pass, int chunk, const std::function<void(bool)>& operation);

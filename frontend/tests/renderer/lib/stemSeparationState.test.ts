@@ -71,7 +71,16 @@ describe('stemSeparationState', () => {
     clearStemSeparationState()
   })
 
-  it.each(['OpenVINOExecutionProvider', 'NvTensorRtRtxExecutionProvider'] as const)(
+  it('shows the planned AMD Hybrid rhythm handoff without a fallback warning', () => {
+    beginStemSeparation('j1', { sourceItemId: 's1', sourceName: 'Loop' }, ['bass'])
+    const tick = { jobId: 'j1', percent: 0 }
+    applyStemProgress({ ...tick, stage: 'prepare', detail: 'gpu', gpuProvider: 'amd-hybrid' })
+    applyStemProgress({ ...tick, stage: 'load-model', detail: 'bass', gpuProvider: 'directml' })
+    expect(snapshotStemSeparationState()).toMatchObject({ gpuProvider: 'directml', providerNotice: undefined })
+    clearStemSeparationState()
+  })
+
+  it.each(['OpenVINOExecutionProvider', 'NvTensorRtRtxExecutionProvider', 'amd-hybrid'] as const)(
     'keeps the fallback badge when %s switches to DirectML until a later CPU fallback',
     (gpuProvider) => {
       beginStemSeparation('j1', { sourceItemId: 's1', sourceName: 'Loop' }, ['bass'])

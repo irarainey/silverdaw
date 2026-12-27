@@ -29,9 +29,10 @@ struct StemOnnxProvider
     std::optional<stems::RoformerGpu> roformerRewrite(stems::RoformerPack pack) const;
 #endif
     bool isDirectML() const noexcept { return usesGpu && windowsML.isEmpty(); }
+    bool isAmdHybrid() const noexcept;
     bool releaseAfterPass() const noexcept
     {
-        return isDirectML() || (usesGpu && unifiedMemory);
+        return isDirectML() || isAmdHybrid() || (usesGpu && unifiedMemory);
     }
     bool canPreloadRhythm() const;
     juce::String name() const { return windowsML.isNotEmpty() ? windowsML : juce::String(usesGpu ? "directml" : "cpu"); }
@@ -41,7 +42,7 @@ StemOnnxProvider configureStemOnnxProvider(Ort::SessionOptions& options, bool us
 #ifdef SILVERDAW_WINDOWS_ML
 StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& options, juce::String& registered,
                                        const juce::String& requested);
-void checkWindowsMLAssignment(const Ort::Session& session, const juce::String& model, const juce::String& provider);
+void checkStemGpuAssignment(const Ort::Session& session, const juce::String& model, const juce::String& provider);
 #endif
 
 } // namespace silverdaw

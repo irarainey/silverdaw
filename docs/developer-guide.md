@@ -3090,12 +3090,13 @@ leftovers from earlier builds. No current method uses them.
 packs only, or for the vocal specialist when the backup is forced. A worker
 creates ONNX sessions without running inference. GPU preloading starts with
 vocals when available. Selecting drums or bass extends the same request.
-With both packs installed and **GPU pace** set to **Full**, the worker
-can load the rhythm session after vocals while the picker is still open.
-It checks for at least 8 GiB each of free RAM and commit and 4 GiB of GPU
-budget before and after loading. If a second session isn't safe, it can
-stage just the rhythm graph in system memory instead. With only the rhythm
-pack installed, selecting drums or bass starts its session load.
+With both packs installed and **GPU pace** set to **Full**, Intel and NVIDIA
+Windows ML providers can load the rhythm session while vocals are resident.
+The worker checks for at least 8 GiB each of free RAM and commit and 4 GiB of GPU
+budget before and after loading. When a second session isn't safe, or for
+DirectML and AMD Hybrid, the worker can stage just the rhythm graph in
+system memory instead. With only the rhythm pack installed, selecting drums
+or bass starts its session load.
 CPU preloading can still load both installed packs.
 
 The engine reuses verified graph rewrites in memory by provider, pack and
@@ -3272,10 +3273,15 @@ A failed catalogue check doesn't change the preference. If an installed
 provider can't load a model, separation doesn't start on another provider.
 An inference retry changes the provider or its settings, not the model.
 
-When Windows ranks a Radeon GPU first, Silverdaw recommends built-in
-**DirectML**, even if another adapter has a Windows ML provider installed.
-The retired AMD DirectX profile returned finite but inaccurate vocal output.
-See the [HP and ASUS baseline](stem-separation-baseline.md) for comparisons.
+When Windows ranks a Radeon GPU first, Silverdaw recommends **AMD Hybrid**
+if the catalogue offers the AMD GPU provider, otherwise **DirectML**.
+`amd-hybrid` selects `AMDGPUExecutionProvider` with `profile=hip` for the
+original vocal pack, including vocal removal before rhythm. This avoids
+automatic MIGraphX compilation. Rhythm and backup models use built-in
+DirectML. Both paths check for GPU node assignments. The picker can stage
+the DirectML rhythm graph, but the HIP session is released before DirectML
+loads a model. No card-specific export or compiled model cache is required.
+See the [Radeon 8060S measurements](stem-separation-baseline.md#hp-windows-ml-experiment-hip-without-a-compiled-model-cache).
 
 The MSVC GPU build prefers a compatible x64 Windows App Runtime 2 installed
 by Windows or the Store. If it cannot load that framework, Windows 10
@@ -3289,7 +3295,7 @@ beside the executable. Neither path bundles vendor GPU providers.
 With a GPU available and the engine connected, **Preferences ▸ Stems**
 sends `STEM_PROVIDER_QUERY`. `STEM_PROVIDER_STATUS`
 lists compatible certified vendor packages, installed first (NVIDIA
-TensorRT RTX and Intel OpenVINO). `preferredProvider` can name `directml`
+TensorRT RTX, Intel OpenVINO and AMD Hybrid). `preferredProvider` can name `directml`
 or the preferred vendor even if Windows ML has no matching download.
 Preferences puts the adapter matching `preferredAdapterName` first and
 highlights the recommended method independently of the saved choice.
@@ -3306,7 +3312,8 @@ and the previous setting. An active download can still be cancelled.
 
 `STEM_PRELOAD` and `STEM_SEPARATE` share `gpuProvider` and `gpuPace`
 and never request installation. `STEM_PROGRESS.gpuProvider` identifies
-the actual GPU provider, including switches to DirectML during recovery.
+the active GPU provider. The normal change from AMD HIP (`amd-hybrid`)
+to `directml` is not a fallback. A `gpu-retry` switch still shows a warning.
 Neither the provider nor the runtime is a separate model or a replacement
 for the graphics driver.
 
@@ -3360,7 +3367,7 @@ subtraction, cleanup and published stems are not repeated.
 
 DirectML keeps one GPU model loaded at a time on dedicated and shared-memory
 GPUs. It releases the session after the last chunk of each pass.
-At Full pace, Windows ML providers can keep RoFormer sessions
+At Full pace, Intel and NVIDIA providers can keep RoFormer sessions
 on shared-memory GPUs for up to 30 seconds after a successful job. The
 worker checks the [preload budget](#model-preloading) once a second while
 idle and again before reuse. Unknown memory architecture, low headroom or
@@ -5216,7 +5223,7 @@ Persisted fields:
 - **Show Developer Tools** — enables DevTools shortcuts independently of file
   logging.
 - **Stem-separation settings** — `stems.useGpu` (GPU acceleration, default off),
-  `stems.gpuProvider` (`directml` or the Intel or NVIDIA provider name;
+  `stems.gpuProvider` (`directml`, `amd-hybrid` or the Intel or NVIDIA provider name;
   `auto`, `WebGpuExecutionProvider`, `AMDGPUExecutionProvider` and
   `amd-directx` map to `directml` without changing `useGpu`),
   `stems.gpuPace` (`full` by default, `moderate` or `gentle`),

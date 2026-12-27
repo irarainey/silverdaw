@@ -51,6 +51,7 @@ it('routes only recognised GPU providers to Preferences without changing a separ
     { name: 'NvTensorRtRtxExecutionProvider', installed: false, download: 'failed' }
   ] },
     { providers: [], preferredProvider: 'directml', preferredAdapterName: 'AMD Radeon' },
+    { providers: [...providers, { name: 'amd-hybrid', installed: true }], preferredProvider: 'amd-hybrid' },
     { providers: [], error: 'Check again' }]) {
     const message = validateInbound({ type, payload })
     if (message?.type !== type) throw new Error('Missing provider status')

@@ -15,6 +15,7 @@
   file name.
 - The Library reuses saved BPM and key results across projects.
 - Silverdaw now includes the Windows ML runtime for stem separation.
+- **AMD Hybrid** is available for stem separation on compatible Radeon GPUs.
 - In **Preferences ▸ Stems**, you can choose the CPU or a compatible GPU
   method in one step.
 - **GPU pace** in **Preferences ▸ Stems** lets you give other apps more time

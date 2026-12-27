@@ -277,8 +277,12 @@ afterEach(() => {
 })
 
 describe('stem selection dialog', () => {
-  it('keeps the chosen provider across discovery, preload and separation', async () => {
-    const gpuProvider = 'NvTensorRtRtxExecutionProvider'
+  const providers = [
+    ['NvTensorRtRtxExecutionProvider', 'NVIDIA TensorRT RTX'],
+    ['amd-hybrid', 'AMD Hybrid']
+  ] as const
+
+  it.each(providers)('keeps %s across discovery, preload and separation', async gpuProvider => {
     api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
     await loadStemQualityPreference()
     stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: gpuProvider, installed: false, download: 'installing' }] })
@@ -306,8 +310,7 @@ describe('stem selection dialog', () => {
     expect(api.setStemPrefs).not.toHaveBeenCalled()
   })
 
-  it('resets a removed provider before preload and separation, and notifies only once', async () => {
-    const gpuProvider = 'NvTensorRtRtxExecutionProvider'
+  it.each(providers)('resets a removed %s before preload and separation, notifying once', async (gpuProvider, label) => {
     api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
     api.setStemPrefs.mockImplementationOnce((patch: Partial<StemPrefsDto>) => {
       api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider, ...patch })
@@ -320,7 +323,7 @@ describe('stem selection dialog', () => {
     stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [] })
     expect(api.setStemPrefs).toHaveBeenCalledExactlyOnceWith({ gpuProvider: 'directml' })
     expect(pushInfo).toHaveBeenCalledExactlyOnceWith(
-      'Silverdaw couldn’t find NVIDIA TensorRT RTX. Stem separation has switched to DirectML.'
+      `Silverdaw couldn’t find ${label}. Stem separation has switched to DirectML.`
     )
     expect(pushError).not.toHaveBeenCalled()
     expect(preparationMessage.value).toBe('')

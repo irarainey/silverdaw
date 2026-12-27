@@ -185,7 +185,7 @@ class OnnxStemSeparator : public StemSeparator
         const bool haveRhythmPack = request.rhythmModelFile != juce::File() &&
                                     request.rhythmModelFile.existsAsFile();
         const auto isSelected = [&request](const char* stem) { return request.selects(stem); };
-        const bool useRhythmPack = haveRhythmPack && (isSelected("drums") || isSelected("bass"));
+        const bool useRhythmPack = haveRhythmPack && request.requestsRhythmPack();
         // ORT leaves two logical processors outside its pool. Use at most those
         // two for stereo cleanup, keeping single-worker machines sequential.
         const int denoiseWorkers = request.vocalEnhance.enabled && isSelected("vocals")
