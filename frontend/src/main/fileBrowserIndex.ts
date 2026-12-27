@@ -20,6 +20,7 @@ import type {
   FileBrowserIndexProgress
 } from '../shared/types'
 import { parseAudioTags } from './audioMetadata'
+import { distinctTags } from '../shared/fileTags'
 import { AUDIO_FILE_EXTENSIONS, canonicalisePath, isWithinFileBrowserRoot } from './audioPaths'
 import { logMain } from './log'
 
@@ -46,6 +47,7 @@ const AUDIO_EXTENSIONS_SET: ReadonlySet<string> = new Set<string>(AUDIO_FILE_EXT
 
 /** Roots indexed this session, keyed by lower-cased path so lookups are stable. */
 const indexes = new Map<string, FileBrowserFolderIndex>()
+const INDEX_VERSION = 2
 
 function keyFor(root: string): string {
   return canonicalisePath(root).toLowerCase()
@@ -91,7 +93,7 @@ async function listOne(dir: string): Promise<{ entries: FileBrowserEntry[]; ok: 
 async function readTags(filePath: string): Promise<FileBrowserFileTags> {
   try {
     const meta = await parseAudioTags(filePath, { skipCovers: true })
-    const tags: FileBrowserFileTags = {}
+    const tags: FileBrowserFileTags = { genres: distinctTags(meta.common.genres ?? []) }
     const title = meta.common.title?.trim()
     const artist = getArtist(meta.common)?.trim()
     const album = meta.common.album?.trim()
@@ -301,7 +303,9 @@ function reviveIndex(value: unknown): FileBrowserFolderIndex | null {
   const tags: Record<string, FileBrowserFileTags> = {}
   for (const [filePath, entry] of Object.entries(raw.tags ?? {})) {
     if (!entry || typeof entry !== 'object') continue
-    tags[filePath] = entry as FileBrowserFileTags
+    const { genres, ...metadata } = entry as FileBrowserFileTags
+    if (genres !== undefined && (!Array.isArray(genres) || !genres.every(item => typeof item === 'string'))) return null
+    tags[filePath] = genres ? { ...metadata, genres: distinctTags(genres) } : metadata
   }
 
   return {
@@ -335,9 +339,10 @@ async function readCacheFile(): Promise<void> {
   }
   try {
     const parsed = JSON.parse(raw) as unknown
-    if (!Array.isArray(parsed)) return
+    if (!parsed || typeof parsed !== 'object' || !('version' in parsed) || parsed.version !== INDEX_VERSION ||
+        !('indexes' in parsed) || !Array.isArray(parsed.indexes)) return
     let restored = 0
-    for (const value of parsed) {
+    for (const value of parsed.indexes) {
       const index = reviveIndex(value)
       if (!index) continue
       indexes.set(keyFor(index.root), index)
@@ -359,7 +364,7 @@ export async function saveFileBrowserIndexCache(): Promise<void> {
   const tempPath = `${path}.tmp`
   try {
     await mkdir(dirname(path), { recursive: true })
-    await writeFile(tempPath, JSON.stringify([...indexes.values()]), 'utf8')
+    await writeFile(tempPath, JSON.stringify({ version: INDEX_VERSION, indexes: [...indexes.values()] }), 'utf8')
     await rename(tempPath, path)
   } catch (err) {
     logMain('WARN ', 'fileBrowser:index', 'cache write failed:', String(err))

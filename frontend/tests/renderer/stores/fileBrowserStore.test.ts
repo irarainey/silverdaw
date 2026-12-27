@@ -8,6 +8,7 @@ import {
   resetFileBrowserIndexProgress
 } from '@/stores/fileBrowserStore'
 import { usePreviewStore } from '@/stores/previewStore'
+import { useFileTagStore } from '@/stores/fileTagStore'
 import { fileAnalysisQueue } from '@/lib/library/fileAnalysis'
 import type {
   FileBrowserFileTags,
@@ -645,6 +646,21 @@ describe('useFileBrowserStore filter', () => {
 })
 
 describe('useFileBrowserStore refresh', () => {
+  it('counts closed folders once across overlapping roots and preserves the remaining authorised tree', async () => {
+    listFolders.mockResolvedValue([ROOT, NESTED])
+    removeFolder.mockResolvedValue([NESTED])
+    const browser = useFileBrowserStore()
+    await browser.hydrate()
+    browser.expanded[NESTED] = false
+    expect(browser.indexedFiles.map(file => file.path).sort()).toEqual([DEEP_FILE, TOP_FILE])
+    useFileTagStore().choices.set(DEEP_FILE.toLowerCase(), { genre: ['House'], tags: ['FX'] })
+    browser.setFilterTags([{ field: 'tags', op: 'any', values: ['FX'] }])
+    expect(browser.rows.map(row => row.path)).toEqual([NESTED, DEEP_FILE])
+    await browser.removeFolder(ROOT)
+    expect(browser.indexedFiles.map(file => file.path)).toEqual([DEEP_FILE])
+    expect(browser.rows.map(row => row.path)).toEqual([NESTED, DEEP_FILE])
+  })
+
   it('never prunes queued files against an overlapping, failed or incomplete refresh', async () => {
     const browser = useFileBrowserStore()
     await browser.hydrate()

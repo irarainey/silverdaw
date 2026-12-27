@@ -3,6 +3,7 @@ import { isAbsolute, join } from 'node:path'
 import { DEFAULT_MIDI_DEVICE_PREFERENCES, DEFAULT_THEME } from '../shared/types'
 import { StemGpuPaceSchema, StemGpuProviderSchema, type StemGpuPace, type StemGpuPreference } from '../shared/bridge/stemProviders'
 import { clampTrackHeaderWidth, MIN_TRACK_HEADER_WIDTH } from '../shared/trackHeaderWidth'
+import { sanitiseFileColumnWidths } from '../shared/fileBrowserColumns'
 import type {
   DebugPreferences,
   LatencyCalibrationDto,
@@ -310,7 +311,8 @@ export function buildDefaultPrefs(): Preferences {
       waveformDisplayMode: 'stereo',
       libraryPanelCollapsed: false,
       rulerShowsTime: false,
-      fileBrowserFolders: []
+      fileBrowserFolders: [],
+      fileBrowserColumnWidths: {}
     },
     debug: {
       loggingEnabled: false,
@@ -640,7 +642,8 @@ export function sanitiseUiPrefs(partial: unknown, base: UiPrefs): UiPrefs {
       : base.waveformDisplayMode,
     libraryPanelCollapsed: boolOr(p.libraryPanelCollapsed, base.libraryPanelCollapsed),
     rulerShowsTime: boolOr(p.rulerShowsTime, base.rulerShowsTime),
-    fileBrowserFolders: sanitiseFileBrowserFolders(p.fileBrowserFolders, base.fileBrowserFolders)
+    fileBrowserFolders: sanitiseFileBrowserFolders(p.fileBrowserFolders, base.fileBrowserFolders),
+    fileBrowserColumnWidths: sanitiseFileColumnWidths(p.fileBrowserColumnWidths, base.fileBrowserColumnWidths)
   }
 }
 

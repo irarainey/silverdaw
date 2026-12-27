@@ -14,13 +14,14 @@ Large-session packaged performance projects and opt-in measurements are
 documented in [performance benchmarks](../performance/README.md). They are not
 collected by the normal E2E suite.
 
-From the repository root, run the full suite with one command:
+From the repository root, run `pnpm build:backend` before the first run and
+after C++ changes. Then run the suite:
 
 ```powershell
 pnpm test:e2e
 ```
 
-Pass a journey name to run just that test: `pnpm test:e2e automation-steps`.
+Pass a filename fragment to run matching journeys: `pnpm test:e2e automation-steps`.
 
 Alternatively, run from `frontend`:
 
@@ -40,15 +41,10 @@ To watch a journey while debugging, set `$env:SILVERDAW_E2E_HEADED = '1'`
 before running it. Use `Remove-Item Env:SILVERDAW_E2E_HEADED` to return to
 hidden runs.
 
-`test:e2e` builds first on purpose. A stale `out/` passes happily while testing
-code you have already changed, which has now happened more than once; the few
-seconds of build are cheaper than trusting a green run that meant nothing. Use
-`test:e2e:only` for a tight loop when you have not touched `src/`.
-
-`e2e/globalSetup.ts` enforces that: before any spec runs it compares the mtimes
-of `out/{main,preload,renderer}` against `src/` and `electron.vite.config.ts`,
-and aborts the run with a build hint if the bundles are missing or older. So
-`test:e2e:only` can no longer silently test stale code.
+`test:e2e` rebuilds the frontend, not the C++ engine. Before running tests,
+`e2e/globalSetup.ts` compares the timestamps of `out/{main,preload,renderer}`
+with `src/` and `electron.vite.config.ts`. If a bundle is missing or older
+than its inputs, the run stops with instructions to rebuild.
 
 ### From the VS Code Testing panel
 
@@ -63,10 +59,10 @@ tests always list — but a run against stale bundles stops at the freshness
 guard above. Run the `frontend: build` task (or `pnpm build` from `frontend`)
 after changing `src/`, then re-run.
 
-The e2e tier does not build or freshness-check the C++ backend. The unpackaged
-app expects `backend/build/SilverdawBackend_artefacts/<config>/SilverdawBackend.exe`;
-`SILVERDAW_BACKEND_CONFIG` defaults to `Debug`. Rebuild that configuration
-after a native change.
+The tests do not check the age of the engine executable. The unpackaged app
+looks for `backend/build/SilverdawBackend_artefacts/<config>/SilverdawBackend.exe`.
+`pnpm build:backend` builds `Debug`. If you override `SILVERDAW_BACKEND_CONFIG`,
+rebuild the configuration you selected.
 
 ## What the specs assert
 
@@ -89,8 +85,13 @@ The filter journey reloads before searching a closed folder so visible rows
 cannot supply the result. It combines BPM, key and text filters, clears them
 and checks that filtering did not analyse another file. The cleanup journey
 checks cancellation, removal of an abandoned temporary stem and rebuilding
-the index without changing the open project or source audio. Run both specs
-with `pnpm test:e2e file-browser-audition file-analysis`.
+the index without changing the open project or source audio.
+
+The [tag journeys](journeys/file-browser-tags.e2e.ts) check genre and tag
+filters, bulk edits, undo and column resizing. They verify that personal
+choices survive cache clearing and a restart without changing the audio or
+project, and that moved or replaced files don't inherit those choices.
+Run all three specs with `pnpm test:e2e file-browser file-analysis`.
 
 The timeline is a PixiJS canvas with no DOM for individual clips. Check
 persisted clip state through the saved `.silverdaw` file rather than pixels
@@ -180,8 +181,8 @@ record a take or validate microphone capture.
 ## Isolation
 
 Each launch gets a throwaway `--user-data-dir`, which isolates preferences,
-recent projects, autosaves, the folder index, saved file analysis and
-Electron's single-instance lock. The fixture also sets `TEMP` and `TMP` to
+recent projects, autosaves, the folder index, saved file analysis, personal
+tags and Electron's single-instance lock. The fixture sets `TEMP` and `TMP` to
 `<userDataDir>\Temp` by default. This keeps **New Project** and the
 [cache cleanup journey](journeys/file-analysis.e2e.ts) away from a real
 unsaved workspace. Only pass `launchApp({ tempDir })` a disposable test

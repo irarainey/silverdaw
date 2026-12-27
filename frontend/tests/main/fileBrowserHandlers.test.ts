@@ -105,6 +105,13 @@ describe('file browser IPC', () => {
     return await call('fileBrowser:addFolder')
   }
 
+  it('rejects personal tag commands from other frames and malformed batches before starting a worker', async () => {
+    const event = { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame }
+    const tags = handlers.get(IPC.fileBrowser.tags)!
+    await expect(call(IPC.fileBrowser.tags, { action: 'list' })).rejects.toThrow('project window')
+    await expect(tags(event, { action: 'apply', files: [] })).rejects.toThrow('Invalid tag request')
+  })
+
   it('only clears from the project window and waits for a save already across IPC', async () => {
     const event = { sender: mainWindow.webContents, senderFrame: mainWindow.webContents.mainFrame }
     const clear = handlers.get(IPC.fileBrowser.clearCaches)!
@@ -249,6 +256,7 @@ describe('file browser IPC', () => {
       title: 'Night Drive',
       artist: 'The Band, Guest',
       album: 'Neon Roads',
+      genres: [],
       durationMs: 12500
     })
     // Cover art is deliberately skipped: it is large binary data that only the

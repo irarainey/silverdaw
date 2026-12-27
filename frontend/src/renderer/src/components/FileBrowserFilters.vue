@@ -2,8 +2,9 @@
 import { computed, ref, watch } from 'vue'
 import { useFileBrowserStore } from '@/stores/fileBrowserStore'
 import { DETECTED_KEY_NOTES } from '@/lib/pitchKey'
+import FileTagChecklist from './FileTagChecklist.vue'
 import {
-  bpmComparisons, filterFields, filterTagLabel, textComparisons, type FileFilterTag, type FilterField
+  bpmComparisons, filterFields, filterTagLabel, tagComparisons, textComparisons, type FileFilterTag, type FilterField
 } from '@/lib/library/fileBrowserFilter'
 
 const browser = useFileBrowserStore()
@@ -17,6 +18,9 @@ const keys = ['major', 'minor'].flatMap((mode) => DETECTED_KEY_NOTES.map((note) 
 const key = ref('C major')
 const textOp = ref<keyof typeof textComparisons>('contains')
 const text = ref('')
+const tagOp = ref<keyof typeof tagComparisons>('any')
+const selected = ref<string[]>([])
+watch(field, () => { selected.value = [] })
 const inputClass = 'h-5 rounded border border-zinc-700 bg-zinc-950 px-1.5 text-[11px] text-zinc-100 outline-none focus:border-sky-500'
 const buttonClass = 'rounded border border-transparent px-1.5 py-0.5 text-zinc-300 outline-none hover:bg-zinc-800 focus:border-sky-500'
 
@@ -25,6 +29,10 @@ watch(() => browser.filterEditorOpen, (open) => {
 }, { flush: 'post' })
 
 const draft = computed<FileFilterTag | null>(() => {
+  if (field.value === 'genre' || field.value === 'tags') {
+    if (tagOp.value !== 'empty' && !selected.value.length) return null
+    return { field: field.value, op: tagOp.value, values: tagOp.value === 'empty' ? [] : selected.value }
+  }
   if (field.value === 'bpm') {
     const value = lower.value
     if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null
@@ -62,6 +70,7 @@ function apply(): void {
   browser.setFilterTags([...browser.filterTags, tag])
   lower.value = upper.value = ''
   text.value = ''
+  selected.value = []
   close()
 }
 
@@ -192,6 +201,27 @@ function clearAll(): void {
             {{ label }}
           </option>
         </select>
+      </template>
+      <template v-else-if="field === 'genre' || field === 'tags'">
+        <select
+          v-model="tagOp"
+          aria-label="Tag comparison"
+          class="app-select app-select-dense"
+        >
+          <option
+            v-for="(label, id) in tagComparisons"
+            :key="id"
+            :value="id"
+          >
+            {{ label }}
+          </option>
+        </select>
+        <FileTagChecklist
+          v-if="tagOp !== 'empty'"
+          :key="field"
+          v-model="selected"
+          :field="field"
+        />
       </template>
       <template v-else>
         <select

@@ -31,6 +31,15 @@ design roadmap, see the [Development Plan](development-plan.md).
   - [Timeline snap grid](#timeline-snap-grid)
   - [Processing progress panel](#processing-progress-panel)
 - [Stem separation](#stem-separation)
+  - [Model downloads and removal](#model-downloads-and-removal)
+  - [Model preloading](#model-preloading)
+  - [Quality and inference](#stem-quality-and-inference)
+  - [Progress and cancellation](#stem-progress-and-cancellation)
+  - [Import and placement](#stem-import-and-placement)
+  - [GPU providers](#stem-gpu-providers) and [recovery](#stem-gpu-recovery)
+  - [Memory and threading](#stem-memory-and-threading)
+  - [GPU graph optimisations](#gpu-graph-optimisations)
+  - [Cleanup](#stem-cleanup) and [diagnostics](#stem-diagnostics)
 - [Decoding compressed sources](#decoding-compressed-sources)
 - [Library panel](#library-panel)
   - [File browser (Files tab)](#file-browser-files-tab)
@@ -39,6 +48,7 @@ design roadmap, see the [Development Plan](development-plan.md).
 - [Preferences](#preferences)
   - [Clear application caches](#clear-application-caches)
   - [MIDI controller preferences](#midi-controller-preferences)
+  - [Saved preferences](#saved-preferences)
   - [Audio output device](#audio-output-device)
 - [Project properties](#project-properties)
 - [Project sample rate](#project-sample-rate)
@@ -71,7 +81,10 @@ design roadmap, see the [Development Plan](development-plan.md).
 
 ## Architecture
 
-Silverdaw is a digital audio workstation built with a headless JUCE 8 audio engine and an Electron 45 + Vue 3 UI, linked by a local WebSocket bridge that is guarded by a token unique to each run.
+The Electron app and JUCE audio engine communicate over a local WebSocket.
+Each session has its own authentication token. See the
+[architecture overview](../ARCHITECTURE.md) for process boundaries and
+threading rules.
 
 - **Backend** (`backend/`) — A headless C++17 / JUCE 8 binary (`SilverdawBackend`) that owns the
   audio output device, mixer, timeline, project `ValueTree` and `UndoManager`. It exposes its state and
@@ -79,8 +92,8 @@ Silverdaw is a digital audio workstation built with a headless JUCE 8 audio engi
   `127.0.0.1` and gated by a per-session AUTH token.
 - **Frontend** (`frontend/`) — An Electron 45 + Vue 3 (Composition API, `<script setup>`) app
   built with electron-vite. The renderer talks to the bridge directly; the main process owns the
-  OS dialogs, menu-action routing, preferences, folder index, saved file
-  analysis and backend launch.
+  OS dialogs, menu actions, preferences, folder index, saved analysis,
+  personal tags and backend launch.
 
 ```text
 +---------------------------+        ws://127.0.0.1:<port>      +-----------------------------+
@@ -95,21 +108,6 @@ Silverdaw is a digital audio workstation built with a headless JUCE 8 audio engi
 By default main picks a free port in `[8765, 8784]` and passes it to the
 backend via `--port`. See [Renderer connection and liveness](#renderer-connection-and-liveness)
 for startup and reconnect behaviour.
-
-Threading invariants:
-
-- **Audio thread**: no allocations, no locks, no exceptions. Mutated state is reached via
-  `std::atomic` (master clock, OffsetSource). A hosted plugin's own `processBlock` is the one
-  exception, accepted as a bounded risk by ADR 0025; it relaxes nothing for our own code.
-- **JUCE message thread**: owns every mutation of `AudioEngine`, `ProjectState`, the project
-  `ValueTree`, and the audio source graph. The bridge marshals engine commands
-  onto this thread via `juce::MessageManager::callAsync`.
-- **IXWebSocket I/O threads**: parse JSON, gate AUTH and send `READY`. The
-  message-thread callback sends the initial `PROJECT_STATE` after device setup.
-- **Peaks worker pool**: `juce::ThreadPool` of 4 workers computes / loads waveform peaks off the
-  message thread. Requests for the same source and resolution share one job, which writes the
-  disk cache and emits a small `WAVEFORM_READY` envelope for every waiting clip.
-  Tempo detection and AIFF decoding for the renderer use the same pool.
 
 ## Project layout
 
@@ -158,7 +156,7 @@ frontend/                Electron + Vue 3 app (TypeScript, electron-vite, pnpm)
     renderer/src/        Vue 3 SPA (Composition API, Pinia, PixiJS, Tailwind v4);
                          lib/ holds composables + audio/timeline/clip/midi/fx/
                          automation/transport/export/stems helpers,
-                         lib/library/ (including Files analysis and filtering),
+                         lib/library/ (including Files analysis, tags and filters),
                          lib/scratch/ (one composable per Scratch Editor
                          concern: session, pointer dispatch, record control,
                          transport, backing, notation, replay, save/reopen) and
@@ -210,11 +208,9 @@ Silverdaw currently supports the core arrangement workflow:
   Explorer file directly onto an existing timeline track to import and place it.
   Dropping one file onto empty timeline space creates a fresh track for it, and
   dropping several files creates one new track per file at the drop position.
-- The library panel's **Files** tab browses folders of audio on disk. Audition
-  a file, detect BPM and key for a selection or a whole folder, and narrow the
-  results with **+ Filter**. Added folders are remembered between sessions and
-  are the only paths the browser may read. See
-  [File browser (Files tab)](#file-browser-files-tab).
+- In [Files](#file-browser-files-tab), preview audio, detect BPM and key,
+  edit genres and personal tags, and combine filters before importing.
+  Folders, personal tags and column widths are shared across projects.
 - **File ▸ Import from Project…** lists saved projects from the configured
   project folder, then lets you select their managed stems, samples and
   recordings. A selected scratch sample also imports its linked Scratch pattern
@@ -500,24 +496,15 @@ Silverdaw currently supports the core arrangement workflow:
   would stretch a trimmed project back out. Reducing
   project length truncates a crossing timeline range, or clears a range whose
   start falls outside the new duration (also disabling Loop Selection).
-- Save reusable saved clips to the library from any timeline clip; saved clips are
-  grouped under their source file and can be dragged back to the timeline as a clip
-  with the same source window. **Linked saved clips**: clips dropped from a saved clip
-  library tile remember that link; the Clip Editor batches trim, warp and pitch edits
-  into a single transactional draft and the **Save** button propagates them to every
-  linked timeline instance in lockstep, unless a collision would result (in which
-  case the user is prompted and the edit is rejected). Linked clips show a small
-  chain badge in their title strip and are locked against edge-resize on the timeline
-  — to free a single instance for per-clip trim use **Library ▸ Unlink from
-  Library**. The chain badge is drawn only for `kind === 'clip'`
-  (`libraryItemShowsLinkBadge`), matching the four gates that actually enforce
-  linkage: edit propagation (`findLinkedTimelineClips`), timeline trim
-  (`isClipLinkedToLibraryClip`), split, and the Clip Editor's
-  `timeline-linked` mode. A **sample** — a recording or a baked scratch — is a
-  reusable library entry, but each placement is independent and carries no badge.
-  Removing a saved clip from the library is always allowed: every
-  dependent timeline clip is silently unlinked first so the audio plays on as an
-  independent clip referencing the underlying source file.
+- **Reuse a clip.** Save a timeline clip to the Library, where it appears
+  under its source. Drag it back to the timeline to create a linked copy.
+  A chain badge marks linked clips. In the Clip Editor, **Save** applies
+  changes such as trim, warp, pitch and Volume Shape to all linked copies
+  in one undo step. If a change would cause a collision, the editor rejects it.
+  To trim one copy independently, choose **Library ▸ Unlink from Library**
+  before dragging its edge. Removing the saved clip from the Library
+  unlinks all copies without removing them from the timeline. **Samples**,
+  including recordings and rendered scratches, are independent from the start.
 - Bake timeline clips or library clip items into new WAV samples. Timeline clips
   use **Save as Sample…** to open the **Save as Sample** dialog, while library
   clips expose **Save as Sample (Music)** and **Save as Sample (Simple)** directly
@@ -590,65 +577,41 @@ Silverdaw currently supports the core arrangement workflow:
   the user can also set a BPM by hand and slide the beat grid over the waveform in
   the Clip Editor to line it up. Warp and Pitch dialogs work regardless for
   explicit speed / pitch changes.
-- Package the app for Windows three ways from one release script — a signed
-  Inno Setup installer, a portable zip with signed executables and an unsigned Store
-  package — bundling the backend, icons, licences and the `.silverdaw` file
-  association. The backend is statically linked against the MSVC runtime, so
-  a clean Windows install does not need a separate Visual C++ Redistributable.
-- Undo / redo (Ctrl+Z / Ctrl+Y) any project-mutating edit. Covers
-  clip add / move / trim / recolour / rename / delete / relink / rebind, track
-  add / remove / rename / gain / **resize / reorder**, clip **lock / unlock**,
-  clip **reverse / brake / backspin** (each toggle is its own undo step), library
-  add / remove / relink / reanalyse, marker add / move / remove, BPM,
-  project length, master volume and project rename. Drag streams (clip move / trim /
-  track gain / marker move / master volume) coalesce same-target events within 500 ms
-  into a single undo step; track resize and reorder commit a single
-  step on `pointerup`; everything else gets its own step. View state
-  (zoom, scroll, playhead) is intentionally outside the undo stack
-  so navigating around doesn't pollute the history. The **Clip Editor
-  Trim** workflow keeps a dialog-local undo stack so the user can
-  tweak a trim with Ctrl+Z/Y inside the dialog without touching the
-  project-level history; only when the user clicks **Save** or
-  **Save Selection to Library** does the change land in the main undo stack.
-  Compound operations like clip split, duplicate, and paste run inside an
-  explicit undo group (`EDIT_GROUP_BEGIN` / `EDIT_GROUP_END`) so the whole action
-  collapses to a single undo step. An undo or redo that replaces the whole
-  project state shows the OS busy cursor until the timeline has repainted, and
-  carries the library's cached peaks, tags and cover art across the replace
-  instead of re-decoding the audio, so undoing a large edit in a project with
-  many unplaced library items doesn't stall scrolling.
+- [Windows packaging](#packaging-for-windows) produces a signed installer,
+  a portable zip and an unsigned package for Store submission. The installer
+  and Store app register `.silverdaw` files. The portable app does not.
+- **Undo and redo.** `Ctrl+Z` and `Ctrl+Y` apply to project edits, not
+  navigation, personal tags or permanent file deletion. The Clip Editor
+  keeps its own trim history until you choose **Save** or **Save Selection
+  to Library**. [Files](#file-browser-files-tab) has a separate **Undo**
+  for personal tags and genres.
 
-Readable WAVs play directly. For compressed imports the engine prefers a
-decoded WAV or the library item's transcoded playback path. This keeps the read-ahead
-buffer's latency-hiding contract intact at clip boundaries so back-to-back loops
-play seamlessly. MP3 is decoded by the bundled LAME rather than by JUCE's own MP3
-reader — see *Decoding compressed sources*.
+  [UndoCommands.cpp](../backend/src/commands/UndoCommands.cpp) lists the
+  undoable messages. A drag with a `gestureId` groups updates to the same
+  control until `gestureEnd`. Without an ID, eligible updates to the same
+  target less than 500 ms apart share an undo step. Split, duplicate and
+  paste use `EDIT_GROUP_BEGIN` and `EDIT_GROUP_END` to group several edits.
+  When undo or redo replaces the project snapshot, the renderer keeps cached
+  Library peaks, metadata and cover art and shows a busy cursor until redraw.
 
-**A mono clip is played as stereo.** A track's source chain is built with at
-least `kMinClipPlaybackChannels` (2) channels, however many the file has, so a
-one-channel file is heard centred. This is not cosmetic: JUCE's reader copies a
-single channel into both sides when it is asked for a two-channel block, but
-fills only the left when asked for one, and `juce::BufferingAudioSource` clamps
-its copy to the channel count it was constructed with. A chain sized from the
-file itself therefore left the right side silent, so a mono clip played hard
-left and panning it right faded it out — most visibly on a recording split into
-its two mono channels, where both halves arrived on the left. The offline
-mixdown has always duplicated mono (`ClipSummingSource`), so this is also what
-keeps what is heard and what is exported the same. The preview voice was never
-affected: it leaves `AudioTransportSource::setSource` on its two-channel
-default.
+Readable WAVs play directly. For compressed audio the engine prefers a
+decoded WAV. For MP3 it tries LAME first and falls back to JUCE if needed.
+See [Decoding compressed sources](#decoding-compressed-sources).
 
-The main remaining roadmap areas are region selection on timeline clips,
-user-defined tags and a list view for the project Library, and the
-wider mixer / effects / automation work (a deeper per-clip processor chain
-beyond the per-track Tone EQ + Filter, Compressor, Punch, Saturation, and Bit Crusher,
-the project-wide Reverb and Delay sends, Glue Compressor, Safety Limiter, and Beat Repeat,
-the track effect automation lanes, the per-clip Volume Shape, and the per-clip
-turntable Brake / Backspin tails that already ship).
+**Mono clips play in the centre.** The playback chain requests at least
+two channels (`kMinClipPlaybackChannels`) so JUCE copies mono audio to
+both sides before panning. A one-channel read-ahead buffer would leave
+the right channel silent. `ClipSummingSource` also duplicates mono audio
+for mixdown.
+
+The [development plan](development-plan.md#712-sample-browser--library)
+lists proposals for the project Library, including a sortable list view.
+These are separate from the file browser's existing columns and tags.
 
 ## Bridge protocol
 
-The bridge is **text only**. Every envelope is a JSON `{ type, payload }` frame:
+The bridge sends **text only**. Each line below is a separate JSON message.
+Every message has a `type`. Commands that take no arguments omit `payload`.
 
 ```json
 { "type": "TRANSPORT_PLAY" }
@@ -676,7 +639,6 @@ messages. See the [analysis schemas](../frontend/src/shared/bridge/fileAnalysis.
 - `CLIP_ADD.requestWaveform` defaults to `true`. The renderer sends `false`
   when it can [reuse complete waveform data](#waveform-reuse).
 - `type` is an UPPER_SNAKE_CASE discriminator.
-- `payload` is a JSON object or omitted.
 - Every connection's first envelope must be
   `{ "type": "AUTH", "payload": { "token": "<hex>" } }` — the renderer fetches the token from
   Electron main (it's a per-session random string passed via `SILVERDAW_BRIDGE_TOKEN` env var on
@@ -3842,10 +3804,9 @@ the offline render disagreed (ADR 0031, Amendment 1).
 
 ### File browser (Files tab)
 
-The bottom panel's **Files** tab browses folders of audio on disk so a track can
-be found, listened to, and imported without leaving the app. Unlike the Library
-tab it is **not project-scoped**: the folders belong to the user and persist
-across projects and sessions.
+Use **Files** to find, preview and organise audio before importing it.
+**Files** remembers your folders across projects. The **Library** shows
+only items in the open project.
 
 **Adding folders.** The folder button in the narrow fixed column on the left
 opens the native directory picker. Picking a folder grants the browser read
@@ -3884,32 +3845,18 @@ Windows that covers junctions too, which Node reports as links rather than
 directories — so a link planted inside a browsed folder cannot be followed out
 of it.
 
-**An unreachable root is not an empty one.** A disconnected drive, a share that
-is down or a folder deleted since it was added would otherwise return an empty
-listing that looks exactly like a library with no audio in it — and, worse, get
-cached as though it were the truth. When the *root itself* cannot be read the
-crawl stops and returns `unavailable: true`; `getFolderIndex` then neither
-remembers it in memory nor writes it to the cache, so plugging the drive back in
-and asking again simply crawls. The row says **Unavailable** and offers
-**Retry**. A failed subfolder goes into `skippedFolders`. The rest of the
-listing remains usable, but main does not cache an incomplete crawl.
+**Unavailable folders.** If the added folder can't be read, the scan returns
+`unavailable: true` rather than caching an empty listing. Reconnect the drive
+or share and choose **Retry**. If only a subfolder fails, `skippedFolders`
+lists it and the rest of the tree remains usable. Main doesn't cache
+incomplete scans.
 
-**Progress.** A large library takes seconds to crawl, so the index is reported
-to the renderer *as it is built* rather than only when it is done. `getIndex`
-and `refreshIndex` pass an `onProgress` reporter into the crawl; each slice —
-the folders listed and the tags read since the last message — goes to the
-renderer on `fileBrowser:indexProgress`, and `applyIndexProgress` merges it into
-the same `children` and `info` the finished index would have filled. The tree
-therefore **fills in folder by folder**: because the walk is breadth-first, the
-folders nearest the root, which are the ones on screen, arrive first.
-
-Slices are batched at `INDEX_PROGRESS_INTERVAL_MS` (120 ms) rather than sent per
-folder or per file, which for a large library would put thousands of messages
-across the bridge and cost more than the crawl. Each message carries only what
-completed since the last, so applying them in order rebuilds exactly the index
-the crawl finally returns — which is applied again at the end as the
-authoritative copy. An index served from the cache reports nothing, because
-there is no wait to fill.
+**Progress.** The tree fills in as the scan runs, starting with folders
+nearest the root. `getIndex` and `refreshIndex` report newly listed folders
+and metadata over Electron IPC (`fileBrowser:indexProgress`) in batches
+every 120 ms (`INDEX_PROGRESS_INTERVAL_MS`). `applyIndexProgress` merges
+them into `children` and `info`. The completed index replaces the partial
+results. A cached index needs no progress updates.
 
 The added folder's row shows a spinner and a caption while its crawl runs
 (`indexLabel`). It counts files while the tree is still being walked and
@@ -3937,6 +3884,49 @@ creation. That leaves a window in which the renderer could ask for a root before
 the cache has been read, so `getFolderIndex` awaits the same shared promise: a
 root asked for mid-read waits for the cache rather than starting a crawl of a
 library that was already indexed last run.
+
+**Personal tags.** **Genre** initially shows genres embedded in the audio
+file. **My Tags** starts empty and shows only labels you add. Both columns
+show individual values as pills. Hover over a row to see both complete lists.
+
+Select one or more files and choose **Edit Tags…** from the left toolbar
+or right-click menu. Only selected files in the current list are included.
+Folders aren't included. A count shows how many selected files share a value.
+You can leave it alone, add it to all files or remove it from all files.
+
+- **Add a genre** to keep each file's existing genres and add another.
+  Search the dropdown for a common or recently used genre, or choose
+  **Create** to save a new one. Suggestions aren't assigned automatically.
+- **Replace Genres** clears the list for every selected file. Choose the
+  new genres before applying. For example, adding Techno to a House track
+  keeps both genres. Replacing House with Techno leaves just Techno.
+- **Use File Genre** restores each file's embedded genres. Removing the
+  last genre instead leaves the list empty. Neither action changes **My Tags**.
+
+**Apply** saves changes locally, not in the audio files or the project.
+**Undo** in Files reverses the last tag change, even if a filter hid the
+files. It is separate from project undo and lasts until the next tag
+change or app exit.
+
+**Manage Tags…** renames, merges or deletes a personal value. Counts include
+retained files from unavailable and removed folders. Renaming to an existing
+value offers a merge. Both operations update active filters. Deletion removes
+the value from filters and drops conditions that have no selections left.
+
+`fileBrowserIndex.ts` reads genres with the other metadata. An old index
+without genre support is rebuilt on demand. A missing genre field means
+unknown, while an empty array means no genres. `fileTagService.ts` validates
+requests from the main window. Its worker checks file targets against current
+Files roots and reads personal choices in batches. `personal-tags.sqlite`
+under `userData` holds identities, file paths, genre overrides, labels
+and assignments. Edits and undo run in transactions. Schema upgrades back up
+the database first; an unreadable database is not reset.
+
+Personal tags and genre edits belong to a file at its saved path. Moving,
+renaming or replacing the file leaves it with no personal tags or genre
+edits. Embedded genres still come from the file. Removing a folder from
+**Files** keeps its records, so adding it back restores the choices for
+unchanged files.
 
 **Detect BPM and Key.** Right-click a folder or selected files and choose
 **Detect BPM and Key**. The number after a folder name counts all audio files
@@ -3984,12 +3974,17 @@ for one Library item. **Refresh** updates the folder listing and tags without
 rerunning detection. To remove shared results across all folders, see
 [Clear application caches](#clear-application-caches).
 
+**Columns.** Drag the right edge of a heading to resize the column.
+Double-click the divider to restore automatic sizing. **Files** remembers
+custom widths across projects and sessions in `ui.fileBrowserColumnWidths`.
+
 **Rows.** Each file row shows a cover-art thumbnail (hover it for a larger
 preview, teleported to `body` so the scrolling tree cannot clip it), the track
-name from the file's tags falling back to the file name, artist, album, key,
-BPM, file type, a live playhead while auditioning, and the tagged duration.
+name from the file's tags falling back to the file name, artist, album, genres,
+personal tags, key, BPM, file type, a live playhead while auditioning, and the
+tagged duration.
 The BPM column shows two decimal places. A `~` marks a variable tempo.
-Tags come from the index. Cover art is read when a row mounts: it is large binary
+Embedded tags come from the index. Cover art is read when a row mounts: it is large binary
 data, and eagerly reading a library of tens of thousands of files would create
 that many Blob URLs and bloat the cache file for artwork almost none of which is
 on screen. Cover bytes stay out of reactive state — only the Blob URL is
@@ -4003,29 +3998,19 @@ of columns it lands, matching how folder rows already behaved. The button
 cluster stops double-clicks so a quick second press on Play or Import cannot
 also toggle row playback.
 
-**Dragging a row.** Drop a file on the **Library** tab to import it, or on a
-track to import and place it in one gesture. The row is not a library item yet, so the
-drag cannot use `useDropZone`'s library path; it is handled by
-`useTimelineFileDrop`, which already had to import-then-place for an Explorer
-drop and now treats a browsed row as a second source of paths. The row's path
-travels as `application/x-silverdaw-file-path` and is mirrored into
-`fileBrowserStore.draggingPath`, because `dragover` cannot read `dataTransfer` —
-the same constraint, and the same remedy, as `library.currentDragItemId`. On
-drop, the path is imported through `importDroppedAudioPaths` (shared with the
-Explorer drop, and de-duplicating against an already-imported path) and the
-resulting item is placed on the track under the pointer, or on a new track when
-the drop lands below the last one. The drag shows the **same drop ghost** a
-library drag does: `useTimelineFileDrop` feeds `useDropZone`'s
-`previewExternalDrop`, so one renderer draws every timeline drop and the gesture
-cannot look like two different features. Length is whatever the drag can supply:
-a browsed row uses the duration already read from its tags, while an Explorer
-drag has none, because `dragover` hides the file until drop. When there is none,
-`DropPreview.durationMs` is `null` and the ghost runs to the edge of the view
-rather than changing shape — a clip that long has its end off-screen anyway, so
-it still reads like any other drop.
+**Dragging a row.** Drop a file on **Library** to import it, on a track
+to import and place it, or below the last track to create a new one.
+`useTimelineFileDrop` uses the same `importDroppedAudioPaths` helper as
+Explorer drops, so it can reuse an existing Library item.
+
+The drag carries `application/x-silverdaw-file-path`. The store also keeps
+`draggingPath` because `dragover` can't read `dataTransfer`. Both Files and
+Explorer use `useDropZone`'s `previewExternalDrop`. The preview uses the
+indexed duration when available. Otherwise `DropPreview.durationMs` is
+`null` and the preview extends to the edge of the view.
 
 **Refreshing.** A refresh re-crawls the whole added root, because the index is
-stored and cached per root rather than per folder. The crawl's tags are
+stored and cached per root rather than per folder. The crawl's embedded tags are
 **authoritative and replace** what the store holds, rather than merging into it:
 `FileBrowserFileTags` omits an empty field instead of carrying an explicit
 `undefined`, so a merge would keep showing an artist the user has since cleared
@@ -4041,24 +4026,16 @@ changed on disk would keep showing the old image for as long as its row stayed
 on screen. The re-read is still driven by the rows, so a refresh pays for the
 covers actually on screen and no more.
 
-**Auditioning.** Playback uses the shared backend preview voice through the
-chosen audio output device. `PREVIEW_LOAD` gained an optional `filePath` for
-this: the file is not a library item, so there is no `libraryItemId` to resolve
-(see [Bridge protocol](#bridge-protocol)). Only one thing plays at a time, so
-starting an audition stops project playback, and removing a folder stops the
-audition. The file being auditioned is also shown in a **bar above the tree**,
-outside the scroll container, so a file that is *sounding* is never lost to
-scrolling or a filter. The bar is a handle on live playback rather than a
-history: it carries a row only while the audition plays, so pausing it — or
-letting it finish — empties the bar instead of leaving a stale row sitting on top
-of a filtered list. The strip itself is always rendered and keeps a row's height
-whether or not anything is playing, so starting and stopping an audition cannot
-shunt the tree up and down under the pointer. Idle it holds a **Nothing playing**
-label and the same transport and Import controls in their disabled state, so the
-reserved space reads as the audition slot rather than as a gap. The strip is its
-own component, `FileBrowserAuditionBar.vue`, which reads `pinnedAudition`
-directly rather than taking it as a prop. The ordinary file row stays in its
-folder when it matches the active filters.
+**Auditioning.** Previewing a file stops project playback. Removing a folder
+stops the preview. [PREVIEW_LOAD](#bridge-protocol) uses `filePath` so the
+engine can play the file through the selected output without importing it.
+
+`FileBrowserTable.vue` keeps the playing row and column headings at the top
+as you scroll down. They scroll horizontally with the list and share its
+column widths. Filtering can hide the original row but not the playing row.
+When playback pauses or finishes, `FileBrowserAuditionBar.vue` shows
+**Nothing playing** with disabled controls. The bar keeps the same height
+so the list doesn't move.
 
 A format the engine cannot decode is auditioned from a transcoded WAV (see
 [Audio formats](#audio-formats)), so the preview voice does not always hold the
@@ -4080,7 +4057,7 @@ path shown in the tree. Two consequences shape the store:
 **Filtering.** **Filter files** searches track name, file name and artist
 from three characters onwards. Choose **+ Filter**, select a field and
 comparison, enter a value if needed and click **Add**. Files must match
-the search **and** every tag. The three-character minimum applies only to
+the search **and** every condition. The three-character minimum applies only to
 the search box.
 
 | Field | Comparisons |
@@ -4088,10 +4065,16 @@ the search box.
 | BPM | **Less than**, **At most**, **Equals**, **At least**, **Greater than** or **Between**. Comparisons use the displayed two-decimal BPM. **Between** includes both limits. |
 | Key | **Major keys**, **Minor keys** or **Equals** a specific note and mode, such as C major. Equivalent spellings such as D# and Eb match. |
 | Track Name, Artist, File Name | **Contains**, **Equals**, **Starts with**, **Ends with** or **Does not contain**, ignoring case. Track Name falls back to the file name without its extension when there is no title. |
+| Genre, My Tags | **Any of**, **All of**, **None of** or **Is empty**. Matches whole values without regard to case. **None of** includes empty lists. |
+
+The searchable checklists count distinct indexed files, including closed
+folders, after applying the search and conditions on other fields. Counts
+can be incomplete during indexing.
 
 For example, **BPM Less than 120** excludes `120.00`, while **BPM Between
 100 and 120** includes it. Add **Key Equals C major** to narrow either set.
-Click a tag to remove it. **Clear All** removes the tags and search text.
+Click a filter chip to remove it. **Clear All** removes filters and search
+text, not the tags assigned to files.
 The `rows` getter opens matching branches without changing `expanded`, so
 clearing the last filter restores the folder layout and reveals the current
 audition. Filters are not saved to the project or preferences.
@@ -4113,7 +4096,8 @@ the selection into view and focuses the tree. See the
 capture, before component handlers run. The tree marks its container with
 `data-owns-selection-keys="true"` even when nothing is selected. This lets
 the tree handle `↑`, `↓` and `Enter` and prevents `Delete` from reaching
-the timeline's **Delete Clip** command. `←` and `→` still seek the playhead.
+the timeline's **Delete Clip** command. `←` and `→` seek the playhead when
+the tree has focus and resize a column when its divider has focus.
 
 ## Scratch Editor
 
@@ -5044,7 +5028,7 @@ to finish. You do not need to wait for background BPM and key detection.
 
 - **Files.** Cleanup stops queued and running analysis, discards pending
   retries and clears the folder index and saved BPM, beat grids and keys
-  across projects. It keeps your folder list and filters. Files rebuilds
+  across projects. It keeps your folders, filters and personal tags. Files rebuilds
   the index immediately if the tab is open, or when you next open it.
   Clear any BPM or key filters to see unanalysed files. To restore results,
   run **Detect BPM and Key**, import a source or choose **Reanalyse File**
@@ -5087,17 +5071,16 @@ Selecting **Save** persists enabled identifiers in `preferences.json`;
 **Cancel** restores the pre-dialog selection. Persisted deck 1/2 enablement is
 re-applied after a backend reconnect.
 
-The **MIDI Monitor** is available from **Preferences ▸ Developer**. It retains
-the latest 200 raw messages from enabled inputs and shows timestamp, device,
-message kind, controller code, and value. See
-[MIDI deck controllers](midi-controllers.md) for setup, all supported model
-names, mapped behavior, controller feedback, and troubleshooting.
+**Preferences ▸ Developer ▸ Open MIDI Monitor…** shows up to 200 reports,
+sampling at most one message per enabled input every 250 ms. It does not
+show every message. See [MIDI deck controllers](midi-controllers.md) for
+setup, supported models, controls, feedback and troubleshooting.
 
-Persisted fields:
+### Saved preferences
 
 - Window bounds + maximised state.
 - Panel sizes (track-header column width, clamped to 212–480 px so the header's
-  own button row never squashes; library panel height).
+  own button row never squashes; library panel height; **Files** column widths).
 - **Bottom panel minimised state** — `ui.libraryPanelCollapsed`. When on, the
   bottom tabbed panel is collapsed to its tab strip; expanding it (or clicking a
   tab) restores the last height. Persisted independently of the project so it
@@ -5441,12 +5424,16 @@ The tree takes focus when you return to the tab.
 |---|---|
 | `↑` / `↓` | Move the selection through the visible rows. Collapsed and filtered-out rows are skipped; both ends stop rather than wrap. |
 | `Shift+↑` / `Shift+↓` | Extend the file selection, skipping folders. |
+| `Ctrl` + click / `Shift` + click | Toggle one file in the selection or select a range of files. |
 | `Ctrl+A` | Select all files in the current list when the tree has focus. |
+| `←` / `→` (column divider) | Narrow or widen the column by 8 pixels. Double-click the divider to restore automatic sizing. |
 | `Enter` | Open or close the selected folder, or play / pause the selected file. |
 | `Delete` | Remove a visible, selected folder you added from the browser, not from disk. Nested folders leave with their root. |
-| `Escape` (search box) | Clear the search text, keep the tags and return focus to the tree. |
-| `Enter` (filter value input) | Add the tag if the values are valid. |
+| `Escape` (search box) | Clear the search text, keep the filters and return focus to the tree. |
+| `Enter` (filter value input) | Add the filter if the values are valid. |
 | `Escape` (filter editor) | Cancel the draft without changing the active filters. |
+| `↑` / `↓`, `Enter` (Edit Tags) | Choose a suggestion and add it, or create the typed value without applying the dialog. |
+| `Escape` (Edit Tags) | Close suggestions first, then cancel and return to the tree. |
 
 The search box forwards `↑`, `↓` and `Enter` to the tree so you can audition
 matches without leaving the box. `Delete` edits the search text there.
@@ -5510,7 +5497,7 @@ multi-selection and empty-track menus show only actions relevant to that target.
 | `Ctrl + Shift + T` | Trim the project length down to the end of the last clip. |
 | `Ctrl + X` / `Ctrl + C` | Cut or copy the selected clips to the local clipboard. |
 | `Ctrl + V` | Paste at the playhead starting on the selected track. A toast appears if the clips do not fit. |
-| `Ctrl + Z` / `Ctrl + Y` | Undo / redo any project-mutating edit (clip / track / library / marker / BPM / length / rename / master volume). Drag streams coalesce within 500 ms into one step, and compound ops (split / duplicate / paste) fold into a single undo step. |
+| `Ctrl + Z` / `Ctrl + Y` | Undo or redo a project edit. Split, duplicate and paste each count as one step. Permanent file deletion cannot be undone. |
 | `Ctrl + L` | Lock all selected clips, or unlock them if all are already locked. Locked clips show a padlock and cannot be dragged, edge-trimmed or split. Other placements of a linked clip keep their own lock state. |
 | **Right-click on a clip** | Open the nested context menu described above. Cut and Copy select the right-clicked clip and its track first; Paste needs a clip on the clipboard and lands on this clip's track at the playhead, mirroring the Edit menu / Ctrl+X·C·V behaviour. **Edit ▸ Split at Playhead** changes label when the clip is locked but stays clickable so the store guard can surface a toast. **Transform ▸ Chop to Grid** offers whole bar / 1/2 bar / 1/4 / 1/8 / 1/16 for eligible unlocked, unlinked clips with a known tempo. **Effects** keeps Reverse, Brake, and Backspin mutually exclusive and checkmarks the active one. **Transform ▸ Warp / Pitch** open transactional dialogs; **Library ▸ Save as Sample…** opens the Music / Simple choice. Shows direct **Relink** at the top when the clip is unresolved. |
 | Double-click on a **clip body** (off the title strip) | Open the **Clip Editor** for that timeline clip. Trim, warp and pitch are held as a draft until **Save**; **Cancel** discards. Save scope follows the linked/unlinked state of the clip — see the [Clip Editor](#clip-editor) section. |
@@ -5702,56 +5689,54 @@ rows share the last track. Any overlap on a track rejects the entire paste.
 
 ### Track effect automation
 
-Each track header has an **A** toggle that opens an automation stack below the clip area; the
-first lane defaults to Filter. **Add automation lane** adds another distinct parameter, so
-several curves can be viewed and edited together. Opening a lane scrolls the track row into
-view, aligned so the new lane at the bottom of the row is visible even when the expanded row
-is taller than the timeline viewport. Every lane has its own parameter picker and
-height; its lower edge resizes only that lane from 80 to 220 px. The picker truncates a name
-too long for the header and names the parameter in its tooltip, and it hands focus back to the
-timeline on change or `Escape`, so the global shortcuts keep working after a lane is
-retargeted. The track row's bottom edge
-still resizes only the clip/header area from 120 to 400 px. Removing a lane only hides it; it
-does not clear its curve. The ordered visible descriptors are stored separately on each `TRACK`
-as `automationLaneView` (`{ paramId, heightPx }`), are undoable, and round-trip through
-`PROJECT_STATE` and `.silverdaw`; absence keeps old projects collapsed.
+Click **A** in a track header to show automation below its clips. The first
+lane defaults to **Filter**. Choose **Add automation lane** to edit several
+parameters together. The timeline scrolls to show the new lane. Its lower
+edge resizes just that lane (80–220 px). The track edge resizes the clip
+area separately (120–400 px).
 
-Lanes can edit **Filter**, **Pan**, the 3-band **Tone**, **Reverb/Delay sends**,
-**Compressor**, **Punch**, **Saturation**, **Bit Crusher**, or **Gain** (a post-FX track level in
-dB, distinct from the header fader and clip Volume Shape). Click to add a breakpoint, drag to
-move, right-click or Alt-click to remove; a selected point fine-nudges with arrow keys; a drag
-stream coalesces into one undo step. Drag or nudge one point onto another to
-make a vertical step. The curve approaches the first value and takes the last
-value at that time. Click either handle at its own height to edit it. If
-handles share both time and value, click repeatedly to select each in turn.
-The keyboard target has a blue fill and a contrasting outline; undo and redo clear
-the selection so the next nudge cannot edit a different point.
-The outer endpoints can change value but keep their time. Lane-header controls raise/lower the whole curve, set the
-value at the playhead, copy/paste a curve, and reset to default. Pasting into a different
-parameter maps every value through its normalized range, preserving the copied curve's visual
-shape. The picker marks already-automated params with a ● dot, and the value editor shows the
-sign convention (Filter: negative = LPF, positive = HPF). Curves are stored on each `TRACK` as
-one `automation` array-of-lanes property (`{ paramId, points: [{ timeMs, value }] }`), separately
-from `automationLaneView`. A lane with no curve shows a faint baseline line at the parameter's
-**static (resting) value**, so the line tracks the live Track FX control; the first point you draw
-starts from that value. A curve that settles flat at the static value is treated as a no-op and
-the lane auto-clears. Each static Track FX
-control (and the header **Pan**) carries a small **A** button that opens that parameter's lane
-(`useFxAutomation`); while a curve owns the value the static control is **disabled**, dimmed, and
-shows an **AUTO** tag, so it is clear the lane is in charge. While automated the control is
-**read-only but live**: its slider and readout follow the curve's value sampled at the playhead
-(`useFxAutomation.displayValue` reading `transport.positionMs`), so during playback or scrub the
-Filter / Tone / Sends / Compressor / Punch / Saturation / Bit Crusher sliders and the header Pan animate to the current automated
-value (the static value remains the resting baseline the curve rides). The keyboard/value nudges
-snap to the parameter default so 0 / centre is always reachable. The backend publishes an
-immutable `TrackAutomationSnapshot` per track. If any track in the render
-snapshot has automation, playback and mixdown process all tracks in chunks of
-at most 256 frames. Effect parameters follow the input position; gain, sends
-and pan follow the output position after plugin latency compensation. Targets
-snap on seek, loop or playback discontinuities. Clearing a lane restores the
-manual setting. Authoring helpers (`setAutomationRamp`, `copyAutomationToTrack`,
-`createFilterCrossfade`) build curves directly — e.g. an opposing filter sweep across two
-tracks. Values are stored in native units; only the lane renderer normalises to pixels.
+**Choose a control.** Automate Filter, Pan, Bass, Mid, Treble, Reverb Send,
+Delay Send, Compressor, Punch, Saturation, Bit Crusher or Gain. The
+[parameter list](../frontend/src/renderer/src/lib/automation/automationParams.ts)
+defines the individual controls and their ranges. **Gain** adjusts the
+track level after effects, independently of the track fader and each clip's
+Volume Shape. The picker marks automated parameters with a dot. Hover to
+read a shortened name. Choosing a parameter or pressing `Escape` returns
+focus to the timeline.
+
+**Edit points.** Click to add a point, drag to move it, or right-click or
+`Alt`-click to delete it. One drag is one undo step. Undo and redo clear
+the point selection.
+
+- `↑` and `↓` change the selected value. Hold `Shift` for finer steps.
+  `←` and `→` move the point by 5 ms, or 1 ms with `Alt`. The first and
+  last points can change value but not time.
+- To make an instant change, drag or nudge two points to the same time.
+  The curve approaches the first value and switches to the last at that
+  instant. Click each point at its own height. If points coincide, click
+  repeatedly to select them in turn.
+- Use the lane header to shift the entire curve, set a value at the
+  playhead, copy, paste or reset. Pasting scales values to the new
+  parameter's range so the curve keeps its shape.
+- **Hiding a lane keeps its curve active.** Clearing the curve restores
+  the manual setting. When a curve controls a knob or slider, **AUTO**
+  appears and the control displays the value at the playhead but cannot
+  be adjusted directly. Its **A** button opens the lane. An empty lane
+  shows the manual value as a faint line. A curve that is flat at that
+  value clears automatically.
+
+**Storage and playback.** Each `TRACK` stores curves in `automation`
+(`{ paramId, points: [{ timeMs, value }] }`) and the order and heights of
+visible lanes in `automationLaneView` (`{ paramId, heightPx }`). Layout
+changes are undoable. Projects without a saved layout start collapsed.
+The engine publishes an immutable `TrackAutomationSnapshot` per track.
+If any track in the render snapshot has automation, playback and mixdown
+process all tracks in chunks of at most 256 frames. Effect parameters
+follow the input position. Gain, sends and pan follow the output position
+after plugin latency compensation. Targets snap on seek, loop or playback
+discontinuities. `setAutomationRamp`, `copyAutomationToTrack` and
+`createFilterCrossfade` build curves in native units. The lane renderer
+converts those values to pixels.
 
 ## Rendering performance
 
@@ -6403,41 +6388,11 @@ repository root for PowerShell scripts.
   `@shared` and `@main` path aliases. `pnpm test:coverage` runs the same
   suite with V8 coverage and writes text, HTML, lcov and JSON-summary reports
   under `frontend/coverage/`.
-- **End-to-end**: `pnpm test:e2e` rebuilds the frontend (`electron-vite build`),
-  not the native engine. Build `SilverdawBackend` first; the default executable
-  is `backend/build/SilverdawBackend_artefacts/Debug/SilverdawBackend.exe`.
-  Local Electron tests run on a private Windows desktop and print their actions
-  to the terminal; see the [E2E guide](../frontend/e2e/README.md#running) for
-  prerequisites and visible debugging. Playwright runs the journeys under
-  `frontend/e2e/` against that spawned backend,
-  so a run covers the spawn → port → AUTH → handshake chain, the native dialog
-  stubs and the saved project format. The tier is deliberately small and wide and
-  asserts mostly on the DOM, the filesystem and saved project files; its rules and
-  helpers are documented in `frontend/e2e/README.md` and ADR 0014. The specs are
-  type-checked by `pnpm typecheck` through `tsconfig.node.json`.
-
-  One journey is the exception to "no audio": `playback.e2e.ts` (J17) presses
-  Play and asserts the playhead crosses a bar line. The playhead is advanced by
-  `MasterClockSource` from inside the audio device callback, so a moving
-  position is the only end-to-end proof that a device opened and its callback
-  is firing — the gap that let a frozen-playhead regression through the whole
-  suite. That makes it the one spec needing a real output device: with none,
-  the engine reports `no_device` and the renderer disables Play outright. Its
-  fixture is digital silence (`createToneWav({ amplitude: 0 })`), because the
-  callback fires regardless of sample values and a test suite should not make a
-  noise.
-
-  The specs launch the *built* app, so anything that invokes the runner
-  directly — `pnpm test:e2e:only`, or the ▶ button in the VS Code Testing panel
-  — skips that build and would otherwise silently test stale bundles.
-  `frontend/e2e/globalSetup.ts` guards against it: before any spec runs it
-  compares `out/{main,preload,renderer}` against `src/` and
-  `electron.vite.config.ts` and aborts with a build hint if the bundles are
-  missing or older. Discovery is unaffected, so the panel always lists the
-  specs. Installing the recommended `ms-playwright.playwright` extension (see
-  `.vscode/extensions.json`) puts them in the Testing panel alongside the
-  CTest-provided backend tests; it finds `frontend/playwright.config.ts` on its
-  own.
+- **End-to-end**: Playwright exercises the built Electron app and the real
+  engine, including startup, bridge authentication and saved projects.
+  `pnpm typecheck` includes the journeys through `tsconfig.node.json`.
+  See the [E2E guide](../frontend/e2e/README.md) for prerequisites, VS Code
+  setup, audio devices, profile isolation and debugging.
 - **Dead code**: a configured `frontend/knip.json` (entry points for the main /
   preload / renderer electron-vite processes) lets `pnpm dlx knip` report unused
   files, exports and dependencies. Treat its output as *candidates* — the zod

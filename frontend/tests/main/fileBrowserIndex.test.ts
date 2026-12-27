@@ -86,7 +86,7 @@ describe('file browser index cache', () => {
     readdirMock.mockImplementation(async (dir: string) =>
       dir === ROOT ? [file('a.mp3')] : []
     )
-    parseFileMock.mockResolvedValue({ common: { title: 'Kept' }, format: { duration: 1 } })
+    parseFileMock.mockResolvedValue({ common: { title: 'Kept', genres: [' House ', 'house', 'Garage'] }, format: { duration: 1 } })
     await getFolderIndex(ROOT)
 
     // A fresh run: memory is empty, but the cache file survives.
@@ -99,9 +99,20 @@ describe('file browser index cache', () => {
     expect(index.folders[ROOT]).toEqual([
       { path: ROOT + sep + 'a.mp3', name: 'a', kind: 'file' }
     ])
-    expect(index.tags[ROOT + sep + 'a.mp3']).toEqual({ title: 'Kept', durationMs: 1000 })
+    expect(index.tags[ROOT + sep + 'a.mp3']).toEqual({ title: 'Kept', genres: ['House', 'Garage'], durationMs: 1000 })
     expect(readdirMock).not.toHaveBeenCalled()
     expect(parseFileMock).not.toHaveBeenCalled()
+  })
+
+  it('refreshes a pre-genre cache on demand rather than treating unknown genres as empty', async () => {
+    registerFileBrowserRoot(ROOT)
+    files.set(CACHE, JSON.stringify([{ root: ROOT, folders: { [ROOT]: [] }, tags: {}, indexedAt: 1 }]))
+    await loadFileBrowserIndexCache()
+    expect(readdirMock).not.toHaveBeenCalled()
+    readdirMock.mockResolvedValueOnce([file('a.mp3')])
+    const index = await getFolderIndex(ROOT)
+    expect(index.tags[ROOT + sep + 'a.mp3']?.genres).toEqual([])
+    expect(parseFileMock).toHaveBeenCalledTimes(1)
   })
 
   it('discards a cached index for a folder the user has since removed', async () => {
@@ -131,7 +142,7 @@ describe('file browser index cache', () => {
     // A hand-edited cache claiming a listing the user never consented to.
     files.set(
       CACHE,
-      JSON.stringify([
+      JSON.stringify({ version: 2, indexes: [
         {
           root: ROOT,
           folders: {
@@ -141,7 +152,7 @@ describe('file browser index cache', () => {
           tags: {},
           indexedAt: 1
         }
-      ])
+      ] })
     )
 
     await loadFileBrowserIndexCache()

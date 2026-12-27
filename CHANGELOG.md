@@ -2,6 +2,8 @@
 
 ## 2.0.0
 
+In development. Not yet released.
+
 ### Added
 
 - **Export Mixdown** can fade the mix to silence over the last few seconds.
@@ -11,17 +13,19 @@
 - You can retry failed analyses individually or by folder in **Files**.
 - Folders in **Files** show their file count and analysis progress.
 - **Files** lists subfolders it couldn't scan.
-- In **Files**, you can combine filters for BPM, key, track name, artist and
-  file name.
+- **Files** lets you edit genres and personal tags across projects without
+  changing the audio files.
+- **Files** shows genres and tags as pills and remembers your column widths.
+- In **Files**, you can combine filters for BPM, key, genre, personal tags,
+  track name, artist and file name.
 - The Library reuses saved BPM and key results across projects.
 - Silverdaw now includes the Windows ML runtime for stem separation.
 - Stem separation supports **AMD HIP**, **Intel OpenVINO** and
   **NVIDIA TensorRT RTX** on compatible GPUs.
-- In **Preferences ▸ Stems**, you can choose the CPU or a compatible GPU
-  method in one step.
+- **Preferences ▸ Stems** lets you choose the CPU or a compatible GPU and
+  highlights the recommended method.
 - **GPU pace** in **Preferences ▸ Stems** lets you give other apps more time
   during separation.
-- **Preferences ▸ Stems** highlights the recommended GPU method.
 - You can download multiple GPU providers at once in **Preferences ▸ Stems**.
 - **Preferences ▸ Stems** shows installed Windows ML provider versions
   when available.

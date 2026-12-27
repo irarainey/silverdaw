@@ -1,6 +1,6 @@
 # Silverdaw — Technical Design & Implementation Plan
 
-**In development: [2.0.0](#release-acceptance-200)** (not yet released).
+**In development: [2.0.0](#release-acceptance-200).**
 Release checks and completed phases describe the builds at the time.
 For current behaviour, see the [developer guide](developer-guide.md).
 The [backlog](#11-feature-backlog-candidate-enhancements) distinguishes
@@ -8,15 +8,15 @@ implemented features from proposals.
 
 ## Release acceptance (2.0.0)
 
-**Preferences ▸ General** now offers **Dark** (default) and **Light** themes.
-The [Files tab](developer-guide.md#file-browser-files-tab) can detect BPM and
-key for selections or whole folders, filter by saved results and text, and
-reuse the results when you import audio. **Preferences ▸ Developer** adds
-[Clear Caches…](developer-guide.md#clear-application-caches) for saved Files
-data and unused temporary stems, tags and covers from unsaved projects.
-The [2.0.0 changelog](../CHANGELOG.md#200) also covers selective model downloads,
-removal and preloading, stem quality presets, GPU processing and recovery,
-progress reporting, clip alignment and startup fixes.
+This version is not yet released. **Preferences ▸ General** offers
+**Dark** (default) and **Light** themes.
+In [Files](developer-guide.md#file-browser-files-tab), you can edit genres
+and personal tags, resize columns and filter by text, tags, BPM and key.
+Detect BPM and key for selected files or whole folders and reuse the results
+on import. [Clear Caches…](developer-guide.md#clear-application-caches)
+removes the folder index and saved analysis, not your personal tags.
+See the [2.0.0 changelog](../CHANGELOG.md#200) for the full list, including
+mixdown fades, stem model downloads and GPU support.
 
 ## Release acceptance (1.14.0)
 
@@ -1051,7 +1051,8 @@ The target is radical, beginner-friendly simplicity. These principles govern eve
 - **Obvious affordances** — if a core action requires reading documentation, the UI has failed.
 - **No modal dialogs for common actions** — inline editing, contextual panels, and right-click menus over popups wherever possible.
 - **Progressive disclosure** — basic controls always visible; advanced options (warp mode, slice settings, routing) revealed on demand without cluttering the default view.
-- **Immediate feedback** — waveforms render as files load, analysis results appear as they complete. Nothing blocks the UI.
+- **Immediate feedback** — draw waveforms as files load and show analysis
+  results as they arrive.
 - **Drag and drop everywhere** — from browser to timeline, between tracks, for reordering clips. Drag is the primary way to place and move audio.
 
 ---
@@ -1125,17 +1126,12 @@ needed, a `payload`. [Bulk data travels via disk](#data-over-websocket-vs-disk).
 
 ### Message Protocol
 
-The wire-protocol contract lives in
-[`frontend/src/shared/bridge-protocol.ts`](../frontend/src/shared/bridge-protocol.ts).
-Inbound (backend → renderer) payloads are defined as `zod` schemas with the
-TypeScript types derived via `z.infer<typeof XPayloadSchema>` so the schema is
-the single source of truth; each `isXxxPayload` guard is a one-line
-`safeParse(value).success` wrapper. Outbound (renderer → backend) payloads
-are typed at each `send<K>()` call.
-The facade re-exports the inbound and outbound contracts and shared schemas
-such as `TrackExportStartSchema`, which also validates the export dialog.
-The catalogue below illustrates the shape — see the TS file for the canonical,
-type-checked list of every currently-defined envelope.
+[`bridge-protocol.ts`](../frontend/src/shared/bridge-protocol.ts) exports
+the wire contracts. Zod schemas validate incoming messages and define their
+TypeScript types. The renderer type-checks outgoing commands at each `send`
+call. The examples below illustrate individual messages, not a session
+transcript. See the [protocol guide](developer-guide.md#bridge-protocol)
+for when to use them.
 
 ```jsonc
 // Renderer → Backend (commands)
@@ -1214,13 +1210,12 @@ whether the renderer draws the single summary lane or the stacked L/R lanes.
 | Playhead position display                   | Electron (driven by `PLAYHEAD_UPDATE` at ~60Hz) |
 | Waveform drawing                            | PixiJS (using peaks arrays from backend)        |
 | Drag and drop                               | Electron / Vue                                  |
-| Audio playback                              | JUCE backend                                    |
 | Per-track FX, mixer routing                 | JUCE backend (Tone, Filter, Compressor, Punch, Saturation, Bit Crusher, sends, pan, and Beat Repeat shipped) |
 | Warping and pitch shift                     | JUCE backend (Rubber Band)                      |
 | BPM / beat detection                        | JUCE backend (BTrack; MiniBPM tempo cross-check) |
 | Key detection                               | Electron renderer (Web Audio chroma analysis)   |
 | Stem separation                             | JUCE backend (ONNX Runtime / RoFormer + htdemucs backup), model download in Electron main |
-| Folder index and saved file analysis         | Electron main; the renderer queues detection and applies filters |
+| Folder index, saved analysis and personal tags | Electron main stores them separately from projects. The renderer queues detection and filters the results. |
 | Project files, playback and exported audio   | JUCE backend                                    |
 | Project state (source of truth)             | JUCE backend (ValueTree)                        |
 | App preferences (theme, panel sizes)        | Electron main stores them in `preferences.json` |
@@ -1267,7 +1262,7 @@ Electron Shell
 │   ├── Launches SilverdawBackend (port via --port, AUTH token via env)
 │   ├── Native file dialogs, menu action routing, preferences.json persistence,
 │   │   metadata + peaks-cache IPC, autosave directory management,
-│   │   recent-projects MRU
+│   │   recent projects, folder index, saved analysis and personal tags
 │   └── App lifecycle (quit → terminate backend cleanly,
 │       single-instance lock with cold-launch file-path hand-off)
 │
@@ -1278,6 +1273,7 @@ Electron Shell
     │   ├── transportStore      — playhead position, play/pause state, bridge status
     │   ├── uiStore             — zoom, scroll, panel sizes, clip-editor-open
     │   ├── libraryStore        — project-scoped source / stem / sample / clip library
+    │   ├── fileBrowserStore    — Files tree, selection, filters and audition
     │   ├── previewStore        — Clip Editor preview voice state + endedCount
     │   ├── audioDeviceStore    — current output device + scanInProgress flag
     │   ├── appStore            — startup flow state + recents MRU mirror
@@ -1471,7 +1467,7 @@ Design converged via rubber-duck across Gemini 3.1 Pro, MAI-Code, and GPT-5.5.
     existing beat-grid math (`envelopeBeatSnap.ts`). No backend call.
   - **Manual** — click the waveform to add, drag to move, Alt/right-click to
     remove (reuse the `volumeOverlay.ts` interaction pattern).
-  - *Transient detection is deferred to v2* — the BpmDetector ODF is beat-phase
+  - *Transient detection is not implemented* — the BpmDetector ODF is beat-phase
     tuned (~5.8 ms hop), unfit for crisp slice points; a sample-accurate onset
     pass is a later job.
 - **Slice to timeline.** Client-side reuse of the proven `splitClipAt` path:
@@ -1746,68 +1742,39 @@ advanced mastering limiter are deferred to Phase 8.
 
 #### 7.9.6 Live / mixdown render parity
 
-The doc previously claimed "byte-equivalent". That overstates what is
-achievable across live vs offline render (different read-ahead, device
-resampling, encoder paths). The accurate guarantee, with all five
-conditions met, is **sample-equivalent at the internal master float
-bus**:
+Playback and stereo mixdown use the same [signal order](#792-signal-order)
+but separate `BusGraph` and `TrackChain` instances. Compare samples at the
+internal floating-point master bus, not the bytes of an encoded file or
+the output of a sound device. Individual track exports intentionally omit
+master processing.
 
-1. Both paths use the same `TrackChain` / `BusGraph` instances of the
-   canonical chain, with identical parameter snapshots captured at
-   render start.
-2. Identical reset state — every DSP processor (shared Reverb, shared
-   Delay, per-track Tone filters, per-track Leveler detector, master
-   meter smoother) is reset to its prepared/initial state before the
-   first block on both paths.
-3. Smoothed parameters (master gain, Tone coefficients, pan law) have
-   already settled to their targets before block 0 — at render start
-   the smoother's current value is forced equal to its target, so
-   first-block ramp state is not a divergence source.
-4. Identical block partitioning — same `samplesPerBlock`, same
-   alignment to the project timeline, no resampler read-ahead
-   priming difference (live `AudioTransportSource` is allowed
-   read-ahead in steady state but block 0 is forced to start from a
-   primed-then-drained state matching mixdown's direct read).
-5. No time-varying parameter edits during the render, no encoder, no
-   dither randomness, no live device path.
+For a controlled comparison:
 
-When any condition is violated, the paths diverge in a bounded,
-documented way (e.g. parameter edit mid-render is allowed in live but
-not in mixdown; the encoded export is post-encoder, not master-bus).
+1. Start with the same project, settings and automation.
+2. Reset the processors to the same initial state.
+3. Let smoothed controls settle to the same values.
+4. Match block sizes, timeline positions and read-ahead starting points.
+5. Exclude live edits, monitoring, device processing, dithering and encoding.
 
-**Regression harness:** pre/post-refactor mixdown of fixed test
-projects must be sample-equivalent (tolerance `< 0.5 LSB at 32-bit
-float`). Test matrix explicitly covers:
-
-- First block (initialisation state divergence).
-- Non-4096 block sizes — 256, 512, 4096.
-- Projects that exercise smoothed parameters (master gain ≠ unity,
-  non-flat Tone, panned tracks).
-- Render starting at a **non-zero timeline position** that lands
-  **mid-block** (not just at a block boundary).
-- **Clips that start and end mid-block** (no alignment to block grid).
-- **Envelope ramp crossing a block boundary** — a breakpoint segment
-  split across two callbacks.
-- **Breakpoints exactly at clip start and clip end**
-  (boundary-of-segment math).
-- **Adjacent clips on the same track** — back-to-back, no gap.
-- **Overlapping clips on the same track** — both contributing
-  simultaneously to `TrackRuntime.preBuffer`.
-
-Without all of the above the harness can pass while live still
-diverges from mixdown in real conditions.
+Check the first block, different block sizes, mid-block starts and ends,
+envelope points at clip and block boundaries, adjacent clips and overlaps
+within transitions. The [effect tests](../backend/tests/FxDspTests.cpp),
+[mixdown tests](../backend/tests/MixdownRenderTests.cpp) and
+[range and fade tests](../backend/tests/MixdownWindowTests.cpp) cover
+different parts of this comparison. They do not guarantee identical output
+from every plugin or device.
 
 #### 7.9.7 Deferred to Phase 8
 
 - `juce::AudioProcessorGraph` migration of the engine core.
 - Mixer view in the traditional sense (vertical channel strips).
 - Bus / send routing UI as a first-class surface.
-- Sidechain routing: any track can feed a sidechain input to any Leveler.
 - Per-track insert reverb / delay (alternative to the shared sends above).
 - Utility (gain / phase / mono) effects — only added if real
   usage shows the need; the simple ethos is to ship fewer, well-explained
   effects.
-- Master Limiter + LUFS / RMS readouts.
+- A configurable mastering limiter and LUFS / RMS meters. The existing
+  **Safety Limiter** has a fixed ceiling.
 - Live delay-time changes during playback (BPM sweep).
 
 **Status (shipped):** Per-track linear `gain`, master meter + fader, mixdown
@@ -1895,65 +1862,22 @@ DSP class in `code`.
   are 1/4, 1/8, or 1/16. Regions are non-destructive, survive tempo changes,
   and apply identically during playback and mixdown.
 
-**Tail-render policy.** After every dry track has gone silent the
-`BusGraph` keeps pulling the shared Reverb and Delay processors with zero
-dry input so their tails ring out. The two FX use **different
-termination detectors** because their tail shapes are fundamentally
-different — a single rule cannot serve both without either truncating
-Delay between repeats or running Reverb far past audibility.
+**Effect tails.** After the last input, `BusGraph` keeps processing the
+shared effects so they can ring out. [SharedFx](../backend/src/dsp/SharedFx.cpp)
+uses different rules because a quiet gap between echoes does not mean the
+delay is finished.
 
-- **Reverb** — monotonically-decaying dense tail. Independent
-  safety cap **8 s**. Early termination when **post-processor stereo
-  RMS** is below `-60 dBFS` for `N` consecutive blocks
-  (`N = ceil(50 ms / blockMs)`), with **+3 dB hysteresis** (a tail that
-  rose above `-57 dBFS` after starting to terminate restarts the
-  count). RMS is computed once per block as
-  `sqrt(mean((L² + R²) / 2))` over the whole block, stored in a small
-  per-FX accumulator on `BusGraph`.
-- **Delay** — sparse, repeating, gaps between hits routinely
-  ≥250 ms and can exceed 1 s on long synced times. A 50 ms RMS rule
-  would cut between repeats. Independent safety cap **4 s**.
-  Feedback is **clamped to `[0, 0.95]`** in both the UI and the
-  backend setter so the loop gain is always strictly less than unity
-  (no self-oscillation; `log(feedback)` is always strictly negative
-  and finite). Termination is **repeat-aware**:
-  - **Hold window** = `delayTimeMs + 50 ms`. RMS-below-threshold must
-    persist for the hold window (not just `N` blocks) before the FX
-    can terminate. This guarantees the next repeat has had time to
-    arrive.
-  - **Analytic floor** (belt-and-braces) — at render start the engine
-    computes the number of repeats `n` needed for the loop gain to
-    fall below the linear amplitude threshold `T = 10^(-60/20) =
-    0.001` from a reference initial repeat amplitude of `1.0`:
-    `n = ceil(log(T) / log(feedback))` (with feedback clamped as
-    above). The analytic tail length is `tailLenMs = n × delayTimeMs`.
-    The FX cannot terminate before `tailLenMs` has elapsed since the
-    last dry input, even if RMS reads silent (covers the case where
-    a single quiet repeat dips below threshold mid-pattern). For
-    stereo cross-fed delay topologies the implementation uses the
-    spectral-radius / max-loop-gain of the feedback matrix instead of
-    the scalar feedback in the same formula — never a per-channel
-    scalar that ignores cross-feed.
-  - The 4 s safety cap is a minimum fallback. The effective cap is never
-    shorter than the analytic repeat duration, so long delays retain every
-    audible feedback repeat while still terminating deterministically.
+- **Reverb** counts blocks below -60 dBFS RMS until they cover 50 ms.
+  A block above -57 dBFS resets the count. The tail is capped at 8 seconds.
+- **Delay** waits for the longer of one delay interval plus 50 ms or the
+  time needed for the repeats to decay to -60 dB. The engine limits
+  feedback to 0.95 and allows one repeat even with no feedback. Once the
+  wait is over, a block below -60 dBFS RMS ends the tail. The time limit
+  is 4 seconds or the required wait, whichever is longer.
 
-**Transport-aware behaviour.** Tail rendering kicks in only when the
-dry input has actually gone silent. Live transport rules:
-
-- **Playing past the last clip:** the transport keeps running and the
-  shared FX tails ring out under the same termination rule used in
-  mixdown. Once both FX have terminated, `BusGraph` outputs digital
-  silence — the transport does not auto-stop.
-- **Pause:** processors are **not reset**. Pulling stops mid-block,
-  resume continues from the same processor state. Tails do not ring
-  out during pause (no blocks are being pulled).
-- **Stop:** processors **are reset** (Reverb reverb tank cleared, Delay
-  delay line zeroed, Leveler detector zeroed). A subsequent Play
-  starts from cold state.
-- **Seek (`setNextReadPosition`)** in live or mixdown: processors are
-  reset for the same reason — a tail is only valid relative to the
-  dry history that fed it, and a seek invalidates that history.
+Pausing preserves the effect state. Stopping clears it. A normal seek
+resets the effects, but [looping a selection](developer-guide.md#loop-selection-playback)
+preserves reverb and delay across the jump back to the start.
 
 **Export boundaries.** In an ordinary mixdown, the tail control extends
 the minimum render duration. Reverb and delay can still sound during that
@@ -1962,7 +1886,9 @@ render can continue for a bounded shared-effects tail. Track export instead
 uses one common end for every file, including the requested tail. In either
 dialog, **Export selected range only** overrides these rules: earlier audio
 can feed effects already ringing at the selection start, but the file
-contains only the selected interval, with no added tail.
+contains only the selected interval, with no added tail. A mixdown with
+[Fade out](#114-export-mixdown-ending-fade--implemented) also ends at the
+chosen endpoint.
 
 **UI surfaces.** Where each effect lives in the renderer:
 
@@ -1984,38 +1910,22 @@ contains only the selected interval, with no added tail.
 - **Beat Repeat** — per-track, tempo-aligned regions added from the timeline
   **Effects** menu rather than a continuous Track FX control.
 
-**Deferred to Phase 8** (and explicitly NOT in Phase 5):
-
-- Per-track insert reverb / delay (so a single track can have its own
-  unique room without the shared one).
-- Sidechain compression.
-- Utility (gain / phase / mono).
-- Master Limiter.
-
-VST3 plugin hosting was also deferred here and has since been implemented in
-1.7.0 as per-track inserts (ADR 0025); see §1.7.0.
+See [§7.9.7](#797-deferred-to-phase-8) for proposed mixer enhancements.
+[VST3 effects](developer-guide.md#vst3-plugins) have been available as
+per-track inserts since 1.7.0.
 
 ### 7.11 Clip Volume Shape
 
-Per-clip volume tailoring via the **Volume Shape** breakpoint envelope —
-the **single** per-clip volume mechanism. The word "automation" never
-appears in the UI. (A previously separate Fade In / Fade Out feature was
-removed entirely; a fade-in / fade-out is now made by dragging the first /
-last breakpoint down to silence. All `fadeInMs` / `fadeOutMs` storage, the
-`CLIP_SET_FADES` / `PREVIEW_SET_FADES` / `CLIP_FADES_APPLIED` bridge
-messages, the backend fade DSP, and the fade overlays are gone; legacy
-project files load cleanly because the fade attributes are stripped on
-load.)
+**Volume Shape** controls the volume of one clip. To fade in or out,
+drag the first or last point down to silence. This replaces the separate
+fade controls. [Track automation](#7111-track-effect-automation) affects
+the whole track instead.
 
-Coordinates are in **timeline milliseconds relative to clip start** at
-the project rate (post-warp, post-resample), not source-file time — so
-the visible shape on a warped clip matches what the user hears. The
-envelope is a list of `(clipTimeMs, gainDb)` breakpoints on the clip,
-with the first and last breakpoints pinned to clip start / end. The
-default envelope is two endpoints at 0 dB (unity). Interpolation is
-**linear in dB** between adjacent breakpoints (linear in dB ≈ exponential
-in gain, which is what "ramp down to silence" looks musically right), with
-a smooth ramp into a true-silence breakpoint.
+Each point stores `{ timeMs, gain }`. Time is measured from the start of
+the clip on the timeline **after warping**, not from the start of the
+source file. Gain is linear from 0 to 4, where 1 means no change. The
+engine interpolates in decibels between points and honours exact silence
+at zero gain. The editor starts with two endpoints at 0 dB.
 
 **Edit surface.** The envelope is edited directly on the clip waveform in
 the **Clip Editor** (§7.14), in the cropped Clip view:
@@ -2042,12 +1952,11 @@ the **Clip Editor** (§7.14), in the cropped Clip view:
   either lane edits the one shared shape, which the engine applies equally
   to both channels.
 
-Edits commit transactionally on the Clip Editor's **Save** alongside the
-other clip drafts (trim / warp / pitch); **Cancel** discards them. There is
-no separate fades control and no standalone volume dialog — the on-waveform
-editor is the only surface. While previewing inside the Clip Editor, draft
-edits are auditioned live via a throttled `PREVIEW_SET_ENVELOPE` message so
-the change is heard immediately.
+**Preview and save.** Dragging points changes a draft, not the project.
+During playback, [the preview controller](../frontend/src/renderer/src/lib/clipEditor/useClipEditorPreview.ts)
+throttles `PREVIEW_SET_ENVELOPE` updates to the preview voice. **Cancel**
+discards the draft. **Save** commits changes with the other clip edits.
+For linked clips, the editor applies the shape to the linked instances.
 
 **Backend (audio-thread data model).** The renderer holds the editable
 breakpoint list; the backend stores it on the clip's `ValueTree` and
@@ -2082,41 +1991,10 @@ hears on a warped clip. `applyClipGain` combines the envelope with edge
 fades and applies the same gain to every channel. Mixdown
 applies the identical stage so live and offline outputs match.
 
-**Bridge envelopes:** `CLIP_SET_ENVELOPE { clipId, points: [{timeMs, gain}] }`
-(`gain` is linear in `[0, 4]`, `1.0` = unity). _(The historical
-`CLIP_SET_FADES` envelope was removed along with the fade feature.)_
-
-- **Drag-time granularity.** While the user is dragging a handle or
-  breakpoint, the renderer emits throttled updates at **~25 Hz** (and
-  always on the final pointer-up) so live audio scrubs continuously
-  without melting the bridge. The renderer mints a fresh
-  **`gestureId`** on pointer-down and tags every message in the
-  gesture with it; pointer-up sends a final message with a
-  `gestureEnd: true` flag. The backend coalesce key is
-  `(messageType, targetId, gestureId)`: while a gesture is open all
-  messages with that key fold into a single
-  `UndoManager::beginNewTransaction` block; the `gestureEnd` message
-  closes the transaction. **Recovery from lost `gestureEnd`:** if no
-  message for an open `gestureId` arrives for **1 s**, the backend
-  auto-closes the transaction (covers dropped IPC frames). On bridge
-  disconnect / session reset, all open gestures are force-closed.
-  When `gestureId` is absent (e.g. a numeric field commit in the
-  dialog) the backend falls back to the existing time-window
-  coalescing in `BridgeDispatch.cpp` for backward compatibility — one undo
-  step per gesture, regardless of how many intermediate messages
-  flowed.
-- `CLIP_SET_ENVELOPE` is registered in the hardcoded undoable type list
-  and the coalesce-key map. `PREVIEW_SET_ENVELOPE` is preview-only —
-  applied directly to the Clip Editor preview voice, never undoable and
-  never persisted.
-
-**Persistence.** The envelope is suppressed from the saved `.silverdaw`
-JSON when at its default (two pinned end points at unity gain) so
-existing project files remain bit-clean. The
-`ProjectStateClipSchema` (`bridge-protocol.ts`) and
-`ProjectState::tracksAsJson` are explicitly extended to round-trip the
-`envelopePoints` field — without this, undo/redo soft-replace and
-reconnect would silently drop it.
+**Persistence.** `CLIP_SET_ENVELOPE { clipId, points }` is undoable.
+The project stores the points in `CLIP.envelopePoints` and returns them
+in `PROJECT_STATE`. A flat shape at unity gain sends an empty list,
+which removes the property.
 
 **PixiJS rendering.** There is no always-on per-clip envelope overlay on
 the timeline (no polyline, no breakpoint handles). Instead the clip's
@@ -2136,76 +2014,32 @@ min/max scan is scaled in place — so it stays cheap at zoomed-out views
 with many clips. The editable envelope line and breakpoint handles live
 only in the **Clip Editor**, drawn over its waveform.
 
-Track-wide parameter automation (Pan, Tone, sends, Compressor, Filter, Gain) is a
-separate feature — see **§7.11.1**, distinct from this clip-relative Volume Shape.
-
 ### 7.11.1 Track Effect Automation
 
-Each track has a collapsible **automation stack** (toggled by the **A** button
-in the track header) anchored to the timeline below its clips. Opening the
-stack shows one Filter lane by default; **Add automation lane** can show any
-other distinct parameter at the same time. Every lane has its own picker and
-height, and removing a lane hides it without deleting its curve. The ordered
-visible descriptors (`{ paramId, heightPx }`) persist as `automationLaneView`
-on the track, separate from the curves; old projects without the field remain
-collapsed. A lane edits **Filter**, **Pan**, **Bass / Mid / Treble**,
-**Reverb Send**, **Delay Send**, **Compressor**, **Punch**, **Saturation**,
-**Bit Crusher**, or **Gain** (a post-FX track level in dB, distinct from the
-header volume fader and per-clip Volume Shape). Curves are stored in real units
-per parameter and shown by descriptor.
+Use **A** in the track header to draw curves for effects, sends, pan and
+post-effects gain. Automation applies to the track, not to individual
+clips. Hiding a lane keeps its curve active. Clearing the curve restores
+the manual setting.
 
-Editing reuses the clip-volume breakpoint primitives: click-add, drag-move,
-right-click or Alt-click to delete, Shift snap-to-beat; a selected point
-nudges with arrow keys (Up/Down value, Left/Right time, Alt = fine, snapping to
-the default so 0 / centre is reachable). Lane header controls raise/lower the
-whole curve, set the value at the playhead, copy/paste a curve, and reset to
-default; pasting maps values to the target parameter range to preserve the
-curve shape. The value scale shows min / current / max with a hover tooltip on
-points. The A button reads muted-blue when a collapsed track still has
-automation.
-
-**Static control relationship (resting value + overlay).** Each parameter has a
-static Track FX value (the slider in the Track FX rack, or the header Pan). With
-no curve that static value plays flat; the lane shows it as a faint baseline
-line and seeds the first point from it. Drawing a curve overlays the same
-parameter and overrides the static value, so the static control is disabled,
-dimmed, and tagged **AUTO**, with a small **A** button on each control to open
-its lane. While automated, the disabled control is **read-only but live**: its
-slider and readout follow the curve's value at the playhead, so during playback
-(or scrub) you can watch each FX slider move to reflect the current automated
-value. Flattening a curve back to the static value auto-clears the lane, and
-clearing always restores the static value (sound-preserving). This is
-per-parameter — a track can be part static, part automated. Track **Gain** is
-lane-only (the header fader stays the overall trim).
-
-Backend: `TrackAutomationSnapshot` carries a `BreakpointCurve` per parameter.
-`BusGraph` samples effects at the input time and gain, sends and pan at the
-latency-aligned output time, in chunks of at most 256 frames. Clearing a lane
-restores its manual value. Mixdown uses the same timing.
-Wire: `TRACK_SET_AUTOMATION { trackId, paramId, points }` +
-`TRACK_AUTOMATION_APPLIED`; `TRACK_SET_AUTOMATION_LANE_VIEW { trackId, lanes }`
-persists the open lane order and heights.
+`TRACK_SET_AUTOMATION` changes a curve. `TRACK_SET_AUTOMATION_LANE_VIEW`
+changes only the order and heights of visible lanes. See the
+[automation reference](developer-guide.md#track-effect-automation) for
+editing, saved values and playback timing.
 
 ### 7.12 Sample Browser & Library
-- Current implementation is a project-scoped **LibraryPanel** of source, stem, sample, and clip items, plus a user-scoped **file browser** on its own tab
-- **File browser (Files tab):** browses folders of audio on disk, so a track can
-  be found, auditioned and imported without leaving the app. Folders are added
-  through the native directory picker — the pick is the consent step and the
-  only way a path becomes readable — persist in `preferences.json`
-  (`ui.fileBrowserFolders`), and are re-trusted at startup. Rows show cover art,
-  tagged title / artist / album, detected BPM and key, file type, live playhead
-  and duration. Files play through the shared preview voice (`PREVIEW_LOAD`
-  with an explicit `filePath`) and use the ordinary import path. A now-playing
-  bar keeps the audition accessible through scrolling and filtering.
-- **Files filters:** combine free text with removable conditions on BPM, key,
-  track name, artist and file name. Matches include closed subfolders. These
-  filters do not edit file metadata or add tags to Library items. See
-  [File browser](developer-guide.md#file-browser-files-tab).
+
+**Files** browses folders across projects. The **Library** contains sources,
+stems, samples and saved clips for the open project.
+
+- **[Files](developer-guide.md#file-browser-files-tab):** preview, analyse
+  and tag audio before importing it. Search and filters include closed
+  subfolders. Personal tags and genre edits stay separate from the source
+  audio and project. The app remembers folders and column widths.
 - **Library filter:** a field beside **Import** filters displayed names, artists,
   and BPM values; its circled clear button or **Escape** while focused restores
   the full Library.
-- Preview playback through the Clip Editor preview voice is implemented for any library tile; preview-at-project-BPM is deferred to Phase 8
-- Displays duration, detected key, stable/variable BPM badges and coloured key badges per file
+- **Library previews:** play a tile through the Clip Editor's preview player.
+  Tiles show duration, key and whether the detected tempo varies.
 - **Drag-to-timeline** creates a clip at the drop position; default-on auto-warp
   matches eligible music to the project BPM, including variable-tempo sources
   via their representative detected BPM. The Timeline preference can disable it.
@@ -3257,7 +3091,8 @@ of older projects.
 - [x] Backend `ValueTree` + `UndoManager` + `PROJECT_STATE` on connect
 - [x] Backend-emitted waveform peaks (now: text `WAVEFORM_READY` envelope + on-disk cache file read by the renderer via the `peaks:readCacheFile` IPC; binary frames retired)
 - [x] Library analysis flow: current implementation uses `LIBRARY_ITEM_ANALYSIS` for BPM/beat/cache metadata and renderer key detection persisted on `LIBRARY > ITEM.key`
-- [x] Clip context menu (delete, duplicate, split, colour, save clip, save as sample, warp settings; placeholder for transpose)
+- [x] Clip context menu for editing, colouring and saving clips. The current
+  **Transform** submenu includes **Warp** and **Pitch**.
 - [x] Alt-modifier to bypass snap during drag/drop (Alt-click on ruler, Alt-drag clips, Alt-arrow for 1-px playhead nudges)
 
 ### Phase 2 — Clips & Drag and Drop
@@ -3276,7 +3111,6 @@ of older projects.
 - [x] Drag from library panel to timeline
 - [x] Vertical scrollbar in the library panel; never overflows
 - [x] Analysis metadata is item-scoped rather than clip-scoped: library items receive BPM/beat/key metadata and clips render source beat markers from that data
-- [x] Clip context menu: delete + save as sample + warp settings, with transpose placeholder
 
 ### Phase 3 — Project Save / Load
 
@@ -3316,15 +3150,14 @@ library, transport, UI layout and per-clip edits — from a single
   ID3 tags re-fetch async on load via existing `audio:readMetadata` IPC.
 - [x] Persist manual timeline markers as `MARKERS > MARKER[id, positionMs]`
   and restore them through `PROJECT_STATE`.
-- [x] Persist view state: zoom (`viewPxPerSecond`), scroll position
-  (`viewScrollX`) and playhead (`playheadMs`) without marking the
-  project dirty. Selection and library view mode + sort/filter remain
-  deferred to the Phase 8 library-browser polish pass; panel sizes live
-  in user preferences.
+- [x] Save zoom, scroll position and playhead without marking the project
+  dirty. The project also remembers the selected track, timeline range and
+  loop setting, but not which clips are selected. Panel sizes are user
+  preferences. See the [project state model](developer-guide.md#project-state-model).
 
 **Dirty tracking & lifecycle:**
-- [x] `ProjectState` listener marks the project dirty on any mutation;
-  view-state property setters suppress the transition.
+- [x] Track unsaved project edits separately from navigation and
+  automatically derived Library metadata.
 - [x] `PROJECT_DIRTY { dirty }` notification + renderer mirror in
   `projectStore.isDirty`
 - [x] Title bar shows project name + leading `•` when dirty
@@ -3457,18 +3290,15 @@ playable at every point):
   grouping change; **no on-disk format impact** — the persisted
   `.silverdaw` schema already stores `TRACK { CLIP }` nesting
   (`ProjectFile.h`), so this is **not** a schema migration.
-  Acceptance: existing playback and mixdown are **sample-equivalent**
-  to pre-change for fixed test projects (summing order may differ in
-  the last bit of float math, so byte-identical is too strict; the
-  parity harness tolerance is `< 0.5 LSB at 32-bit float`).
+  The comparison used fixed projects because a change in summing order
+  can affect floating-point rounding.
 - [x] **1b. Canonical `TrackChain` (initially empty).** Define the
   `TrackChain` abstraction (Tone → Leveler → Saturation → Bit Crusher → Punch
   → gain → mute/solo, initially all no-op) and run it inside `TrackRuntime` for
   every block.
   `MixdownEngine` is refactored to consume the same `TrackChain`.
-  Acceptance: parity harness (§7.9.6 conditions a–d) passes — first
-  block, non-4096 block sizes, smoothed-parameter projects, non-zero
-  start positions.
+  Compare the first block, different block sizes, smoothed controls and
+  non-zero start positions under the conditions in §7.9.6.
 - [x] **1c. `BusGraph` swap.** Replace `MixerAudioSource` as the root
   pull source. `BusGraph` owns block lifecycle, preallocates all
   scratch buffers in `prepareToPlay`, pulls each `TrackRuntime`
@@ -3482,78 +3312,17 @@ playable at every point):
   rule (§7.10) but no FX in the chain yet. Acceptance: pre/post
   refactor mixdown sample-equivalent at the master float bus for
   fixed test projects under the five conditions in §7.9.6.
-- [x] **2. Bridge protocol no-op compatibility layer.** _(Landed
-  incrementally alongside steps 3 / 6 rather than as one commit; the
-  `TRACK_SET_PAN` envelope landed with step 9. Mute and solo use the
-  existing `TRACK_MUTE` and `TRACK_SOLO` envelopes.)_
-  Extend
-  `ProjectStateClipSchema` (`fadeInMs`, `fadeOutMs`, breakpoints)
-  and `ProjectStateTrackSchema` (`toneBassDb`, `toneMidDb`,
-  `toneTrebleDb`, `toneFilter`, `levelerAmount`,
-  `levelerAdvanced{…}`, `reverbSend`, `delaySend`, `pan`, `mute`,
-  `solo`) plus flat project-wide `reverb*` / `delay*` fields **as
-  optional fields with defaults**. Extend
-  `ProjectState::tracksAsJson` and `applyProjectStateSnapshot` to
-  read/write them with **default-suppression on save** (so projects
-  that don't touch any Phase 5 field remain bit-identical on disk —
-  no surprise rewrites of existing user projects). Add
-  `BridgeOutboundMap` entries for every new envelope
-  (`CLIP_SET_ENVELOPE`, `TRACK_SET_TONE`,
-  `TRACK_SET_LEVELER`, `TRACK_SET_SENDS`, `TRACK_SET_PAN`,
-  `PROJECT_SET_REVERB`, `PROJECT_SET_DELAY`)
-  pointing at **inert backend handlers** that validate, persist to
-  `ValueTree`, register undo entries, and acknowledge — but do **no
-  DSP work**. Register each in the hardcoded undoable-types list and
-  the coalesce-key map in `BridgeDispatch.cpp` with stable target keys
-  (`clipId`, `trackId`, `"project"`) and the new
-  `(messageType, targetId, gestureId)` coalesce key (§7.11). Add
-  runtime-guard tests in `bridge-protocol.test.ts`. **No on-disk
-  schema-version bump** — Phase 5 only adds optional fields with
-  defaults; bump `schemaVersion` only when a genuinely incompatible
-  field is added.
-- [x] ~~**3. Per-clip fades** (`fadeInMs` / `fadeOutMs`).~~ **Removed.**
-  Per-clip fades were implemented (triangular timeline handles + backend
-  post-resample fade multiplier + `CLIP_SET_FADES`) and then **removed
-  entirely** once the Volume Shape envelope (item 4) subsumed them — a
-  fade-in / fade-out is now made by dragging the end breakpoints to
-  silence. All fade storage, bridge messages, DSP, and overlays were
-  deleted; legacy projects strip the attributes on load.
-- [x] **4. Per-clip Volume Shape** (breakpoint envelope) per §7.11:
-  the audio thread consumes a compiled immutable `EnvelopeSnapshot`
-  published to `OffsetSource` via the lock-free `atomic<const T*>`
-  scheme + message-thread retire queue (drained at pause/stop) —
-  explicitly **not** `std::atomic<std::shared_ptr>`. The envelope gain
-  is applied at the per-clip post-warp stage (`OffsetSource::applyClipGain`), so
-  live playback and mixdown export stay bit-identical. Interpolation is
-  linear-in-dB with a smooth ramp to a
-  true-zero breakpoint. Persisted as the optional `envelopePoints`
-  clip property (normalised + restored on load), carried through
-  `MixdownEngine` for export parity. Bridge `CLIP_SET_ENVELOPE`
-  handler activated (gesture-coalesced).
-  **Shipped as an interactive Volume Shape editor drawn directly over the
-  Clip Editor waveform** (per §7.11's "single line drawn over the
-  waveform"): a **Volume** toggle in the canvas toolbar turns the
-  waveform into a breakpoint editor — click the curve to add, drag to
-  bend, Alt-click / right-click to remove — so it is obvious which part
-  of the audio each breakpoint affects. The envelope renders faint as
-  read-only context when the toggle is off, and editing is limited to the
-  cropped Clip view (the breakpoint time axis spans the whole clip).
-  Edits commit transactionally on Save alongside the other Clip Editor
-  drafts — _not_ the originally-specified separate "Volume & Fades…"
-  dialog, and no longer the interim boxed SVG rack panel (removed in
-  favour of the on-waveform surface). The envelope is the **only**
-  per-clip volume mechanism — the previously separate raised-cosine fade
-  feature has been removed (a fade-in / fade-out is made by dragging the
-  end breakpoints to silence). Shared
-  envelope math + edit helpers live in
-  `frontend/src/renderer/src/lib/envelope.ts`
-  (single source of truth, mirroring the backend snapshot); the canvas
-  gain/time/pixel mapping + hit-testing live in the unit-tested
-  `frontend/src/renderer/src/lib/clipEditor/volumeOverlay.ts`. The draft also auditions
-  live in the Clip Editor preview voice via a throttled
-  `PREVIEW_SET_ENVELOPE` bridge message (the preview `OffsetSource` reuses
-  the same snapshot publication path), so edits are heard immediately
-  while previewing.
+- [x] **2. Bridge and project compatibility.** Effect commands shipped
+  alongside their controls. Optional properties with defaults let older
+  projects load without a schema change. See the
+  [project state model](developer-guide.md#project-state-model) and
+  [undo handling](../backend/src/commands/UndoCommands.cpp).
+- [x] **3. Per-clip fades.** The original timeline handles were replaced
+  by the Volume Shape editor in step 4.
+- [x] **4. [Clip Volume Shape](#711-clip-volume-shape).** The editor uses
+  [envelope helpers](../frontend/src/renderer/src/lib/envelope.ts) to edit
+  points and [the waveform overlay](../frontend/src/renderer/src/lib/clipEditor/volumeOverlay.ts)
+  to display and select them. Preview changes stay local until **Save**.
 - [x] **5. Tabbed bottom panel** (Library / Track FX / Project FX) inside
   `LibraryPanel`. The track header's **Fx** button switches the panel
   to the Track FX view (`TrackFxPanel`); whether an effects rack is open
@@ -3654,17 +3423,7 @@ playable at every point):
   Both persist independently on the `PROJECT` node, are suppressed from
   save at the default `1`, and changing one never moves the other.
 
-**Explicitly deferred to Phase 8** (do not implement in Phase 5):
-
-- `juce::AudioProcessorGraph` migration of the engine core
-  (`BusGraph` is a custom mixer, not a general routing graph).
-- Mixer view (vertical channel strips) as a first-class surface.
-- Bus / send routing UI beyond the two shared sends in §7.9.
-- Sidechain Leveler routing.
-- Per-track insert reverb / delay.
-- Utility effects.
-- Master Limiter, LUFS / RMS readouts.
-- Live delay-time changes during playback (BPM sweep).
+See [§7.9.7](#797-deferred-to-phase-8) for mixer work outside Phase 5.
 
 ### Phase 6 — Stem Separation, Loop Slicing & Fine-Clip Editor
 
@@ -3883,30 +3642,14 @@ robustness without changing the core editing model.
 
 ### Cross-cutting workstreams (run continuously, not phase-gated)
 
-- **Testing:** Vitest currently covers renderer/shared TypeScript modules (the
-  store, composables, the bridge-protocol zod schemas, the dB taper helpers,
-  the Clip Editor viewport/warp-draft/target composables, and the clip-lock
-  store actions). The backend ships with its own custom test harness (no Catch2
-  dependency) wired into CTest as `SilverdawBackendTests`. Each
-  case is registered as its own CTest test (discovered at build time via the
-  harness's `--list` / `--run` flags), so it appears individually in `ctest`
-  output and the VS Code Testing panel — which is also the authoritative count,
-  rather than a figure repeated here (which would drift). They
-  span `ProjectState` (tracks / clips / dirty, view / library / markers /
-  replaceTree, export-settings JSON round-trip, master volume round-trip,
-  net-zero edits returning to clean, suppressed-property drift on undo, derived
-  library metadata not marking dirty), `ProjectFile`, `PeaksCache`,
-  `ValueTreeJson`, `BridgeAuth`, `WarpProcessor` (basic stretch + timeline
-  duration mapping), the strict bridge payload validation helpers, the
-  `AudioEngine::setPreviewWarp` audio-thread / message-thread race, the
-  `LoudnessAnalyzer` (silence, -23 LUFS sine target, gain-shift identity,
-  sample-rate guard), the per-clip envelope / edge-fade / **turntable brake** and
-  **backspin** `OffsetSource` render math (analytic curves, block-size invariance,
-  rewind-fit, PROJECT_STATE flag round-trips), and the stem / FX / Leveler /
-  mixdown-parity subsystems
-  added across Phases 5–6. Clip-lock currently lives in the frontend store /
-  context-menu tests rather than a dedicated backend persistence case.
-- **Logging:** the cross-layer `%USERPROFILE%\Silverdaw\Logs\<session>\{main,backend,renderer}.log` infrastructure is opt-in via Preferences ▸ Developer, in dev and packaged builds alike. Separately, an **always-on** startup diagnostics log (and a backend crash report) is written to `%USERPROFILE%\Silverdaw\Diagnostics` on every launch, independent of that flag, so a failure to start is diagnosable from the logs alone (see Developer Guide → Startup diagnostics). Both locations deliberately resolve to the same discoverable user-profile folder in dev and packaged builds: under MSIX a `userData` path is silently redirected into the package's hidden LocalCache container, so it would be shown but never findable. Renderer code routes through `frontend/src/renderer/src/lib/log.ts` (enforced by an ESLint `no-console` rule scoped to `src/renderer/**`); the backend routes through `silverdaw::log` rather than raw `std::cerr` / `std::cout`.
+- **Testing:** Vitest covers main, renderer and shared TypeScript. CTest
+  lists each case in `SilverdawBackendTests` separately. Playwright tests
+  the built Electron app with the real engine. See the
+  [quality gates](developer-guide.md#quality-gates) for commands and coverage.
+- **Logging:** [startup diagnostics](developer-guide.md#startup-diagnostics-always-on)
+  run on every launch. A crash report is written only if the engine's
+  crash handler catches a fault. Detailed session logs are optional.
+  Use `lib/log.ts` in the renderer and `silverdaw::log` in the engine.
 - **Documentation:** the bridge protocol catalogue, ValueTree schema and project
   file format are documented in `docs/developer-guide.md`. The shared
   `bridge-protocol.ts` facade re-exports the authoritative contracts; the root
@@ -3926,11 +3669,11 @@ robustness without changing the core editing model.
 | Memory pressure with many clips             | Stream audio with BufferingAudioSource; R1/R2 reduce waveform/viewport retention. Exercise dense projects during acceptance; reopen allocation profiling only for concrete failures and preserve existing evidence/guards. |
 | Rubber Band real-time latency               | Real-time mode uses preallocated buffers and explicit seek/reset handling. Check real warped material during hardware/listening acceptance; profile only a reproducible failure. |
 | VST3 plugin crashes                         | Scanning runs in a child process behind a persistent blacklist; a crash while hosting is recovered by the existing engine supervisor (ADR 0025)                                                    |
-| Backend crash recovery                      | Implemented: a main-process supervisor auto-respawns the backend on the same port / token, a renderer PING/PONG watchdog catches hangs, and the open project is reloaded into the fresh engine (see Developer Guide → Engine resilience and recovery)                |
-| Audio output device stops delivering audio   | Implemented: `DeviceCallbackGuard` logs device start/stop/error, and a message-thread watchdog restarts a device whose callback count has stopped advancing (bounded attempts), so a stalled stream can no longer show playback with a frozen playhead and silence (see Developer Guide → Audio devices, Robustness) |
-| Project file forward/backward compat        | Versioned JSON with a schema-version field; backend reads any older version, writes the latest                                                    |
-| Unresolved file references on load          | Backend marks affected clips `unresolved` (silent playback, greyed UI); user can re-link via a per-clip "Locate file" action                      |
-| Per-clip envelope on the audio thread       | Breakpoint list double-buffered; the audio thread reads via a single atomic pointer swapped at edit time; no allocation in the hot path           |
+| Backend crash or hang | The supervisor restarts the engine. [Recovery](developer-guide.md#engine-resilience-and-recovery) needs a saved project or recoverable autosave. |
+| Audio output stops | A watchdog detects stalled callbacks and makes a limited number of [device restart attempts](developer-guide.md#audio-output-device). |
+| Project file compatibility | Read older schemas, write the current version and reject files with a newer `schemaVersion`. |
+| Missing project audio | Affected clips stay silent. Choose **Locate file…** in **Missing Audio Files** or **Relink** on a clip's menu. |
+| Volume Shape changes during playback | Publish an [immutable snapshot](#711-clip-volume-shape) through an atomic pointer. Keep old snapshots until the audio thread has finished with them. |
 
 ---
 
@@ -3945,9 +3688,6 @@ robustness without changing the core editing model.
   for sources and licences.
 - **JUCE is backend only** — all Silverdaw rendering is Electron + PixiJS; the
   engine owns native hosted-plugin editor windows under ADR 0025.
-- **Cross-layer logging** — session logging is opt-in. Startup diagnostics
-  are always enabled; a crash report is written only on a handled backend
-  fault. See [startup troubleshooting](../INSTALL.md#troubleshooting-silverdaw-wont-start).
 - **Multiple clients on the bridge** — the WebSocket bridge supports multiple
   authenticated clients. The existing Clip Editor is a renderer dialog, not a
   second BrowserWindow; no detached editor window is implemented.
@@ -3956,17 +3696,11 @@ robustness without changing the core editing model.
 
 ## 11. Feature Backlog (Candidate Enhancements)
 
-This backlog collects features and ways-of-working that fit
-Silverdaw's remix/mashup ethos. Every item below has been filtered against the
-hard constraints in §1–§2 and §10 (radical, beginner-friendly simplicity;
-no notation or live DJ performance; arrangement
-view only). These are **candidates**, not
-commitments — they slot into the existing phase plan rather than replacing it.
+Checked items record completed work. The remaining ideas are proposals,
+not commitments. They follow the [product scope](#1-product-scope) and
+[design principles](#2-ux-principles).
 
-### 11.0 Guardrails (reframes applied during triage)
-
-Three independent design critiques converged on the following constraints.
-**Build the reframed version, not the literal feature:**
+### 11.0 Design constraints for proposals
 
 - **No arbitrary same-track clip overlap.** The strict no-overlap invariant
   (§7.5 magnetic edge snap) underpins collision checks, saved clip propagation,
@@ -3996,8 +3730,7 @@ are **Smooth blend** (equal power) and **Fade out / in** (linear).
 **Bass swap**, **Filter fade** and **Delay out** are proposals, not menu
 options. Custom curves and a preset browser are deferred.
 
-**Architecture.** A
-transition is the single source of truth; its overlap REGION is derived from the
+**Architecture.** The overlap is calculated from the
 two clips' timeline geometry (never stored) so it cannot drift. The crossfade is
 a **dedicated per-clip edge-fade gain stage** that *multiplies* with the user's
 volume `EnvelopeSnapshot` — it never clobbers a user-drawn volume shape, and a
@@ -4063,7 +3796,7 @@ Implementation increments (foundations first; each keeps build + tests green):
   tails continue through a loop wrap; `Escape` clears the range, and the range
   and loop state are serialised as non-undoable project view state.
 
-### 11.3 Tempo, beat-grid & harmonic — *manual beat-grid shipped; mode-aware model remains (Phase 8)*
+### 11.3 Tempo and beat-grid correction
 
 - [x] **Minimal beat-grid correction** — manual BPM override plus a slide-the-grid
   drag in the Clip Editor that re-anchors the first downbeat
@@ -4092,17 +3825,16 @@ shapes and individual track exports are unchanged.
 
 ### 11.5 Fast import-to-arrangement — *shipped*
 
-Dropping a library item auto-warps it to the project BPM by default (gated by
-`matchProjectTempoOnDrop`), including variable-tempo music using its
-representative detected BPM, and anchors the source downbeat to the grid.
-In-context library audition was dropped (the Clip Editor already auditions
-a clip).
+By default, dropping music with a known tempo matches it to the project
+BPM. For music with a variable tempo, Silverdaw uses one representative
+BPM, not a tempo map. The [Timeline preferences](developer-guide.md#preferences)
+control tempo matching, setting the project tempo from the first clip and
+aligning clips after analysis separately.
 
-- [x] **Import assets from another project** - *delivered in 1.4.0; see
-  Section 8.*
-  Read a source project without modifying it, then explicitly import selected
-  stems and samples as independent destination assets. Selecting a scratch
-  sample also imports its linked Scratch pattern and source-audio snapshot.
+- [x] **Import assets from another project.** Import selected stems, samples
+  and recordings as independent copies without changing the source project.
+  Selecting a scratch sample also imports its linked Scratch pattern and
+  source-audio snapshot.
   Timeline arrangement state is out of scope.
 
 ### 11.6 Recording & live input — *record audio shipped in 1.9.0*
@@ -4238,17 +3970,10 @@ a clip).
   [ADR 0021](adr/0021-scratch-editor-action-patterns.md); feature detail in the
   [developer guide](developer-guide.md#scratch-editor).
 
-### 11.8 Distribution & web presence — *shipped*
+### 11.8 Distribution and websites
 
-All items in this section are delivered.
-
-- [x] **Windows Store distribution** (issue #30) — *shipped.* The app is live on the
-  Microsoft Store at
-  <https://apps.microsoft.com/detail/9N8T25L0462F>, auto-updating, alongside the
-  signed Windows installer and portable zip. (Store-identity packaging builds via
-  `pnpm dist:store`.)
-- [x] **Product website** (issue #39) — *shipped.* A public marketing/landing site for the
-  application.
-- [x] **Documentation site** (issue #40) — *shipped.* A **GitHub Pages** site driven by the
-  Markdown files in `docs/`, presented as a simple, easy-to-follow user guide for
-  the application.
+- [x] **Microsoft Store distribution** (issue #30). See the
+  [installation guide](../INSTALL.md) for all download options.
+- [x] [Product website](https://www.silverdaw.com) (issue #39).
+- [x] [User documentation](https://docs.silverdaw.com) (issue #40),
+  available from **Help ▸ Documentation**.

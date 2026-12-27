@@ -4,29 +4,25 @@
 @layer components {
   /* The headings and file rows share the same widths, regardless of folder depth. */
   .file-browser-columns {
-    @apply flex items-center gap-2 pr-2;
+    @apply grid items-center;
+    grid-template-columns: var(--file-columns);
+  }
 
-    .file-artist {
-      @apply hidden w-32 shrink-0 truncate md:block xl:w-40;
-    }
-    .file-album {
-      @apply hidden w-32 shrink-0 truncate lg:block xl:w-40;
-    }
-    .file-analysis {
-      @apply flex w-37 shrink-0 items-baseline gap-5 pr-4;
-    }
-    .file-bpm {
-      @apply ml-auto w-14 shrink-0 text-right;
-    }
-    .file-type {
-      @apply w-12 shrink-0 truncate;
-    }
-    .file-time {
-      @apply w-14 shrink-0 text-right;
-    }
-    .file-actions {
-      @apply w-26 shrink-0;
-    }
+  .file-browser-columns > :not(.file-analysis),
+  .file-analysis > * {
+    @apply min-w-0 px-2;
+  }
+
+  .file-analysis {
+    @apply col-span-2 grid grid-cols-subgrid items-center;
+  }
+
+  .file-pills {
+    @apply flex h-5 flex-wrap gap-1 overflow-hidden;
+  }
+
+  .file-pills > span {
+    @apply h-5 max-w-full shrink-0 truncate rounded-full px-2 text-[11px] leading-5;
   }
 }
 
