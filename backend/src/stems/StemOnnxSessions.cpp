@@ -20,16 +20,6 @@ namespace
 {
 using Clock = std::chrono::steady_clock;
 
-auto fileStamp(const juce::File& file)
-{
-    return std::make_tuple(file.getFileIdentifier(), file.getSize(), file.getLastModificationTime().toMilliseconds());
-}
-
-juce::File vocalWeights(const juce::File& graph)
-{
-    return graph.getSiblingFile(graph.getFileName() + ".data");
-}
-
 double elapsedMs(Clock::time_point start)
 {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -40,26 +30,28 @@ double elapsedMs(Clock::time_point start)
 std::unique_ptr<Ort::Session> StemOnnxSessions::createStemSession(const StemModelPass& pass, Model& model)
 {
     throwIfStemCancelled(pass.shouldCancel);
+#ifdef SILVERDAW_WINDOWS_ML
+    if (provider.windowsML == stems::amdProvider)
+    {
+        const auto cache = stems::configuredStemGpuCache(pass.file, provider.cacheDevice);
+        model.splitRhythm = cache.pack == stems::RoformerPack::Rhythm && cache.rewrite == stems::RoformerGpu::AMD;
+        return cache.loadReady(env, options, pass.shouldCancel, pass.jobId, &graphs);
+    }
+#endif
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
     if (provider.usesGpu && pass.roformer)
     {
         const auto pack = pass.model == "vocals" ? stems::RoformerPack::Vocals : stems::RoformerPack::Rhythm;
         if (const auto gpu = provider.roformerRewrite(pack))
         {
-            auto session = stems::tryGpuRoformerSession(env, options, pass.file, pack, *gpu, pass.shouldCancel, pass.jobId);
+            auto session = stems::tryGpuRoformerSession(env, options, pass.file, pack, *gpu, pass.shouldCancel,
+                                                       pass.jobId, &graphs);
             if (session)
             {
                 model.splitRhythm = *gpu == stems::RoformerGpu::WebGpu;
                 return session;
             }
         }
-    }
-#endif
-#ifdef SILVERDAW_WINDOWS_ML
-    if (provider.windowsML == stems::amdProvider)
-    {
-        const auto cache = stems::stemGpuCache(stems::stemGpuCacheRoot(), pass.file, provider.cacheDevice);
-        return cache.loadReady(env, options, pass.shouldCancel, pass.jobId);
     }
 #endif
     const auto path = pass.file.getFullPathName();
@@ -152,6 +144,11 @@ StemOnnxSessions::StemOnnxSessions(ProviderSetup setup) : setupProvider(setup), 
 
 void StemOnnxSessions::clear() noexcept
 {
+    idle.take();
+#ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+    graphs.invalidate(stems::RoformerPack::Vocals);
+    graphs.invalidate(stems::RoformerPack::Rhythm);
+#endif
     models.clear();
     options = Ort::SessionOptions{nullptr};
     provider = {};
@@ -160,6 +157,8 @@ void StemOnnxSessions::clear() noexcept
 
 bool StemOnnxSessions::configure(const StemSeparationRequest& request)
 {
+    if (pace != request.gpuPace && provider.usesGpu) clear();
+    pace = request.gpuPace;
 #ifdef SILVERDAW_WINDOWS_ML
     const auto generation = stems::windowsMLGeneration();
     if (request.useGpu && (generation != providerGeneration || requestedProvider != request.gpuProvider ||
@@ -174,7 +173,10 @@ bool StemOnnxSessions::configure(const StemSeparationRequest& request)
     const StemStepTimer setup(request.jobId, "provider-setup", "requested=" +
                               (request.useGpu ? request.gpuProvider : juce::String("cpu")));
     const bool gpu = configure(request.useGpu);
-    setup.finish("provider=" + provider.name());
+    auto parked = idle.take();
+    if (!parked.empty() && stems::canKeepWarm(provider, pace)) models.merge(parked);
+    setup.finish("provider=" + provider.name() + " pace=" +
+                 (pace == StemGpuPace::Full ? "full" : pace == StemGpuPace::Moderate ? "moderate" : "gentle"));
     return gpu;
 }
 
@@ -206,7 +208,7 @@ bool StemOnnxSessions::configure(bool requestGpu)
         }
         catch (const Ort::Exception& error)
         {
-            if (candidate == stems::webGpuProvider && classifyStemGpuFault(error.what()) == StemGpuFault::DeviceLost)
+            if (classifyStemGpuFault(error.what()) == StemGpuFault::DeviceLost)
                 fallback.quarantineDevice();
             log::warn("stems", "Windows ML initialisation failed: " + juce::String(error.what()));
         }
@@ -233,12 +235,16 @@ bool StemOnnxSessions::configure(bool requestGpu)
 
 bool StemOnnxSessions::Model::matches(const StemModelPass& pass) const
 {
-    return session && file == pass.file && graph == fileStamp(file) &&
-           (pass.model != "vocals" || weights == fileStamp(vocalWeights(file)));
+    return session && stamp == StemModelStamp(pass.file, pass.model == "vocals");
 }
 
 void StemOnnxSessions::invalidate(const juce::String& kind) noexcept
 {
+    idle.take();
+#ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+    if (kind == "vocalPack") graphs.invalidate(stems::RoformerPack::Vocals);
+    if (kind == "rhythmPack") graphs.invalidate(stems::RoformerPack::Rhythm);
+#endif
     for (auto it = models.begin(); it != models.end();)
     {
         const auto& name = it->first;
@@ -248,57 +254,6 @@ void StemOnnxSessions::invalidate(const juce::String& kind) noexcept
         else
             ++it;
     }
-}
-
-bool StemOnnxSessions::trimRhythmPreload(const juce::String& jobId)
-{
-    const auto rhythm = models.find("rhythm");
-    if (rhythm == models.end() || !rhythm->second.speculative || provider.canPreloadRhythm())
-        return false;
-    models.erase(rhythm);
-    log::info("stem-perf", "preload-release job=" + jobId + " model=rhythm reason=memory-budget");
-    return true;
-}
-
-bool StemOnnxSessions::preload(const StemModelPass& pass, size_t tensorCount)
-{
-    const auto it = models.find(pass.model);
-    if (it != models.end() && it->second.matches(pass))
-        return true;
-    const bool second = provider.releaseAfterPass() && !models.empty() && it == models.end();
-    if (second && !provider.canPreloadRhythm())
-    {
-        log::info("stem-perf", "preload-deferred job=" + pass.jobId + " model=" + pass.model + " reason=memory-budget");
-        return false;
-    }
-    try
-    {
-        load(pass, 0, tensorCount, false).speculative = true;
-        return !second || !trimRhythmPreload(pass.jobId);
-    }
-    catch (const Ort::Exception& error)
-    {
-        const auto fault = classifyStemGpuFault(error.what());
-        if (provider.isDirectML() || (provider.isWebGpu() && fault == StemGpuFault::DeviceLost))
-        {
-            fallback.recordFault(fault);
-            clear();
-            throwIfStemCancelled(pass.shouldCancel);
-            throw;
-        }
-        throwIfStemCancelled(pass.shouldCancel);
-        if (!second)
-            throw;
-        log::warn("stems", "Deferring rhythm load until after vocals: " + juce::String(error.what()));
-    }
-    catch (const std::bad_alloc&)
-    {
-        if (!second)
-            throw;
-        log::warn("stems", "Not enough memory to preload rhythm alongside vocals.");
-    }
-    models.erase(pass.model);
-    return false;
 }
 
 bool StemOnnxSessions::tryWindowsML(const StemModelPass& pass, const std::function<void()>& attempt)
@@ -333,7 +288,7 @@ bool StemOnnxSessions::tryWindowsML(const StemModelPass& pass, const std::functi
     }
     catch (const Ort::Exception& error)
     {
-        const bool deviceLost = provider.isWebGpu() && classifyStemGpuFault(error.what()) == StemGpuFault::DeviceLost;
+        const bool deviceLost = classifyStemGpuFault(error.what()) == StemGpuFault::DeviceLost;
         const auto code = error.GetOrtErrorCode();
         if (!deviceLost && (code == ORT_NO_SUCHFILE || code == ORT_INVALID_PROTOBUF || code == ORT_NO_MODEL ||
                             code == ORT_INVALID_GRAPH || code == ORT_INVALID_ARGUMENT))
@@ -352,10 +307,13 @@ bool StemOnnxSessions::tryWindowsML(const StemModelPass& pass, const std::functi
 
 void StemOnnxSessions::releasePreloaded(const juce::File& vocal, const juce::File& rhythm) noexcept
 {
+#ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+    if (rhythm == juce::File()) graphs.cancelStage();
+#endif
     for (auto it = models.begin(); it != models.end();)
     {
         const auto& model = it->second;
-        if (!model.session || (model.speculative && model.file != vocal && model.file != rhythm))
+        if (!model.session || (model.speculative && model.stamp.file != vocal && model.stamp.file != rhythm))
             it = models.erase(it);
         else
             ++it;
@@ -371,15 +329,13 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
         models.clear();
     auto& model = models[pass.model];
     // Pin the same weights across a pass; only probe files at handoff or first use.
-    const bool cached = chunk > 1 ? model.session && model.file == pass.file : model.matches(pass);
+    const bool cached = chunk > 1 ? model.session && model.stamp.file == pass.file : model.matches(pass);
     if (!cached)
     {
         if (!retry && pass.onModelState) pass.onModelState(StemModelState::Loading, gpuProvider());
         model = {};
         Model loaded;
-        loaded.file = pass.file;
-        loaded.graph = fileStamp(pass.file);
-        if (pass.model == "vocals") loaded.weights = fileStamp(vocalWeights(pass.file));
+        loaded.stamp = StemModelStamp(pass.file, pass.model == "vocals");
         log::info("stem-perf", "session-start job=" + pass.jobId + " model=" + pass.model +
                       " configuredProvider=" + provider.name());
         loaded.session = createStemSession(pass, loaded);
@@ -411,14 +367,34 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
     return model;
 }
 
+void StemOnnxSessions::stageRhythm(const juce::String& jobId, const juce::File& file)
+{
+#ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+    if (!provider.usesGpu || pace != StemGpuPace::Full || models.count("rhythm")) return;
+    auto gpu = provider.roformerRewrite(stems::RoformerPack::Rhythm);
+#ifdef SILVERDAW_WINDOWS_ML
+    if (provider.windowsML == stems::amdProvider) gpu = stems::configuredStemGpuCache(file, provider.cacheDevice).rewrite;
+#endif
+    if (gpu) graphs.stageRhythm(file, *gpu, jobId);
+#else
+    juce::ignoreUnused(jobId, file);
+#endif
+}
+
+void StemOnnxSessions::prepareFirst(const StemModelPass& pass, size_t tensorCount)
+{
+    trimInactiveModels(pass);
+    const auto it = models.find(pass.model);
+    if (it != models.end() && it->second.matches(pass)) return;
+    withRecovery(pass, 1, [&](bool retry) { load(pass, 1, tensorCount, retry); });
+}
+
 double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Value* inputs, Ort::Value* outputs,
                              size_t tensorCount, StemOutputSlice selected)
 {
-    if (pass.model == "vocals" && provider.releaseAfterPass())
-        trimRhythmPreload(pass.jobId);
-    bool retry = false;
+    trimInactiveModels(pass);
     double inferenceMs = 0.0;
-    const auto attempt = [&]
+    const bool retried = withRecovery(pass, chunk, [&](bool retry)
     {
         auto& model = load(pass, chunk, tensorCount, retry);
         model.speculative = false;
@@ -451,7 +427,31 @@ double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Va
             },
             provider.memorySample);
         throwIfStemCancelled(pass.shouldCancel);
-    };
+    });
+    passRetried = retried || (chunk > 1 && passRetried);
+    if (provider.usesGpu && chunk < pass.totalChunks && pace != StemGpuPace::Full)
+    {
+        const int pause = stems::gpuPauseMs(pace, inferenceMs);
+        log::debug("stem-perf", "gpu-pause job=" + pass.jobId + " model=" + pass.model +
+                               " chunk=" + juce::String(chunk) + " delayMs=" + juce::String(pause));
+        stems::pauseBetweenChunks(pause, pass.shouldCancel);
+    }
+    if (chunk == pass.totalChunks && (provider.releaseAfterPass() || (provider.usesGpu && pace != StemGpuPace::Full)) &&
+        !(pass.roformer && stems::canKeepWarm(provider, pace)))
+    {
+        const auto started = Clock::now();
+        models.erase(pass.model);
+        log::info("stem-perf", "session-release job=" + pass.jobId + " model=" + pass.model +
+                      " chunks=" + juce::String(chunk) + " durationMs=" + juce::String(elapsedMs(started), 1));
+    }
+    return inferenceMs;
+}
+
+bool StemOnnxSessions::withRecovery(const StemModelPass& pass, int chunk,
+                                    const std::function<void(bool)>& operation)
+{
+    bool retry = false;
+    const auto attempt = [&] { operation(retry); };
     const auto reconfigure = [&](bool retryGpu, const juce::String& error)
     {
         log::warn("stems", "DirectML failure job=" + pass.jobId + " model=" + pass.model +
@@ -480,23 +480,14 @@ double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Va
         retry = startedOnWindowsML;
         runWithStemRetry(provider.usesGpu, fallback, pass.shouldCancel, attempt, reconfigure);
     }
-    passRetried = retry || (chunk > 1 && passRetried);
-    if (provider.releaseAfterPass() && chunk == pass.totalChunks)
-    {
-        const auto started = Clock::now();
-        models.erase(pass.model);
-        log::info("stem-perf", "session-release job=" + pass.jobId + " model=" + pass.model +
-                      " chunks=" + juce::String(chunk) + " durationMs=" + juce::String(elapsedMs(started), 1));
-    }
-    return inferenceMs;
+    return retry;
 }
 
 void StemOnnxSessions::finishPass(const StemModelPass& pass, const RoformerPerformance& performance)
 {
     logRoformerPerformance(pass.jobId, pass.model, performance);
     if (passRetried) return;
-    const double workMs = performance.hostPrepareMs + performance.inferenceMs +
-                          performance.synthesisMs + performance.overlapAddMs;
+    const double workMs = performance.hostMs() + performance.inferenceMs - performance.overlappedMs;
     timings.record(provider.usesGpu, pass.model, workMs, performance.chunks);
 }
 

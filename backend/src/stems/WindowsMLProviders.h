@@ -15,11 +15,12 @@ struct GpuProviderSpec
 };
 
 inline constexpr auto nvidiaProvider = "NvTensorRtRtxExecutionProvider";
+inline constexpr auto intelProvider = "OpenVINOExecutionProvider";
 inline constexpr auto amdProvider = "AMDGPUExecutionProvider";
 inline constexpr auto webGpuProvider = "WebGpuExecutionProvider";
 inline constexpr std::array gpuProviders{GpuProviderSpec{nvidiaProvider, 0x10de},
                                          GpuProviderSpec{amdProvider, 0x1002},
-                                         GpuProviderSpec{"OpenVINOExecutionProvider", 0x8086},
+                                         GpuProviderSpec{intelProvider, 0x8086},
                                          GpuProviderSpec{webGpuProvider, std::nullopt}};
 
 inline const GpuProviderSpec* windowsMLGpuSpec(const juce::String& name)

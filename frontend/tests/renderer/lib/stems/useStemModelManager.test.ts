@@ -12,6 +12,7 @@ function stubSilverdaw(overrides: Record<string, unknown> = {}): void {
     silverdaw: {
       prepareStemModels: vi.fn(async () => true),
       getStemGpuStatus: vi.fn(async () => ({ available: true, names: ['Test GPU'] })),
+      getStemCacheUsage: vi.fn(async () => ({ vocalPack: 0, rhythmPack: 0, htdemucs: 0 })),
       getVocalPackState: vi.fn(async () => downloaded),
       getRhythmPackState: vi.fn(async () => downloaded),
       getStemModelInfo: vi.fn(async () => ({

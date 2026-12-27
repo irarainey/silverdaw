@@ -10,6 +10,7 @@ import { fileAnalysisDirectory } from './fileAnalysisCache'
 import { fileBrowserIndexPath, loadFileBrowserIndexCache, resetFileBrowserIndexes } from './fileBrowserIndex'
 import { logMain } from './log'
 import { PROJECT_FILE_EXTENSION } from './projectPaths'
+import { missing, plainDirectory } from './cacheDirectory'
 
 const uuid = '[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}'
 const mediaId = new RegExp(`^${uuid}$`, 'i')
@@ -18,23 +19,6 @@ const analysisEntry = new RegExp(`^[a-f0-9]{64}(?:\\.json|\\.${uuid}\\.tmp)$`)
 const sessionStart = Date.now() - process.uptime() * 1000
 const autosave = z.object({ project: z.object({ $type: z.literal('PROJECT') }) })
 const referenceKeys = new Set(['filePath', 'playbackFilePath', 'mediaId', 'coverArtOverride'])
-
-function missing(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT'
-}
-
-/** Never descend through a junction or interpret an absent cache as a failure. */
-async function plainDirectory(dir: string): Promise<boolean> {
-  try {
-    for (let path = dir; path !== dirname(path); path = dirname(path)) {
-      if (!(await lstat(path)).isDirectory()) throw new Error(`Not a cache directory: ${path}`)
-    }
-    return true
-  } catch (error) {
-    if (missing(error)) return false
-    throw error
-  }
-}
 
 async function entries(dir: string) {
   if (!await plainDirectory(dir)) return []

@@ -1,6 +1,6 @@
 // Cross-process IPC/contextBridge shapes shared by main, preload and renderer.
 
-import type { StemGpuPreference } from './bridge/stemProviders'
+import type { StemGpuPace, StemGpuPreference } from './bridge/stemProviders'
 import type { StemQuality, VocalEnhanceStrength, DrumEnhanceStrength, BassEnhanceStrength, OtherEnhanceStrength } from './bridge/outbound'
 
 export type DiagnosticLogsResult =
@@ -234,6 +234,12 @@ export const DEFAULT_MIDI_DEVICE_PREFERENCES: Readonly<MidiDevicePreferences> = 
 
 export type { StemModelKind } from './bridge/outbound'
 export type RemoveStemModelResult = { ok: true } | { ok: false; error: string }
+export type StemPreparationResult = boolean | 'setup-required'
+export interface StemSetupProgress {
+  phase: 'compile' | 'verify'
+  index: number
+  total: number
+}
 
 /** Fast presence summary for the stem-separation model, returned to the renderer. */
 export interface StemModelState {
@@ -272,6 +278,7 @@ export interface StemGpuStatus {
 export interface StemPrefsDto {
   useGpu: boolean
   gpuProvider: StemGpuPreference
+  gpuPace: StemGpuPace
   preloadModels: boolean
   quality: StemQuality
   useBackupModel: boolean

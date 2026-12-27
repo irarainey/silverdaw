@@ -16,7 +16,7 @@ class NullStemSeparator : public StemSeparator
   public:
     StemSeparationResult separate(const StemSeparationRequest& /*request*/, const StemProgressFn& /*onProgress*/,
                                   const StemReadyFn& /*onStemReady*/, const StemCancelFn& /*shouldCancel*/,
-                                  StemJobWatchdog* /*watchdog*/) override
+                                  StemJobContext) override
     {
         throw StemSeparationError(StemFailureCode::Model,
                                   "Stem separation is not available in this build.");

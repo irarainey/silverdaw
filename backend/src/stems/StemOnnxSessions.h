@@ -2,10 +2,14 @@
 
 #include <map>
 #include <memory>
-#include <tuple>
 #include <vector>
 
 #include "StemGpuFallback.h"
+#include "StemGpuScheduling.h"
+#include "StemModelStamp.h"
+#ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+#include "GpuGraphCache.h"
+#endif
 #include "RoformerPerformance.h"
 #include "StemOnnxProvider.h"
 #include "StemProgressPlan.h"
@@ -52,6 +56,14 @@ public:
     StemChunkTimings& progressTimings() noexcept { return timings; }
     void finishPass(const StemModelPass& pass, const RoformerPerformance& performance);
     bool preload(const StemModelPass& pass, size_t tensorCount);
+    void preloadRhythm(const juce::String& jobId, const juce::File& file, const StemCancelFn& cancel);
+    void stageRhythm(const juce::String& jobId, const juce::File& file);
+    bool canOverlapSpectralWork() const
+    {
+        return !fallback.lowMemoryMode() && stems::canOverlapSpectralWork(provider, pace);
+    }
+    void keepWarm();
+    void prepareFirst(const StemModelPass& pass, size_t tensorCount);
     void releasePreloaded(const juce::File& vocal = {}, const juce::File& rhythm = {}) noexcept;
     void invalidate(const juce::String& kind) noexcept;
 
@@ -60,11 +72,9 @@ public:
                StemOutputSlice selected = {});
 
   private:
-    using FileStamp = std::tuple<juce::uint64, juce::int64, juce::int64>;
     struct Model
     {
-        juce::File file;
-        FileStamp graph, weights;
+        StemModelStamp stamp;
         bool matches(const StemModelPass& pass) const;
         bool speculative = false;
         bool splitRhythm = false;
@@ -75,9 +85,10 @@ public:
 
     std::unique_ptr<Ort::Session> createStemSession(const StemModelPass& pass, Model& model);
     Model& load(const StemModelPass& pass, int chunk, size_t tensorCount, bool retry);
-    bool trimRhythmPreload(const juce::String& jobId);
+    void trimInactiveModels(const StemModelPass& pass);
     bool configure(bool requestGpu);
     bool tryWindowsML(const StemModelPass& pass, const std::function<void()>& attempt);
+    bool withRecovery(const StemModelPass& pass, int chunk, const std::function<void(bool)>& attempt);
 
     const ProviderSetup setupProvider;
     Ort::Env env;
@@ -88,6 +99,9 @@ public:
     bool passRetried = false;
     bool configured = false;
     StemOnnxProvider provider;
+#ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
+    stems::GpuGraphCache graphs;
+#endif
 #ifdef SILVERDAW_WINDOWS_ML
     juce::String registeredProvider;
     juce::String requestedProvider;
@@ -95,6 +109,8 @@ public:
     bool skipWindowsML = false;
 #endif
     std::map<juce::String, Model> models;
+    stems::IdleStemSessions<decltype(models)> idle;
+    StemGpuPace pace = StemGpuPace::Full;
 };
 
 } // namespace silverdaw

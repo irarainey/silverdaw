@@ -2,19 +2,30 @@ import { computed, ref, shallowRef } from 'vue'
 import { log } from '@/lib/log'
 import { useNotificationsStore } from '@/stores/notificationsStore'
 import { WEBGPU_PROVIDER, type StemGpuPreference, type StemProviderStatus } from '@shared/bridge-protocol'
-import type { StemPrefsDto } from '@shared/types'
+import type { StemPrefsDto, StemSetupProgress } from '@shared/types'
 import {
   automaticProvider, GPU_PROVIDER_LABELS, isWindowsMLProvider, missingStemProvider, providerCheckFailed, stemProviderStatus
 } from './stemProviderStatus'
 
 const PROVIDER_CHECK_TIMEOUT_MS = 15_000
 const providerCheck = shallowRef<ReturnType<typeof setTimeout>>()
-const stemPreparation = ref<'ready' | 'checking' | 'compiling' | 'failed' | 'cancelled'>('ready')
+const stemPreparation = ref<'ready' | 'checking' | 'required' | 'compiling' | 'failed' | 'cancelled'>('ready')
+const progress = shallowRef<StemSetupProgress>()
+const setupRequired = ref(false)
 type ProviderSettings = Pick<StemPrefsDto, 'useGpu' | 'gpuProvider'>
 const saved = shallowRef<ProviderSettings>({ useGpu: false, gpuProvider: 'auto' })
+export const savedGpuProvider = computed(() => saved.value.useGpu ? saved.value.gpuProvider : undefined)
+export const automaticDirectML = computed(() =>
+  savedGpuProvider.value === 'auto' && stemPreparation.value === 'required')
+export const needsStemSetup = computed(() => setupRequired.value &&
+  savedGpuProvider.value === 'AMDGPUExecutionProvider' && !preparingModels.value)
+export const AMD_SETUP_DESCRIPTION = 'The AMD GPU provider needs a copy of the models built for your graphics card and driver. ' +
+  'Allow about 10 minutes and 1 GB of extra disk space for the vocal and rhythm models. ' +
+  'Setup can take longer on some PCs or with more models. Choose DirectML in Preferences > Stems to skip setup.'
 export const configuredGpuProvider = computed(() => {
   const { useGpu, gpuProvider } = saved.value
   if (!useGpu) return undefined
+  if (automaticDirectML.value) return 'directml'
   const status = stemProviderStatus.value
   if (gpuProvider !== 'auto' || !status || status.error) return gpuProvider
   const preferred = automaticProvider(status)
@@ -28,13 +39,22 @@ export const installingProvider = computed(() => {
     : status?.providers.find(row => row.name === gpuProvider)
   return useGpu && selected?.download === 'installing'
 })
-export const stemModelsReady = computed(() => !providerCheck.value && !installingProvider.value && stemPreparation.value === 'ready')
+export const stemModelsReady = computed(() => !providerCheck.value && !installingProvider.value &&
+  (stemPreparation.value === 'ready' || automaticDirectML.value))
 export const preparationMessage = computed(() => {
   if (installingProvider.value) return 'Installing the Windows ML provider…'
   if (providerCheck.value) return 'Checking for Windows ML providers…'
   switch (stemPreparation.value) {
     case 'checking': return 'Checking GPU models…'
-    case 'compiling': return 'Compiling models on this PC (one-time setup)…'
+    case 'required': return automaticDirectML.value
+      ? 'Automatic is using DirectML so you can separate stems without AMD GPU setup.'
+      : 'Set up the AMD GPU before separating stems.'
+    case 'compiling': {
+      const step = progress.value
+      if (!step) return 'Starting AMD GPU setup…'
+      const action = step.phase === 'verify' ? 'Verifying' : 'Compiling'
+      return `${action} AMD GPU model ${step.index} of ${step.total}… Keep Silverdaw open until setup finishes.`
+    }
     case 'failed': return 'GPU model preparation failed. Try again or choose another provider in Preferences > Stems.'
     case 'cancelled': return 'GPU model preparation was cancelled. Restart it in Preferences > Stems.'
     default: return ''
@@ -42,6 +62,8 @@ export const preparationMessage = computed(() => {
 })
 export const compilingModels = computed(() => stemPreparation.value === 'compiling')
 export const preparingModels = computed(() => stemPreparation.value === 'checking' || compilingModels.value)
+export const canRetryCheck = computed(() => !needsStemSetup.value &&
+  (stemPreparation.value === 'failed' || stemPreparation.value === 'cancelled'))
 let generation = 0
 let pending: Promise<void> | undefined
 
@@ -55,6 +77,7 @@ export function restoreStemProvider({ useGpu, gpuProvider }: ProviderSettings, q
   endProviderCheck()
   saved.value = { useGpu, gpuProvider }
   if (!isWindowsMLProvider(gpuProvider)) {
+    if (useGpu && gpuProvider === 'auto') query()
     if (useGpu) prepareStemModels()
     return
   }
@@ -110,22 +133,33 @@ export function applyStemProvider(useGpu: boolean, provider: StemGpuPreference):
 export function prepareStemModels(): void {
   if (providerCheck.value) return
   const current = ++generation
-  if (!compilingModels.value) stemPreparation.value = 'checking'
+  setupRequired.value = false
+  stemPreparation.value = 'checking'
   pending = prepare(current)
 }
 
-async function prepare(current: number): Promise<void> {
+export function startStemSetup(): void {
+  if (!needsStemSetup.value || providerCheck.value || installingProvider.value) return
+  progress.value = undefined
+  stemPreparation.value = 'compiling'
+  pending = prepare(++generation, true)
+}
+
+async function prepare(current: number, allowCompile = false): Promise<void> {
   try {
-    const ready = await window.silverdaw.prepareStemModels(() => {
-      if (current !== generation || compilingModels.value) return
-      stemPreparation.value = 'compiling'
-      useNotificationsStore().pushInfo(preparationMessage.value)
-    })
+    const ready = await window.silverdaw.prepareStemModels(step => {
+      if (current === generation && allowCompile) progress.value = step
+    }, allowCompile)
     if (current !== generation) return
-    const compiled = compilingModels.value
+    if (ready === 'setup-required') {
+      setupRequired.value = true
+      stemPreparation.value = 'required'
+      return
+    }
+    if (ready) setupRequired.value = false
     stemPreparation.value = ready ? 'ready' : 'failed'
     if (!ready) useNotificationsStore().pushError(preparationMessage.value)
-    else if (compiled) useNotificationsStore().pushInfo('GPU models are ready.')
+    else if (allowCompile) useNotificationsStore().pushInfo('AMD GPU models are ready.')
   } catch (error) {
     if (current !== generation) return
     stemPreparation.value = 'failed'

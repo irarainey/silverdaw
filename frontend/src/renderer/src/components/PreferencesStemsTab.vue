@@ -1,15 +1,23 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useStemModelManager } from '@/lib/stems/useStemModelManager'
 import BusySpinner from '@/components/BusySpinner.vue'
 import StemModelRow from '@/components/StemModelRow.vue'
 import StemGpuProvider from '@/components/StemGpuProvider.vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
 import type { StemEnhanceStrength, StemGpuPreference, StemProviderName } from '@shared/bridge-protocol'
+import { StemGpuPaceSchema, type StemGpuPace } from '@shared/bridge/stemProviders'
 
 const emit = defineEmits<{ installing: [name: StemProviderName, cancelled?: boolean] }>()
 const useGpu = defineModel<boolean>('useGpuForStems', { required: true })
 const gpuProvider = defineModel<StemGpuPreference>('gpuProvider', { required: true })
+const gpuPace = defineModel<StemGpuPace>('gpuPace', { required: true })
+const paces = StemGpuPaceSchema.options
+const paceLabels: Record<StemGpuPace, string> = { gentle: 'Gentle', moderate: 'Moderate', full: 'Full' }
+const paceIndex = computed({
+  get: () => paces.indexOf(gpuPace.value),
+  set: (index: number) => { gpuPace.value = paces[index] ?? 'full' }
+})
 const preloadModels = defineModel<boolean>('preloadModels', { required: true })
 const useBackupModel = defineModel<boolean>('useBackupModel', { required: true })
 const enhanceVocals = defineModel<boolean>('enhanceVocals', { required: true })
@@ -33,6 +41,9 @@ const {
   gpu,
   gpuError,
   models,
+  cacheBytes,
+  cacheError,
+  clearCache,
   busy,
   changing,
   error,
@@ -75,6 +86,32 @@ onMounted(refresh)
     >
       <BusySpinner /> Checking your GPU…
     </p>
+
+    <div v-if="gpu?.available && useGpu">
+      <div class="flex items-center gap-3">
+        <label
+          for="stem-gpu-pace"
+          class="font-medium text-zinc-200"
+        >GPU pace</label>
+        <input
+          id="stem-gpu-pace"
+          v-model.number="paceIndex"
+          type="range"
+          min="0"
+          :max="paces.length - 1"
+          :aria-valuetext="paceLabels[gpuPace]"
+          aria-describedby="stem-gpu-pace-help"
+          class="min-w-0 flex-1 cursor-pointer rounded border border-transparent accent-sky-500 outline-none focus:border-sky-500"
+        >
+        <span class="w-16 text-right text-zinc-200">{{ paceLabels[gpuPace] }}</span>
+      </div>
+      <p
+        id="stem-gpu-pace-help"
+        class="mt-1 text-zinc-400"
+      >
+        Lower the pace to give other apps more time between GPU tasks. Separation takes longer without changing sound quality.
+      </p>
+    </div>
 
     <div class="border-t border-zinc-800 pt-5">
       <h2 class="mb-2 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
@@ -140,13 +177,22 @@ onMounted(refresh)
           :key="kind"
           :kind="kind"
           :model="model"
+          :cache-bytes="cacheBytes?.[kind]"
           :busy="busy"
           :aria-busy="changing === kind"
           @remove="remove(kind)"
+          @clear-cache="clearCache(kind)"
           @locate="locate(kind)"
         />
         <p class="text-[11px] text-zinc-500">
           The backup model is needed when you choose Other without all four stems.
+        </p>
+        <p
+          v-if="cacheError"
+          role="alert"
+          class="text-[11px] text-amber-300"
+        >
+          Could not check AMD cache sizes. Reopen Preferences to try again.
         </p>
         <p
           v-if="error"

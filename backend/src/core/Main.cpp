@@ -468,8 +468,15 @@ int main(int argc, char* argv[])
             return silverdaw::plugins::runScanWorker(commandLine);
 
 #ifdef SILVERDAW_WINDOWS_ML
-        if (argc == 2 && (commandLine == "--prepare-stem-model" || commandLine == "--verify-stem-model"))
-            return silverdaw::stems::runStemModelPreparation(commandLine == "--verify-stem-model");
+        if (argc == 2)
+        {
+            using silverdaw::stems::runStemModelPreparation;
+            using silverdaw::stems::StemPreparationMode;
+            if (commandLine == "--check-stem-model") return runStemModelPreparation(StemPreparationMode::Check);
+            if (commandLine == "--recover-stem-model") return runStemModelPreparation(StemPreparationMode::Recover);
+            if (commandLine == "--prepare-stem-model") return runStemModelPreparation(StemPreparationMode::Compile);
+            if (commandLine == "--verify-stem-model") return runStemModelPreparation(StemPreparationMode::Verify);
+        }
 #endif
         return runBackend(argc, argv);
     }

@@ -21,6 +21,8 @@ import type {
   LocateStemModelResult,
   RemoveStemModelResult,
   StemModelKind,
+  StemPreparationResult,
+  StemSetupProgress,
   RecentProject,
   ProjectImportSource,
   StemGpuStatus,
@@ -362,15 +364,17 @@ const api = {
   /** Model location + install + located-override status for the preferences UI. */
   getStemModelInfo: (): Promise<StemModelInfo> => ipcRenderer.invoke(IPC.stems.getModelInfo),
 
-  removeStemModel: (kind: StemModelKind): Promise<RemoveStemModelResult> =>
-    ipcRenderer.invoke(IPC.stems.removeModel, kind),
+  getStemCacheUsage: (): Promise<Record<StemModelKind, number>> => ipcRenderer.invoke(IPC.stems.cacheUsage),
+  removeStemModel: (kind: StemModelKind, target: 'download' | 'cache' = 'download'): Promise<RemoveStemModelResult> =>
+    ipcRenderer.invoke(IPC.stems.removeModel, kind, target),
   /** Whether a hardware GPU is present, gating the "use GPU" preference. */
   getStemGpuStatus: (): Promise<StemGpuStatus> => ipcRenderer.invoke(IPC.stems.getGpuStatus),
-  prepareStemModels: async (onCompile: () => void): Promise<boolean> => {
-    const listener = (): void => onCompile()
+  prepareStemModels: async (onProgress: (progress: StemSetupProgress) => void,
+    allowCompile = false): Promise<StemPreparationResult> => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: StemSetupProgress): void => onProgress(progress)
     ipcRenderer.on(IPC.stems.compiling, listener)
     try {
-      return await ipcRenderer.invoke(IPC.stems.prepareModels)
+      return await ipcRenderer.invoke(IPC.stems.prepareModels, allowCompile)
     } finally {
       ipcRenderer.removeListener(IPC.stems.compiling, listener)
     }

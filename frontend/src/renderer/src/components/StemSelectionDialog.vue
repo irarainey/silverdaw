@@ -2,7 +2,8 @@
 import { computed } from 'vue'
 import StemCleanupSection from '@/components/StemCleanupSection.vue'
 import StemProviderBadge from '@/components/StemProviderBadge.vue'
-import { configuredGpuProvider, preparationMessage, stemModelsReady } from '@/lib/stems/stemModelPreparation'
+import StemModelSetup from '@/components/StemModelSetup.vue'
+import { startStemSetup, stemModelsReady } from '@/lib/stems/stemModelPreparation'
 import {
   useStemSelection,
   toggleStemSelection,
@@ -60,11 +61,7 @@ function onStart(): void {
             >
               Separate Stems
             </h1>
-            <StemProviderBadge
-              configured
-              :provider="configuredGpuProvider ? 'gpu' : 'cpu'"
-              :gpu-provider="configuredGpuProvider"
-            />
+            <StemProviderBadge />
           </div>
           <p
             id="stem-selection-source"
@@ -76,13 +73,7 @@ function onStart(): void {
         </div>
 
         <div class="dialog-body space-y-4 text-xs">
-          <p
-            v-if="preparationMessage"
-            role="status"
-            class="text-zinc-300"
-          >
-            {{ preparationMessage }}
-          </p>
+          <StemModelSetup @setup="startStemSetup" />
           <fieldset>
             <legend class="mb-1.5 text-[11px] font-medium tracking-wider text-zinc-400 uppercase">
               Stems to extract

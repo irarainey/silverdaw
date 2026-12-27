@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import BusySpinner from '@/components/BusySpinner.vue'
+import StemModelSetup from '@/components/StemModelSetup.vue'
 import { send } from '@/lib/bridgeService'
 import { automaticProvider, GPU_PROVIDER_LABELS as labels, stemProviderStatus as status } from '@/lib/stems/stemProviderStatus'
 import {
-  cancelStemPreparation, installingProvider, prepareStemModels, preparingModels, preparationMessage
+  AMD_SETUP_DESCRIPTION, automaticDirectML, savedGpuProvider, installingProvider, startStemSetup
 } from '@/lib/stems/stemModelPreparation'
 import { useTransportStore } from '@/stores/transportStore'
-import { WEBGPU_PROVIDER, type StemGpuPreference, type StemProviderName } from '@shared/bridge-protocol'
+import type { StemGpuPreference, StemProviderName } from '@shared/bridge-protocol'
 import type { StemGpuStatus } from '@shared/types'
 
 const props = defineProps<{ gpu: StemGpuStatus; busy: boolean }>()
@@ -32,6 +33,7 @@ const providers = computed(() => [...(status.value?.providers ?? [])].sort((a, b
 const available = computed(() => providers.value.filter(row => !row.installed))
 const automaticHint = computed(() => {
   if (status.value?.error) return ''
+  if (automaticDirectML.value) return 'Uses DirectML without AMD GPU setup'
   if (preferred.value?.installed) return `Prefers ${labels[preferred.value.name]}`
   if (preferred.value) return `Uses DirectML until you install ${labels[preferred.value.name]}`
   return status.value?.preferredProvider
@@ -223,33 +225,17 @@ watch([() => transport.connected, () => props.gpu.available], check, { immediate
             Check Again
           </button>
         </div>
-        <div
-          v-if="enabled && provider !== 'directml' && provider !== WEBGPU_PROVIDER && !installingProvider && preparationMessage"
-          class="flex items-center gap-2 text-[11px] text-zinc-400"
-          role="status"
+        <p
+          v-if="enabled && provider === 'AMDGPUExecutionProvider' && savedGpuProvider !== provider"
+          class="text-zinc-300"
         >
-          <template v-if="preparingModels">
-            <BusySpinner />
-            {{ preparationMessage }}
-            <button
-              type="button"
-              class="dialog-btn-cancel ml-auto shrink-0 py-1 text-[11px]"
-              @click="cancelStemPreparation"
-            >
-              Cancel Preparation
-            </button>
-          </template>
-          <template v-else>
-            {{ preparationMessage }}
-            <button
-              type="button"
-              class="dialog-btn-cancel ml-auto shrink-0 py-1 text-[11px]"
-              @click="prepareStemModels"
-            >
-              Try Again
-            </button>
-          </template>
-        </div>
+          {{ AMD_SETUP_DESCRIPTION }} Save this choice to check whether setup is needed.
+        </p>
+        <StemModelSetup
+          v-else-if="enabled && !installingProvider && provider === savedGpuProvider"
+          :busy="busy"
+          @setup="startStemSetup"
+        />
       </template>
     </fieldset>
   </div>

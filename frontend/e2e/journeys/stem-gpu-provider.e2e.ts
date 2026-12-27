@@ -152,30 +152,30 @@ test('Automatic follows the high-performance GPU even when Intel is listed and i
   await expect(gpu.getByRole('radio').nth(1)).toHaveAccessibleName('NVIDIA TensorRT RTX')
 })
 
-test('The status bar shows compilation and the picker shows the prepared Automatic provider', async ({ silverdaw }) => {
-  const { dialog } = await openGpuPreferences(silverdaw, [{ name: 'AMDGPUExecutionProvider', installed: true }])
+test('Stem dialogs show the provider and require consent before AMD setup', async ({ silverdaw }) => {
+  const { dialog, gpu } = await openGpuPreferences(silverdaw, [{ name: 'AMDGPUExecutionProvider', installed: true }])
   const { electronApp, page } = silverdaw
   const preparation = await electronApp.evaluateHandle(({ ipcMain }, channels) => {
     ipcMain.removeHandler(channels.prepareModels)
-    const job = new Promise<{ compile: () => void; finish: () => void }>(ready => {
-      ipcMain.handle(channels.prepareModels, event => new Promise<boolean>(resolve => {
-        ready({ compile: () => event.sender.send(channels.compiling), finish: () => resolve(true) })
-      }))
+    const job = new Promise<() => void>(ready => {
+      ipcMain.handle(channels.prepareModels, (event, approved) => {
+        if (!approved) return 'setup-required'
+        event.sender.send(channels.compiling, { phase: 'compile', index: 1, total: 2 })
+        return new Promise<boolean>(resolve => ready(() => resolve(true)))
+      })
     })
     return { job }
   }, IPC.stems)
+  await gpu.getByRole('radio', { name: 'AMD GPU' }).check()
+  const pace = dialog.getByRole('slider', { name: 'GPU pace' })
+  await expect(pace).toHaveAttribute('aria-valuetext', 'Full')
+  await pace.press('ArrowLeft')
+  await expect(pace).toHaveAttribute('aria-valuetext', 'Moderate')
   await dialog.getByRole('checkbox', { name: /Preload models/ }).uncheck()
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toBeHidden()
   const status = page.getByRole('contentinfo').getByRole('status')
   await expect(status.locator('.animate-spin')).toHaveCount(0)
-  await preparation.evaluate(async ({ job }) => (await job).compile())
-  await expect(status).toContainText('Compiling stem models')
-  await expect(status.locator('.animate-spin')).toBeVisible()
-  await preparation.evaluate(async ({ job }) => (await job).finish())
-  await expect(status.locator('.animate-spin')).toHaveCount(0)
-  await expect(status).not.toContainText('Compiling stem models')
-
   const fileName = 'picker.wav'
   await page.getByRole('button', { name: 'Add Track' }).click()
   await stubOpenDialog(electronApp, [createToneWav({ fileName, seconds: 2 })])
@@ -183,9 +183,39 @@ test('The status bar shows compilation and the picker shows the prepared Automat
   await libraryItem(page, fileName).click({ button: 'right' })
   await page.getByText('Separate Stems', { exact: true }).click()
   const picker = page.getByRole('dialog', { name: 'Separate Stems' })
-  await expect(picker.getByRole('status')).toHaveText('Configured for GPU · AMD GPU')
-  await expect(picker.getByRole('button', { name: 'Start' })).toBeDisabled()
-  await picker.getByRole('button', { name: 'Cancel' }).click()
+  const badge = 'Configured for GPU · AMD GPU'
+  await expect(picker.getByRole('status').filter({ hasText: badge })).toBeVisible()
+  await picker.getByRole('checkbox', { name: 'Vocals', exact: true }).check()
+  const start = picker.getByRole('button', { name: 'Start' })
+  await expect(start).toBeDisabled()
+  await expect(picker).toContainText('graphics card and driver')
+  await expect(picker).toContainText('10 minutes')
+  await expect(picker).toContainText('1 GB')
+  await picker.getByRole('button', { name: 'Set Up AMD GPU' }).click()
+  await expect(status).toContainText('Compiling stem models')
+  await expect(status.locator('.animate-spin')).toBeVisible()
+  await expect(picker).toContainText('Compiling AMD GPU model 1 of 2')
+  await expect(start).toBeDisabled()
+  await preparation.evaluate(async ({ job }) => (await job)())
+  await expect(status.locator('.animate-spin')).toHaveCount(0)
+  await expect(status).not.toContainText('Compiling stem models')
+  const check = await electronApp.evaluateHandle(({ ipcMain }, channel) => {
+    ipcMain.removeHandler(channel)
+    const pending = new Promise<() => void>(ready => {
+      ipcMain.handle(channel, () => new Promise(resolve => {
+        ready(() => resolve({ installed: false, totalBytes: 1024, presentBytes: 0 }))
+      }))
+    })
+    return { pending }
+  }, IPC.stems.getVocalPackState)
+  await start.click()
+  const progress = page.getByRole('alertdialog', { name: 'Separating Stems' })
+  await expect(progress.getByRole('status').filter({ hasText: badge })).toBeVisible()
+  await expect(progress).toContainText('Checking which stem models are installed…')
+  await check.evaluate(async ({ pending }) => (await pending)())
+  const download = page.getByRole('alertdialog', { name: 'Stem Separation Models' })
+  await expect(download.getByRole('status').filter({ hasText: badge })).toBeVisible()
+  await download.getByRole('button', { name: 'Cancel' }).click()
 })
 
 test('Installing a provider with acceleration already enabled stages a cancellable choice', async ({ silverdaw }) => {

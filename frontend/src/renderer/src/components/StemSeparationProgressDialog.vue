@@ -43,7 +43,7 @@ const canCancel = computed(() => state.value?.stage !== 'write')
 const stageLabel = computed(() => {
   const active = state.value
   if (active?.cancelling) return 'Cancelling…'
-  return stemStageLabel(active?.stage, active?.chunks, active?.detail)
+  return stemStageLabel(active?.stage, active?.chunks, active?.detail, active?.target.clipId)
 })
 const sourceName = computed(() => state.value?.target.sourceName ?? '')
 const sourceDuration = computed(() => {
@@ -95,7 +95,7 @@ function onCancel(): void {
               {{ title }}
             </h1>
             <StemProviderBadge
-              v-if="!confirmingClose && state?.provider"
+              v-if="!confirmingClose && !failure && state"
               :provider="state.provider"
               :gpu-provider="state.gpuProvider"
               :fallback-notice="cpuFallbackNotice"

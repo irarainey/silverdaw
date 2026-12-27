@@ -14,6 +14,7 @@
 #ifdef SILVERDAW_WINDOWS_ML
 #include "StemGpuCache.h"
 #include <onnxruntime_session_options_config_keys.h>
+#include <windows.h>
 #endif
 
 namespace silverdaw::tests
@@ -23,17 +24,20 @@ namespace
 class PreloadProbe final : public StemSeparator
 {
   public:
-    juce::WaitableEvent started, resume, released;
+    juce::WaitableEvent started, resume, released, staged;
+    juce::File stagedFile;
     juce::File loaded;
     bool stopped = false;
     bool cancelVocal = false;
     bool cancelRhythm = false;
+    StemGpuPace pace = StemGpuPace::Full;
     int calls = 0;
 
     int preloadModels(const StemSeparationRequest& request, const StemPreloadStopFn& stop) override
     {
         ++calls;
         loaded = request.roformerModelFile;
+        pace = request.gpuPace;
         started.signal();
         resume.wait(5000);
         stopped = stop(StemPreloadModel::Next);
@@ -49,8 +53,14 @@ class PreloadProbe final : public StemSeparator
         released.signal();
     }
 
+    void stageRhythm(const juce::String&, const juce::File& file, const StemCancelFn&) override
+    {
+        stagedFile = file;
+        staged.signal();
+    }
+
     StemSeparationResult separate(const StemSeparationRequest&, const StemProgressFn&, const StemReadyFn&,
-                                  const StemCancelFn&, StemJobWatchdog*) override
+                                  const StemCancelFn&, StemJobContext) override
     {
         throw std::logic_error("preloading must not run inference");
     }
@@ -68,8 +78,13 @@ void testStemPreloadHandoff()
     handleStemPreload(payload, probe, pool);
     require(pool.getNumJobs() == 0, "reject relative paths before scheduling work");
     payload.getDynamicObject()->setProperty("roformerModelPath", model.getFullPathName());
+    payload.getDynamicObject()->setProperty("gpuPace", "invalid");
+    handleStemPreload(payload, probe, pool);
+    require(pool.getNumJobs() == 0, "reject unknown GPU pacing before scheduling work");
+    payload.getDynamicObject()->setProperty("gpuPace", "gentle");
     handleStemPreload(payload, probe, pool);
     require(probe.started.wait(5000), "a CPU preload must reach the worker");
+    require(probe.pace == StemGpuPace::Gentle, "pass the saved GPU pace to the worker");
     StemSeparationRequest selected;
     selected.roformerModelFile = model;
     selected.stems = {"vocals"};
@@ -86,6 +101,30 @@ void testStemPreloadHandoff()
                 "Start stops further loads but keeps the in-flight model");
     }
     require(probe.released.wait(0), "unused sessions are released on job exit");
+}
+
+void testStemRhythmStaging()
+{
+    PreloadProbe probe;
+    juce::ThreadPool pool(1);
+    StemSeparationRequest request;
+    request.jobId = "picker";
+    request.useGpu = true;
+    const auto dir = makeTempDir("stem-preload-rhythm");
+    request.roformerModelFile = dir.getChildFile("vocals.onnx");
+    probe.preloadAsync(request, pool);
+    require(probe.started.wait(5000), "begin loading vocals");
+    request.rhythmModelFile = dir.getChildFile("rhythm.onnx");
+    probe.preloadAsync(request, pool);
+    require(!probe.staged.wait(0), "an added rhythm pass must not compete with vocal loading");
+    probe.resume.signal();
+    require(probe.staged.wait(5000) && probe.stagedFile == request.rhythmModelFile,
+            "stage the rhythm graph when the first model is ready");
+    request.stems = {"bass"};
+    probe.claimPreload(request);
+    const auto preload = probe.acquirePreload();
+    require(probe.calls == 1 && !probe.cancelVocal && probe.loaded == request.roformerModelFile,
+            "selection updates must not restart or discard the internal vocal pass");
 }
 
 void testStemPreloadSelection()
@@ -386,6 +425,24 @@ void testStemGpuCache()
     catch (const StemSeparationError& error) { rejected = error.code == StemFailureCode::Model; }
     require(rejected, "unverified AMD caches must block loading, not trigger provider recovery");
     require(cache.approve() && cache.ready(), "a verified cache survives a new lookup");
+    const auto marker = cache.directory.getChildFile("ready");
+    const auto legacy = marker.loadFileAsString().fromFirstOccurrenceOf("\n", false, false);
+    require(marker.replaceWithText(legacy) && cache.ready(), "pre-digest approvals remain valid in place");
+    const auto managed = root.getChildFile("Models").getChildFile("vocal").getChildFile("AMD Cache");
+    const auto oldRoot = juce::SystemStats::getEnvironmentVariable("SILVERDAW_STEM_CACHE", {});
+    const auto oldGraph = juce::SystemStats::getEnvironmentVariable("SILVERDAW_STEM_CACHE_test.onnx", {});
+    const juce::ScopeGuard restore{[&]
+    {
+        SetEnvironmentVariableW(L"SILVERDAW_STEM_CACHE", oldRoot.isEmpty() ? nullptr : oldRoot.toWideCharPointer());
+        SetEnvironmentVariableW(L"SILVERDAW_STEM_CACHE_test.onnx", oldGraph.isEmpty() ? nullptr : oldGraph.toWideCharPointer());
+    }};
+    require(SetEnvironmentVariableW(L"SILVERDAW_STEM_CACHE", root.getChildFile("cache").getFullPathName().toWideCharPointer()) &&
+            SetEnvironmentVariableW(L"SILVERDAW_STEM_CACHE_test.onnx", managed.getFullPathName().toWideCharPointer()),
+            "set the managed and legacy cache locations");
+    require(stems::configuredStemGpuCache(graph, "gpu:driver").directory == cache.directory,
+            "an approved legacy cache stays usable without moving it");
+    require(stems::configuredStemGpuCache(graph, "gpu:new-driver").directory.isAChildOf(managed),
+            "new setup writes inside the managed model's AMD Cache");
     require(cache.loadReady(env, options, {}, "test")->GetOpset("") == 23,
             "unrelated models use the original graph, not the quality pack rewrite");
     require(!stems::stemGpuCache(root.getChildFile("cache"), graph, "gpu:new-driver").ready(),
@@ -444,6 +501,7 @@ void testStemSessionInvalidation()
     };
     const auto warm = [&] { sessions.preload({"picker", "vocals", file, 0, {}, count, true}, 1); };
     warm();
+    sessions.prepareFirst({"picker", "vocals", file, 0, {}, count, true}, 1);
     sessions.invalidate("rhythmPack");
     warm();
     require(loads == 1, "unrelated removal preserves a warmed session");
@@ -502,7 +560,8 @@ std::string standardGpuGraph(stems::RoformerPack pack, const char* fixture)
     juce::MemoryOutputStream graph;
     require(juce::Base64::convertFromBase64(graph, fixture), "decode GPU graph fixture");
     const std::string_view source{static_cast<const char*>(graph.getData()), graph.getDataSize()};
-    auto model = stems::detail::optimiseRoformerGraph(source, pack, stems::RoformerGpu::AMD);
+    const auto gpu = pack == stems::RoformerPack::Rhythm ? stems::RoformerGpu::AmdLegacyRhythm : stems::RoformerGpu::AMD;
+    auto model = stems::detail::optimiseRoformerGraph(source, pack, gpu);
     require(model == stems::detail::optimiseRoformerGraph(source, pack, stems::RoformerGpu::OpenVINO),
             "AMD and OpenVINO share the attention and normalisation rewrites");
     return model;
@@ -765,6 +824,7 @@ void testBackupWindows()
 void addStemChunkTests(std::vector<TestCase>& tests)
 {
     tests.push_back({"stem preload hands an in-flight model to Start", testStemPreloadHandoff});
+    tests.push_back({"stem preload stages rhythm without restarting vocals", testStemRhythmStaging});
     tests.push_back({"stem preload cancels only unneeded sessions at Start", testStemPreloadSelection});
     tests.push_back({"stem preload cancellation only releases the matching picker", testStemPreloadCancellation});
 #ifdef SILVERDAW_WINDOWS_ML

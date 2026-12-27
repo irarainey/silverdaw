@@ -27,6 +27,7 @@ const DEFAULTS = {
   stems: {
     useGpu: false,
     gpuProvider: 'auto' as const,
+    gpuPace: 'full' as const,
     quality: 'balanced' as const,
     useBackupModel: false,
     preloadModels: true,
@@ -199,6 +200,20 @@ describe('usePreferencesForm', () => {
     expect(window.silverdaw.setDebugPreferences).not.toHaveBeenCalled()
     expect(window.silverdaw.setAutosaveConfig).not.toHaveBeenCalled()
     expect(window.silverdaw.setStemPrefs).not.toHaveBeenCalled()
+  })
+
+  it('saves GPU pace separately from the provider and quality preset', async () => {
+    const form = usePreferencesForm()
+    await form.loadCurrent()
+    form.gpuPace.value = 'moderate'
+    expect(form.hasChanges.value).toBe(true)
+    await form.save()
+    expect(window.silverdaw.setStemPrefs).toHaveBeenCalledWith({ gpuPace: 'moderate' })
+    vi.mocked(window.silverdaw.getStemPrefs).mockResolvedValueOnce({ ...DEFAULTS.stems, gpuPace: 'moderate' })
+    const reopened = usePreferencesForm()
+    await reopened.loadCurrent()
+    expect(reopened.gpuPace.value).toBe('moderate')
+    expect(reopened.hasChanges.value).toBe(false)
   })
 
   it('saves only the preload opt-out and restores it when preferences reopen', async () => {

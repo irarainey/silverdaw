@@ -49,7 +49,7 @@ void inspectGpuMemory(StemOnnxProvider& provider, ID3D12Device& device, IDXGIAda
         return;
     }
     provider.unifiedMemory = architecture.UMA != FALSE;
-    if (!budget || !provider.releaseAfterPass() || provider.isDirectML())
+    if (!budget)
         return;
 
     provider.memoryHeadroom = [budget]() -> StemGpuHeadroom
@@ -174,7 +174,7 @@ std::optional<stems::RoformerGpu> StemOnnxProvider::roformerRewrite(stems::Rofor
 {
     if (isDirectML()) return stems::RoformerGpu::DirectML;
 #ifdef SILVERDAW_WINDOWS_ML
-    if (windowsML == "OpenVINOExecutionProvider") return stems::RoformerGpu::OpenVINO;
+    if (windowsML == stems::intelProvider) return stems::RoformerGpu::OpenVINO;
     if (isWebGpu() && pack == stems::RoformerPack::Rhythm)
         return stems::RoformerGpu::WebGpu;
     // TensorRT RTX cannot import the vocal export's Microsoft FastGelu nodes.
@@ -197,10 +197,8 @@ bool StemOnnxProvider::isWebGpu() const noexcept
 
 bool StemOnnxProvider::canPreloadRhythm() const
 {
-    if (!releaseAfterPass())
-        return true;
-    if (isDirectML() || !memoryHeadroom)
-        return false;
+    if (!usesGpu) return true;
+    if (isDirectML() || !memoryHeadroom) return false;
     // Leave room for the active model's workspace and the desktop, not just the weights.
     constexpr auto systemReserveMiB = 8ULL * 1024, gpuReserveMiB = 4ULL * 1024;
     const auto free = memoryHeadroom();
@@ -255,7 +253,7 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
         options.AddConfigEntry("session.intra_op.allow_spinning", "0");
         options.AddConfigEntry(kOrtSessionOptionsRecordEpGraphAssignmentInfo, "1");
         std::unordered_map<std::string, std::string> settings;
-        if (name == "OpenVINOExecutionProvider")
+        if (name == stems::intelProvider)
         {
             options.SetGraphOptimizationLevel(ORT_DISABLE_ALL);
             settings["load_config"] = R"({"GPU":{"PERFORMANCE_HINT":"LATENCY","NUM_STREAMS":"1",)"

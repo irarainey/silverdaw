@@ -3077,23 +3077,37 @@ and the revision marker. A separate located copy and existing stems stay
 intact. With a located copy, the button reads **Remove Download…**. If the
 located and managed folders are the same, removal is unavailable.
 
+Each row shows the size of the managed download separately from its AMD
+cache. **Clear AMD Cache…** removes that model's compiled files and approval
+markers, including older driver versions and incomplete builds. It leaves
+the model, located files and separated audio alone. Removing a managed model
+also clears its cache unless a separate located copy is active. File changes
+take effect immediately and trigger a readiness check, not compilation.
+
 ### Model preloading
 
 **Preferences ▸ Stems ▸ Preload models when choosing stems** is on by default
 (`stems.preloadModels`). Opening the picker sends `STEM_PRELOAD` for installed
 packs only, or for the vocal specialist when the backup is forced. A worker
-creates ONNX sessions without running inference. DirectML preloads only one
-model, preferring vocals when both packs are present. WebGPU on any adapter
-and other Windows ML providers on shared-memory GPUs can preload rhythm
-alongside vocals if Windows reports
-at least 8 GiB each of available RAM and commit and 4 GiB of unused local
-GPU budget. The worker rechecks after loading rhythm and before each vocal
-inference. If headroom falls it releases the speculative rhythm session.
-Unknown budgets keep these providers to one model at a time.
+creates ONNX sessions without running inference. GPU preloading starts with
+vocals when available. Selecting drums or bass extends the same request.
+With both packs installed and **GPU pace** set to **Full**, the worker
+can load the rhythm session after vocals while the picker is still open.
+It checks for at least 8 GiB each of free RAM and commit and 4 GiB of GPU
+budget before and after loading. If a second session isn't safe, it can
+stage just the rhythm graph in system memory instead. With only the rhythm
+pack installed, selecting drums or bass starts its session load.
+CPU preloading can still load both installed packs.
+
+The engine reuses verified graph rewrites in memory by provider, pack and
+file identity. Staging requires at least 2 GiB each of available RAM and
+commit. The engine retains a graph only within that budget and a 320 MiB
+per-graph limit. The rewritten graphs are not saved to disk.
 
 **Start** checks for missing models. Once the worker receives the job,
 it won't start another preload. If a model the job needs is still loading,
-the dialog shows **Waiting for models to load…**.
+the dialog identifies the pending pass when known. GPU jobs can decode and
+resample the source window while waiting for the first session.
 The job reuses matching sessions and loads any remaining models when it
 needs them. An in-flight load that the job doesn't need gets a cancellation
 request. Closing the picker or opening a download prompt sends
@@ -3108,16 +3122,24 @@ cancellation while reading, verifying and rewriting the GPU graph. The
 ### Stem quality and inference
 
 The `quality` field on `STEM_SEPARATE` sets the overlap between windows:
-**Fast** 2%, **Balanced** 15%, **Best** 25%. The picker starts on Balanced
+**Fast** 0.5%, **Balanced** 15%, **Best** 25%. The picker starts on Balanced
 and remembers the last choice. More overlap gives adjacent estimates more
 audio to blend and usually takes longer. It doesn't change the model.
 Short clips can require the same number of windows at every setting.
+Fast also uses 50% rather than 75% frame overlap for optional Other cleanup.
+
+At Full GPU pace, multi-window RoFormer passes can overlap CPU audio work
+with inference when free RAM, commit and GPU budget are each at least 2 GiB.
+One buffer holds the running inference. A worker reconstructs the previous
+result in the other buffer before preparing the next input there. Inference
+is still serial. The `roformer-profile` times overlap; `estimatedOverlapMs`
+estimates the shared time for progress weighting.
 
 Both RoFormer models use a 2,048-point STFT with a 441-sample hop at
 44.1 kHz with a periodic Hann window. `MelRoformerVocals` applies a complex
 mask and blends 11-second chunks with Hamming weights. `BsRoformerRhythm`
-receives four masked spectrograms per 8-second chunk. It reconstructs only
-the requested drums and bass outputs. Selecting both shares one pass.
+reconstructs only the requested drums and bass outputs per 8-second chunk.
+Selecting both shares one pass.
 Both spectral engines have identity tests.
 
 Each htdemucs specialist processes a normalised 7.8-second stereo window
@@ -3159,7 +3181,8 @@ placed stems. Playback or closing the dialog resumes continuous animation.
 
 **Separating Stems** shows the trimmed clip length or full library item
 length, elapsed time since preparation began, and the processor in use.
-The CPU/GPU badge follows the engine, not the saved preference. A GPU
+The CPU/GPU badge shows the configured processor during setup and switches
+to the one reported by the engine when processing starts. A GPU
 retry shows a footer notice. On CPU fallback, the badge turns amber and
 its tooltip explains the change. The dialog stays open during
 **Adding stems…** until imports and placement requests settle.
@@ -3244,7 +3267,8 @@ The CPU is the default (`stems.useGpu` off). With GPU acceleration on,
 and otherwise uses DirectML. On hybrid systems it follows the first hardware
 Direct3D 12 adapter in Windows' high-performance order, not the order of
 the detected names in Preferences. If that vendor's provider isn't installed,
-Automatic uses DirectML rather than another GPU's provider. Other compatible
+Automatic uses DirectML rather than another GPU's provider. It also uses
+DirectML if the installed AMD provider needs local model setup. Other compatible
 providers remain available for manual selection.
 Choosing **DirectML** bypasses Windows ML. If the
 Windows ML catalogue confirms a saved provider is no longer installed,
@@ -3267,19 +3291,38 @@ An unavailable catalogue or adapter list sets `error` for the whole query.
 
 For **AMD GPU**, Silverdaw checks installed models at startup, after a model
 download or location change, after provider installation and when saving a
-GPU choice. The first local compile can take several minutes. **Start** and
-picker preloading wait for preparation. **Preferences ▸ Stems** shows the
-status and lets the user cancel or retry. A download started from the picker
-continues to separation only after preparation succeeds.
+GPU choice. `--check-stem-model` reports missing setup without creating
+or changing the cache. Only an explicit **AMD GPU** selection and a click
+on **Set Up AMD GPU** start compilation. Preferences, the picker and the
+download dialog explain why the driver needs a local copy and estimate
+about 10 minutes and 1 GB extra for both quality packs. This is a guide,
+not a deadline. The user can cancel or retry. **Start** and picker
+preloading wait for readiness on that provider. After a download, the
+pending separation resumes only when setup succeeds.
 
 Electron runs `--prepare-stem-model` in a separate backend process for each
 graph, one at a time. A fresh `--verify-stem-model` process must load the
 model with GPU assignments and unchanged, non-empty `.mxr` files before
 marking the cache ready. Each compile has a 20-minute limit and verification
 has a 30-second limit. Cancelling stops the worker, not the audio engine.
-The cache under `userData\stem-gpu-cache` is specific to the graph, external
-weights, GPU, driver, provider and ONNX Runtime. Changes to those inputs or
-removing the cache can require recompilation.
+New caches live under `%USERPROFILE%\Silverdaw\Models\<model ID>\AMD Cache`,
+even for located models. They are shared across projects, not copied into
+project folders. Each graph has separate entries by file identity, external
+weights, GPU, driver, provider and ONNX Runtime. AMD parses `cache_dir`
+as a streamed filesystem path, so paths containing spaces need quoting
+and escaped backslashes. Matching verified caches in `userData\stem-gpu-cache`
+remain usable in place because approval records include absolute paths.
+New approvals also record SHA-256 digests of the graph and any external
+weights. When the source file identity changes, matching digests can reuse
+the original cache on the same provider, driver, device and graph revision.
+Older approvals can still match the original source files directly. After a
+re-download, explicit AMD setup can recheck a restored RoFormer cache with
+`--recover-stem-model`. The worker checks the download against the manifest,
+then opens a temporary copy of the approved artifacts with the original
+graph layout. Only a GPU assignment with unchanged artifacts can renew the
+approval in place. A miss or 30-second timeout falls back to normal setup.
+Reset-script backups stay inactive until renamed back to `stem-gpu-cache`.
+Preferences counts and clears the managed and active legacy locations.
 
 The MSVC GPU build prefers a compatible x64 Windows App Runtime 2 installed
 by Windows or the Store. If it cannot load that framework, Windows 10
@@ -3312,11 +3355,20 @@ and the previous setting, so **Automatic** can still use a new vendor provider.
 Disabling acceleration disables provider selection and installation without
 forgetting the selection. An active download can still be cancelled.
 
-`STEM_PRELOAD` and `STEM_SEPARATE` share the same `gpuProvider` preference
+`STEM_PRELOAD` and `STEM_SEPARATE` share `gpuProvider` and `gpuPace`
 and never request installation. `STEM_PROGRESS.gpuProvider` identifies
 the actual GPU provider, including switches to DirectML during recovery.
 Neither the provider nor the runtime is a separate model or a replacement
 for the graphics driver.
+
+**GPU pace** controls the pauses between inference calls, not GPU priority,
+memory allocation or sound quality. **Full** adds no delay. **Moderate**
+waits a third of the preceding call's duration and **Gentle** waits its full
+duration, capped at one second and cancellable every 25 ms. `gpu-pause`
+records the requested delay. Reduced paces keep one GPU session at a time,
+skip parallel spectral work and release the session after its last chunk.
+They cannot shorten an individual driver operation. CPU inference doesn't
+use these pauses.
 
 An installed provider can be `NotReady` in a fresh process. The backend
 activates it before registering the library. `StemOnnxProvider.cpp` selects
@@ -3365,11 +3417,12 @@ subtraction, cleanup and published stems are not repeated.
 
 DirectML keeps one model loaded at a time on both dedicated and shared-memory
 GPUs. DirectML and WebGPU release the session after the last chunk of each
-pass. Other Windows ML providers also release each completed session on
-shared-memory GPUs or when Direct3D 12 cannot identify the memory
-architecture. The Windows ML
-[preload budget](#model-preloading) permits a second session in memory, not
-two concurrent inference passes.
+pass. At Full pace, other Windows ML providers can keep RoFormer sessions
+on shared-memory GPUs for up to 30 seconds after a successful job. The
+worker checks the [preload budget](#model-preloading) once a second while
+idle and again before reuse. Unknown memory architecture, low headroom or
+a changed provider prevents reuse. Dedicated vendor GPUs retain their
+normal session cache at Full pace.
 
 On a DirectML memory error, the backend drops all sessions and provider
 options. It retries once with a fresh DirectML provider and disables arena
@@ -3383,7 +3436,7 @@ successful GPU call can still return invalid numbers, which would otherwise
 spread from the vocal estimate into the rhythm input and residual. Silence is
 valid. Invalid CPU output fails the job.
 
-If DirectML or WebGPU loses the device during preload or separation, the
+If a GPU provider reports device loss during preload or separation, the
 engine uses the CPU for the affected chunk and all later jobs until restart.
 Non-finite DirectML output or a repeated memory failure also sends the
 chunk to the CPU but disables only DirectML. In those cases a newly selected
@@ -3397,8 +3450,8 @@ pattern caching to avoid a second large workspace.
 
 ### Stem memory and threading
 
-The RoFormer engines process one chunk at a time. Both reuse ONNX tensor
-wrappers, FFT buffers and a precomputed synthesis envelope. Only the
+The RoFormer engines run one inference at a time. Both reuse tensor
+storage, FFT buffers and a precomputed synthesis envelope. Only the
 requested rhythm stems need full-length output buffers.
 
 When both packs are available, the rhythm engine subtracts the vocal
@@ -3445,19 +3498,23 @@ vocal subtraction. It can slightly change the output near silence.
 If one of these vendor providers rejects the rewritten graph, loading fails rather
 than silently switching providers.
 
-WebGPU uses the original vocal graph. For the verified rhythm export it keeps
-only the drums and bass inputs of `/Concat_17`, removes the other two mask
-branches and their weights, and adjusts the three downstream reshape sizes.
+WebGPU uses the original vocal graph. For the verified rhythm export,
+WebGPU and new AMD GPU caches keep only the drums and bass inputs of
+`/Concat_17`, remove the other two mask branches and their weights, and
+adjust the three downstream reshape sizes.
 The session exposes a real and imaginary pair per stem. Each window returns
 only the requested pairs (about 12.5 MiB per stem instead of 50 MiB for all
-four). An unknown revision or a rejected conversion uses the original
-four-stem graph. CPU retries always use the original graph and buffers.
+four). WebGPU can use the original four-stem graph for an unknown revision
+or rejected conversion. CPU retries always use the original graph and buffers.
 
 AMD compilation, cache verification and separation use the same in-memory
 rewrite. Only AMD replaces the vocal output's broadcast weights with a
 paired gather and mean. A bin with one prediction uses it twice. The final
-FP16 rounding and FP32 output casts are unchanged. The vocal cache has its
-own revision so this change does not invalidate the rhythm cache.
+FP16 rounding and FP32 output casts are unchanged. The compact rhythm
+graph has a new cache key and retains the FP16 denominator floor. An
+approved older rhythm cache still uses its original four-output-stem graph
+without recompilation. To opt into the smaller graph, clear only the rhythm
+cache and run AMD setup again.
 Backup models still load from disk unchanged. With diagnostic logging enabled,
 `stem-preparation/backend.log` in the session folder records graph conversion,
 AMD session creation and GPU partition counts for compilation and verification.
@@ -5241,6 +5298,7 @@ Persisted fields:
 - **Stem-separation settings** — `stems.useGpu` (GPU acceleration, default off),
   `stems.gpuProvider` (`auto` by default, `directml` or a supported Windows ML
   execution provider name),
+  `stems.gpuPace` (`full` by default, `moderate` or `gentle`),
   `stems.preloadModels` (load installed models in the picker, default on),
   `stems.quality` (last preset, initially Balanced),
   `stems.useBackupModel` (force the htdemucs backup for every stem,

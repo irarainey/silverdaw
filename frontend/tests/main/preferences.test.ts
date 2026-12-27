@@ -134,6 +134,13 @@ describe('sanitiseStemPrefs', () => {
     expect(sanitiseStemPrefs({ gpuProvider: 'directml' }, selected).gpuProvider).toBe('directml')
   })
 
+  it('defaults old preferences to full pace and rejects unsupported values without losing the setting', () => {
+    expect(sanitiseStemPrefs({ useGpu: true }, stemBase).gpuPace).toBe('full')
+    const gentle = sanitiseStemPrefs({ gpuPace: 'gentle' }, stemBase)
+    expect(sanitiseStemPrefs({ gpuPace: 0 }, gentle).gpuPace).toBe('gentle')
+    expect(sanitiseStemPrefs({ quality: 'fast' }, gentle).gpuPace).toBe('gentle')
+  })
+
   it('enables preloading for older preferences and preserves an explicit opt-out', () => {
     expect(sanitiseStemPrefs({ useGpu: true }, stemBase).preloadModels).toBe(true)
     const disabled = sanitiseStemPrefs({ preloadModels: false }, stemBase)

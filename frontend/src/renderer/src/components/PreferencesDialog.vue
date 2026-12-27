@@ -70,6 +70,7 @@ const {
   useGpuForStems,
   gpuProvider,
   preloadModels,
+  gpuPace,
   useBackupModel,
   enhanceVocals,
   vocalEnhanceStrength,
@@ -292,6 +293,7 @@ function onMidiInputEnabled(identifier: string, enabled: boolean): void {
               v-model:use-gpu-for-stems="useGpuForStems"
               v-model:gpu-provider="gpuProvider"
               v-model:preload-models="preloadModels"
+              v-model:gpu-pace="gpuPace"
               v-model:use-backup-model="useBackupModel"
               v-model:enhance-vocals="enhanceVocals"
               v-model:vocal-enhance-strength="vocalEnhanceStrength"

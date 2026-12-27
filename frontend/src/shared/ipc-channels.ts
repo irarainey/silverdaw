@@ -133,6 +133,7 @@ export const IPC = {
     cancelPreparation: 'stems:cancelPreparation',
     locateModel: 'stems:locateModel',
     removeModel: 'stems:removeModel',
+    cacheUsage: 'stems:cacheUsage',
     ensureModel: 'stems:ensureModel',
     cancelModelDownload: 'stems:cancelModelDownload',
     modelDownloadProgress: 'stems:modelDownloadProgress',

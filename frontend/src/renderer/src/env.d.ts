@@ -27,6 +27,8 @@ import type {
   LocateStemModelResult as SharedLocateStemModelResult,
   RemoveStemModelResult as SharedRemoveStemModelResult,
   StemModelKind as SharedStemModelKind,
+  StemPreparationResult,
+  StemSetupProgress,
   RecentProject as SharedRecentProject,
   ProjectImportSource as SharedProjectImportSource
 } from '@shared/types'
@@ -203,9 +205,10 @@ declare global {
       getStemModelState(): Promise<SharedStemModelState>
       getStemModelDir(): Promise<string>
       getStemModelInfo(): Promise<SharedStemModelInfo>
-      removeStemModel(kind: SharedStemModelKind): Promise<SharedRemoveStemModelResult>
+      getStemCacheUsage(): Promise<Record<SharedStemModelKind, number>>
+      removeStemModel(kind: SharedStemModelKind, target?: 'download' | 'cache'): Promise<SharedRemoveStemModelResult>
       getStemGpuStatus(): Promise<SharedStemGpuStatus>
-      prepareStemModels(onCompile: () => void): Promise<boolean>
+      prepareStemModels(onProgress: (progress: StemSetupProgress) => void, allowCompile?: boolean): Promise<StemPreparationResult>
       cancelStemPreparation(): void
       locateStemModel(dir: string): Promise<SharedLocateStemModelResult>
       getStemPrefs(): Promise<SharedStemPrefsDto>

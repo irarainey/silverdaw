@@ -18,7 +18,7 @@ import {
   isBridgePortEnvOverridden,
   resolveBridgePort
 } from './bridgePort'
-import { getDefaultDebugLogDirectory, getDiagnosticsDirectory } from './preferences'
+import { getDefaultDebugLogDirectory, getDiagnosticsDirectory, getManagedModelsRoot } from './preferences'
 import { PrefsService } from './prefsService'
 import { createWindow } from './window'
 import { applyChromiumSecuritySwitches, hardenDefaultSession } from './sessionSecurity'
@@ -37,7 +37,8 @@ import { registerMixdownHandlers } from './ipc/mixdownHandlers'
 import { registerRuntimeHandlers } from './ipc/runtimeHandlers'
 import { registerPeaksHandlers } from './ipc/peaksHandlers'
 import { registerStemHandlers } from './ipc/stemHandlers'
-import { StemModelPreparation, stemCacheRoot } from './stems/stemModelPreparation'
+import { StemModelPreparation } from './stems/stemModelPreparation'
+import { StemGpuStorage } from './stems/stemGpuStorage'
 
 let backendSupervisor: BackendSupervisor | null = null
 let mainWindow: BrowserWindow | null = null
@@ -71,6 +72,10 @@ function resolveBackendExePath(): string {
   return join(__dirname, '..', '..', '..', 'backend', 'build', 'SilverdawBackend_artefacts', buildConfig, exeName)
 }
 
+function stemStorage(): StemGpuStorage {
+  return new StemGpuStorage(getManagedModelsRoot(), app.getPath('userData'))
+}
+
 function buildBackendEnv(workspaceId: string): NodeJS.ProcessEnv {
   const { audioOutput, keepAwakeByDevice } = prefs.get()
   const hasPreferredDevice = Boolean(audioOutput.typeName && audioOutput.deviceName)
@@ -84,7 +89,7 @@ function buildBackendEnv(workspaceId: string): NodeJS.ProcessEnv {
     ...process.env,
     SILVERDAW_WORKSPACE_ID: workspaceId,
     SILVERDAW_ANALYSIS_DIR: fileAnalysisDirectory(app.getPath('userData')),
-    SILVERDAW_STEM_CACHE: stemCacheRoot(app.getPath('userData')),
+    ...stemStorage().environment,
     // Keep AUTH token out of argv; the backend reads it from env.
     SILVERDAW_BRIDGE_TOKEN: bridgeToken,
     // Backend may fall back if the saved device is unavailable.
@@ -328,8 +333,8 @@ app.whenReady().then(async () => {
 
   registerPeaksHandlers()
 
-  const preparation = new StemModelPreparation(resolveBackendExePath(), stemCacheRoot(app.getPath('userData')), () => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.stems.compiling)
+  const preparation = new StemModelPreparation(resolveBackendExePath(), stemStorage(), progress => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.stems.compiling, progress)
   })
   app.once('before-quit', () => preparation.stop())
   registerStemHandlers({ getMainWindow: () => mainWindow, prefs, preparation })

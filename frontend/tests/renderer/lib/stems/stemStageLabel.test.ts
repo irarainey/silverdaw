@@ -41,14 +41,19 @@ describe('stemChunkLabel', () => {
 
 describe('stemStageLabel', () => {
   it('distinguishes an unfinished picker preload from loading a model on demand', () => {
-    expect(stemStageLabel('load-model', undefined, 'preload')).toBe('Waiting for models to load…')
+    expect(stemStageLabel('prepare', undefined, 'check-models')).toBe('Checking which stem models are installed…')
+    expect(stemStageLabel('load-model', undefined, 'preload')).toBe('Waiting for the stem models to finish loading…')
+    expect(stemStageLabel('load-model', undefined, 'preload-vocals')).toBe('Waiting for the vocal model to finish loading…')
     expect(stemStageLabel('load-model', undefined, 'provider')).toBe('Setting up stem processing…')
-    expect(stemStageLabel('load-model', { completed: 0, total: 1 }, 'vocals')).toBe('Loading models…')
+    expect(stemStageLabel('load-model', { completed: 0, total: 1 }, 'vocals')).toBe('Loading the model for vocals…')
+    expect(stemStageLabel('load-model', undefined, 'drums+bass')).toBe('Loading the model for drums and bass…')
+    expect(stemStageLabel('load-model', undefined, 'gpu-fallback')).toBe('Loading the model on the CPU instead…')
+    expect(stemStageLabel('load-model', undefined, 'vocal-removal')).toBe('Loading the model that removes vocals…')
   })
 
   it('shows only confirmed completions and never invents a next chunk during cleanup', () => {
-    expect(stemStageLabel('separate', { completed: 0, total: 3 })).toBe('Chunks processed: 0/3')
-    expect(stemStageLabel('separate', { completed: 2, total: 3 })).toBe('Chunks processed: 2/3')
+    expect(stemStageLabel('separate', { completed: 0, total: 3 }, 'vocal-removal')).toBe('Removing vocals from the mix… 0/3 chunks complete')
+    expect(stemStageLabel('separate', { completed: 2, total: 3 }, 'drums+bass')).toBe('Separating drums and bass… 2/3 chunks complete')
     expect(stemStageLabel('separate', { completed: 3, total: 3 })).toBe('Finishing stems…')
   })
 
@@ -81,7 +86,8 @@ describe('stemStageLabel', () => {
     expect(stemStageLabel('prepare')).toBe('Preparing audio…')
     expect(stemStageLabel('separate')).toBe('Processing audio…')
     expect(stemStageLabel('cleanup')).toBe('Finishing stems…')
-    expect(stemStageLabel('write')).toBe('Adding stems…')
+    expect(stemStageLabel('write')).toBe('Adding stems to the library…')
+    expect(stemStageLabel('write', undefined, undefined, 'clip')).toBe('Adding stems to the timeline…')
   })
 
   it('renders nothing when no job is running', () => {

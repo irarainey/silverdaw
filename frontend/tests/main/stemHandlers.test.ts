@@ -8,6 +8,8 @@ import { getManagedModelsRoot } from '@main/preferences'
 import { PrefsService } from '@main/prefsService'
 import { MEL_BAND_ROFORMER_MANIFEST as vocal } from '@main/stems/melBandRoformerModel'
 import { ModelStore } from '@main/stems/modelStore'
+import { StemModelPreparation } from '@main/stems/stemModelPreparation'
+import { StemGpuStorage } from '@main/stems/stemGpuStorage'
 import { IPC } from '@shared/ipc-channels'
 
 let home: string
@@ -51,13 +53,45 @@ describe('stem model removal IPC', () => {
   beforeEach(async () => {
     home = await mkdtemp(join(tmpdir(), 'silverdaw-stems-'))
     dir = join(getManagedModelsRoot(), vocal.id)
-    registerStemHandlers({ getMainWindow: () => null, prefs: new PrefsService() })
+    const storage = new StemGpuStorage(getManagedModelsRoot(), home)
+    const preparation = new StemModelPreparation('backend.exe', storage, vi.fn())
+    registerStemHandlers({ getMainWindow: () => null, prefs: new PrefsService(), preparation })
   })
 
   afterEach(async () => {
     vi.restoreAllMocks()
     handlers.clear()
     await rm(home, { recursive: true, force: true })
+  })
+
+  it('counts and clears only AMD artifacts for the chosen model, including previous locations', async () => {
+    await seedVocal(dir)
+    const graph = vocal.files[0].fileName
+    const current = join(dir, 'AMD Cache', graph, 'b12')
+    const legacy = join(home, 'stem-gpu-cache', graph, 'fa22')
+    for (const path of [current, legacy]) {
+      await mkdir(path, { recursive: true })
+      await writeFile(join(path, 'cached.mxr'), 'model')
+      await writeFile(join(path, 'ready'), 'ok')
+    }
+    await writeFile(join(current, 'song.wav'), 'keep')
+    expect(await invoke(channels.cacheUsage)).toEqual({ vocalPack: 14, rhythmPack: 0, htdemucs: 0 })
+    expect(await invoke(channels.removeModel, 'vocalPack', 'other')).toMatchObject({ ok: false })
+    expect(await invoke(channels.removeModel, 'vocalPack', 'cache')).toEqual({ ok: true })
+    expect(await invoke(channels.cacheUsage)).toMatchObject({ vocalPack: 0 })
+    expect(await readdir(current)).toEqual(['song.wav'])
+    expect(await invoke(channels.getVocalPackState)).toMatchObject({ installed: true, removableBytes: vocal.totalBytes })
+  })
+
+  it('does not follow a redirected AMD cache when clearing files', async () => {
+    await seedVocal(dir)
+    const external = join(home, 'outside')
+    const revision = join(external, vocal.files[0].fileName, 'abc')
+    await mkdir(revision, { recursive: true })
+    await writeFile(join(revision, 'keep.mxr'), 'keep')
+    await symlink(external, join(dir, 'AMD Cache'), 'junction')
+    expect(await invoke(channels.removeModel, 'vocalPack', 'cache')).toMatchObject({ ok: false })
+    expect(await readFile(join(revision, 'keep.mxr'), 'utf8')).toBe('keep')
   })
 
   it('removes only the selected manifest, its partial files and sentinel', async () => {

@@ -4,7 +4,6 @@ import { app, ipcMain, type BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs'
 import { IPC } from '../../shared/ipc-channels'
-import { WEBGPU_PROVIDER } from '../../shared/bridge/stemProviders'
 import { logMain } from '../log'
 import type {
   EnsureStemModelResult,
@@ -23,6 +22,7 @@ import { detectGpuFromInfo } from '../stems/gpuDetect'
 import { sanitiseStemModelDir, getManagedModelsRoot } from '../preferences'
 import type { PrefsService } from '../prefsService'
 import type { StemModelPreparation } from '../stems/stemModelPreparation'
+import { modelGraphs } from '../stems/stemGpuStorage'
 
 export interface StemHandlersContext {
   getMainWindow(): BrowserWindow | null
@@ -110,7 +110,7 @@ function registerModel(
 ) {
   const { prefs } = ctx
   const managed = new ModelStore({ manifest, modelDir: join(root, manifest.id) })
-  const graphs = manifest.files.map(file => file.fileName).filter(name => name.endsWith('.onnx'))
+  const graphs = modelGraphs(manifest)
   const override = (): string | undefined => sanitiseStemModelDir(prefs.get().paths[pathKey])
   let download: { controller: AbortController; settled: Promise<void> } | null = null
   let changing = false
@@ -207,19 +207,25 @@ function registerModel(
   ipcMain.handle(channels.ensure, ensure)
   ipcMain.on(channels.cancel, () => download?.controller.abort())
 
-  const remove = timedModelAction(manifest, 'remove', async (): Promise<RemoveStemModelResult> => {
+  const remove = timedModelAction(manifest, 'remove', async (_trace, cacheOnly: boolean): Promise<RemoveStemModelResult> => {
     if (download || changing) return { ok: false, error: 'The model is busy. Try again later.' }
     changing = true
     try {
+      if (cacheOnly) {
+        if (!ctx.preparation) return { ok: false, error: 'AMD cache management is unavailable.' }
+        await ctx.preparation.remove(graphs)
+        return { ok: true }
+      }
       const located = override()
       if (located && !(await managed.removableBytesBeside(located))) {
         return { ok: false, error: 'Silverdaw cannot remove a model you located.' }
       }
-      await ctx.preparation?.remove(graphs)
+      if (!located || (await resolveModel(located)).store === managed) await ctx.preparation?.remove(graphs)
       await ModelStore.removeDownload(root, manifest)
       return { ok: true }
     } catch (err) {
       logMain('WARN ', 'stems', `Could not remove ${manifest.id}`, err)
+      if (cacheOnly) return { ok: false, error: 'Could not clear the AMD cache. Check the folder permissions and try again.' }
       return { ok: false, error: 'Could not remove the model. Check the folder permissions and try again.' }
     } finally {
       changing = false
@@ -231,7 +237,8 @@ function registerModel(
     const { store, state } = await resolveModel()
     return state.installed ? graphs.map(name => join(store.directory, name)) : []
   }
-  return { getInfo, effectiveDir, corePath, remove, installedGraphs }
+  const cacheBytes = () => ctx.preparation?.storage.bytes(graphs) ?? 0
+  return { getInfo, effectiveDir, corePath, remove, installedGraphs, cacheBytes }
 }
 
 export function registerStemHandlers(ctx: StemHandlersContext): void {
@@ -265,24 +272,31 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
     })
   } satisfies Record<StemModelKind, ReturnType<typeof registerModel>>
 
-  ipcMain.handle(channels.prepareModels, async () => {
+  ipcMain.handle(channels.prepareModels, async (_event, allowCompile: unknown) => {
     const { preparation } = ctx
     const { useGpu, gpuProvider } = ctx.prefs.get().stems
     if (!preparation) return false
-    if (!useGpu || gpuProvider === 'directml' || gpuProvider === WEBGPU_PROVIDER) {
+    if (!useGpu || (gpuProvider !== 'auto' && gpuProvider !== 'AMDGPUExecutionProvider')) {
       preparation.stop()
       return true
     }
     return preparation.prepareInstalled(gpuProvider, Promise.all(
       Object.values(models).map(model => model.installedGraphs())
-    ))
+    ), allowCompile === true && gpuProvider === 'AMDGPUExecutionProvider')
   })
   ipcMain.on(channels.cancelPreparation, () => ctx.preparation?.stop())
-  ipcMain.handle(channels.removeModel, async (_evt, kind: unknown): Promise<RemoveStemModelResult> => {
+  ipcMain.handle(channels.cacheUsage, async (): Promise<Record<StemModelKind, number>> => {
+    const [vocalPack, rhythmPack, htdemucs] = await Promise.all([
+      models.vocalPack.cacheBytes(), models.rhythmPack.cacheBytes(), models.htdemucs.cacheBytes()
+    ])
+    return { vocalPack, rhythmPack, htdemucs }
+  })
+  ipcMain.handle(channels.removeModel, async (_evt, kind: unknown, target: unknown = 'download'): Promise<RemoveStemModelResult> => {
     if (kind !== 'htdemucs' && kind !== 'vocalPack' && kind !== 'rhythmPack') {
       return { ok: false, error: 'Unknown separation model.' }
     }
-    return models[kind].remove()
+    if (target !== 'download' && target !== 'cache') return { ok: false, error: 'Unknown removal request.' }
+    return models[kind].remove(target === 'cache')
   })
   ipcMain.handle(channels.getModelDir, models.htdemucs.effectiveDir)
   ipcMain.handle(channels.getModelInfo, models.htdemucs.getInfo)

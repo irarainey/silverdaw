@@ -64,6 +64,8 @@ struct StemSeparationResult
     std::vector<StemResultFile> stems;
 };
 
+enum class StemGpuPace { Gentle, Moderate, Full };
+
 // Immutable request handed to a worker. The command thread resolves every path
 // before dispatch so the worker never touches the live ProjectState.
 struct StemSeparationRequest
@@ -127,6 +129,7 @@ struct StemSeparationRequest
     // preference, so a machine without a GPU never sets it.
     bool useGpu = false;
     juce::String gpuProvider{"auto"};
+    StemGpuPace gpuPace = StemGpuPace::Full;
     // Optional post-separation cleanup applied to the VOCALS stem only (other
     // stems are written untouched). Off by default; resolved by the command
     // layer from the `stems.enhanceVocals`/`stems.vocalEnhanceStrength`
@@ -209,6 +212,13 @@ inline void throwIfStemCancelled(const StemCancelFn& shouldCancel)
 }
 
 class StemJobWatchdog;
+class PendingStemAudio;
+
+struct StemJobContext
+{
+    StemJobWatchdog* watchdog = nullptr;
+    PendingStemAudio* audio = nullptr;
+};
 
 class StemSeparator
 {
@@ -234,10 +244,12 @@ class StemSeparator
     // call `onStemReady` immediately after each stem's file is written.
     virtual StemSeparationResult separate(const StemSeparationRequest& request, const StemProgressFn& onProgress,
                                           const StemReadyFn& onStemReady, const StemCancelFn& shouldCancel,
-                                          StemJobWatchdog* watchdog = nullptr) = 0;
+                                          StemJobContext context = {}) = 0;
 
   protected:
+    std::atomic<StemPreloadModel> loadingModel{StemPreloadModel::Next};
     virtual int preloadModels(const StemSeparationRequest& /*request*/, const StemPreloadStopFn& /*stop*/) { return 0; }
+    virtual void stageRhythm(const juce::String&, const juce::File&, const StemCancelFn&) {}
     virtual void releasePreloadedModels() noexcept {}
     virtual void invalidateModel(const juce::String& /*kind*/) noexcept {}
 

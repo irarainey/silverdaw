@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import BusySpinner from '@/components/BusySpinner.vue'
-import { preparationMessage } from '@/lib/stems/stemModelPreparation'
+import StemModelSetup from '@/components/StemModelSetup.vue'
+import StemProviderBadge from '@/components/StemProviderBadge.vue'
+import { AMD_SETUP_DESCRIPTION } from '@/lib/stems/stemModelPreparation'
 import { formatModelSize, MODEL_LABELS } from '@/lib/stems/stemModelSources'
 import {
   useStemModelFlow,
   confirmModelDownload,
+  confirmDownloadedStemSetup,
   cancelModelFlow
 } from '@/lib/stems/stemSeparationFlow'
 
@@ -50,12 +52,15 @@ function onCancel(): void {
         class="dialog-card w-[min(460px,90vw)]"
       >
         <div class="dialog-header">
-          <h1
-            id="stem-model-title"
-            class="dialog-title"
-          >
-            Stem Separation Models
-          </h1>
+          <div class="flex items-center justify-between gap-2">
+            <h1
+              id="stem-model-title"
+              class="dialog-title"
+            >
+              Stem Separation Models
+            </h1>
+            <StemProviderBadge />
+          </div>
         </div>
 
         <div class="dialog-body flex flex-col gap-3">
@@ -74,7 +79,7 @@ function onCancel(): void {
             <p class="text-xs text-zinc-400">
               Silverdaw keeps these files on your computer until you remove them in Preferences.
               <span v-if="flow?.mayCompile">
-                If Windows ML uses your AMD GPU, compiling the models on this PC can take several minutes the first time.
+                {{ AMD_SETUP_DESCRIPTION }} Silverdaw will ask before starting setup.
               </span>
             </p>
           </template>
@@ -109,13 +114,11 @@ function onCancel(): void {
             </div>
           </template>
 
-          <div
+          <StemModelSetup
             v-else-if="phase === 'preparing'"
-            role="status"
-            class="flex items-center gap-2 text-zinc-300"
-          >
-            <BusySpinner /> {{ preparationMessage }}
-          </div>
+            downloading
+            @setup="confirmDownloadedStemSetup"
+          />
           <template v-else>
             <p class="text-sm text-red-400">
               The models download failed: {{ errorText }}

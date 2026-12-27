@@ -25,7 +25,8 @@ describe('stemSeparationState', () => {
       stems: ['vocals', 'drums'],
       status: {},
       percent: 0,
-      stage: 'prepare'
+      stage: 'prepare',
+      detail: 'check-models'
     })
 
     applyStemProgress({ jobId: 'j1', clipId: 'c1', stage: 'separate', percent: 40 })

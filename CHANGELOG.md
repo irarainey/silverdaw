@@ -18,10 +18,13 @@
 - In **Preferences ▸ Stems**, you can install and choose a compatible Windows ML
   provider for GPU stem separation.
 - You can choose **Microsoft WebGPU** for stem separation on supported GPUs.
+- **GPU pace** in **Preferences ▸ Stems** lets you give other apps more time
+  during separation.
 - You can download multiple GPU providers at once in **Preferences ▸ Stems**.
-- You can cancel or retry AMD GPU model preparation in **Preferences ▸ Stems**.
-- **Automatic** prefers your GPU manufacturer's installed Windows ML provider
-  over DirectML.
+- **Preferences ▸ Stems** shows how much space each AMD cache uses and lets
+  you clear it without removing the model.
+- AMD GPU setup explains the time and storage needed before you start it.
+- **Automatic** uses DirectML if the AMD GPU needs setup.
 - In **Preferences ▸ Stems**, you can free up disk space by removing individual
   stem model downloads, including incomplete ones.
 - Silverdaw can load installed models while you choose which stems to separate.
@@ -35,11 +38,15 @@
 - Off-screen track meters pause until they come back into view.
 - Pending warp indicators animate without redrawing the timeline.
 - DirectML and WebGPU stem separation use less GPU memory between models.
-- WebGPU transfers less data when separating drums and bass.
+- WebGPU and new AMD GPU setups transfer less data for drums and bass.
+- GPU separation can prepare the next audio section while processing the current one.
+- Compatible GPUs can reuse loaded models for another separation.
 - **Export Mixdown** now defaults to **Trim to end of last clip**.
 - **Preferences ▸ Stems** lists the recommended GPU first and highlights
   its Windows ML provider even after installation.
-- **Separate Stems** shows the configured CPU or GPU provider before you start.
+- Stem dialogs show the configured CPU or GPU provider as soon as they open.
+- GPU stem separation can prepare audio while models load.
+- **Separating Stems** tells you which model is loading and what each step does.
 - The **New Project** button shows a spinner while the project opens.
 - The **Fast** and **Balanced** presets separate stems faster.
 - Stem cleanup can now run on several stems at once and process the left

@@ -583,6 +583,7 @@ add_library(silverdaw_backend_core STATIC
     src/plugins/PluginScanWorker.cpp
     # stems (bridge/job plumbing — ONNX-free, always built)
     src/stems/RoformerPerformance.cpp
+    src/stems/PendingStemAudio.cpp
     src/stems/StemAudioFiles.cpp
     src/stems/StemAudioPreparation.cpp
     src/stems/StemBroadcast.cpp
@@ -654,7 +655,7 @@ if(SILVERDAW_ENABLE_STEM_SEPARATION)
     if(SILVERDAW_ONNXRUNTIME_DIRECTML)
         target_compile_definitions(silverdaw_backend_core PUBLIC SILVERDAW_ONNXRUNTIME_DIRECTML=1)
         target_link_libraries(silverdaw_backend_core PUBLIC dxgi)
-        target_sources(silverdaw_backend_core PRIVATE src/stems/GpuRoformerGraph.cpp)
+        target_sources(silverdaw_backend_core PRIVATE src/stems/GpuRoformerGraph.cpp src/stems/GpuGraphCache.cpp)
         if(MSVC)
             target_sources(silverdaw_backend_core PRIVATE
                 src/stems/WindowsMLRuntime.cpp src/stems/WindowsMLProviders.cpp src/stems/StemGpuCache.cpp)
@@ -670,6 +671,7 @@ if(SILVERDAW_ENABLE_STEM_SEPARATION)
     target_sources(silverdaw_backend_core PRIVATE
         src/stems/InferenceThreads.cpp
         src/stems/StemOnnxProvider.cpp
+        src/stems/StemOnnxPreload.cpp
         src/stems/StemOnnxSessions.cpp
         src/stems/OnnxStemSeparator.cpp
         src/stems/MelRoformerVocals.cpp

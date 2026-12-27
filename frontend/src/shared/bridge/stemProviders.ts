@@ -11,6 +11,8 @@ export type StemProviderName = z.infer<typeof stemProviderName>
 export const StemGpuProviderSchema = z.enum([...stemProviderName.options, 'directml'])
 export const StemGpuPreferenceSchema = z.enum([...StemGpuProviderSchema.options, 'auto'])
 export type StemGpuPreference = z.infer<typeof StemGpuPreferenceSchema>
+export const StemGpuPaceSchema = z.enum(['gentle', 'moderate', 'full'])
+export type StemGpuPace = z.infer<typeof StemGpuPaceSchema>
 
 export const StemProviderStatusSchema = z.object({
   preferredAdapterName: z.string().trim().min(1).optional(),

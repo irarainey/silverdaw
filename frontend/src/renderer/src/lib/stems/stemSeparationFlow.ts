@@ -1,7 +1,7 @@
 // Pick stems first so the download prompt covers only missing models this run needs.
 // Once dispatched, the running job's progress lives in `stemSeparationState`.
 
-import { ref, readonly, type Ref } from 'vue'
+import { ref, readonly, watch, type Ref } from 'vue'
 import { send as sendBridge } from '@/lib/bridgeService'
 import {
   beginStemSeparation,
@@ -24,7 +24,7 @@ import { MODEL_SOURCES, type StemModelKind, type StemModelSource } from '@/lib/s
 import { resolveStemRuntime, startStemPreload } from '@/lib/stems/stemModelPreload'
 import {
   restoreStemProvider, cancelStemPreparation, configuredGpuProvider, preparingModels, preparationMessage,
-  stemModelsReady, waitForStemPreparation
+  needsStemSetup, startStemSetup, stemModelsReady, waitForStemPreparation
 } from '@/lib/stems/stemModelPreparation'
 import { useProjectStore } from '@/stores/projectStore'
 import { useLibraryStore, libraryItemDisplayName } from '@/stores/libraryStore'
@@ -148,8 +148,21 @@ function openPicker(target: StemSeparationTarget): void {
   }
   logSelection('open')
   if (configuredGpuProvider.value === 'auto') sendBridge('STEM_PROVIDER_QUERY')
-  if (stemModelsReady.value) preload = startStemPreload(selection.value.jobId)
+  startPickerPreload()
 }
+
+function startPickerPreload(): void {
+  const picker = selection.value
+  if (!picker || !stemModelsReady.value) return
+  preload ??= startStemPreload(picker.jobId)
+  preload.selectRhythm(picker.selected.drums || picker.selected.bass)
+}
+
+watch(stemModelsReady, ready => {
+  if (!selection.value) return
+  if (ready) startPickerPreload()
+  else releasePickerPreload()
+})
 
 function logSelection(action: string): void {
   const picker = selection.value
@@ -228,6 +241,7 @@ export function toggleStemSelection(stem: StemName): void {
     selected: { ...selection.value.selected, [stem]: !selection.value.selected[stem] }
   }
   logSelection('toggle')
+  startPickerPreload()
 }
 
 /** Set the quality preset in the picker and persist it as the new default so the
@@ -280,28 +294,29 @@ export async function confirmStemSelection(): Promise<void> {
   const started = performance.now()
   const action = `model-check job=${jobId} requested=${stems.length}`
   log.info('stem-perf', `${action} outcome=start`)
-  resolvingGate.value = gate
+  activePreparation = gate
+  beginStemSeparation(jobId, current.target, stems, started)
   try {
     // Use the same backup preference for the download decision and the eventual job.
-    const prefs = await (pending?.confirm() ?? window.silverdaw.getStemPrefs())
-    if (resolvingGate.value !== gate) return
+    const handoff = pending?.confirm()
+    const prefs = await (handoff?.prefs ?? window.silverdaw.getStemPrefs())
+    if (activePreparation !== gate) return
     const request = { jobId, target: current.target, stems, quality, dereverb, prefs }
     const missing = await resolveMissingModels(request)
-    if (resolvingGate.value !== gate) return
+    if (activePreparation !== gate) return
     log.info('stem-perf', `${action} missing=${missing.length} durationMs=${(performance.now() - started).toFixed(1)}`)
-    if (missing.length) showDownloadFlow(request, missing)
-    else {
-      // Preparation owns cancellation once the model check has finished.
-      resolvingGate.value = null
-      await dispatchSeparation(request)
-    }
+    if (missing.length) {
+      clearStemSeparationState('download-required')
+      showDownloadFlow(request, missing)
+    } else await dispatchSeparation(request, gate, handoff?.resolving)
   } catch (err) {
-    if (resolvingGate.value !== gate) return
+    if (activePreparation !== gate) return
+    clearStemSeparationState('model-check-failed')
     showStemSeparationFailure('Could not check the stem-separation models. Try again.')
     log.error('stem-perf', `${action} outcome=failed durationMs=${(performance.now() - started).toFixed(1)} error=${String(err)}`)
   } finally {
     if (preload === pending) releasePickerPreload()
-    if (resolvingGate.value === gate) resolvingGate.value = null
+    if (activePreparation === gate) activePreparation = null
   }
 }
 
@@ -331,18 +346,16 @@ export interface StemModelFlowState {
 
 const flow: Ref<StemModelFlowState | null> = ref(null)
 let flowNext: SeparationRequest | null = null
-const resolvingGate = ref<symbol | null>(null)
 
 /** Include the gap between dismissing the picker and resolving the model check. */
 export function isStemFlowBusy(): boolean {
-  return selection.value !== null || resolvingGate.value !== null || flow.value !== null ||
+  return selection.value !== null || flow.value !== null ||
     snapshotStemSeparationState() !== null || stemSeparationFailure.value !== null
 }
 
 /** A replacement snapshot invalidates every continuation from the previous project. */
 export function resetStemFlowForProject(): void {
   dismissStemSeparationFailure()
-  resolvingGate.value = null
   cancelStemSelection()
   cancelModelFlow()
   const active = snapshotStemSeparationState()
@@ -412,7 +425,7 @@ function showDownloadFlow(
   const totalBytes = missing.reduce((sum, { state }) => sum + Math.max(0, state.totalBytes), 0)
   flow.value = {
     openedAt: performance.now(),
-    mayCompile: next.prefs.useGpu && ['auto', 'AMDGPUExecutionProvider'].includes(next.prefs.gpuProvider),
+    mayCompile: next.prefs.useGpu && next.prefs.gpuProvider === 'AMDGPUExecutionProvider',
     phase: 'confirm',
     receivedBytes: missing.reduce(
       (sum, { state }) => sum + Math.max(0, Math.min(state.presentBytes, Math.max(0, state.totalBytes))),
@@ -480,11 +493,23 @@ export async function confirmModelDownload(): Promise<void> {
     return
   }
 
-  if (preparingModels.value) {
+  await finishModelDownload(runToken)
+}
+
+export async function confirmDownloadedStemSetup(): Promise<void> {
+  if (flow.value?.phase !== 'preparing' || !needsStemSetup.value || !activeRunId) return
+  startStemSetup()
+  await finishModelDownload(activeRunId)
+}
+
+async function finishModelDownload(runToken: symbol): Promise<void> {
+  if (!flow.value) return
+  if (preparingModels.value || needsStemSetup.value) {
     flow.value = { ...flow.value, phase: 'preparing' }
     await waitForStemPreparation()
-    if (activeRunId !== runToken) return
+    if (activeRunId !== runToken || needsStemSetup.value) return
   }
+  const continuation = flowNext
   activeRunId = null
   flow.value = null
   flowNext = null
@@ -503,7 +528,7 @@ export function cancelModelFlow(): void {
   if (flow.value?.phase === 'downloading') {
     activeRunHandle?.cancel()
   }
-  if (flow.value?.phase === 'preparing') cancelStemPreparation()
+  if (flow.value?.phase === 'preparing' && preparingModels.value) cancelStemPreparation()
   activeRunHandle = null
   activeRunId = null
   pendingSources = []
@@ -511,28 +536,33 @@ export function cancelModelFlow(): void {
   flow.value = null
 }
 
-async function dispatchSeparation(request: SeparationRequest): Promise<void> {
+async function dispatchSeparation(
+  request: SeparationRequest,
+  gate?: symbol,
+  resolving?: ReturnType<typeof resolveStemRuntime>
+): Promise<void> {
   const { jobId, target, stems, prefs, quality, dereverb } = request
   if (!stemModelsReady.value) {
+    if (gate) clearStemSeparationState('preparation-unavailable')
     showStemSeparationFailure(preparationMessage.value)
     return
   }
   // Reject a duplicate before it reaches the single-slot backend. The check-and-set is
   // synchronous (no await between), so a second concurrent call is blocked; `state`
   // covers the window after the job is registered.
-  if (activePreparation !== null || snapshotStemSeparationState() !== null) {
+  if (!gate && (activePreparation !== null || snapshotStemSeparationState() !== null)) {
     log.warn('stems', 'ignored duplicate stem separation (one is already in progress)')
     return
   }
-  const preparation = Symbol('stem-preparation')
+  const preparation = gate ?? Symbol('stem-preparation')
   activePreparation = preparation
   const preparationStarted = performance.now()
   registerStemJob(jobId, target, stems)
-  beginStemSeparation(jobId, target, stems)
+  if (!gate) beginStemSeparation(jobId, target, stems)
   try {
     const [modelDir, runtime] = await Promise.all([
       window.silverdaw.getStemModelDir(),
-      resolveStemRuntime(prefs)
+      resolving ?? resolveStemRuntime(prefs)
     ])
     const { useGpu } = runtime
     if (activePreparation !== preparation || snapshotStemSeparationState()?.jobId !== jobId) {

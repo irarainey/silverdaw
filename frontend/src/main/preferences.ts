@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { isAbsolute, join } from 'node:path'
 import { DEFAULT_MIDI_DEVICE_PREFERENCES, DEFAULT_THEME } from '../shared/types'
-import { StemGpuPreferenceSchema, type StemGpuPreference } from '../shared/bridge/stemProviders'
+import { StemGpuPaceSchema, StemGpuPreferenceSchema, type StemGpuPace, type StemGpuPreference } from '../shared/bridge/stemProviders'
 import { clampTrackHeaderWidth, MIN_TRACK_HEADER_WIDTH } from '../shared/trackHeaderWidth'
 import type {
   DebugPreferences,
@@ -66,6 +66,7 @@ export interface PathPrefs {
 export interface StemPrefs {
   useGpu: boolean
   gpuProvider: StemGpuPreference
+  gpuPace: StemGpuPace
   preloadModels: boolean
   quality: StemQuality
   // The MIT RoFormer quality packs (Vocal + Rhythm) are the primary separation
@@ -334,6 +335,7 @@ export function buildDefaultPrefs(): Preferences {
     stems: {
       useGpu: false,
       gpuProvider: 'auto',
+      gpuPace: 'full',
       preloadModels: true,
       quality: 'balanced',
       useBackupModel: false,
@@ -426,6 +428,7 @@ export function sanitiseStemPrefs(partial: unknown, base: StemPrefs): StemPrefs 
   return {
     useGpu: boolOr(p.useGpu, base.useGpu),
     gpuProvider: StemGpuPreferenceSchema.safeParse(p.gpuProvider).data ?? base.gpuProvider,
+    gpuPace: StemGpuPaceSchema.safeParse(p.gpuPace).data ?? base.gpuPace,
     preloadModels: boolOr(p.preloadModels, base.preloadModels),
     quality: STEM_QUALITIES.includes(p.quality as StemQuality)
       ? (p.quality as StemQuality)

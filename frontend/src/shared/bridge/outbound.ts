@@ -14,6 +14,7 @@ import type {
   LibraryItemKind,
   RecordingAttribution,
   StemName,
+  StemGpuPace,
   StemGpuPreference,
   StemProviderName,
   TransitionRecipe
@@ -1059,7 +1060,7 @@ export type StemModelKind = 'vocalPack' | 'rhythmPack' | 'htdemucs'
 
 /** Installed models only. No source, output directory or inference is needed while picking stems. */
 export type StemPreloadPayload = Pick<StemSeparatePayload,
-  'jobId' | 'roformerModelPath' | 'rhythmModelPath' | 'useGpu' | 'gpuProvider'> & { modelDir?: string }
+  'jobId' | 'roformerModelPath' | 'rhythmModelPath' | 'useGpu' | 'gpuProvider' | 'gpuPace'> & { modelDir?: string }
 
 export interface StemSeparatePayload {
   jobId: string
@@ -1098,6 +1099,7 @@ export interface StemSeparatePayload {
    */
   useGpu: boolean
   gpuProvider?: StemGpuPreference
+  gpuPace?: StemGpuPace
   /**
    * Apply post-separation cleanup to the VOCALS stem only (sub-bass high-pass +
    * gentle downward expander to tame inter-phrase bleed). Off by default;

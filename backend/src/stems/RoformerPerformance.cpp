@@ -19,6 +19,7 @@ void logRoformerPerformance(const juce::String& jobId, const juce::String& model
             " inferenceMs=" + juce::String(performance.inferenceMs, 1) +
             " synthesisMs=" + juce::String(performance.synthesisMs, 1) +
             " overlapAddMs=" + juce::String(performance.overlapAddMs, 1) +
+            " estimatedOverlapMs=" + juce::String(performance.overlappedMs, 1) +
             " finaliseMs=" + juce::String(performance.finaliseMs, 1));
 }
 

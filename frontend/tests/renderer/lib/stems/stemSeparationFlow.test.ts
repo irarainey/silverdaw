@@ -10,6 +10,7 @@ import {
   confirmStemSelection,
   cancelStemSelection,
   confirmModelDownload,
+  confirmDownloadedStemSetup,
   cancelModelFlow,
   useStemModelFlow,
   isStemFlowBusy,
@@ -26,8 +27,10 @@ import {
   stemSeparationFailure
 } from '@/lib/stemSeparationState'
 import { stemBridgeHandlers } from '@/lib/bridge/handlers/stemHandlers'
-import { configuredGpuProvider, preparationMessage, prepareStemModels, waitForStemPreparation } from '@/lib/stems/stemModelPreparation'
-import type { StemGpuStatus, StemPrefsDto } from '@shared/types'
+import {
+  configuredGpuProvider, preparationMessage, prepareStemModels, startStemSetup, waitForStemPreparation
+} from '@/lib/stems/stemModelPreparation'
+import type { StemGpuStatus, StemPrefsDto, StemPreparationResult, StemSetupProgress } from '@shared/types'
 
 // `send` returns false when the bridge is down; the flow now treats that as a
 // dispatch failure, so the default mock has to report success.
@@ -119,6 +122,7 @@ type EnsureResult = { ok: true } | { ok: false; error: string }
 const PREFS = {
   useGpu: true,
   gpuProvider: 'OpenVINOExecutionProvider' as const,
+  gpuPace: 'full' as const,
   quality: 'balanced' as 'fast' | 'balanced' | 'best',
   useBackupModel: false,
   preloadModels: true,
@@ -133,7 +137,8 @@ const PREFS = {
 }
 
 const api = {
-  prepareStemModels: vi.fn(async (_onCompile: () => void) => true),
+  prepareStemModels: vi.fn(async (_progress: (step: StemSetupProgress) => void,
+    _allowCompile: boolean): Promise<StemPreparationResult> => true),
   cancelStemPreparation: vi.fn(),
   getStemModelDir: vi.fn(async () => 'C:\\models\\htdemucs-ft'),
   getStemPrefs: vi.fn(async (): Promise<StemPrefsDto> => PREFS),
@@ -405,6 +410,8 @@ describe('stem selection dialog', () => {
     api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider: 'auto' })
     await loadStemQualityPreference()
     await waitForStemPreparation()
+    expect(sendMock).toHaveBeenCalledExactlyOnceWith('STEM_PROVIDER_QUERY')
+    sendMock.mockClear()
     api.prepareStemModels.mockClear()
     const name = 'AMDGPUExecutionProvider'
     const webGpu = { name: 'WebGpuExecutionProvider', installed: false, download: 'installing' } as const
@@ -423,25 +430,66 @@ describe('stem selection dialog', () => {
     expect(api.prepareStemModels).toHaveBeenCalledOnce()
   })
 
-  it('blocks preload and Start during local compilation and honours the chosen GPU once ready', async () => {
+  it('keeps Automatic usable without local setup and uses DirectML for preload and separation', async () => {
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider: 'auto' })
+    api.prepareStemModels.mockResolvedValueOnce('setup-required')
+    await loadStemQualityPreference()
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: 'AMDGPUExecutionProvider', installed: true }] })
+    await waitForStemPreparation()
+    expect(configuredGpuProvider.value).toBe('directml')
+    await requestStemSeparationForClip('c1')
+    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', expect.objectContaining({ gpuProvider: 'directml' })))
+    toggleStemSelection('vocals')
+    await confirmStemSelection()
+    expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ gpuProvider: 'directml' }))
+    expect(api.prepareStemModels).toHaveBeenCalledExactlyOnceWith(expect.any(Function), false)
+    expect(api.setStemPrefs).not.toHaveBeenCalled()
+  })
+
+  it('requires explicit setup before a named AMD provider can preload or separate', async () => {
     const gpuProvider = 'AMDGPUExecutionProvider'
     api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
     let finish!: (ready: boolean) => void
-    api.prepareStemModels.mockImplementationOnce(onCompile => {
-      onCompile()
+    api.prepareStemModels.mockResolvedValueOnce('setup-required')
+    api.prepareStemModels.mockImplementationOnce(onProgress => {
+      onProgress({ phase: 'compile', index: 1, total: 2 })
       return new Promise(resolve => { finish = resolve })
     })
     await loadStemQualityPreference()
     stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: gpuProvider, installed: true }] })
+    await waitForStemPreparation()
     sendMock.mockClear()
     await startClipSeparation()
-    expect(preparationMessage.value).toContain('one-time')
+    expect(api.prepareStemModels).toHaveBeenCalledExactlyOnceWith(expect.any(Function), false)
+    expect(preparationMessage.value).toContain('Set up')
+    startStemSetup()
+    expect(api.prepareStemModels).toHaveBeenLastCalledWith(expect.any(Function), true)
+    expect(preparationMessage.value).toContain('Compiling AMD GPU model 1 of 2')
     expect(useStemSelection().value).not.toBeNull()
     expect(sendMock).not.toHaveBeenCalled()
     finish(true)
     await waitForStemPreparation()
     await confirmStemSelection()
     expect(sendMock).toHaveBeenCalledWith('STEM_SEPARATE', expect.objectContaining({ gpuProvider, useGpu: true }))
+  })
+
+  it('does not treat a model download as consent to compile and resumes without downloading twice', async () => {
+    const gpuProvider = 'AMDGPUExecutionProvider'
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
+    await loadStemQualityPreference()
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: gpuProvider, installed: true }] })
+    await waitForStemPreparation()
+    api.getVocalPackState.mockResolvedValue({ ...INSTALLED_STATE, installed: false })
+    api.prepareStemModels.mockResolvedValueOnce('setup-required')
+    await startClipSeparation()
+    await confirmModelDownload()
+    expect(useStemModelFlow().value?.phase).toBe('preparing')
+    expect(api.prepareStemModels).toHaveBeenLastCalledWith(expect.any(Function), false)
+    expect(registerStemJob).not.toHaveBeenCalled()
+    await confirmDownloadedStemSetup()
+    expect(api.prepareStemModels).toHaveBeenLastCalledWith(expect.any(Function), true)
+    expect(api.ensureVocalPack).toHaveBeenCalledOnce()
+    expect(registerStemJob).toHaveBeenCalledOnce()
   })
 
   it('does not dispatch if preparation fails after downloading a model', async () => {
@@ -487,11 +535,10 @@ describe('stem selection dialog', () => {
     expect(sendMock).toHaveBeenLastCalledWith('STEM_PRELOAD_CANCEL', { jobId: 'job-123' })
   })
 
-  it('hands the preload to the confirmed job without cancelling it', async () => {
+  it('warms only the first GPU pass, then hands it to Start without cancelling it', async () => {
     await requestStemSeparationForLibraryItem('i1')
     await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', {
-      jobId: 'job-123', useGpu: true, gpuProvider: PREFS.gpuProvider, roformerModelPath: FULL_DISPATCH.roformerModelPath,
-      rhythmModelPath: FULL_DISPATCH.rhythmModelPath
+      jobId: 'job-123', useGpu: true, gpuProvider: PREFS.gpuProvider, roformerModelPath: FULL_DISPATCH.roformerModelPath
     }))
     toggleStemSelection('vocals')
     await confirmStemSelection()
@@ -501,15 +548,59 @@ describe('stem selection dialog', () => {
     expect(sendMock).toHaveBeenCalledTimes(2)
   })
 
-  it('releases the preload before prompting for a missing model', async () => {
+  it('uses the same reduced GPU pace for preload and separation', async () => {
+    api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuPace: 'gentle' })
+    await requestStemSeparationForLibraryItem('i1')
+    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD', expect.objectContaining({ gpuPace: 'gentle' })))
+    toggleStemSelection('vocals')
+    await confirmStemSelection()
+    expect(sendMock).toHaveBeenLastCalledWith('STEM_SEPARATE', expect.objectContaining({ gpuPace: 'gentle' }))
+  })
+
+  it('extends the same GPU preload once for drums and bass, keeping vocal removal first', async () => {
+    await requestStemSeparationForClip('c1')
+    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledOnce())
+    toggleStemSelection('drums')
+    toggleStemSelection('bass')
+    expect(sendMock).toHaveBeenCalledTimes(2)
+    expect(sendMock).toHaveBeenLastCalledWith('STEM_PRELOAD', {
+      jobId: 'job-123', useGpu: true, gpuProvider: PREFS.gpuProvider,
+      roformerModelPath: FULL_DISPATCH.roformerModelPath, rhythmModelPath: FULL_DISPATCH.rhythmModelPath
+    })
+    cancelStemSelection()
+    expect(sendMock).toHaveBeenLastCalledWith('STEM_PRELOAD_CANCEL', { jobId: 'job-123' })
+  })
+
+  it('waits for a rhythm selection without vocals installed and releases it before a download', async () => {
     api.getVocalPackPath.mockResolvedValue('')
     api.getVocalPackState.mockResolvedValue({ ...INSTALLED_STATE, installed: false })
     await requestStemSeparationForClip('c1')
-    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(api.getRhythmPackPath).toHaveBeenCalledOnce())
+    expect(sendMock).not.toHaveBeenCalled()
+    toggleStemSelection('bass')
+    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledWith('STEM_PRELOAD',
+      expect.objectContaining({ rhythmModelPath: FULL_DISPATCH.rhythmModelPath })))
     toggleStemSelection('vocals')
     await confirmStemSelection()
     expect(useStemModelFlow().value?.models).toEqual(['vocalPack'])
     expect(sendMock).toHaveBeenLastCalledWith('STEM_PRELOAD_CANCEL', { jobId: 'job-123' })
+  })
+
+  it('shares an unfinished picker lookup with a quick Start and never sends a late preload', async () => {
+    let finish!: (path: string) => void
+    api.getVocalPackPath.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    await requestStemSeparationForClip('c1')
+    await vi.waitFor(() => expect(api.getVocalPackPath).toHaveBeenCalledOnce())
+    toggleStemSelection('drums')
+    const starting = confirmStemSelection()
+    expect(snapshotStemSeparationState()?.stage).toBe('prepare')
+    await vi.waitFor(() => expect(registerStemJob).toHaveBeenCalledOnce())
+    expect(sendMock).not.toHaveBeenCalled()
+    finish(FULL_DISPATCH.roformerModelPath)
+    await starting
+    expect(api.getVocalPackPath).toHaveBeenCalledOnce()
+    expect(sendMock).toHaveBeenCalledExactlyOnceWith('STEM_SEPARATE',
+      expect.objectContaining({ stems: ['drums'], roformerModelPath: FULL_DISPATCH.roformerModelPath }))
   })
 
   it('preloads only the installed backup when forced and respects CPU mode', async () => {
