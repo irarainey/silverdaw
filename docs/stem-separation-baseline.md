@@ -72,6 +72,45 @@ same vocal input without fallback. DirectML scored 30.50 dB against CPU
 and AMD DirectX scored 3.61 dB. Repeat inference took 3.234 s and 0.952 s
 respectively. These are single-window timings, not whole-track results.
 
+## HP Windows ML experiment: HIP without a compiled model cache
+
+On the same 4:45.48 input, the fastest standalone run used the Windows ML
+AMD GPU provider's `profile=hip` for vocals and built-in DirectML for rhythm.
+It used both existing packs unchanged. Neither HIP combination is an app
+setting. Only the Radeon 8060S was tested.
+
+Each row is one fresh Release process, with Fast overlap, no preload and no
+cleanup. Times include provider setup, model loading, both RoFormer passes
+and residual calculation, but not decoding, file writes or UI work. Compare
+within this table, not with the engine totals above. Each rhythm pass used
+its own run's vocal subtraction.
+
+| Vocals / rhythm | Vocal pass (s) | Rhythm and residual (s) | Total (m:ss.ss) | Vocals / drums / bass / Other vs CPU (dB) |
+| --- | ---: | ---: | ---: | --- |
+| CPU / CPU | 208.16 | 282.35 | 8:10.51 | Reference |
+| DirectML / DirectML | 92.89 | 113.46 | 3:26.35 | 30.12 / 34.21 / 38.37 / 29.22 |
+| HIP / DirectML | 37.49 | 114.09 | 2:31.57 | 65.76 / 67.44 / 72.90 / 65.32 |
+| HIP / HIP with modified rhythm graph | 34.23 | 148.24 | 3:02.47 | 65.83 / 67.27 / 71.67 / 65.11 |
+
+Scores use `sdrDb` from `StemMetrics.h` on full stereo float waveforms
+before file encoding. Higher means closer to CPU, not better isolation
+against ground truth. No run in this table retried or fell back.
+
+With AMD GPU provider 2.2611.67.0, `ORT_AMDGPU_TRACE_ROUTING=1` confirmed
+`gfx1151 -> Hip` and warned that the preferred route was MIGraphX. An
+automatic vocal run requesting `compute_mode=eager` routed to MIGraphX
+and was stopped after 75 seconds, still loading, with 34 partial cache
+files. This was not a completed compile or a cache-hit measurement.
+
+HIP assigned the original vocal graph to the GPU, but the original rhythm
+graph failed compilation and assigned all 4,505 nodes to CPU. A separate
+ONNX copy removed 32 rotary concatenations with empty outer slices and
+replaced 32 attention `Einsum` operations with `MatMul`, transposing the
+key for the score product. This changed no weights and encoded no GPU
+target. The modified graph matched the original CPU outputs on four
+windows. HIP assigned all 4,441 nodes to the GPU, but rhythm setup still
+took 58.09 and 59.72 seconds in two separate probe processes.
+
 ## Exceptions and diagnostics
 
 - HP: `main.log` confirmed `gfx1151 -> DirectX` for both models. Vocal
