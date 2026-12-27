@@ -239,11 +239,11 @@ describe('usePreferencesForm', () => {
     const form = usePreferencesForm()
     await form.loadCurrent()
     expect(form.stemMethod.value).toBe('cpu')
-    form.stemMethod.value = 'amd-directx'
+    form.stemMethod.value = 'NvTensorRtRtxExecutionProvider'
     expect(form.hasChanges.value).toBe(true)
     expect(window.silverdaw.setStemPrefs).not.toHaveBeenCalled()
     await form.save()
-    expect(window.silverdaw.setStemPrefs).toHaveBeenCalledWith({ useGpu: true, gpuProvider: 'amd-directx' })
+    expect(window.silverdaw.setStemPrefs).toHaveBeenCalledWith({ useGpu: true, gpuProvider: 'NvTensorRtRtxExecutionProvider' })
   })
 
   it('selects CPU without changing other stem settings', async () => {

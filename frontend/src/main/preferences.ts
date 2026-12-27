@@ -425,9 +425,8 @@ export function sanitiseRecentList(input: unknown): RecentProject[] {
 // update or a corrupt prefs file can never inject a wrong-typed value.
 export function sanitiseStemPrefs(partial: unknown, base: StemPrefs): StemPrefs {
   const p = (partial && typeof partial === 'object' ? partial : {}) as Partial<Record<keyof StemPrefs, unknown>>
-  // Keep AMD DirectX opt-in when migrating retired methods.
-  const retired = p.gpuProvider === 'AMDGPUExecutionProvider' || p.gpuProvider === 'auto' ||
-    p.gpuProvider === 'WebGpuExecutionProvider'
+  const retired = p.gpuProvider === 'AMDGPUExecutionProvider' || p.gpuProvider === 'amd-directx' ||
+    p.gpuProvider === 'auto' || p.gpuProvider === 'WebGpuExecutionProvider'
   return {
     useGpu: boolOr(p.useGpu, base.useGpu),
     gpuProvider: retired ? 'directml' : StemGpuProviderSchema.safeParse(p.gpuProvider).data ?? base.gpuProvider,

@@ -41,17 +41,16 @@ it('routes only recognised GPU providers to Preferences without changing a separ
   const type = 'STEM_PROVIDER_STATUS'
   const name = 'OpenVINOExecutionProvider'
   const providers = [
-    { name: 'AMDGPUExecutionProvider', installed: true, version: '2.1' },
-    { name, installed: false },
+    { name, installed: true, version: '2.1' },
     { name: 'NvTensorRtRtxExecutionProvider', installed: false }
   ]
   for (const payload of [{ providers }, {
     providers, preferredProvider: 'NvTensorRtRtxExecutionProvider', preferredAdapterName: 'NVIDIA GPU'
   }, { providers: [
     { name, installed: false, download: 'installing' },
-    { name: 'NvTensorRtRtxExecutionProvider', installed: false, download: 'installing' },
-    { name: 'AMDGPUExecutionProvider', installed: false, download: 'failed' }
+    { name: 'NvTensorRtRtxExecutionProvider', installed: false, download: 'failed' }
   ] },
+    { providers: [], preferredProvider: 'directml', preferredAdapterName: 'AMD Radeon' },
     { providers: [], error: 'Check again' }]) {
     const message = validateInbound({ type, payload })
     if (message?.type !== type) throw new Error('Missing provider status')
@@ -67,10 +66,9 @@ it('routes only recognised GPU providers to Preferences without changing a separ
   expect(validateInbound({ type, payload: { providers: [providers[0], providers[0]] } })).toBeNull()
 })
 
-it('accepts AMD DirectX in progress but not as an installable package', () => {
-  const gpuProvider = 'amd-directx'
+it.each(['amd-directx', 'AMDGPUExecutionProvider'])('rejects retired method %s in progress and discovery', gpuProvider => {
   const payload = { jobId: 'job', gpuProvider, stage: 'separate', percent: 5 }
-  expect(validateInbound({ type: 'STEM_PROGRESS', payload })?.payload).toEqual(payload)
+  expect(validateInbound({ type: 'STEM_PROGRESS', payload })).toBeNull()
   expect(validateInbound({
     type: 'STEM_PROVIDER_STATUS', payload: { providers: [{ name: gpuProvider, installed: true }] }
   })).toBeNull()

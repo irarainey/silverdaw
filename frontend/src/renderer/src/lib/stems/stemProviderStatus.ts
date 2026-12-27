@@ -1,16 +1,13 @@
 import { computed, shallowRef, watch, type Ref } from 'vue'
 import { log } from '@/lib/log'
 import { useNotificationsStore } from '@/stores/notificationsStore'
-import {
-  AMD_DIRECTX, stemMethodForPackage, type StemGpuPreference, type StemMethod, type StemProviderName, type StemProviderStatus
-} from '@shared/bridge-protocol'
+import type { StemGpuPreference, StemMethod, StemProviderName, StemProviderStatus } from '@shared/bridge-protocol'
 import type { StemPrefsDto } from '@shared/types'
 
 export const GPU_PROVIDER_LABELS: Record<StemMethod, string> = {
   cpu: 'CPU',
   directml: 'DirectML',
   OpenVINOExecutionProvider: 'Intel OpenVINO',
-  [AMD_DIRECTX]: 'AMD DirectX',
   NvTensorRtRtxExecutionProvider: 'NVIDIA TensorRT RTX'
 }
 
@@ -23,7 +20,7 @@ let generation = 0
 
 export function windowsMLPackage(method: StemMethod): StemProviderName | undefined {
   if (method === 'cpu' || method === 'directml') return undefined
-  return method === AMD_DIRECTX ? 'AMDGPUExecutionProvider' : method
+  return method
 }
 
 export const preparationMessage = computed(() => {
@@ -98,7 +95,7 @@ export function useStemProviderDraft(method: Ref<StemMethod>) {
     if (!pending || !status) return
     const row = status.providers.find(entry => entry.name === pending)
     if (row && !row.installed && row.download !== 'failed') return
-    if (row?.installed) method.value = stemMethodForPackage(row.name)
+    if (row?.installed) method.value = row.name
     pending = undefined
   })
   return (name: StemProviderName, cancelled = false) => {

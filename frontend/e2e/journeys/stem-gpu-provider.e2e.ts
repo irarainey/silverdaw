@@ -17,7 +17,8 @@ async function openGpuPreferences(
   preferredProvider?: StemProviderStatus['preferredProvider']
 ) {
   await startNewProject(page)
-  const names = preferredProvider ? ['Intel(R) Graphics', 'NVIDIA GeForce RTX 5070 Ti Laptop GPU'] : ['Test graphics']
+  const names = preferredProvider === 'directml' ? ['AMD Radeon 8060S']
+    : preferredProvider ? ['Intel(R) Graphics', 'NVIDIA GeForce RTX 5070 Ti Laptop GPU'] : ['Test graphics']
   await electronApp.evaluate(({ ipcMain }, { channel, names }) => {
     ipcMain.removeHandler(channel)
     ipcMain.handle(channel, () => ({ available: true, names }))
@@ -44,7 +45,7 @@ async function openGpuPreferences(
       report()
     }
     return { providers, report }
-  }, { providers, holdDownloads, preferredProvider, preferredAdapterName: names[1] })
+  }, { providers, holdDownloads, preferredProvider, preferredAdapterName: names.at(-1) })
 
   const dialog = page.getByRole('dialog', { name: 'Preferences' })
   const open = async () => {
@@ -59,18 +60,18 @@ async function openGpuPreferences(
 test('A removed GPU provider switches to DirectML once without making Preferences dirty', async ({ silverdaw }) => {
   const { page } = silverdaw
   const { dialog, open, gpu, catalogue } = await openGpuPreferences(silverdaw, [
-    { name: 'AMDGPUExecutionProvider', installed: true }
+    { name: 'OpenVINOExecutionProvider', installed: true }
   ])
   const save = dialog.getByRole('button', { name: 'Save', exact: true })
-  await gpu.getByRole('radio', { name: 'AMD DirectX' }).check()
+  await gpu.getByRole('radio', { name: 'Intel OpenVINO' }).check()
   await save.click()
   await expect(dialog).toBeHidden()
   await catalogue.evaluate(({ providers }) => { providers[0].installed = false })
   await open()
-  const notice = page.getByRole('status').filter({ hasText: 'couldn’t find AMD DirectX' })
+  const notice = page.getByRole('status').filter({ hasText: 'couldn’t find Intel OpenVINO' })
   await expect(notice).toContainText('Stem separation has switched to DirectML.')
   await expect(gpu.getByRole('radio', { name: 'DirectML' })).toBeChecked()
-  await expect(gpu.getByRole('button', { name: 'Install AMD DirectX' })).toBeEnabled()
+  await expect(gpu.getByRole('button', { name: 'Install Intel OpenVINO' })).toBeEnabled()
   await expect(gpu).not.toContainText('is unavailable')
   await expect(save).toBeDisabled()
   await notice.getByTitle('Dismiss').click()
@@ -84,28 +85,23 @@ test('A removed GPU provider switches to DirectML once without making Preference
   await expect(notice).toHaveCount(0)
 })
 
-test('Stems defaults to CPU and offers one AMD method after installation', async ({ launchApp }) => {
+test('Stems defaults to CPU and recommends built-in DirectML on Radeon without a download', async ({ launchApp }) => {
   const silverdaw = await launchApp({ preferences: { ui: { theme: 'light' } } })
-  const { dialog, gpu, open } = await openGpuPreferences(silverdaw, [{ name: 'AMDGPUExecutionProvider', installed: false }])
-  await expect(gpu.getByText('Test graphics')).toBeVisible()
+  const { dialog, gpu, open } = await openGpuPreferences(silverdaw, [], false, 'directml')
+  await expect(gpu.getByText('AMD Radeon 8060S')).toBeVisible()
   await expect(dialog.getByRole('checkbox', { name: /Use GPU acceleration/ })).toHaveCount(0)
-  await expect(gpu.getByRole('radio')).toHaveCount(3)
+  await expect(gpu.getByRole('radio')).toHaveCount(2)
   await expect(gpu.getByRole('radio', { name: 'CPU' })).toBeChecked()
-  await expect(gpu.getByRole('radio', { name: 'DirectML' })).toBeEnabled()
+  const directML = gpu.getByRole('radio', { name: 'DirectML' })
+  await expect(directML).toBeEnabled()
   await expect(dialog.getByRole('slider', { name: 'GPU pace' })).toHaveCount(0)
-  const install = gpu.getByRole('button', { name: 'Install AMD DirectX' })
-  const directX = gpu.getByRole('radio', { name: 'AMD DirectX' })
-  await expect(directX).toBeDisabled()
+  await expect(gpu.getByRole('button', { name: /Install/ })).toHaveCount(0)
   await expect(gpu.locator('label').filter({ hasText: 'DirectML' })).toContainText('Recommended')
-  await install.click()
-  await expect(directX).toBeChecked()
-  await expect(gpu.locator('label').filter({ hasText: 'AMD DirectX' })).toHaveText(/^AMD DirectX\s*Windows ML$/)
+  await directML.check()
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toBeHidden()
   await open()
-  await expect(directX).toBeChecked()
-  await expect(dialog).not.toContainText('Set Up AMD GPU')
-  await expect(gpu.getByRole('radio')).toHaveCount(3)
+  await expect(directML).toBeChecked()
 })
 
 test('Stems recommends the high-performance GPU even when Intel is listed and installed first', async ({ silverdaw }) => {
@@ -140,10 +136,10 @@ test('Stems recommends the high-performance GPU even when Intel is listed and in
   await expect(gpu.getByRole('radio').nth(1)).toHaveAccessibleName('NVIDIA TensorRT RTX')
 })
 
-async function openAmdStemPicker(silverdaw: SilverdawApp) {
-  const { dialog, gpu } = await openGpuPreferences(silverdaw, [{ name: 'AMDGPUExecutionProvider', installed: true }])
+async function openGpuStemPicker(silverdaw: SilverdawApp) {
+  const { dialog, gpu } = await openGpuPreferences(silverdaw, [{ name: 'OpenVINOExecutionProvider', installed: true }])
   const { electronApp, page } = silverdaw
-  await gpu.getByRole('radio', { name: 'AMD DirectX' }).check()
+  await gpu.getByRole('radio', { name: 'Intel OpenVINO' }).check()
   const pace = dialog.getByRole('slider', { name: 'GPU pace' })
   await expect(pace).toHaveAttribute('aria-valuetext', 'Full')
   await pace.press('ArrowLeft')
@@ -160,7 +156,7 @@ async function openAmdStemPicker(silverdaw: SilverdawApp) {
   await libraryItem(page, fileName).click({ button: 'right' })
   await page.getByText('Separate Stems', { exact: true }).click()
   const picker = page.getByRole('dialog', { name: 'Separate Stems' })
-  const badge = 'Configured for GPU · AMD DirectX'
+  const badge = 'Configured for GPU · Intel OpenVINO'
   await expect(picker.getByRole('status').filter({ hasText: badge })).toBeVisible()
   await picker.getByRole('checkbox', { name: 'Vocals', exact: true }).check()
   const start = picker.getByRole('button', { name: 'Start' })
@@ -168,9 +164,9 @@ async function openAmdStemPicker(silverdaw: SilverdawApp) {
   return { start, badge, progress: page.getByRole('alertdialog', { name: 'Separating Stems' }) }
 }
 
-test('Stem dialogs show AMD DirectX and allow Start without model compilation', async ({ silverdaw }) => {
+test('Stem dialogs show the configured GPU method while checking and downloading models', async ({ silverdaw }) => {
   const { page, electronApp } = silverdaw
-  const { start, badge, progress } = await openAmdStemPicker(silverdaw)
+  const { start, badge, progress } = await openGpuStemPicker(silverdaw)
   const check = await electronApp.evaluateHandle(({ ipcMain }, channel) => {
     ipcMain.removeHandler(channel)
     const pending = new Promise<() => void>(ready => {
@@ -191,12 +187,12 @@ test('Stem dialogs show AMD DirectX and allow Start without model compilation', 
 
 test('Switching GPU methods highlights the active method just like CPU fallback', async ({ silverdaw }) => {
   const { page, electronApp } = silverdaw
-  const { start, progress } = await openAmdStemPicker(silverdaw)
+  const { start, progress } = await openGpuStemPicker(silverdaw)
   await stubVocalPack(electronApp)
   const report = await stubStemProgress(page)
   await start.click()
   const pill = progress.locator('.dialog-header').getByRole('status')
-  await expect(pill).toHaveText('Separating on GPU · AMD DirectX')
+  await expect(pill).toHaveText('Separating on GPU · Intel OpenVINO')
   const normal = await pill.evaluate(el => getComputedStyle(el).backgroundColor)
   await report({ stage: 'load-model', detail: 'gpu-retry', gpuProvider: 'directml', percent: 0 })
   await expect(pill).toHaveText('Switched to GPU · DirectML')
@@ -250,10 +246,10 @@ test('Stems offers DirectML without an install prompt when Windows ML has no mat
 
 test('Parallel downloads can finish out of order without changing the last requested choice', async ({ silverdaw }) => {
   const { gpu, catalogue } = await openGpuPreferences(silverdaw, [
-    { name: 'AMDGPUExecutionProvider', installed: false },
+    { name: 'NvTensorRtRtxExecutionProvider', installed: false },
     { name: 'OpenVINOExecutionProvider', installed: false }
   ], true)
-  await gpu.getByRole('button', { name: 'Install AMD DirectX' }).click()
+  await gpu.getByRole('button', { name: 'Install NVIDIA TensorRT RTX' }).click()
   await gpu.getByRole('button', { name: 'Install Intel OpenVINO' }).click()
   await expect(gpu.getByRole('button', { name: /Cancel Download/ })).toHaveCount(2)
   await catalogue.evaluate(({ providers, report }) => {
@@ -263,13 +259,13 @@ test('Parallel downloads can finish out of order without changing the last reque
   })
   const intel = gpu.getByRole('radio', { name: 'Intel OpenVINO' })
   await expect(intel).toBeChecked()
-  await expect(gpu.getByRole('button', { name: 'Cancel Download for AMD DirectX' })).toBeVisible()
+  await expect(gpu.getByRole('button', { name: 'Cancel Download for NVIDIA TensorRT RTX' })).toBeVisible()
   await catalogue.evaluate(({ providers, report }) => {
     providers[0].installed = true
     delete providers[0].download
     report()
   })
-  await expect(gpu.getByRole('radio', { name: 'AMD DirectX' })).toBeEnabled()
+  await expect(gpu.getByRole('radio', { name: 'NVIDIA TensorRT RTX' })).toBeEnabled()
   await expect(intel).toBeChecked()
 })
 
@@ -278,8 +274,7 @@ test('Stems can install another provider and save a choice without changing the 
 }) => {
   const { dialog, open, gpu, catalogue } = await openGpuPreferences(silverdaw, [
     { name: 'OpenVINOExecutionProvider', installed: true },
-    { name: 'NvTensorRtRtxExecutionProvider', installed: false },
-    { name: 'AMDGPUExecutionProvider', installed: false }
+    { name: 'NvTensorRtRtxExecutionProvider', installed: false }
   ], true)
   const install = gpu.getByRole('button', { name: 'Install NVIDIA TensorRT RTX' })
   const nvidia = gpu.getByRole('radio', { name: 'NVIDIA TensorRT RTX' })
@@ -287,7 +282,7 @@ test('Stems can install another provider and save a choice without changing the 
   await expect(cpu).toBeChecked()
   await expect(gpu.locator('label').filter({ hasText: 'Recommended' })).toContainText('Intel OpenVINO')
   const options = gpu.locator('.radio-group')
-  await expect(options.getByRole('radio')).toHaveCount(5)
+  await expect(options.getByRole('radio')).toHaveCount(4)
   const layout = await options.evaluate(box => {
     const rows = Array.from(box.querySelectorAll('label'))
     return {
@@ -299,14 +294,12 @@ test('Stems can install another provider and save a choice without changing the 
   expect(layout.rowsBorderless).toBe(true)
   await cpu.press('ArrowDown')
   await expect(gpu.getByRole('radio', { name: 'Intel OpenVINO' })).toBeChecked()
-  await expect(options.locator('input:disabled')).toHaveCount(2)
+  await expect(options.locator('input:disabled')).toHaveCount(1)
   await expect(nvidia).toBeDisabled()
   await install.click()
-  const amd = gpu.getByRole('button', { name: 'Install AMD DirectX' })
-  await amd.click()
-  await gpu.getByRole('button', { name: 'Cancel Download for AMD DirectX' }).click()
-  await expect(amd).toBeEnabled()
-  await expect(gpu.getByRole('button', { name: 'Cancel Download for NVIDIA TensorRT RTX' })).toBeEnabled()
+  await gpu.getByRole('button', { name: 'Cancel Download for NVIDIA TensorRT RTX' }).click()
+  await expect(install).toBeEnabled()
+  await install.click()
   await expect(gpu.getByRole('radio', { name: 'Intel OpenVINO' })).toBeChecked()
   await catalogue.evaluate(({ providers, report }) => {
     providers[1].download = 'failed'

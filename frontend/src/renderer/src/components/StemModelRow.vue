@@ -92,7 +92,7 @@ function confirm(cacheOnly: boolean): void {
     >
       <template v-if="clearingCache">
         <p>Clear the AMD cache for the {{ label.toLowerCase() }} and free up {{ formatModelSize(cacheBytes ?? 0) }}?</p>
-        <p>The model and existing stems won't change. AMD DirectX doesn't use this cache.</p>
+        <p>The model and existing stems won't change.</p>
       </template>
       <template v-else-if="model">
         <p>

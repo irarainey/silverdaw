@@ -34,8 +34,7 @@ bool readGpuSettings(const juce::var& payload, StemSeparationRequest& request)
     }
     if (!payload.hasProperty("gpuProvider")) return true;
     const auto name = tryGetRequiredString(payload, "gpuProvider");
-    if (!name || *name == stems::amdProvider ||
-        (*name != "directml" && !stems::windowsMLGpuSpec(stems::windowsMLPackage(*name))))
+    if (!name || (*name != "directml" && !stems::windowsMLGpuSpec(*name)))
         return false;
     request.gpuProvider = *name;
     return true;

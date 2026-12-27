@@ -71,7 +71,7 @@ describe('stemSeparationState', () => {
     clearStemSeparationState()
   })
 
-  it.each(['amd-directx', 'OpenVINOExecutionProvider', 'NvTensorRtRtxExecutionProvider'] as const)(
+  it.each(['OpenVINOExecutionProvider', 'NvTensorRtRtxExecutionProvider'] as const)(
     'keeps the fallback badge when %s switches to DirectML until a later CPU fallback',
     (gpuProvider) => {
       beginStemSeparation('j1', { sourceItemId: 's1', sourceName: 'Loop' }, ['bass'])

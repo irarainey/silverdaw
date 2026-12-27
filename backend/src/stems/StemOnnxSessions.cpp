@@ -7,8 +7,6 @@
 #include <algorithm>
 #include <cmath>
 #ifdef SILVERDAW_WINDOWS_ML
-#include "StemAmdValidation.h"
-#include "StemGpuPriority.h"
 #include "WindowsMLProviders.h"
 #endif
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
@@ -31,9 +29,6 @@ double elapsedMs(Clock::time_point start)
 std::unique_ptr<Ort::Session> StemOnnxSessions::createStemSession(const StemModelPass& pass)
 {
     throwIfStemCancelled(pass.shouldCancel);
-#ifdef SILVERDAW_WINDOWS_ML
-    const stems::ScopedStemGpuPriority priority(provider);
-#endif
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
     if (provider.usesGpu && pass.roformer)
     {
@@ -306,7 +301,7 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
 {
     const auto started = Clock::now();
     // A backup specialist can run before the model warmed by the picker.
-    if (chunk > 0 && provider.usesDirectMLBackend() && !models.count(pass.model))
+    if (chunk > 0 && provider.isDirectML() && !models.count(pass.model))
         models.clear();
     auto& model = models[pass.model];
     // Pin the same weights across a pass; only probe files at handoff or first use.
@@ -323,8 +318,7 @@ StemOnnxSessions::Model& StemOnnxSessions::load(const StemModelPass& pass, int c
         throwIfStemCancelled(pass.shouldCancel);
 #ifdef SILVERDAW_WINDOWS_ML
         if (provider.windowsML.isNotEmpty())
-            checkWindowsMLAssignment(*loaded.session, pass.model, stems::windowsMLPackage(provider.windowsML));
-        loaded.checkAmdOutput = provider.windowsML == stems::amdDirectX;
+            checkWindowsMLAssignment(*loaded.session, pass.model, provider.windowsML);
 #endif
 
         Ort::AllocatorWithDefaultOptions allocator;
@@ -386,26 +380,17 @@ double StemOnnxSessions::run(const StemModelPass& pass, int chunk, const Ort::Va
             {
                 const auto started = Clock::now();
                 const juce::ScopeGuard recordTime{[&] { inferenceMs += elapsedMs(started); }};
-                auto* monitor = provider.usesDirectMLBackend() ? watchdog : nullptr;
-                if (monitor) monitor->beginGpuRun(provider.isDirectML() ? "DirectML" : "AMD DirectX");
+                auto* monitor = provider.isDirectML() ? watchdog : nullptr;
+                if (monitor) monitor->beginGpuRun("DirectML");
                 const juce::ScopeGuard disarm{[&]
                 {
-                    if (!monitor || monitor->endGpuRun()) return;
-                    if (provider.isDirectML()) fallback.quarantine();
-                    else fallback.quarantineDevice();
+                    if (monitor && !monitor->endGpuRun()) fallback.quarantine();
                 }};
-#ifdef SILVERDAW_WINDOWS_ML
-                const stems::ScopedStemGpuPriority priority(provider);
-#endif
                 model.session->Run(runOptions, model.inputs.data(), inputs, tensorCount,
                                    model.outputs.data(), outputs, tensorCount);
             },
             provider.memorySample);
         throwIfStemCancelled(pass.shouldCancel);
-#ifdef SILVERDAW_WINDOWS_ML
-        if (model.checkAmdOutput)
-            model.checkAmdOutput = !stems::validateAmdOutput(env, pass, inputs, outputs, model.inputs, model.outputs);
-#endif
     });
     passRetried = retried || (chunk > 1 && passRetried);
     if (provider.usesGpu && chunk < pass.totalChunks && pace != StemGpuPace::Full)

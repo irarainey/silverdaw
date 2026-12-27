@@ -17,7 +17,6 @@
 - Silverdaw now includes the Windows ML runtime for stem separation.
 - In **Preferences ▸ Stems**, you can choose the CPU or a compatible GPU
   method in one step.
-- **AMD DirectX** runs without a separate model setup step.
 - **GPU pace** in **Preferences ▸ Stems** lets you give other apps more time
   during separation.
 - You can download multiple GPU providers at once in **Preferences ▸ Stems**.
@@ -36,8 +35,7 @@
 - Off-screen track meters pause until they come back into view.
 - Pending warp indicators animate without redrawing the timeline.
 - DirectML stem separation uses less GPU memory between models.
-- AMD DirectX gives desktop graphics higher priority during separation.
-- AMD DirectX checks the first audio window of each model against the CPU.
+- Stem separation uses **DirectML** in place of **AMD DirectX** on Radeon GPUs.
 - GPU separation can prepare the next audio section while processing the current one.
 - Compatible GPUs can reuse loaded models for another separation.
 - **Export Mixdown** now defaults to **Trim to end of last clip**.
@@ -80,7 +78,7 @@
 ### Fixed
 
 - Imported MP3 clips and their stems no longer extend past the end of the audio.
-- Stem separation reports when DirectML or AMD DirectX stops responding.
+- Stem separation reports when DirectML stops responding.
 - Stem separation switches to the CPU if the GPU connection is lost.
 - Installed Windows ML provider versions stay visible when you reopen **Preferences**.
 - Duplicated clips now keep **Brake** or **Backspin**.

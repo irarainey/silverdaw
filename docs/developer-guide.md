@@ -3081,7 +3081,7 @@ cache. **Clear AMD Cache…** removes that model's compiled files and approval
 markers, including older driver versions and incomplete builds. It leaves
 the model, located files and separated audio alone. Removing a managed model
 also clears its cache unless a separate located copy is active. These are
-leftovers from earlier builds, not a requirement for AMD DirectX.
+leftovers from earlier builds. No current method uses them.
 
 ### Model preloading
 
@@ -3193,14 +3193,12 @@ inference, `runCancellable()` checks every 50 ms and calls `SetTerminate()`
 on cancellation. The current operator can take longer to return. The preload
 wait also checks for cancellation every 50 ms. If a driver blocks, a watchdog
 reports cancellation after a two-second grace period. Model loading and
-each DirectML or AMD DirectX inference attempt have separate 90-second deadlines.
+each DirectML inference attempt have separate 90-second deadlines.
 Other providers have no inference deadline. A timeout requests
 cancellation and reports failure without waiting for the driver. The worker
 retains its sessions until it returns. Late results are discarded, and the
 engine rejects overlapping jobs. If DirectML inference times out, subsequent
-jobs bypass DirectML for the rest of the engine process. An AMD DirectX timeout
-blocks all GPU retries for that process because another provider may select
-the same adapter.
+jobs bypass DirectML for the rest of the engine process.
 
 Closing the app during active processing asks for confirmation. During
 **Adding stems…**, cancellation is disabled. The renderer waits for the
@@ -3274,33 +3272,10 @@ A failed catalogue check doesn't change the preference. If an installed
 provider can't load a model, separation doesn't start on another provider.
 An inference retry changes the provider or its settings, not the model.
 
-For separation timings, see the [HP and ASUS baseline](stem-separation-baseline.md).
-**AMD DirectX** uses the AMD package profile
-`ep.amdgpuexecutionprovider.profile=directx` (`amd-directx` on the bridge).
-It uses the DirectML graph rewrites with ONNX Runtime graph optimisation
-disabled. No separate process checks, compiles or loads `.mxr` files.
-Preferences can clear old files under the managed model's `AMD Cache`
-folder and `userData\stem-gpu-cache`.
-
-The engine requests below-normal process GPU scheduling priority from WDDM
-only during AMD DirectX session creation and inference, restoring normal
-priority afterwards. It leaves non-normal priorities unchanged. This does
-not cap GPU utilisation or guarantee a responsive desktop.
-
-Before synthesis, the first non-silent input of each AMD session also runs
-through the original CPU model. This costs an extra model load and inference.
-`amd-check` logs scale-sensitive agreement in dB for each output. Below
-14 dB (roughly 20% relative RMS error), the engine retries the same chunk
-through the usual Windows ML recovery path. This catches large discrepancies
-even with finite output. It cannot certify the rest of a track.
-
-With diagnostic logging enabled, `backend.log` shows `requestedProfile=directx`
-and the provider version. The assignment report still names
-`AMDGPUExecutionProvider`. Check `main.log` for `[amdgpu-routing]` from
-packages that support `ORT_AMDGPU_TRACE_ROUTING`. The requested profile
-alone does not confirm the internal backend. Compare both vocal and rhythm
-output against CPU audio: AMD's own DirectX implementation does not inherit
-the built-in DirectML provider's fusion and metacommand settings.
+When Windows ranks a Radeon GPU first, Silverdaw recommends built-in
+**DirectML**, even if another adapter has a Windows ML provider installed.
+The retired AMD DirectX profile returned finite but inaccurate vocal output.
+See the [HP and ASUS baseline](stem-separation-baseline.md) for comparisons.
 
 The MSVC GPU build prefers a compatible x64 Windows App Runtime 2 installed
 by Windows or the Store. If it cannot load that framework, Windows 10
@@ -3314,8 +3289,8 @@ beside the executable. Neither path bundles vendor GPU providers.
 With a GPU available and the engine connected, **Preferences ▸ Stems**
 sends `STEM_PROVIDER_QUERY`. `STEM_PROVIDER_STATUS`
 lists compatible certified vendor packages, installed first (NVIDIA
-TensorRT RTX, AMD and Intel OpenVINO). On hybrid systems `preferredProvider`
-identifies the preferred vendor even if Windows ML has no matching download.
+TensorRT RTX and Intel OpenVINO). `preferredProvider` can name `directml`
+or the preferred vendor even if Windows ML has no matching download.
 Preferences puts the adapter matching `preferredAdapterName` first and
 highlights the recommended method independently of the saved choice.
 Each row includes the version when available and a `download` state while
@@ -3383,9 +3358,9 @@ Recovery happens before synthesis or overlap-add, so a failed load or run
 retries only the current chunk with the same input. Completed chunks, vocal
 subtraction, cleanup and published stems are not repeated.
 
-DirectML and AMD DirectX keep one GPU model loaded at a time on dedicated
-and shared-memory GPUs. Both release the session after the last chunk of each
-pass. At Full pace, other Windows ML providers can keep RoFormer sessions
+DirectML keeps one GPU model loaded at a time on dedicated and shared-memory
+GPUs. It releases the session after the last chunk of each pass.
+At Full pace, Windows ML providers can keep RoFormer sessions
 on shared-memory GPUs for up to 30 seconds after a successful job. The
 worker checks the [preload budget](#model-preloading) once a second while
 idle and again before reuse. Unknown memory architecture, low headroom or
@@ -3446,7 +3421,7 @@ They disable idle thread spinning so workers sleep while waiting for work.
 
 ### GPU graph optimisations
 
-DirectML, OpenVINO, AMD DirectX and NVIDIA TensorRT RTX use provider-specific
+DirectML, OpenVINO and NVIDIA TensorRT RTX use provider-specific
 [graph optimisations](../backend/src/stems/GpuRoformerGraph.cpp)
 at session creation, including preload. The engine converts the pinned
 Mel-Band graph from ONNX opset 23 to 21 in memory.
@@ -3466,7 +3441,7 @@ vocal subtraction. It can slightly change the output near silence.
 If one of these vendor providers rejects the rewritten graph, loading fails rather
 than silently switching providers.
 
-Backup models still load from disk unchanged. On DirectML and AMD DirectX
+Backup models still load from disk unchanged. On DirectML,
 the largest temporal attention calculations run in four groups
 of independent bands for vocals or independent heads for rhythm. Each group
 still sees every frame. This reduces temporary storage without shortening
@@ -5241,9 +5216,9 @@ Persisted fields:
 - **Show Developer Tools** — enables DevTools shortcuts independently of file
   logging.
 - **Stem-separation settings** — `stems.useGpu` (GPU acceleration, default off),
-  `stems.gpuProvider` (`directml`, `amd-directx` or the Intel or NVIDIA
-  provider name; older Automatic, WebGPU and compiled AMD choices map to
-  `directml` without changing `useGpu`),
+  `stems.gpuProvider` (`directml` or the Intel or NVIDIA provider name;
+  `auto`, `WebGpuExecutionProvider`, `AMDGPUExecutionProvider` and
+  `amd-directx` map to `directml` without changing `useGpu`),
   `stems.gpuPace` (`full` by default, `moderate` or `gentle`),
   `stems.preloadModels` (load installed models in the picker, default on),
   `stems.quality` (last preset, initially Balanced),

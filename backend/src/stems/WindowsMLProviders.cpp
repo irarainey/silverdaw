@@ -165,7 +165,9 @@ WindowsMLProviderList matchWindowsMLProviders(const std::vector<WindowsMLProvide
     }
     result.preferredAdapterName = adapters.front().description;
     // Recommend the fast adapter even when only the other vendor's package is installed.
-    if (adapters.size() > 1)
+    if (adapters.front().vendor == 0x1002)
+        result.preferredProvider = "directml";
+    else if (adapters.size() > 1)
     {
         for (const auto& spec : gpuProviders)
             if (spec.vendor == adapters.front().vendor) result.preferredProvider = spec.name;

@@ -105,8 +105,6 @@ void addStemWatchdogTests(std::vector<TestCase>& tests)
     tests.push_back(
         {"stem DirectML inference timeout ends a blocked job", [] { testBlockedGpuRun("DirectML", false); }});
     tests.push_back({"stem DirectML cancellation takes precedence", [] { testBlockedGpuRun("DirectML", true); }});
-    tests.push_back({"stem AMD DirectX inference timeout ends a blocked job", [] { testBlockedGpuRun("AMD DirectX", false); }});
-    tests.push_back({"stem AMD DirectX cancellation takes precedence", [] { testBlockedGpuRun("AMD DirectX", true); }});
     tests.push_back({"stem DirectML inference deadline ends with the chunk", testCompletedDirectMLRun});
 }
 } // namespace silverdaw::tests

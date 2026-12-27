@@ -473,7 +473,7 @@ void testVocalGraphConversion()
 #endif
     Ort::Session session(env, model.data(), model.size(), options);
 #ifdef SILVERDAW_WINDOWS_ML
-    for (const auto* provider : {"OpenVINOExecutionProvider", "AMDGPUExecutionProvider"})
+    for (const auto* provider : {"OpenVINOExecutionProvider", "NvTensorRtRtxExecutionProvider"})
     {
         bool rejected = false;
         try

@@ -69,7 +69,6 @@ public:
         StemModelStamp stamp;
         bool matches(const StemModelPass& pass) const;
         bool speculative = false;
-        bool checkAmdOutput = false;
         std::unique_ptr<Ort::Session> session;
         std::vector<Ort::AllocatedStringPtr> names;
         std::vector<const char*> inputs, outputs;

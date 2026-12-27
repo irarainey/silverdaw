@@ -4,7 +4,7 @@ import BusySpinner from '@/components/BusySpinner.vue'
 import { send } from '@/lib/bridgeService'
 import { GPU_PROVIDER_LABELS as labels, stemProviderStatus as status } from '@/lib/stems/stemProviderStatus'
 import { useTransportStore } from '@/stores/transportStore'
-import { AMD_DIRECTX, stemMethodForPackage, type StemMethod, type StemProviderName } from '@shared/bridge-protocol'
+import type { StemMethod, StemProviderName } from '@shared/bridge-protocol'
 import type { StemGpuStatus } from '@shared/types'
 
 const props = defineProps<{ gpu: StemGpuStatus | null; gpuError: boolean; busy: boolean }>()
@@ -24,10 +24,9 @@ const providers = computed(() => {
   if (!props.gpu?.available || !transport.connected || !status.value) return []
   const rows = status.value.providers
   const preferred = status.value.preferredProvider ?? rows[0]?.name
-  return rows.map(row => ({ ...row, choice: stemMethodForPackage(row.name), preferred: row.name === preferred }))
+  return rows.map(row => ({ ...row, preferred: row.name === preferred }))
     .sort((a, b) => Number(b.preferred) - Number(a.preferred))
 })
-const preferDirectML = computed(() => providers.value.some(row => row.preferred && row.choice === AMD_DIRECTX))
 
 function disconnected(): void {
   status.value = { providers: [], error: 'Could not reach the audio engine.' }
@@ -97,12 +96,12 @@ watch([() => transport.connected, () => props.gpu?.available], check, { immediat
             type="radio"
             name="stem-method"
             :disabled="!row.installed"
-            :value="row.choice"
-            :aria-label="labels[row.choice]"
+            :value="row.name"
+            :aria-label="labels[row.name]"
           >
-          <span class="shrink-0 font-medium text-zinc-200">{{ labels[row.choice] }}</span>
+          <span class="shrink-0 font-medium text-zinc-200">{{ labels[row.name] }}</span>
           <span
-            v-if="row.preferred && !preferDirectML"
+            v-if="row.preferred"
             :class="recommendationClass"
           >Recommended</span>
           <span
@@ -118,7 +117,7 @@ watch([() => transport.connected, () => props.gpu?.available], check, { immediat
           <button
             type="button"
             class="dialog-btn-cancel py-1 text-[11px] outline-none focus:border-sky-500"
-            :aria-label="`Cancel Download for ${labels[row.choice]}`"
+            :aria-label="`Cancel Download for ${labels[row.name]}`"
             @click="cancel(row.name)"
           >
             Cancel Download
@@ -132,7 +131,7 @@ watch([() => transport.connected, () => props.gpu?.available], check, { immediat
           >Install failed. Try again.</span>
           <button
             type="button"
-            :aria-label="`Install ${labels[row.choice]}`"
+            :aria-label="`Install ${labels[row.name]}`"
             :disabled="busy"
             class="dialog-btn-primary shrink-0 py-1 text-[11px] outline-none focus:border-sky-400"
             @click="install(row.name)"
@@ -152,7 +151,7 @@ watch([() => transport.connected, () => props.gpu?.available], check, { immediat
         >
         <span class="font-medium text-zinc-200">{{ labels.directml }}</span>
         <span
-          v-if="preferDirectML"
+          v-if="gpu?.available && transport.connected && status?.preferredProvider === 'directml'"
           :class="recommendationClass"
         >Recommended</span>
         <span class="ml-auto text-[11px]">Built in</span>

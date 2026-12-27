@@ -184,8 +184,7 @@ In **Preferences ▸ Stems**, choose a **Stem separation method** and click
 a compatible GPU method that isn't installed, click **Install** to download
 it. The **Separating Stems** dialog shows which method is running.
 
-On AMD graphics, **DirectML** and **AMD DirectX** both work without a
-separate model compilation step.
+On AMD Radeon graphics, choose **DirectML**. It needs no extra GPU download.
 
 ## Documentation
 

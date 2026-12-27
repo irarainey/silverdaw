@@ -277,14 +277,13 @@ afterEach(() => {
 })
 
 describe('stem selection dialog', () => {
-  it('keeps the AMD DirectX profile across AMD discovery, preload and separation', async () => {
-    const gpuProvider = 'amd-directx'
-    const name = 'AMDGPUExecutionProvider'
+  it('keeps the chosen provider across discovery, preload and separation', async () => {
+    const gpuProvider = 'NvTensorRtRtxExecutionProvider'
     api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
     await loadStemQualityPreference()
-    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name, installed: false, download: 'installing' }] })
+    stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: gpuProvider, installed: false, download: 'installing' }] })
     expect(preparationMessage.value).toContain('Installing')
-    await stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name, installed: true }] })
+    await stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: gpuProvider, installed: true }] })
     expect(api.setStemPrefs).not.toHaveBeenCalled()
     expect(configuredGpuProvider.value).toBe(gpuProvider)
     await requestStemSeparationForClip('c1')
@@ -300,7 +299,7 @@ describe('stem selection dialog', () => {
     await loadStemQualityPreference()
     await stemBridgeHandlers.STEM_PROVIDER_STATUS({
       providers: [{ name: PREFS.gpuProvider, installed: true },
-        { name: 'AMDGPUExecutionProvider', installed: false, download: 'installing' }]
+        { name: 'NvTensorRtRtxExecutionProvider', installed: false, download: 'installing' }]
     })
     expect(configuredGpuProvider.value).toBe(PREFS.gpuProvider)
     expect(preparationMessage.value).toBe('')
@@ -308,7 +307,7 @@ describe('stem selection dialog', () => {
   })
 
   it('resets a removed provider before preload and separation, and notifies only once', async () => {
-    const gpuProvider = 'amd-directx'
+    const gpuProvider = 'NvTensorRtRtxExecutionProvider'
     api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider })
     api.setStemPrefs.mockImplementationOnce((patch: Partial<StemPrefsDto>) => {
       api.getStemPrefs.mockResolvedValue({ ...PREFS, gpuProvider, ...patch })
@@ -317,11 +316,11 @@ describe('stem selection dialog', () => {
     expect(sendMock).toHaveBeenCalledWith('STEM_PROVIDER_QUERY')
     await startClipSeparation()
     expect(sendMock).toHaveBeenCalledOnce()
-    await stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: 'AMDGPUExecutionProvider', installed: false }] })
+    await stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: gpuProvider, installed: false }] })
     stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [] })
     expect(api.setStemPrefs).toHaveBeenCalledExactlyOnceWith({ gpuProvider: 'directml' })
     expect(pushInfo).toHaveBeenCalledExactlyOnceWith(
-      'Silverdaw couldn’t find AMD DirectX. Stem separation has switched to DirectML.'
+      'Silverdaw couldn’t find NVIDIA TensorRT RTX. Stem separation has switched to DirectML.'
     )
     expect(pushError).not.toHaveBeenCalled()
     expect(preparationMessage.value).toBe('')
@@ -348,7 +347,7 @@ describe('stem selection dialog', () => {
     let finishSave!: () => void
     api.setStemPrefs.mockReturnValueOnce(new Promise<void>(resolve => { finishSave = resolve }))
     await loadStemQualityPreference()
-    const status = stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: 'AMDGPUExecutionProvider', installed: true }] })
+    const status = stemBridgeHandlers.STEM_PROVIDER_STATUS({ providers: [{ name: 'NvTensorRtRtxExecutionProvider', installed: true }] })
     expect(api.setStemPrefs).toHaveBeenCalledWith({ gpuProvider: 'directml' })
     expect(preparationMessage.value).toContain('Checking')
     expect(pushInfo).not.toHaveBeenCalled()

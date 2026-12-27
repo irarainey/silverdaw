@@ -126,16 +126,14 @@ describe('sanitiseUiPrefs', () => {
 describe('sanitiseStemPrefs', () => {
   const stemBase = buildDefaultPrefs().stems
 
-  it.each([
-    ['auto', 'directml'],
-    ['WebGpuExecutionProvider', 'directml'],
-    ['AMDGPUExecutionProvider', 'directml'],
-    ['amd-directx', 'amd-directx']
-  ])('migrates %s without enabling acceleration for CPU users', (gpuProvider, expected) => {
-    for (const useGpu of [false, true]) {
-      expect(sanitiseStemPrefs({ useGpu, gpuProvider }, stemBase)).toMatchObject({ useGpu, gpuProvider: expected })
+  it.each(['auto', 'WebGpuExecutionProvider', 'AMDGPUExecutionProvider', 'amd-directx'])(
+    'migrates %s without enabling acceleration for CPU users', gpuProvider => {
+      const base = sanitiseStemPrefs({ gpuProvider: 'OpenVINOExecutionProvider' }, stemBase)
+      for (const useGpu of [false, true]) {
+        expect(sanitiseStemPrefs({ useGpu, gpuProvider }, base)).toMatchObject({ useGpu, gpuProvider: 'directml' })
+      }
     }
-  })
+  )
 
   it('defaults older GPU preferences to DirectML and preserves a valid provider on partial updates', () => {
     expect(sanitiseStemPrefs({ useGpu: true }, stemBase).gpuProvider).toBe('directml')

@@ -1,8 +1,8 @@
 # Stem separation baseline
 
 Recorded 27 December 2026 on Windows 11 x64, Silverdaw 2.0.0 and ONNX Runtime
-1.28.3. These are single runs, not averages. They precede the AMD DirectX
-scheduling and output checks.
+1.28.3. These are single runs, not averages. The AMD DirectX results are
+historical: the method was removed after the output comparison below.
 
 ## Machines
 
@@ -59,13 +59,18 @@ using `100 × (GPU / CPU − 1)`. These are not waveform differences.
 
 The discrepancy is already present on the first vocal chunk: CPU 0.400815,
 DirectML 0.401341, AMD DirectX 0.520674. Even if perfectly correlated,
-those AMD and CPU tensors could score at most 10.49 dB on the new 14 dB
-check (`20 log10(0.400815 / (0.520674 − 0.400815))`).
+those AMD and CPU tensors could score at most 10.49 dB against the 14 dB
+threshold used at the time (`20 log10(0.400815 / (0.520674 − 0.400815))`).
 DirectML stayed within 0.6% of CPU
 on every output. The rhythm inputs differ after vocal subtraction, so these
 logs cannot isolate a second model fault. No output WAVs were in the HP
 logs. Compare all four WAVs with CPU and listen to Other before treating
 a future run as a speed improvement. Check for a provider retry as well.
+
+A later isolated HP run with AMD GPU provider 2.2611.67.0 compared the
+same vocal input without fallback. DirectML scored 30.50 dB against CPU
+and AMD DirectX scored 3.61 dB. Repeat inference took 3.234 s and 0.952 s
+respectively. These are single-window timings, not whole-track results.
 
 ## Exceptions and diagnostics
 

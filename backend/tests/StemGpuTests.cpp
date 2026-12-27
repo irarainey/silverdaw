@@ -7,9 +7,6 @@
 #include "GpuRoformerGraph.h"
 #endif
 #ifdef SILVERDAW_WINDOWS_ML
-#include <onnxruntime_session_options_config_keys.h>
-#include "StemAmdValidation.h"
-#include "StemGpuPriority.h"
 #include "StemProviderCommands.h"
 #include "WindowsMLProviders.h"
 #endif
@@ -163,77 +160,23 @@ void testDirectMLMemoryRecovery()
 }
 
 #ifdef SILVERDAW_WINDOWS_ML
-void testAmdDirectXProfile()
-{
-    constexpr auto profileKey = "ep.amdgpuexecutionprovider.profile";
-    Ort::SessionOptions options;
-    StemOnnxProvider provider;
-    provider.configureWindowsMLProfile(options, stems::amdProvider);
-    require(stems::windowsMLPackage(provider.name()) == stems::amdProvider && !stems::windowsMLGpuSpec(provider.name()),
-            "DirectX uses AMD for assignment and discovery without adding a package");
-    require(options.Clone().GetConfigEntry(profileKey) == "directx" && provider.name() == stems::amdDirectX,
-            "session clones must request DirectX without consulting compiled AMD models");
-    provider.memoryHeadroom = [] { return StemGpuHeadroom{16000, 16000, 8000}; };
-    require(!provider.isDirectML() && provider.releaseAfterPass() && !provider.canPreloadRhythm(),
-            "keep Windows ML recovery but load just one DirectX model at a time");
-    for (const auto pack : {stems::RoformerPack::Vocals, stems::RoformerPack::Rhythm})
-        require(provider.roformerRewrite(pack) == stems::RoformerGpu::DirectML,
-                "reuse the DirectML graph and output layout for both passes");
-
-    for (const auto* name : {stems::intelProvider, stems::nvidiaProvider})
-    {
-        Ort::SessionOptions fresh;
-        provider.configureWindowsMLProfile(fresh, name);
-        require(!fresh.HasConfigEntry(profileKey) && !provider.usesDirectMLBackend() && provider.name() == name,
-                "other vendors must not inherit AMD routing");
-    }
-}
-
-void testAmdDirectXPriority()
-{
-    const auto process = GetCurrentProcess();
-    D3DKMT_SCHEDULINGPRIORITYCLASS initial{};
-    if (D3DKMTGetProcessSchedulingPriorityClass(process, &initial) != 0) return;
-    const auto current = [&]
-    {
-        D3DKMT_SCHEDULINGPRIORITYCLASS value{};
-        require(D3DKMTGetProcessSchedulingPriorityClass(process, &value) == 0, "read GPU scheduling priority");
-        return value;
-    };
-    StemOnnxProvider provider;
-    provider.usesGpu = true;
-    provider.windowsML = stems::intelProvider;
-    {
-        const stems::ScopedStemGpuPriority priority(provider);
-        require(current() == initial, "leave other providers' scheduling unchanged");
-    }
-    provider.windowsML = stems::amdDirectX;
-    {
-        const stems::ScopedStemGpuPriority priority(provider);
-        const auto expected = initial == D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL
-            ? D3DKMT_SCHEDULINGPRIORITYCLASS_BELOW_NORMAL : initial;
-        require(current() == expected, "yield GPU time to the desktop without raising an existing low priority");
-    }
-    require(current() == initial, "restore GPU scheduling before any other work");
-}
-
-StemOnnxProvider simulateAmdDirectX(Ort::SessionOptions& options, bool gpu)
+StemOnnxProvider simulateWindowsML(Ort::SessionOptions& options, bool gpu)
 {
     options = Ort::SessionOptions{};
     StemOnnxProvider provider;
     provider.usesGpu = gpu;
     if (gpu)
-        provider.windowsML = stems::amdDirectX;
+        provider.windowsML = stems::nvidiaProvider;
     return provider;
 }
 
 void testVendorDeviceLoss()
 {
-    StemOnnxSessions sessions(simulateAmdDirectX);
+    StemOnnxSessions sessions(simulateWindowsML);
     StemSeparationRequest request;
     request.useGpu = true;
     request.gpuProvider = "directml"; // Inject the simulated provider without probing the Windows ML catalogue.
-    require(sessions.configure(request), "start on simulated AMD DirectX");
+    require(sessions.configure(request), "start on simulated Windows ML");
     const StemModelStateFn lost = [](StemModelState, const juce::String&)
     { throw Ort::Exception("DXGI_ERROR_DEVICE_RESET", ORT_EP_FAIL); };
     try
@@ -245,7 +188,7 @@ void testVendorDeviceLoss()
     {
         require(sessions.gpuProvider().isEmpty(), "drop the lost provider before the next job");
     }
-    for (const auto* choice : {"directml", stems::amdDirectX, stems::intelProvider})
+    for (const auto* choice : {"directml", stems::nvidiaProvider, stems::intelProvider})
     {
         request.gpuProvider = choice;
         require(!sessions.configure(request), "do not reopen the lost GPU under another provider");
@@ -261,96 +204,27 @@ juce::File identityModel()
         juce::Base64::convertFromBase64(
             graph, "CAg6PgoQCgF4EgF5IghJZGVudGl0eRIIaWRlbnRpdHlaDwoBeBIKCggIARIECgIIBGIPCgF5EgoKCAgBEgQKAggEQgQKABAR"),
         "decode identity model");
-    const auto file = makeTempDir("directx-retry").getChildFile("original.onnx");
+    const auto file = makeTempDir("vendor-retry").getChildFile("original.onnx");
     require(file.replaceWithData(graph.getData(), graph.getDataSize()), "write original model");
     return file;
-}
-
-void testAmdOutputValidation()
-{
-    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "directx-validation");
-    const juce::String job = "check";
-    const StemCancelFn cancel;
-    const StemModelStateFn state;
-    const StemModelPass pass{job, "vocals", identityModel(), 1, cancel, state, true};
-    const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-    const int64_t shape[]{4};
-    std::array<float, 4> data{}, output{};
-    auto input = Ort::Value::CreateTensor<float>(memory, data.data(), data.size(), shape, 1);
-    auto result = Ort::Value::CreateTensor<float>(memory, output.data(), output.size(), shape, 1);
-    const auto check = [&] { return stems::validateAmdOutput(env, pass, &input, &result, {"x"}, {"y"}); };
-    require(!check(), "silence cannot establish GPU correctness");
-    data = {1, -2, 3, -4};
-    output = {1.001f, -2, 3, -4};
-    require(check(), "small numerical differences are acceptable");
-    for (const auto gain : {1.30f, -1.0f})
-    {
-        std::transform(data.begin(), data.end(), output.begin(), [gain](float value) { return value * gain; });
-        try
-        {
-            check();
-            require(false, "reject finite but incorrect AMD output before synthesis");
-        }
-        catch (const Ort::Exception& error)
-        {
-            require(error.GetOrtErrorCode() == ORT_EP_FAIL, "use the Windows ML retry path");
-        }
-    }
-}
-
-void testAmdOutputRecovery()
-{
-    // Stand in for both GPU providers with a CPU graph so the retry runs without a GPU.
-    StemOnnxSessions sessions([](Ort::SessionOptions& options, bool gpu)
-    {
-        auto provider = configureStemOnnxProvider(options, false);
-        options.AddConfigEntry(kOrtSessionOptionsRecordEpGraphAssignmentInfo, "1");
-        provider.usesGpu = gpu;
-        if (gpu) provider.windowsML = "CPUExecutionProvider";
-        return provider;
-    });
-    StemSeparationRequest request;
-    request.useGpu = true;
-    request.gpuProvider = "directml";
-    require(sessions.configure(request), "configure the simulated provider");
-
-    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "directx-retry");
-    const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-    const int64_t shape[]{4};
-    std::array<float, 4> data{1, 2, 3, 4}, output{-1, -2, -3, -4};
-    auto input = Ort::Value::CreateTensor<float>(memory, data.data(), data.size(), shape, 1);
-    auto result = Ort::Value::CreateTensor<float>(memory, output.data(), output.size(), shape, 1);
-    int retries = 0;
-    const StemCancelFn cancel;
-    StemModelStateFn state;
-    const StemModelPass pass{request.jobId, "vocals", identityModel(), 1, cancel, state, true};
-    state = [&](StemModelState event, const juce::String&)
-    {
-        if (event == StemModelState::GpuRetry) ++retries;
-        // Inject the actual validation failure only after the first session is loaded.
-        if (event == StemModelState::Ready && retries == 0)
-            stems::validateAmdOutput(env, pass, &input, &result, {"x"}, {"y"});
-    };
-    sessions.run(pass, 1, &input, &result, 1);
-    require(retries == 1 && output == data, "replace rejected finite output before returning to synthesis");
 }
 
 void testVendorChunkRecovery()
 {
     const auto file = identityModel();
-    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "directx-fallback");
+    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "vendor-fallback");
     require(!stems::tryGpuRoformerSession(env, Ort::SessionOptions{}, file, stems::RoformerPack::Rhythm,
                                           stems::RoformerGpu::DirectML, {}, "unrecognised"),
             "unknown revisions must use the original output layout");
-    StemOnnxSessions sessions(simulateAmdDirectX);
+    StemOnnxSessions sessions(simulateWindowsML);
     StemSeparationRequest request;
     request.useGpu = true;
     request.gpuProvider = "directml";
-    require(sessions.configure(request), "simulate AMD DirectX");
+    require(sessions.configure(request), "simulate Windows ML");
     int retries = 0;
     const StemModelStateFn fail = [&](StemModelState state, const juce::String& provider)
     {
-        if (state == StemModelState::Loading && provider == stems::amdDirectX)
+        if (state == StemModelState::Loading && provider == stems::nvidiaProvider)
             throw Ort::Exception("GPU device lost", ORT_EP_FAIL);
         if (state == StemModelState::CpuFallback)
             ++retries;
@@ -362,7 +236,7 @@ void testVendorChunkRecovery()
     auto result = Ort::Value::CreateTensor<float>(memory, output.data(), output.size(), shape, 1);
     sessions.run({"retry", "rhythm", file, 1, {}, fail, true}, 1, &input, &result, 1);
     require(retries == 1 && data == output, "retry on CPU using the original graph's complete output");
-    request.gpuProvider = stems::amdDirectX;
+    request.gpuProvider = stems::nvidiaProvider;
     require(!sessions.configure(request), "manual selection cannot revive a lost device");
 }
 
@@ -409,43 +283,43 @@ void testTensorRtVocalGraph()
 void testParallelProviderDownloads()
 {
     StemProviderDownloads downloads;
-    stems::WindowsMLProvider amd{stems::amdProvider, {}, false, {}};
+    stems::WindowsMLProvider nvidia{stems::nvidiaProvider, {}, false, {}};
     stems::WindowsMLProvider intel{stems::intelProvider, {}, false, {}};
-    downloads.providers.rows = {amd, intel};
-    const auto first = downloads.start(amd.name);
+    downloads.providers.rows = {nvidia, intel};
+    const auto first = downloads.start(nvidia.name);
     const auto second = downloads.start(intel.name);
-    require(first && second && !downloads.start(amd.name) && !downloads.start(stems::nvidiaProvider),
+    require(first && second && !downloads.start(nvidia.name) && !downloads.start("AMDGPUExecutionProvider"),
             "allow concurrent offered providers but reject duplicates and unlisted providers");
-    downloads.cancel(amd.name);
+    downloads.cancel(nvidia.name);
     require(first->load() && !second->load(), "cancel only the named download");
-    downloads.finish(amd.name, std::nullopt);
+    downloads.finish(nvidia.name, std::nullopt);
     require(downloads.failed.isEmpty() && downloads.active.count(intel.name), "cancel is not a failure");
-    require(downloads.start(amd.name) != nullptr, "a cancelled provider can restart while the other runs");
+    require(downloads.start(nvidia.name) != nullptr, "a cancelled provider can restart while the other runs");
     intel.installed = true;
     downloads.finish(intel.name, intel);
-    downloads.finish(amd.name, std::nullopt);
-    require(downloads.failed.contains(amd.name) && !downloads.start(intel.name) &&
+    downloads.finish(nvidia.name, std::nullopt);
+    require(downloads.failed.contains(nvidia.name) && !downloads.start(intel.name) &&
                 downloads.providers.rows.front().name == intel.name && downloads.providers.rows.front().installed,
             "a later failure does not undo the other installation");
-    require(downloads.start(amd.name) && downloads.failed.isEmpty(), "retry clears the row error");
-    amd.installed = true;
-    amd.version = "2.1.0";
-    downloads.finish(amd.name, amd);
-    require(downloads.active.empty() && downloads.providers.rows.front().name == amd.name &&
+    require(downloads.start(nvidia.name) && downloads.failed.isEmpty(), "retry clears the row error");
+    nvidia.installed = true;
+    nvidia.version = "2.1.0";
+    downloads.finish(nvidia.name, nvidia);
+    require(downloads.active.empty() && downloads.providers.rows.front().name == nvidia.name &&
                 downloads.providers.rows.back().installed, "completion order must not change catalogue order");
 
-    amd.version.clear();
-    downloads.refresh({{amd, intel}});
+    nvidia.version.clear();
+    downloads.refresh({{nvidia, intel}});
     require(downloads.providers.rows.front().version == "2.1.0" && downloads.providers.rows.back().version.isEmpty(),
             "reopening preferences keeps the installed version for that provider alone");
-    amd.version = "2.2.0";
-    downloads.refresh({{amd}});
+    nvidia.version = "2.2.0";
+    downloads.refresh({{nvidia}});
     require(downloads.providers.rows.front().version == "2.2.0", "use the newly reported version");
-    amd.installed = false;
-    amd.version.clear();
-    downloads.refresh({{amd}});
-    amd.installed = true;
-    downloads.refresh({{amd}});
+    nvidia.installed = false;
+    nvidia.version.clear();
+    downloads.refresh({{nvidia}});
+    nvidia.installed = true;
+    downloads.refresh({{nvidia}});
     require(downloads.providers.rows.front().version.isEmpty(), "do not carry versions across uninstall");
 }
 
@@ -459,13 +333,17 @@ void testWindowsMLProviderSelection()
     const stems::WindowsMLProvider duplicate{"OpenVINOExecutionProvider", {}, false, {}};
     const auto list = stems::matchWindowsMLProviders({npu, missing, webGpu, duplicate, ready, amd},
                                                     {{0x1002, 1}, {0x8086, 2}, {0x10de, 3}});
-    require(list.rows.size() == 3 && list.rows.front().name == amd.name, "list compatible providers once in priority order");
+    require(list.rows.size() == 2 && list.rows.front().name == ready.name && !list.select(amd.name) &&
+                list.preferredProvider == "directml", "recommend DirectML on Radeon even with another installed GPU");
+    const auto radeon = stems::matchWindowsMLProviders({amd, ready}, {{0x1002, 1}});
+    require(radeon.rows.empty() && radeon.preferredProvider == "directml" && !radeon.discoveryIncomplete,
+            "a Radeon alone needs no Windows ML download");
     const auto offer = list.select(missing.name);
     require(offer && !offer->installed, "offer a download even when another provider is installed");
     const auto chosen = list.select(ready.name);
     require(chosen && chosen->name == ready.name && chosen->installed, "use an installed provider before a download");
     require(!list.select("auto") && !list.select(webGpu.name) &&
-            !stems::WindowsMLProviderList{{amd}}.select(ready.name) && !list.select("directml"),
+            !list.select("amd-directx") && !list.select("directml"),
             "do not substitute another Windows ML provider or trigger a download");
 }
 
@@ -508,10 +386,6 @@ void addStemGpuTests(std::vector<TestCase>& tests)
     tests.push_back(
         {"stem DirectML memory pressure permits only one reduced-memory attempt", testDirectMLMemoryRecovery});
 #ifdef SILVERDAW_WINDOWS_ML
-    tests.push_back({"stem AMD DirectX uses Windows ML without compiled models", testAmdDirectXProfile});
-    tests.push_back({"stem AMD DirectX scopes lower GPU scheduling priority to the worker call", testAmdDirectXPriority});
-    tests.push_back({"stem AMD DirectX rejects finite output errors against CPU", testAmdOutputValidation});
-    tests.push_back({"stem AMD DirectX replaces rejected output on retry", testAmdOutputRecovery});
     tests.push_back({"stem Windows ML device loss blocks GPU retries", testVendorDeviceLoss});
     tests.push_back({"stem Windows ML chunk recovery uses the original CPU model", testVendorChunkRecovery});
     tests.push_back({"stem TensorRT vocal graph preserves FastGelu without a plugin", testTensorRtVocalGraph});

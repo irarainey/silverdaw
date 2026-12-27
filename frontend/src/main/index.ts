@@ -101,8 +101,7 @@ function buildBackendEnv(workspaceId: string): NodeJS.ProcessEnv {
     // what makes a failed/crashed launch diagnosable from the logs alone.
     SILVERDAW_DIAG_DIR: getDiagnosticsDir(),
     // Export only when logging is enabled; empty env disables backend logger init.
-    // AMD's provider reports its internal backend to stdout, not the ORT logger.
-    ...(startupLoggingEnabled ? { SILVERDAW_LOG_DIR: getSessionDir(), ORT_AMDGPU_TRACE_ROUTING: '1' } : {})
+    ...(startupLoggingEnabled ? { SILVERDAW_LOG_DIR: getSessionDir() } : {})
   }
 }
 

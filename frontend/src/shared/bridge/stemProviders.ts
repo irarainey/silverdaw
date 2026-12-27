@@ -1,20 +1,13 @@
 import { z } from 'zod'
 
-export const AMD_DIRECTX = 'amd-directx'
 const stemProviderName = z.enum([
   'OpenVINOExecutionProvider',
-  'AMDGPUExecutionProvider',
   'NvTensorRtRtxExecutionProvider'
 ])
 export type StemProviderName = z.infer<typeof stemProviderName>
-const vendorMethods = stemProviderName.exclude(['AMDGPUExecutionProvider'])
-export const StemGpuProviderSchema = z.enum([...vendorMethods.options, AMD_DIRECTX, 'directml'])
+export const StemGpuProviderSchema = z.enum([...stemProviderName.options, 'directml'])
 export type StemGpuPreference = z.infer<typeof StemGpuProviderSchema>
 export type StemMethod = 'cpu' | StemGpuPreference
-
-export function stemMethodForPackage(name: StemProviderName): StemGpuPreference {
-  return name === 'AMDGPUExecutionProvider' ? AMD_DIRECTX : name
-}
 
 export const StemGpuPaceSchema = z.enum(['gentle', 'moderate', 'full'])
 export type StemGpuPace = z.infer<typeof StemGpuPaceSchema>
@@ -22,7 +15,7 @@ export type StemGpuPace = z.infer<typeof StemGpuPaceSchema>
 export const StemProviderStatusSchema = z.object({
   preferredAdapterName: z.string().trim().min(1).optional(),
   // A hybrid GPU's vendor may not have a catalogue entry on this machine.
-  preferredProvider: stemProviderName.optional(),
+  preferredProvider: StemGpuProviderSchema.optional(),
   providers: z.array(z.object({
     name: stemProviderName,
     installed: z.boolean(),

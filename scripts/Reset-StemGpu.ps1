@@ -59,7 +59,7 @@ if ($CacheOnly) {
         $status = if ($packages[$i].NonRemovable -ne $false) { ' [protected]' } else { '' }
         Write-Host "  $($i + 1). $($packages[$i].PackageFullName)$status"
     }
-    Write-Host 'For Silverdaw, look for AMD GPU (AMD DirectX), Intel OpenVINO or NVIDIA TensorRT RTX.'
+    Write-Host 'For Silverdaw, look for Intel OpenVINO or NVIDIA TensorRT RTX. Radeon uses built-in DirectML.'
     $choice = 1
     if ($packages.Count -gt 1) {
         if ($WhatIfPreference) {

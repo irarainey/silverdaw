@@ -168,7 +168,7 @@ bool hasUnsafeSelectedDriver(const OrtDmlApi& api, Ort::SessionOptions& options,
 #ifdef SILVERDAW_ONNXRUNTIME_DIRECTML
 std::optional<stems::RoformerGpu> StemOnnxProvider::roformerRewrite(stems::RoformerPack pack) const
 {
-    if (usesDirectMLBackend()) return stems::RoformerGpu::DirectML;
+    if (isDirectML()) return stems::RoformerGpu::DirectML;
 #ifdef SILVERDAW_WINDOWS_ML
     if (windowsML == stems::intelProvider) return stems::RoformerGpu::OpenVINO;
     // TensorRT RTX cannot import the vocal export's Microsoft FastGelu nodes.
@@ -180,18 +180,10 @@ std::optional<stems::RoformerGpu> StemOnnxProvider::roformerRewrite(stems::Rofor
 }
 #endif
 
-bool StemOnnxProvider::usesDirectMLBackend() const noexcept
-{
-#ifdef SILVERDAW_WINDOWS_ML
-    if (windowsML == stems::amdDirectX) return usesGpu;
-#endif
-    return isDirectML();
-}
-
 bool StemOnnxProvider::canPreloadRhythm() const
 {
     if (!usesGpu) return true;
-    if (usesDirectMLBackend() || !memoryHeadroom) return false;
+    if (isDirectML() || !memoryHeadroom) return false;
     // Leave room for the active model's workspace and the desktop, not just the weights.
     constexpr auto systemReserveMiB = 8ULL * 1024, gpuReserveMiB = 4ULL * 1024;
     const auto free = memoryHeadroom();
@@ -199,22 +191,10 @@ bool StemOnnxProvider::canPreloadRhythm() const
 }
 
 #ifdef SILVERDAW_WINDOWS_ML
-void StemOnnxProvider::configureWindowsMLProfile(Ort::SessionOptions& options, const juce::String& choice)
-{
-    usesGpu = true;
-    windowsML = choice == stems::amdProvider ? juce::String(stems::amdDirectX) : choice;
-    if (windowsML == stems::amdDirectX)
-    {
-        // Keep ORT from re-fusing the verified graph before AMD partitions it.
-        options.SetGraphOptimizationLevel(ORT_DISABLE_ALL);
-        options.AddConfigEntry("ep.amdgpuexecutionprovider.profile", "directx");
-    }
-}
-
 StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& options, juce::String& registered,
                                        const juce::String& requested)
 {
-    const auto selected = stems::activateInstalledWindowsMLProvider(stems::windowsMLPackage(requested));
+    const auto selected = stems::activateInstalledWindowsMLProvider(requested);
     if (!selected || !selected->installed)
     {
         log::warn("stems", requested + " unavailable.");
@@ -257,7 +237,8 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
         options.AddConfigEntry("session.intra_op.allow_spinning", "0");
         options.AddConfigEntry(kOrtSessionOptionsRecordEpGraphAssignmentInfo, "1");
         StemOnnxProvider provider;
-        provider.configureWindowsMLProfile(options, name);
+        provider.usesGpu = true;
+        provider.windowsML = name;
         std::unordered_map<std::string, std::string> settings;
         if (name == stems::intelProvider)
         {
@@ -268,7 +249,6 @@ StemOnnxProvider configureWindowsMLGpu(Ort::Env& env, Ort::SessionOptions& optio
         options.AppendExecutionProvider_V2(env, {device}, settings);
         inspectWindowsMLMemory(provider, device.Device().VendorId(), device.Device().DeviceId());
         log::info("stems", "Windows ML GPU provider=" + name + " version=" + selected->version +
-                               (name == stems::amdProvider ? " requestedProfile=directx" : "") +
                                " vendorId=" + juce::String(device.Device().VendorId()) +
                                " deviceId=" + juce::String(device.Device().DeviceId()) +
                                " unifiedMemory=" + (provider.unifiedMemory ? "1" : "0"));
