@@ -48,6 +48,8 @@ export interface PreferencesForm {
   setMidiInputEnabled: (identifier: string, enabled: boolean) => void
   midiDevicePreferencesDraft: Ref<Record<string, MidiDevicePreferences>>
   setMidiScrubAudio: (identifier: string, enabled: boolean) => void
+  setMidiScratchTravel: (identifier: string, percent: number) => void
+  setMidiCueOutput: (identifier: string, output: MidiDevicePreferences['cueOutput']) => void
   setMidiCrossfaderDirection: (
     identifier: string,
     direction: MidiCrossfaderDirection
@@ -202,49 +204,57 @@ export function usePreferencesForm(): PreferencesForm {
     }
   }
 
-  function midiDevicePreferencesChanged(): boolean {
+  const changedMidiPreferences = computed(() => {
     const draft = midiDevicePreferencesDraft.value
     const initial = initialMidiDevicePreferences.value
-    const identifiers = new Set([...Object.keys(draft), ...Object.keys(initial)])
-    for (const identifier of identifiers) {
-      const next = effectiveMidiDevicePreferences(draft, identifier)
+    return Object.entries(draft).filter(([identifier, next]) => {
       const previous = effectiveMidiDevicePreferences(initial, identifier)
-      if (
+      return (
         next.scrubAudioEnabled !== previous.scrubAudioEnabled ||
         next.crossfaderDirection !== previous.crossfaderDirection ||
+        next.scratchTravelPercent !== previous.scratchTravelPercent ||
+        next.cueOutput?.typeName !== previous.cueOutput?.typeName ||
+        next.cueOutput?.deviceName !== previous.cueOutput?.deviceName ||
         next.defaultDeck !== previous.defaultDeck
-      ) {
-        return true
-      }
-    }
-    return false
-  }
+      )
+    })
+  })
 
-  function setMidiScrubAudio(identifier: string, enabled: boolean): void {
+  function updateMidiPreferences(identifier: string, patch: Partial<MidiDevicePreferences>): void {
     const current = effectiveMidiDevicePreferences(midiDevicePreferencesDraft.value, identifier)
     midiDevicePreferencesDraft.value = {
       ...midiDevicePreferencesDraft.value,
-      [identifier]: { ...current, scrubAudioEnabled: enabled }
+      [identifier]: { ...current, ...patch }
     }
+  }
+
+  function setMidiScrubAudio(identifier: string, enabled: boolean): void {
+    updateMidiPreferences(identifier, { scrubAudioEnabled: enabled })
+  }
+
+  function setMidiScratchTravel(identifier: string, percent: number): void {
+    updateMidiPreferences(identifier, { scratchTravelPercent: percent })
+  }
+
+  function setMidiCueOutput(identifier: string, cueOutput: MidiDevicePreferences['cueOutput']): void {
+    // The Scratch Editor has one headphone send, even with several controllers enabled.
+    if (cueOutput) {
+      for (const [other, prefs] of Object.entries(midiDevicePreferencesDraft.value)) {
+        if (other !== identifier && prefs.cueOutput) updateMidiPreferences(other, { cueOutput: undefined })
+      }
+    }
+    updateMidiPreferences(identifier, { cueOutput })
   }
 
   function setMidiCrossfaderDirection(
     identifier: string,
     direction: MidiCrossfaderDirection
   ): void {
-    const current = effectiveMidiDevicePreferences(midiDevicePreferencesDraft.value, identifier)
-    midiDevicePreferencesDraft.value = {
-      ...midiDevicePreferencesDraft.value,
-      [identifier]: { ...current, crossfaderDirection: direction }
-    }
+    updateMidiPreferences(identifier, { crossfaderDirection: direction })
   }
 
   function setMidiDefaultDeck(identifier: string, defaultDeck: MidiDefaultDeck): void {
-    const current = effectiveMidiDevicePreferences(midiDevicePreferencesDraft.value, identifier)
-    midiDevicePreferencesDraft.value = {
-      ...midiDevicePreferencesDraft.value,
-      [identifier]: { ...current, defaultDeck }
-    }
+    updateMidiPreferences(identifier, { defaultDeck })
   }
 
   function discardMidiInputChanges(): void {
@@ -368,7 +378,7 @@ export function usePreferencesForm(): PreferencesForm {
       audioOutputDeviceName.value !== initialAudioOutputDeviceName.value ||
       keepAwakeMapChanged() ||
       enabledMidiInputsChanged() ||
-      midiDevicePreferencesChanged() ||
+      changedMidiPreferences.value.length > 0 ||
       brakeDuration.value !== initialBrakeDuration.value ||
       brakeCurve.value !== initialBrakeCurve.value ||
       backspinDuration.value !== initialBackspinDuration.value ||
@@ -652,6 +662,15 @@ export function usePreferencesForm(): PreferencesForm {
         if (next !== (initial[name] ?? false)) audioDevices.setKeepAwakeForDevice(name, next)
       }
     }
+    if (changedMidiPreferences.value.length > 0) {
+      for (const [identifier, next] of changedMidiPreferences.value) {
+        window.silverdaw.setMidiDevicePreferences(identifier, {
+          ...next,
+          ...(next.cueOutput && { cueOutput: { ...next.cueOutput } })
+        })
+      }
+      midiDevices.applyDevicePreferences(midiDevicePreferencesDraft.value)
+    }
     if (enabledMidiInputsChanged()) {
       const draft = enabledMidiInputsDraft.value
       const initial = initialEnabledMidiInputs.value
@@ -662,27 +681,6 @@ export function usePreferencesForm(): PreferencesForm {
         }
       }
       midiDevices.applyEnabledInputs(draft)
-    }
-    if (midiDevicePreferencesChanged()) {
-      const draft = midiDevicePreferencesDraft.value
-      const initial = initialMidiDevicePreferences.value
-      const identifiers = new Set([...Object.keys(draft), ...Object.keys(initial)])
-      for (const identifier of identifiers) {
-        const next = effectiveMidiDevicePreferences(draft, identifier)
-        const previous = effectiveMidiDevicePreferences(initial, identifier)
-        if (
-          next.scrubAudioEnabled !== previous.scrubAudioEnabled ||
-          next.crossfaderDirection !== previous.crossfaderDirection ||
-          next.defaultDeck !== previous.defaultDeck
-        ) {
-          window.silverdaw.setMidiDevicePreferences(identifier, {
-            scrubAudioEnabled: next.scrubAudioEnabled,
-            crossfaderDirection: next.crossfaderDirection,
-            defaultDeck: next.defaultDeck
-          })
-        }
-      }
-      midiDevices.applyDevicePreferences(draft)
     }
     if (
       brakeDuration.value !== initialBrakeDuration.value ||
@@ -759,6 +757,8 @@ export function usePreferencesForm(): PreferencesForm {
     setMidiInputEnabled,
     midiDevicePreferencesDraft,
     setMidiScrubAudio,
+    setMidiScratchTravel,
+    setMidiCueOutput,
     setMidiCrossfaderDirection,
     setMidiDefaultDeck,
     discardMidiInputChanges,

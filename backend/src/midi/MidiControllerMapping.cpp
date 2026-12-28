@@ -84,6 +84,7 @@ const char* midiControllerActionName(MidiControllerAction action) noexcept
         case MidiControllerAction::toneTreble: return "toneTreble";
         case MidiControllerAction::filter: return "filter";
         case MidiControllerAction::masterVolume: return "masterVolume";
+        case MidiControllerAction::headphoneLevel: return "headphoneLevel";
         case MidiControllerAction::crossfader: return "crossfader";
     }
     return "";
@@ -128,13 +129,14 @@ bool MidiDeckActivationState::isEnabled(int deck) const noexcept
 
 bool MidiDeckActivationState::allows(const MidiControllerEvent& event) const noexcept
 {
-    if (event.action == MidiControllerAction::deckToggle) return true;
+    if (event.action == MidiControllerAction::deckToggle
+        || event.action == MidiControllerAction::headphoneLevel) return true;
     if (event.deck == 0) return enabled[0] || enabled[1];
     return isEnabled(event.deck);
 }
 
 MidiControllerMapper::MidiControllerMapper(const juce::String& deviceName)
-    : profile(findMidiControllerProfile(deviceName))
+    : profile(findMidiControllerProfile(deviceName, &model))
 {
 }
 
@@ -167,6 +169,7 @@ std::optional<MidiControllerEvent> MidiControllerMapper::mapMessage(int statusBy
              binding.encoding == MidiInputEncoding::absolute14Relative) &&
             data1 == binding.lsbData1;
         if (!isDataRange && !isAbsoluteLsb) continue;
+        if (binding.model.isNotEmpty() && binding.model != model) continue;
 
         if (binding.encoding == MidiInputEncoding::button)
         {
@@ -342,6 +345,7 @@ bool MidiControllerMapper::hasJogTouchBinding() const noexcept
         return false;
     for (const auto& binding : profile->inputs)
     {
+        if (binding.model.isNotEmpty() && binding.model != model) continue;
         if (binding.action == MidiControllerAction::jogTouch
             || binding.shiftedAction == MidiControllerAction::jogTouch
             || binding.touchedAction == MidiControllerAction::jogTouch)

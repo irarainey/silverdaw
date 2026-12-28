@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import { isAbsolute, join } from 'node:path'
 import { DEFAULT_MIDI_DEVICE_PREFERENCES, DEFAULT_THEME } from '../shared/types'
+import { MidiCueOutputSchema, MidiScratchTravelSchema } from '../shared/bridge/scratch'
 import { StemGpuPaceSchema, StemGpuProviderSchema, type StemGpuPace, type StemGpuPreference } from '../shared/bridge/stemProviders'
 import { clampTrackHeaderWidth, MIN_TRACK_HEADER_WIDTH } from '../shared/trackHeaderWidth'
 import { sanitiseFileColumnWidths } from '../shared/fileBrowserColumns'
@@ -542,7 +543,9 @@ export function sanitiseMidiDevicePreferences(
     const key = identifier.trim()
     if (key.length === 0 || !preferences || typeof preferences !== 'object') continue
     const candidate = preferences as Partial<MidiDevicePreferences>
+    const cueOutput = MidiCueOutputSchema.safeParse(candidate.cueOutput).data
     out[key] = {
+      ...(cueOutput && { cueOutput }),
       scrubAudioEnabled:
         typeof candidate.scrubAudioEnabled === 'boolean'
           ? candidate.scrubAudioEnabled
@@ -551,6 +554,8 @@ export function sanitiseMidiDevicePreferences(
         candidate.crossfaderDirection === 'rightToLeft'
           ? 'rightToLeft'
           : DEFAULT_MIDI_DEVICE_PREFERENCES.crossfaderDirection,
+      scratchTravelPercent: MidiScratchTravelSchema.safeParse(candidate.scratchTravelPercent).data
+        ?? DEFAULT_MIDI_DEVICE_PREFERENCES.scratchTravelPercent,
       defaultDeck:
         candidate.defaultDeck === 'deck1' || candidate.defaultDeck === 'deck2'
           ? candidate.defaultDeck

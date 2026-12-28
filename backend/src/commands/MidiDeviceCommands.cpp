@@ -39,6 +39,7 @@ constexpr int kFeedbackWarmupMs = 2000;
 struct QueuedMidiMessage
 {
     juce::int64 timestampMs = 0;
+    double arrivalMs = 0.0;
     int statusByte = 0;
     int data1 = -1;
     int data2 = -1;
@@ -185,6 +186,7 @@ public:
 
         queue[static_cast<size_t>(start1)] = {
             timestamp,
+            juce::Time::getMillisecondCounterHiRes(),
             size > 0 ? static_cast<unsigned char>(raw[0]) : 0,
             size > 1 ? static_cast<unsigned char>(raw[1]) : -1,
             size > 2 ? static_cast<unsigned char>(raw[2]) : -1};
@@ -204,6 +206,15 @@ public:
         return true;
     }
 
+    void discardAmbiguousGesture()
+    {
+        fifo.finishedRead(fifo.getNumReady());
+        scratchState.clearGesture(0);
+        scratchState.clearGesture(1);
+        controllerMapper = MidiControllerMapper(name);
+        scratchState.cuePressed[0] = scratchState.cuePressed[1] = false;
+    }
+
     void sendDeckSelectionLights() const
     {
         sendControllerMessages(
@@ -218,7 +229,6 @@ public:
     MidiControllerMapper controllerMapper;
     MidiDeckActivationState deckActivation;
     MidiScratchDeviceState scratchState;
-    bool cuePressed[2]{false, false};
     std::atomic<juce::int64> lastActivityMs{0};
     std::atomic<int> droppedMessageCount{0};
     std::array<QueuedMidiMessage, queueCapacity> queue{};
@@ -295,6 +305,8 @@ public:
     {
         flushPendingRelativeControls();
         bridge = &targetBridge;
+        for (const auto& active : activeInputs)
+            scratchRouter.releaseAllOwners(active->identifier);
         activeInputs.clear();
 
         for (const auto& device : juce::MidiInput::getAvailableDevices())
@@ -308,8 +320,7 @@ public:
             }
 
             auto active = std::make_unique<ActiveMidiInput>(device.name, device.identifier);
-            active->scratchState.reverseCrossfader =
-                scratchRouter.lookupReverseCrossfader(device.identifier);
+            active->scratchState.settings = scratchRouter.settingsFor(device.identifier);
             active->scratchState.scratchTicksPerTurn =
                 active->controllerMapper.scratchTicksPerTurn();
             active->scratchState.hasJogTouch =
@@ -339,6 +350,7 @@ public:
             }
         }
 
+        updateCueController();
         if (!activeInputs.empty()) startTimerHz(60);
         else stopTimer();
     }
@@ -353,19 +365,21 @@ public:
         scratchRouter.setEngine(engine);
     }
 
-    void setScratchSettings(const juce::String& identifier, bool reverseCrossfader)
+    void setScratchSettings(const juce::String& identifier, const MidiScratchSettings& settings)
     {
-        scratchRouter.setSetting(identifier, reverseCrossfader);
+        scratchRouter.setSettings(identifier, settings);
         for (const auto& active : activeInputs)
         {
             if (active->identifier == identifier)
             {
-                active->scratchState.reverseCrossfader = reverseCrossfader;
+                active->scratchState.settings = settings;
                 if (scratchRouter.engine() != nullptr)
                 {
                     scratchRouter.engine()->setScratchMidiCrossfaderDirection(
-                        identifier, reverseCrossfader);
+                        identifier, settings.reverseCrossfader);
                 }
+                updateCueController();
+                break;
             }
         }
     }
@@ -375,10 +389,15 @@ public:
         for (const auto& active : activeInputs)
         {
             if (active->identifier != identifier) continue;
+            for (int index = 0; index < 2; ++index)
+            {
+                if (index == 0 ? deck1Enabled : deck2Enabled) continue;
+                active->scratchState.clearGesture(index);
+                scratchRouter.releaseDeckOwner(identifier, static_cast<scratch::DeckSide>(index + 1));
+            }
             active->deckActivation.setEnabled(1, deck1Enabled);
             active->deckActivation.setEnabled(2, deck2Enabled);
-            active->cuePressed[0] = false;
-            active->cuePressed[1] = false;
+            active->scratchState.cuePressed[0] = active->scratchState.cuePressed[1] = false;
             active->sendDeckSelectionLights();
             broadcastDeckSelection(*active);
             return;
@@ -443,6 +462,17 @@ public:
     }
 
 private:
+    void updateCueController()
+    {
+        for (const auto& input : activeInputs)
+        {
+            if (input->scratchState.settings.cueDeviceName.isEmpty()) continue;
+            scratchRouter.selectCueController(input->identifier);
+            return;
+        }
+        scratchRouter.selectCueController({});
+    }
+
     const ActiveMidiInput* findActive(const juce::String& identifier) const
     {
         for (const auto& active : activeInputs)
@@ -450,8 +480,28 @@ private:
         return nullptr;
     }
 
+    void removeDisconnectedInputs()
+    {
+        for (auto it = activeInputs.begin(); it != activeInputs.end();)
+        {
+            if (isMidiInputConnected((*it)->identifier))
+            {
+                ++it;
+                continue;
+            }
+            scratchRouter.releaseAllOwners((*it)->identifier);
+            it = activeInputs.erase(it);
+        }
+        updateCueController();
+        if (activeInputs.empty()) stopTimer();
+        if (bridge != nullptr)
+            bridge->broadcast("MIDI_DEVICES_LIST", buildEnvelope());
+    }
+
     void timerCallback() override
     {
+        if (deviceListChanged.exchange(false, std::memory_order_relaxed))
+            removeDisconnectedInputs();
         bool activityChanged = false;
         for (const auto& active : activeInputs)
         {
@@ -469,6 +519,15 @@ private:
             {
                 silverdaw::log::warn("midi", "dropped " + juce::String(dropped) +
                                                   " queued message(s) from " + active->name);
+                // A lost lift or half a position pair makes the scratch gesture ambiguous.
+                if (auto* engine = scratchRouter.engine(); engine && engine->hasActiveScratchSession())
+                {
+                    active->discardAmbiguousGesture();
+                    scratchRouter.releaseAllOwners(active->identifier);
+                    if (bridge != nullptr)
+                        broadcastScratchSessionState(*engine, *bridge);
+                    continue;
+                }
             }
 
             QueuedMidiMessage raw;
@@ -493,39 +552,13 @@ private:
                                                 " produced an invalid deck-toggle index");
                                 continue;
                             }
-                            const auto deckIndex = static_cast<size_t>(mapped->deck - 1);
-                            const auto pressed = mapped->value > 0.5;
-                            if (!pressed)
-                            {
-                                active->cuePressed[deckIndex] = false;
-                            }
-                            else if (!active->cuePressed[deckIndex])
-                            {
-                                active->cuePressed[deckIndex] = true;
-                                const auto scratchSessionOpen =
-                                    scratchRouter.engine() != nullptr
-                                    && scratchRouter.engine()->hasActiveScratchSession();
-                                if (scratchSessionOpen)
-                                {
-                                    active->deckActivation.selectExclusive(mapped->deck);
-                                    scratchRouter.engine()->setScratchMidiSelectedDeck(
-                                        active->identifier,
-                                        static_cast<scratch::DeckSide>(mapped->deck),
-                                        active->scratchState.reverseCrossfader);
-                                    scratchRouter.releaseDeckOwner(
-                                        active->identifier,
-                                        static_cast<scratch::DeckSide>(2 - deckIndex));
-                                    if (bridge != nullptr)
-                                    {
-                                        broadcastScratchSessionState(
-                                            *scratchRouter.engine(), *bridge);
-                                    }
-                                }
-                                else
-                                {
-                                    active->deckActivation.toggle(mapped->deck);
-                                }
+                            const auto result = scratchRouter.routeDeckButton(
+                                active->identifier, active->scratchState, active->deckActivation,
+                                *mapped, bridge);
+                            if (result != MidiScratchRouter::DeckButtonResult::ignored)
                                 active->sendDeckSelectionLights();
+                            if (result == MidiScratchRouter::DeckButtonResult::selection)
+                            {
                                 broadcastDeckSelection(*active);
                                 silverdaw::log::info(
                                     "midi",
@@ -540,6 +573,8 @@ private:
                         scratchRouter.routeImmediate(
                             active->identifier, active->scratchState, raw.timestampMs,
                             *mapped, bridge);
+                        // Headphone level is local to the cue output, not a renderer control.
+                        if (mapped->action == MidiControllerAction::headphoneLevel) continue;
 
                         const auto relativeIndex = relativeControlIndex(mapped->action);
                         if (mapped->kind == MidiControllerValueKind::relative &&
@@ -550,7 +585,7 @@ private:
                             relativeDeltas[deckIndex][controlIndex] += mapped->value;
                             relativeTimestamps[deckIndex][controlIndex] = raw.timestampMs;
                             scratchRouter.routeRelative(
-                                active->identifier, active->scratchState, raw.timestampMs,
+                                active->identifier, active->scratchState, raw.arrivalMs,
                                 *mapped);
                         }
                         else if (mapped->kind == MidiControllerValueKind::absolute
@@ -600,7 +635,7 @@ private:
             }
             scratchRouter.checkExpiredOwners(
                 active->identifier, active->scratchState,
-                nowMs, bridge);
+                juce::Time::getMillisecondCounterHiRes(), bridge);
             if (!received) continue;
 
             activityChanged = true;
@@ -710,6 +745,9 @@ private:
     std::vector<std::unique_ptr<ActiveMidiInput>> activeInputs;
     juce::int64 lastDeviceListBroadcastMs = 0;
     MidiScratchRouter scratchRouter;
+    std::atomic<bool> deviceListChanged{false};
+    juce::MidiDeviceListConnection deviceListConnection = juce::MidiDeviceListConnection::make(
+        [this] { deviceListChanged.store(true, std::memory_order_relaxed); });
 };
 
 MidiInputMonitor& midiInputMonitor()
@@ -772,18 +810,13 @@ void handleMidiDeckSelectionSet(const juce::var& payload, silverdaw::BridgeServe
 
 void handleMidiScratchSettingsSet(const juce::var& payload)
 {
-    const auto identifier = payload.getProperty("deviceIdentifier", juce::var());
-    const auto direction = payload.getProperty("crossfaderDirection", juce::var());
-    if (!identifier.isString() || identifier.toString().isEmpty()
-        || !direction.isString()
-        || (direction.toString() != "leftToRight"
-            && direction.toString() != "rightToLeft"))
+    const auto settings = MidiScratchSettings::parse(payload);
+    if (!settings)
     {
         silverdaw::log::warn("midi", "MIDI_SCRATCH_SETTINGS_SET has invalid payload");
         return;
     }
-    midiInputMonitor().setScratchSettings(
-        identifier.toString(), direction.toString() == "rightToLeft");
+    midiInputMonitor().setScratchSettings(payload["deviceIdentifier"].toString(), *settings);
 }
 
 void setMidiScratchEngine(AudioEngine& engine)

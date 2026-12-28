@@ -166,6 +166,13 @@ export function buildScratchGainPayload(
   }
 }
 
+export function buildHeadphoneCuePayload(
+  sessionId: string,
+  enabled: boolean
+): ScratchSessionControlPayload {
+  return { protocolVersion: SCRATCH_PROTOCOL_VERSION, sessionId, action: 'headphoneCue', enabled }
+}
+
 export function buildBackingLoopPayload(
   sessionId: string,
   enabled: boolean

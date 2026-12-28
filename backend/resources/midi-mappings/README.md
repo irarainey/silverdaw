@@ -13,18 +13,25 @@ a shorter family name.
 Optional `sources` records the trusted mapping material used to derive a
 profile. It is provenance metadata rather than a runtime field.
 
-Two optional fields affect the device at runtime:
+Optional fields affecting the device at runtime:
 
 - `init`: raw MIDI frames, each an array of byte values. With a mapped output
   port open, these are sent once after the input starts. The DDJ-RB/SR2 profile
   uses both SysEx and a short message. There is no periodic keep-alive.
 - `scratchTicksPerTurn`: jog ticks per physical platter revolution in the
   Scratch Editor. Omit it or set it to `0` to infer 16,384 for an
-  `absolute14Relative` jog binding, otherwise 512.
+  `absolute14Relative` jog binding, otherwise 512. This is hardware
+  calibration. The router reads **Scratch travel** at the start of a
+  gesture and uses that scale for each movement until release.
+- `headphoneOutputs`: model names from `models` with master on outputs 1/2
+  and headphones on 3/4. Omit models without a verified separate pair.
+  Without a matching `headphoneLevel` binding, the controller itself must
+  adjust headphone volume.
 
 An input binding contains:
 
 - `action`: a name from `MidiControllerAction`.
+- `model` (optional): restrict this binding to one entry in `models`.
 - `encoding`: `button`, `relative`, `relativeTwosComplement`, `absolute7`,
   `absolute14`, `absolute14Relative`, or `padRange`.
 - `message`: `note` or `cc`.
@@ -46,16 +53,17 @@ Supported input actions:
 | --- | --- |
 | `playPause` | Toggle project playback, or arm, cancel or stop a take in the Scratch Editor. |
 | `previousMarker`, `nextMarker` | Move to the previous or next timeline marker. While a Scratch Editor session is open, `previousMarker` runs the backing Build action instead. |
-| `deckToggle` | Enable or disable one physical deck; in the Scratch Editor, select that deck exclusively. |
+| `deckToggle` | Enable or disable one physical deck. In the Scratch Editor, select that deck alone. If it is already the only selected deck, toggle headphone cue when available. |
 | `shift`, `syncModifier`, `jogTouch` | Maintain modifier or touch state for other actions. |
-| `jogScratch`, `jogPitchBend`, `jogSearch` | Move the timeline playhead from a jog control; search is the faster variant. |
-| `wheelPitchBend`, `wheelSearch` | Move the playhead from an outer wheel or dedicated search message. |
+| `jogScratch`, `jogPitchBend` | Move the timeline playhead or the Scratch Editor platter. If the profile has `jogTouch`, the editor ignores movement without contact. Otherwise it releases the platter after 120 ms of inactivity. |
+| `jogSearch`, `wheelPitchBend`, `wheelSearch` | Move the timeline playhead only. Search moves faster. These controls never move the Scratch Editor platter. |
 | `browseTracks`, `browsePress` | Select tracks or clips and enter/leave clip-browse mode. |
 | `timelineZoom` | Zoom the timeline, or extend the clip selection while clip-browse mode is active. |
 | `markerJump`, `markerToggle` | Jump to the pad's numbered marker, or toggle a marker at the exact playhead position, respectively. |
 | `trackGain` | Change the selected track's fader. |
 | `toneBass`, `toneMid`, `toneTreble`, `filter` | Change the selected track's Tone/Filter controls. |
 | `masterVolume` | Change the project master volume. |
+| `headphoneLevel` | Change only the Scratch Editor headphone level. Use the volume knob, not the cue mix knob. |
 | `crossfader` | Report the hardware position without changing the arrangement mix. In the Scratch Editor the fader changes scratch gain and its movement can be recorded. |
 
 Supported output purposes:
@@ -65,7 +73,7 @@ Supported output purposes:
 | `channelMeter` | Selected-track level meter. |
 | `playLight` | Project transport state. |
 | `cueLight` | Cue/marker state. |
-| `deckSelectionLight` | Whether each physical deck is active. |
+| `deckSelectionLight` | Whether the deck is enabled, not whether headphone monitoring is on. |
 | `hotCueLights` | Marker count across four or eight pads. |
 
 To add a device, add a validated JSON profile in this directory and rebuild.

@@ -39,6 +39,8 @@ const {
   setMidiInputEnabled,
   midiDevicePreferencesDraft,
   setMidiScrubAudio,
+  setMidiScratchTravel,
+  setMidiCueOutput,
   setMidiCrossfaderDirection,
   setMidiDefaultDeck,
   discardMidiInputChanges,
@@ -283,6 +285,8 @@ function onMidiInputEnabled(identifier: string, enabled: boolean): void {
               :set-input-enabled="onMidiInputEnabled"
               :device-preferences-by-identifier="midiDevicePreferencesDraft"
               :set-scrub-audio="setMidiScrubAudio"
+              :set-scratch-travel="setMidiScratchTravel"
+              :set-cue-output="setMidiCueOutput"
               :set-crossfader-direction="setMidiCrossfaderDirection"
               :set-default-deck="setMidiDefaultDeck"
             />

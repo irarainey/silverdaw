@@ -195,11 +195,7 @@ export const useMidiDeviceStore = defineStore('midiDevice', {
       this.devicePreferencesByIdentifier = Object.fromEntries(
         Object.entries(preferences).map(([identifier, value]) => [
           identifier,
-          {
-            scrubAudioEnabled: value.scrubAudioEnabled,
-            crossfaderDirection: value.crossfaderDirection,
-            defaultDeck: value.defaultDeck
-          }
+          { ...value }
         ])
       )
       this.pushScratchSettings()
@@ -232,8 +228,8 @@ export const useMidiDeviceStore = defineStore('midiDevice', {
         this.devicePreferencesByIdentifier = {}
       }
       this.beginStartupInputDiscovery()
-      this.pushEnabledInputs()
       this.pushScratchSettings()
+      this.pushEnabledInputs()
       this.requestList()
     },
 
@@ -317,13 +313,14 @@ export const useMidiDeviceStore = defineStore('midiDevice', {
       }, delayMs)
     },
 
-    /** Send MIDI_SCRATCH_SETTINGS_SET for each device with crossfader direction
-     *  preferences so the backend scratch router honours the configured direction. */
     pushScratchSettings(): void {
       for (const [identifier, prefs] of Object.entries(this.devicePreferencesByIdentifier)) {
         sendBridge('MIDI_SCRATCH_SETTINGS_SET', {
           deviceIdentifier: identifier,
-          crossfaderDirection: prefs.crossfaderDirection
+          ...(prefs.cueOutput && { cueOutput: { ...prefs.cueOutput } }),
+          crossfaderDirection: prefs.crossfaderDirection,
+          scratchTravelPercent: prefs.scratchTravelPercent ??
+            DEFAULT_MIDI_DEVICE_PREFERENCES.scratchTravelPercent
         })
       }
     },

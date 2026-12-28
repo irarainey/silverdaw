@@ -113,7 +113,12 @@ void PlayheadEmitter::timerCallback()
                     emittedScratchState->crossfader != lastScratchCrossfader;
                 lastScratchStatus = emittedScratchState->status;
                 lastScratchCrossfader = emittedScratchState->crossfader;
+                const bool cueChanged = emittedScratchState->headphoneCueAvailable != lastCueAvailable
+                    || emittedScratchState->headphoneCueEnabled != lastCueEnabled;
+                lastCueAvailable = emittedScratchState->headphoneCueAvailable;
+                lastCueEnabled = emittedScratchState->headphoneCueEnabled;
                 if (statusChanged
+                    || cueChanged
                     || crossfaderChanged
                     || emittedScratchState->status == "playing"
                     || emittedScratchState->status == "recording"

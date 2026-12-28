@@ -22,7 +22,8 @@ std::optional<MidiControllerAction> parseAction(const juce::String& value)
         MidiControllerAction::markerToggle,  MidiControllerAction::trackGain,
         MidiControllerAction::toneBass,      MidiControllerAction::toneMid,
         MidiControllerAction::toneTreble,    MidiControllerAction::filter,
-        MidiControllerAction::masterVolume,  MidiControllerAction::crossfader};
+        MidiControllerAction::masterVolume,  MidiControllerAction::crossfader,
+        MidiControllerAction::headphoneLevel};
     for (const auto action : actions)
         if (value == midiControllerActionName(action)) return action;
     return std::nullopt;
@@ -164,6 +165,8 @@ bool parseInputBinding(const juce::var& value, MidiInputBinding& binding)
 
 bool bindingsOverlap(const MidiInputBinding& left, const MidiInputBinding& right)
 {
+    if (left.model.isNotEmpty() && right.model.isNotEmpty() && left.model != right.model)
+        return false;
     if (left.messageType != right.messageType) return false;
     const auto sharesChannel = std::any_of(
         left.channels.begin(), left.channels.end(),
@@ -292,10 +295,32 @@ bool parseProfile(const juce::File& file, MidiControllerProfile& profile)
             if (name.isEmpty()) return false;
             profile.excludedModels.push_back(name);
         }
+    const auto knownModel = [&profile](const juce::String& name)
+    {
+        return std::find(profile.models.begin(), profile.models.end(), name) != profile.models.end();
+    };
+    if (object->hasProperty("headphoneOutputs"))
+    {
+        const auto* names = object->getProperty("headphoneOutputs").getArray();
+        if (names == nullptr) return false;
+        for (const auto& item : *names)
+        {
+            const auto name = item.toString().trim().toUpperCase();
+            if (!item.isString() || !knownModel(name)) return false;
+            profile.headphoneOutputs.push_back(name);
+        }
+    }
     for (const auto& input : *inputs)
     {
         MidiInputBinding binding{};
         if (!parseInputBinding(input, binding)) return false;
+        if (input.hasProperty("model"))
+        {
+            const auto model = input.getProperty("model", {});
+            if (!model.isString()) return false;
+            binding.model = model.toString().trim().toUpperCase();
+            if (!knownModel(binding.model)) return false;
+        }
         profile.inputs.push_back(std::move(binding));
     }
     for (auto left = profile.inputs.begin(); left != profile.inputs.end(); ++left)
@@ -403,7 +428,8 @@ const std::vector<MidiControllerProfile>& profiles()
 }
 } // namespace
 
-const MidiControllerProfile* findMidiControllerProfile(const juce::String& deviceName)
+const MidiControllerProfile* findMidiControllerProfile(const juce::String& deviceName,
+                                                       juce::String* matchedModel)
 {
     const auto upperName = deviceName.toUpperCase();
     const MidiControllerProfile* bestMatch = nullptr;
@@ -422,9 +448,25 @@ const MidiControllerProfile* findMidiControllerProfile(const juce::String& devic
             {
                 bestMatch = &profile;
                 bestModelLength = model.length();
+                if (matchedModel != nullptr) *matchedModel = model;
             }
     }
     return bestMatch;
+}
+
+HeadphoneRoute headphoneRouteFor(const juce::String& deviceName)
+{
+    juce::String model;
+    const auto* profile = findMidiControllerProfile(deviceName, &model);
+    if (profile == nullptr) return HeadphoneRoute::none;
+    const auto& outputs = profile->headphoneOutputs;
+    if (std::find(outputs.begin(), outputs.end(), model) == outputs.end())
+        return HeadphoneRoute::none;
+    for (const auto& binding : profile->inputs)
+        if (binding.action == MidiControllerAction::headphoneLevel
+            && (binding.model.isEmpty() || binding.model == model))
+            return HeadphoneRoute::midiLevel;
+    return HeadphoneRoute::hardwareLevel;
 }
 
 const MidiOutputBinding* findMidiOutputBinding(const MidiControllerProfile& profile,

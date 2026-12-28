@@ -36,6 +36,7 @@ enum class MidiControllerAction
     toneTreble,
     filter,
     masterVolume,
+    headphoneLevel,
     crossfader
 };
 
@@ -101,6 +102,7 @@ public:
     bool hasJogTouchBinding() const noexcept;
 
 private:
+    juce::String model;
     const MidiControllerProfile* profile = nullptr;
     bool shiftPressed[2]{false, false};
     bool jogTouched[2]{false, false};

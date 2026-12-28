@@ -797,10 +797,8 @@ The MIDI control path uses eight domain envelopes:
 - `MIDI_INPUTS_SET { identifiers }` replaces the set of enabled inputs. The
   backend ignores identifiers whose device names do not match a supported
   profile.
-- `MIDI_DECK_SELECTION_SET` restores the enabled state of physical decks 1 and
-  2 for one input. On startup a device with a saved (cue-set) selection restores
-  it; a device with none instead auto-selects per its **Default deck**
-  preference (see below).
+- `MIDI_DECK_SELECTION_SET` restores which physical decks are enabled for
+  one input. See [MIDI controller preferences](#midi-controller-preferences).
 - `MIDI_DEVICES_LIST` reports every detected input with its identifier,
   connection/enabled state, recognised profile label, and latest activity.
 - `MIDI_MESSAGE` carries a rate-limited raw-message sample for the MIDI Monitor.
@@ -808,8 +806,10 @@ The MIDI control path uses eight domain envelopes:
   controller action.
 - `MIDI_DECK_SELECTION` reports a physical deck-selection change made from the
   controller.
-- `MIDI_SCRATCH_SETTINGS_SET` applies per-device scratch-audio and crossfader
-  preferences.
+- `MIDI_SCRATCH_SETTINGS_SET` identifies the controller by `deviceIdentifier`
+  and applies `crossfaderDirection`, optional
+  `scratchTravelPercent` (slider position, whole percent, 50–100, default 75)
+  and optional `cueOutput` (`typeName`, `deviceName`) per device.
 
 The Scratch Editor's session and pattern messages carry `protocolVersion: 1`;
 `SCRATCH_SOURCE_PEAKS_READY` is unversioned. Full schemas are in
@@ -820,17 +820,20 @@ The Scratch Editor's session and pattern messages carry `protocolVersion: 1`;
 - `SCRATCH_SESSION_CLOSE { sessionId }` tears the session down.
 - `SCRATCH_SESSION_CONTROL { sessionId, action, … }` carries one control action:
   `play` / `pause`, `recordArm` / `recordDisarm` / `recordStart` / `recordStop`,
-  `seek { positionUs }`, `platterMove { deck, deltaTurns }`,
+  `seek { positionUs }`, `platterMove { deck, deltaTurns, clientTimeMs? }`,
   `platterTouch { deck, touched }`, `crossfader { value 0..1 }`, the
   monitor-only `backingGain { value 0..1 }` / `scratchGain { value 0..1 }` trims,
-  and `backingLoop { enabled }` (auto-restart the bed at its end; off by default).
+  `headphoneCue { enabled }` and `backingLoop { enabled }` (both off by default).
+- `SCRATCH_REALISM_SET { level }` sets **Scratch sound** (`off`, `medium`
+  or `high`). This global setting has no session ID or protocol version.
 - `SCRATCH_BACKING_PREPARE { sessionId, trackIds, startAnchor, durationSec }`
-  (anchor `arrangement` | `playhead`; duration `60` | `120` | `0` where `0` means
-  the full arrangement from the anchor to the last clip end) and
-  `SCRATCH_BACKING_CLEAR { sessionId }` manage the backing monitor.
+  prepares the backing from `arrangement` or `playhead`. Set `durationSec`
+  to `60`, `120` or `0` (**Full**). `SCRATCH_BACKING_CLEAR { sessionId }`
+  clears the prepared audio.
 - `SCRATCH_PATTERN_SAVE` / `_DELETE` / `_RENAME` / `_APPLY` (to a clip) /
   `_REMOVE` (from a clip) manage saved patterns, and
-  `SCRATCH_PATTERN_REPLAY_START` / `_STOP` audition a stored pattern.
+  `SCRATCH_PATTERN_REPLAY_START` takes either a saved `patternId` or a draft
+  `pattern`. `SCRATCH_PATTERN_REPLAY_STOP` ends the audition.
 - `SCRATCH_SAVE_AS_SAMPLE { sessionId, itemId, sampleName, sourceItemId?,
   sourceInMs?, sourceDurationMs?, pattern }` bakes the pattern over the
   prepared source into a library sample. `itemId` is a fresh id for a new
@@ -843,13 +846,12 @@ The Scratch Editor's session and pattern messages carry `protocolVersion: 1`;
 
 Backend → renderer:
 
-- `SCRATCH_SESSION_STATE` is the throttled (up to half the 60 Hz
-  playhead-timer rate, ~30 Hz), display-only session snapshot — `status`,
-  `preparationProgress`, `positionUs` / `durationUs`,
-  `platterTurns`, `playbackRate`, `crossfader`, `crossfaderReversed`, deck
-  ownership, `armed`, and the
-  backing/monitor fields (`backingStatus`, `backingDurationUs`, `backingPositionUs`,
-  `backingLoop`, `backingGain`, `scratchMonitorGain`). It never drives audio timing.
+- `SCRATCH_SESSION_STATE` reports preparation, transport, platter, crossfader,
+  recording, backing and replay progress. `selectedDeck` can remain set after
+  `ownerDeck` and `ownerDeviceIdentifier` clear on release.
+  `headphoneCueAvailable` reports whether the output can be used;
+  `headphoneCueEnabled` reports the switch state. Periodic updates run at
+  about 30 Hz during movement or playback. They never drive audio timing.
 - `SCRATCH_PATTERN_RECORDED { sessionId, pattern }` delivers the completed,
   possibly simplified action pattern after a recording stops.
 - `SCRATCH_SOURCE_PEAKS_READY { sessionId, cachePath, peakCount,
@@ -857,8 +859,8 @@ Backend → renderer:
   disk-backed peaks for its prepared source snapshot. The renderer uses it only
   for the matching Scratch Editor session.
 
-Bulk scratch and backing audio never crosses the socket — prepared sources are
-written through the disk/cache boundary exactly like clip audio and peaks.
+Prepared audio stays in the engine. Only control data and references to
+files such as waveform peaks cross the socket.
 
 Recording uses `protocolVersion: 1` for session, take and calibration messages;
 device enumeration and live level reports do not require it. Full domain
@@ -1095,23 +1097,18 @@ Device matching is case-insensitive, uses token boundaries, honours
 - `MIDI_INPUTS_SET` opens only inputs recognised by
   `supportsMidiControllerMapping`; the same allowlist is enforced in the UI and
   backend.
-- JUCE's MIDI callback writes raw short messages into a preallocated
-  512-message `AbstractFifo` per input. A 60 Hz JUCE message-thread timer drains
-  it and decodes profile bindings. Button and absolute messages broadcast
-  semantic `MIDI_CONTROL` messages immediately; jog/relative movement instead
-  accumulates per deck and flushes its `MIDI_CONTROL` UI-feedback broadcast on
-  its own ~30 Hz throttle (33 ms) so heavy scratching cannot flood the bridge —
-  when a scratch session is active, the underlying scratch audio target still
-  follows every message immediately and is unaffected by this visual-echo
-  throttle. JSON parsing and allocation never occur in the MIDI callback.
-  Overflow (the callback outrunning the drain) increments an atomic per-input
-  dropped-message counter that the same timer reads and logs each tick, giving
-  observable back-pressure instead of silent loss or blocking the callback.
+- JUCE's MIDI callback queues short messages in a preallocated 512-slot
+  `AbstractFifo` per input. It never parses JSON, allocates or waits. A 60 Hz
+  message-thread timer decodes the messages and logs any overflow count.
+- The scratch engine receives each eligible movement. For the renderer,
+  the backend groups relative jog changes per deck about every 33 ms and
+  sends only the latest crossfader position per timer tick. Headphone level
+  stays in the engine. Deck selection has its own message.
 - The mapper supports buttons, centred and two's-complement relative values,
   7-bit and 14-bit absolute values, relative/absolute 14-bit platters, and
   contiguous pad ranges. Shift and jog-touch state can select alternate
   actions.
-- Two physical decks are modelled. A profile's headphone-Cue/PFL binding
+- Two physical decks are modelled. Outside the Scratch Editor, headphone Cue/PFL
   toggles whether messages from that deck are accepted; shared controls remain
   active while either deck is active. The state is persisted by the Electron
   preferences layer.
@@ -1121,15 +1118,9 @@ The renderer converts semantic controls into operational actions in
 animation-frame coalesced; normal movement is free, Shift moves faster, and a
 held Sync modifier snaps movement to timeline grid lines. Touching an enabled
 jog platter while playing pauses the backend without clearing renderer play
-intent. Movement while held sends short directional scrub grains through the
-audio output without advancing normal transport playback unless that device's
-saved scrub-audio preference is off. Per-device MIDI preferences are keyed by
-the Windows/JUCE identifier and retain the selected crossfader direction and a
-**Default deck** (`none` / `deck1` / `deck2`, default `none`). The Default deck
-sets which deck is auto-selected when the application starts, but only for a
-device that has no saved cue selection; once running, the headphone-Cue button
-changes the live selection without altering the preference, and that cue change
-persists and takes precedence on the next startup.
+intent. While held, the wheel moves the playhead silently unless **Play audio
+while moving the main timeline** is on for that device. Then the engine
+plays short sections of audio in the direction of travel.
 The final platter release resumes playback, while an explicit pause cancels
 that resume. Browse controls switch between track selection, clip
 selection/range extension, and Shift-modified timeline zoom; clockwise zooms
@@ -1137,56 +1128,52 @@ in and anticlockwise zooms out.
 Absolute channel faders, Tone EQ, and Filter target the currently selected
 track, with a short catch-up transition when hardware and software positions
 differ. Master volume is applied to the project. Crossfader input is retained
-as controller telemetry but does not currently alter the audible mix.
+as controller telemetry outside the Scratch Editor.
 
-While a modal or editor dialog owns input (clip editor, scratch editor, or any
-other blocking dialog) the renderer's translation of `MIDI_CONTROL` into
-ordinary timeline actions is otherwise inert, but the **master volume passes
-through** so the main output level can still be ridden from the deck while
-working in an editor. Every other control stays blocked and pending jog/dial
-actions are suspended for the duration. This gate does not apply to the
-[Scratch Editor](#scratch-editor)'s own eligible controls (platter, crossfader,
-Play): the backend routes their raw MIDI directly into the scratch session
-instead, independently of this renderer-side dispatch.
+The header switch and PFL on the exclusively selected deck share the
+session-only `headphoneCue` control. `MidiScratchRouter::routeDeckButton`
+acts on the press, not the release. Changing decks releases the previous
+platter without changing cue. A saved exclusive selection counts even
+before the first touch. See [headphone setup and supported models](midi-controllers.md#cue-a-scratch-in-headphones).
+
+`AUDIO_DEVICES_LIST` lists `cueDevices` by driver. `ScratchCuePlayer`
+requests four channels only for models in `headphoneOutputs` on ASIO or
+Windows Audio. Shared Windows Audio also needs a four-channel layout so
+Windows won't mix the headphones into the master.
+
+- **Same device:** The graph stays stereo. The device plays the main mix
+  on 1/2 and the live scratch before the crossfader on 3/4.
+- **Separate device:** `AudioEngineCue` opens the controller output for
+  the session. `ScratchCueOutput` passes audio between callbacks through a
+  bounded ring buffer. The headphone callback resamples to its own rate,
+  corrects clock drift and keeps 1/2 silent.
+
+For models with a MIDI volume knob, headphone level starts muted until
+the first `headphoneLevel` report, which can arrive before the editor
+opens. With a separate output, only the controller that selected it can
+send level changes. Other supported models adjust volume in hardware.
+
+Dialogs block ordinary timeline actions and suspend pending jog and dial
+updates. Master volume still works. In the [Scratch Editor](#scratch-editor),
+the renderer also handles the transport Cue button (`previousMarker`) to
+build the backing. The backend handles the platter, crossfader, recording
+button, deck selection and headphone controls directly. The renderer does
+not apply those actions a second time.
 
 If a profile defines output bindings, the backend opens one unambiguous MIDI
 output whose name matches the input. It can then send selected-track meters,
 Play/Cue state, active-deck state, and marker-pad lights. Missing output
 feedback does not prevent controller input.
 
-The instant a controller is enabled the backend sends the profile's
-connect-time **init frames** (see below), blanks every LED (meter, Play,
-Cue, hot-cue pads and the deck-selection lights) with a reset burst, then holds
-a short **warm-up window** (`kFeedbackWarmupMs`, 2 s) during which the 60 Hz
-playhead emitter re-asserts authoritative LED state every tick — bypassing its
-per-value dedupe guard — and the input monitor re-sends the deck-selection
-lights. A single connect-time burst is unreliable on its own: a controller can
-be mid power-on animation or in its idle demo/standby light show, and a
-freshly opened Windows MIDI OUT port may drop the first messages. The sustained
-host-output stream lands the blank (or authoritative) state once the port is
-ready. The dedupe caches are left invalidated (`-1`) after reset rather than
-seeded to `0`, so a dropped burst is still corrected on the emitter's next tick
-even outside the warm-up window.
-Cue and hot-cue pads are deliberately left dark by this reset — they are only
-lit once a project is loaded, when the playhead emitter reasserts them from the
-project's marker state (so a controller connected at the project picker shows no
-stale cue lights).
+After `input->start()`, the backend sends any profile `init` messages once.
+These can wake a controller or request knob and fader positions. Starting
+the input first ensures it receives the replies.
 
-Some controllers (notably Pioneer decks) ignore ordinary Note/CC LED writes
-while in their power-on demo/standby state and only leave it when they receive a
-specific "software connected" handshake — so re-sending LED messages cannot wake
-them. A profile may therefore declare an optional **`init`** array of raw MIDI
-frames sent once, immediately after the input starts, straight to the output
-port. Each frame is a complete MIDI message given as decimal byte values — a
-short message (e.g. `[155, 9, 127]`, the Pioneer DDJ-RB/SB2 "request the knob and
-fader positions" message that also ends demo mode) or a full SysEx frame
-(`[240, …, 247]`). Init frames serve two purposes: waking the controller out of
-demo/standby, and requesting the current positions of its physical controls so
-the mapped inputs adopt the hardware state on connect. The frames are sourced
-verbatim from each controller's Mixxx mapping (`res/controllers/` in
-`mixxxdj/mixxx`), the authoritative reference for deck protocols. They are sent
-after `input->start()` so the controller's position-report replies are captured
-rather than dropped.
+The backend clears the mapped lights and meters, then repeats the current
+state for two seconds (`kFeedbackWarmupMs`). This handles controllers that
+ignore early messages while starting up. The reset also invalidates cached
+values so a missed update can be sent again. Transport Cue and marker pads
+stay dark until a project loads. Deck-selection lights follow enabled decks.
 
 ## Engine resilience and recovery
 
@@ -4102,215 +4089,110 @@ the tree has focus and resize a column when its divider has focus.
 
 ## Scratch Editor
 
-The **Scratch Editor** is a large modal dialog for performing a vinyl-style
-scratch over one audio source, editing the recorded performance, replaying it
-non-destructively, and saving it as a reusable scratch pattern. It is a **studio
-authoring** surface, not a live-performance instrument. The full design contract
-— session ownership, the real-time/platter/crossfader model, the action-pattern
-format, and the backing monitor — lives in
-[ADR 0021](adr/0021-scratch-editor-action-patterns.md); this section covers the
-protocol, module layout, and UI detail that ADR does not.
+The editor records how the platter and crossfader move. The result is an
+editable pattern. Saving from the editor also renders a stereo WAV for the
+Library. For instructions, see [Record and edit a scratch](midi-controllers.md#record-and-edit-a-scratch),
+[Cue a scratch in headphones](midi-controllers.md#cue-a-scratch-in-headphones)
+and [Scratch Editor shortcuts](#scratch-editor-shortcuts).
+[ADR 0021](adr/0021-scratch-editor-action-patterns.md) explains the design.
 
-**Input hierarchy.** Supported MIDI DJ decks are the primary Scratch Editor
-input. The on-screen deck's experimental trackpad and keyboard controls are a
-less expressive fallback for creating a simple pattern, which the notation
-editor can refine into a more complex scratch.
+### Source and controls
 
-**Opening.** A single reused dialog instance is hosted in `App.vue` and driven by
-`useScratchEditorStore`. It opens either from a **timeline clip** (**Open ▸
-Scratch Editor**, enabled only for a resolved clip that has a library
-item) or from a **library item** (the library-tile context menu, any kind —
-including a previously saved scratch-origin item, which prepares its session
-from the self-contained `scratchSourcePath` snapshot written at save time — the
-exact source window the scratch was performed over — rather than the baked WAV
-or a fresh crop of the current source). Imported scratches copy this snapshot
-with their notation. The editor draws and auditions the snapshot rather than
-the rendered scratch sample. It never seeks, starts, or stops the arrangement
-transport; it runs its own audition session and blocks the global keyboard/MIDI
-gate while open.
+`App.vue` hosts one `ScratchEditorDialog`. `useScratchEditorStore` opens
+it for a resolved timeline clip with a Library item, or for a Library item
+directly. The backend prepares the source off the audio thread, including
+the selected window, reverse, warp and static pitch. The editor can then
+read it in either direction without seeking the arrangement. The source
+fades to silence at its ends and never wraps.
 
-**Session model.** The renderer opens and closes a backend session with
-`SCRATCH_SESSION_OPEN` / `SCRATCH_SESSION_CLOSE`; the open payload carries exactly
-one of `clipId` or `libraryItemId`. Preparation renders a linear, seekable
-scratch source from the target's source window, reverse, warp, and static pitch,
-off the audio thread, through the disk/cache boundary (never the text bridge).
-The backend claims a single **virtual/session deck** — pointer and keyboard
-control always target deck 1; a MIDI device claims whichever of its two decks
-(1 or 2) touches or moves first, and only one device or pointer/keyboard source
-can own the session at a time — and emits throttled, display-only
-`SCRATCH_SESSION_STATE` at up to half the 60 Hz playhead-timer rate (~30 Hz),
-skipping a tick unless status, crossfader, or replay position changed or the
-session is playing, recording, replaying, or touched; pointer/keyboard controls
-are sent as `SCRATCH_SESSION_CONTROL` and the renderer never drives audio
-timing. Preparation status and progress surface on the dialog until the source
-is `ready`.
+Only one input can move the platter at a time. The virtual platter uses
+deck 1. A physical deck takes control on touch, or on the first movement
+if it has no touch sensor. Release ends that gesture but leaves the deck
+selected. The [MIDI controller architecture](#midi-controller-architecture)
+describes button routing and headphone output.
 
-**Transport and platter.** The backing panel sits at the top of the dialog and
-hosts the transport (skip-to-start, play/pause, skip-to-end); `Space` toggles
-play/pause and `R` toggles record. **The transport drives the backing channel
-only**: play runs/stops the prepared backing bed and skip seeks it — it never
-spins the scratch clip, which is heard **only when the platter is jogged**. The
-transport is disabled until a backing is prepared, and while recording. The
-on-screen platter uses a 33⅓ RPM timebase (`VinylScratchProcessor::kSecondsPerTurn`
-= 1.8 s per revolution at nominal speed); dragging or wheel-jogging it scrubs
-the source bidirectionally (the wheel gesture direction is inverted so it
-matches the expected scratch direction). Rate response uses two smoothing
-weights selected by touch state: a heavier ~13 ms weight while the platter is
-actively held (`manualRateSmoothingSeconds`) gives light/high-resolution jog
-wheels a modest rotational-inertia feel, and a fast ~4 ms weight
-(`rateSmoothingSeconds`) applies on release/at motor speed; touch-off always
-engages the fast weight immediately, so it never delays how quickly releasing
-the platter is heard. MIDI tick totals also retain the physical endpoint of a
-touch gesture; release aligns the source to it so repeated pullbacks do not
-accumulate displacement loss. Movement beyond the prepared source produces
-de-clicked silence — the source never wraps. Recording captures compact **platter** and
-**crossfader** keyframes (not audio), preserving the currently selected scratch
-source position against a local clock, and still spins the scratch over the backing. A live **timing
-readout** (`m:ss / m:ss`, position / prepared length) sits under the transport
-and is **always shown** (dimmed until a bed is ready) so it never reflows the
-panel; it is driven by the `backingPositionUs` snapshot field on the scratch
-session state.
+`MidiScratchRouter` divides signed jog ticks by the profile's
+`scratchTicksPerTurn`. It reads the travel setting once per gesture:
+50%, 75% and 100% correspond to 0.25, 0.5 and 0.75 virtual turns per
+physical turn. A virtual turn is 1.8 seconds of source audio. Timing and
+idle detection use the monotonic arrival clock, not the MIDI Monitor clock.
 
-**MIDI deck controls while the editor is open.** The physical deck **Play** button
-drives scratch recording, mirroring the on-screen **Record** button: idle → arm,
-armed → cancel, recording → stop. An armed take still starts on the first
-eligible platter touch, and the completed pattern is published to the notation
-panel on stop. **Cue** runs the same **Build** action as the backing panel; it
-builds or rebuilds the selected backing configuration. The backing bed's
-play/pause transport is not MIDI-driven. The platter and crossfader control the
-active session directly, while every other deck action remains blocked by the
-modal editor except master volume. Recording is handled in the backend router
-(`MidiScratchRouter::routeImmediate` → `scratchMidiRecordToggle()`), gated on
-scratch-session existence: with the editor **closed** the engine method returns
-`false` and the event falls through to the frontend's timeline handling; with the
-editor **open** the frontend is interaction-blocked, so the also-broadcast event is
-ignored (no double action).
+`ScratchSessionController` adds each movement to a target position within
+the source. `VinylScratchProcessor` uses the estimated speed to approach
+that position, slowing down before it would overshoot. This keeps a burst
+of reversals from moving the audio past the hand. Release uses the same
+target, including fractional samples. During recording, the motor starts
+pulling immediately and reaches about 95% speed in 19 ms from rest.
 
-**MIDI search / outer-wheel control.** The separately encoded `jogSearch`,
-`wheelPitchBend`, and `wheelSearch` controls seek the ordinary main timeline
-when the Scratch Editor is closed. They are intentionally excluded from the
-Scratch Editor because they do not report contact; Scratch ownership requires a
-platter touch signal where the controller provides one.
+### Backing and listening levels
 
-**Crossfader and keyboard cut.** The virtual crossfader controls only the scratch
-deck's gain via a stored `linear-v1` curve (deck-1 audible at value 0). The
-on-screen fader **bar** is coloured by fader position and a display `reversed`
-flag whose meaning depends on the control source; deck ownership and platter touch
-never change it. When a **MIDI** device owns the session
-(`ownerDeviceIdentifier` set), the bar mirrors that device's crossfader
-**direction** preference (the display-only `crossfaderReversed` flag, `true` =
-`rightToLeft`): `leftToRight` fills blue from the left as the knob moves right
-(blue at the right extreme), and `rightToLeft` mirrors it (blue at the left
-extreme). The session's display direction is retained when platter ownership is
-released, so touching or releasing the platter never recolours an unchanged
-fader. The `L`/`R` label on the blue extreme is accented, and changing
-colouring never moves the knob. When the fader is focused, `←`/`→` step it (0.02,
-or 0.1 with `Shift`) and `Home`/`End` jump to the extremes. A **keyboard
-cut** works globally within the editor: each non-repeating press of the configured
-key **toggles** the fader between open (deck audible) and closed. The resting
-state is **open**, asserted once the session is controllable so the fader and
-audio agree before any key is pressed. The key is **Z**
-(right-handed, default) or **M** (left-handed), chosen in **Preferences ▸ Effects**
-(see below). While recording, the cut is captured like any other fader move.
+`useScratchBacking` selects audible tracks except the source clip's track
+by default. Muted tracks and tracks excluded by solo are unavailable.
+**Build** mixes the selection off the audio thread, starting at the
+arrangement start or playhead. **Length** is 60 seconds, 120 seconds
+(default), or **Full** to the end of the last clip on the selected tracks.
+Changing these settings clears the prepared mix. The panel locks them
+during playback, recording and replay.
 
-**Backing accompaniment monitor.** Optionally, the user picks a set of timeline
-tracks to play underneath the scratch as a fixed-length **backing bed** to
-scratch against (see [ADR 0021](adr/0021-scratch-editor-action-patterns.md)).
-The window is a start **anchor**
-(*arrangement start* or *current playhead*) plus a **duration** of **60 or 120
-seconds**, or **Full** (the whole arrangement from the anchor to the last clip
-end) — default 120; when active it bounds the session's forward time.
-The default track selection is *every track except the clip's owning track* (to
-avoid hearing the source twice), chosen from a **checkbox dropdown** (so it scales
-to many tracks) and editable while the bed is stopped. **Tracks muted on the
-timeline** (explicitly muted, or silenced by a solo elsewhere) are always shown
-**unchecked and disabled** and are filtered out of the bed, so the selection
-mirrors what is actually audible. Because the
-bed is a fixed pre-render, the track selection, anchor, and length (and the
-**Build** button) are **locked while the backing is playing** — changing them
-would only take effect after a fresh build, so they cannot be swapped in live.
-A **Loop** toggle (off by default) controls what happens at the bed's end during
-plain playback: when on, the bed restarts from its head instead of stopping, so
-the accompaniment runs continuously while the performer scratches over it; loop is
-ignored while **recording** (the take is still bounded by the window). The flag is
-authoritative on the backend (`backingLoop`) and honoured in the end-of-window
-reconciliation for the on-screen backing transport. The physical MIDI Play
-button controls recording while the editor is open and never starts the bed.
-The bed is a pre-rendered linear mixdown prepared off the audio thread; the
-**Build** button shows a spinner while working and rebuilding simply replaces
-the existing bed (there is no separate Clear action). Two **monitor-only** gain
-trims (`0..1`) balance what the performer hears — a **Monitor** (backing) gain
-(default 100%) in the backing panel, and a **Scratch** gain (default 85%, so the
-source sits under the backing while auditioning) sited **beside the deck** it
-trims rather than in the backing panel; **neither is baked into the recorded
-pattern, mixdown, or exported sample** (see
-[ADR 0021](adr/0021-scratch-editor-action-patterns.md)). The backing is
-monitor-only and never reaches committed output.
+The backing controls return to the start, play or pause, and toggle looping.
+They do not start the scratch motor. Stop project or preview playback before
+starting the backing. Looping applies only to backing playback.
+With backing, its end stops the take. Without backing, the take stops when
+the released platter plays to the end of the source.
 
-**Notation, cropping, and editing.** The recorded pattern is shown as an editable
-notation view (forward/reverse platter segments, hold spans, and a crossfader
-lane) over the source waveform. Recording preserves the scratch source's current
-position, so a take can begin at any phrase in the prepared source; only the
-backing bed restarts at its head. The notation starts at a real time scale of
-180 pixels per second rather than compressing a long take into the panel. It has
-minute-and-second time markers, retaining fractional seconds at close zoom, zoom
-controls (100%–800%), a horizontal scrollbar when needed, and smoothly follows
-replay with the playhead held near the centre of the viewport.
+| Control | What it changes | Recorded? |
+| --- | --- | --- |
+| Crossfader | Scratch level in the main mix, using the selected deck and fader direction | Yes |
+| **Scratch** (85% initially) | Live scratch level after the crossfader | No |
+| **Monitor** (100% initially) | Backing level | No |
+| **Headphone Cue** and controller headphone level | Live scratch before the crossfader and Scratch slider | No |
 
-Click a notation point to select it, then drag it or use the keyboard controls
-listed below. Double-click a lane to add a point; right-click an editable point
-to remove it. The highlight clears when focus leaves the notation editor.
-Crossfader points can share a time: the first value ends the preceding ramp
-and the last takes effect at the cut. Platter times remain strictly increasing:
-two different platter positions at one instant would jump the source audio.
-Endpoint points remain pinned. Every notation edit changes the
-action data, marks the draft dirty, and participates in the notation-local
-undo/redo history; one point drag is one undo step. Cropping clips the lanes,
-evaluates values at the new boundaries, rebases time to zero, and preserves the
-source offset. Waveform peaks are resolved from the target's **source item** (a
-saved clip resolves to its source library item), windowed by the clip's
-in/duration.
+The on-screen fader follows the physical position. `crossfaderReversed`
+controls the direction of the coloured bar, not deck ownership. Releasing
+the platter leaves the bar unchanged.
 
-**Persistence, replay, and sample output.** Completed patterns are additive,
-backend-authoritative project state (in the `ValueTree`, written through the
-versioned project JSON). A pattern stores a stable id, name, `version` (1),
-duration and crop range on an integer µs timebase, the start source offset,
-platter and crossfader keyframes, the owner deck side, the `linear-v1` curve id,
-and optional source provenance. The persistence panel saves, updates, renames,
-deletes, auditions, and applies patterns to a clip (a clip references a saved
-pattern non-destructively); it also replays the current unsaved draft ("Play
-Scratch") and discards it ("Clear", which resets the notation panel to its empty
-state without touching saved patterns). Dirty state is tracked against a canonical
-baseline. While a draft or pattern is auditioning, the backend publishes a live
-replay position on the session state (`replaying` + `replayPositionNormalized`,
-0→1 across the cropped window) at the ~30 Hz emit rate; the waveform playhead
-tracks the scratch clip's source position (`positionUs`, which scrubs with the
-platter) and a green playhead sweeps the notation lanes so the performer can see
-where replay is. The backing panel's transport and configuration are
-**disabled** for the duration of an audition. Replay is independent of the
-arrangement and backing transport controls, but when a prepared bed exists the
-backend rewinds and plays it from its head in sync with the scratch; without
-one, replay is scratch-only. The backing Play button does not switch to a
-playing look because replay does not change the session's ordinary transport
-status.
-Live audition, timeline playback, mixdown, and rendering a new library sample all
-use the same closed-form trajectory evaluator, so live and offline replay of a
-stored pattern are identical regardless of block size or seek history. An
-in-progress recording is transient (engine loss aborts it); a committed pattern
-is covered by normal save, autosave, undo, and recovery.
+### Capture, editing and replay
 
-**Save to the library.** Saving sends `SCRATCH_SAVE_AS_SAMPLE` (see
-[Bridge protocol](#bridge-protocol)), which bakes the pattern over the prepared
-source into a frozen stereo WAV library item. A first save mints a fresh
-`scratch-<id>` item id; re-saving a scratch-origin item reuses its existing id
-so the library tile, badge, and any placed clips keep referencing the same
-item while the underlying revision file is replaced atomically. The saved item
-carries `scratchOrigin: true` and `scratchPatternId` (driving a dedicated vinyl
-tile icon and "Scratch" badge in the library panel instead of the generic
-sample tile) plus the `sourceItemId` / `sourceInMs` / `sourceDurationMs` fields
-sent in the save payload, so "Open in Scratch Editor" on that tile (see
-**Opening**, above) can show the original source context rather than the baked
-audio.
+Arming clears the previous draft. On the first eligible touch or movement,
+`beginArmedRecordingLocked` keeps the current source position and rewinds
+any prepared backing. `ScratchAudioSource` captures the rendered position
+and touch state at each audio block boundary. The message thread drains
+these samples during recording and on both manual and automatic stop.
+`ScratchActionRecorder` also records fader moves and simplifies the lanes,
+preserving changes of direction and holds.
+
+The notation editor works on the draft, with its own undo history. One drag
+is one undo step. At 100% zoom, long takes use 180 pixels per second and
+scroll horizontally. Zoom goes up to 800%.
+
+Each platter point must come after the previous one. Two crossfader
+points can share a time to make an instant cut: the first ends
+the preceding ramp and the last sets the new level. The editor clears the
+selection when it loses focus.
+
+During replay, `positionUs` follows the source waveform in either direction.
+`replayPositionNormalized` advances through the cropped time range in the
+notation lanes. Replay restarts any prepared backing and stops and rewinds
+it on completion. The backend ignores live platter and fader input during
+replay. Replay and WAV rendering share `ScratchPatternEvaluator` and
+`ScratchAudioSource`; neither reapplies travel, held-platter sound or motor
+pickup to the recorded movements.
+
+### Saving and reopening
+
+The **Save** button in the editor footer runs `useScratchSaveFlow`. It saves
+the pattern and requests a Library sample through `SCRATCH_SAVE_AS_SAMPLE`.
+The editor closes on success and offers a retry on failure. **Save** in the
+unsaved-changes prompt saves the pattern only; it does not render a WAV.
+See the [bridge protocol](#bridge-protocol) for the separate commands.
+
+The project stores the pattern in `SCRATCH_PATTERNS`. The Library item links
+to it by `scratchPatternId` and keeps the prepared source in `scratchSourcePath`.
+Reopening that item loads the notation and uses the source snapshot for
+both the waveform and audio. Saving again points the same item at a new WAV
+without overwriting a file in use. Dragging the sample to the timeline plays
+the WAV, not a second pass through the pattern. The separate clip-pattern
+commands are not part of this save flow.
 
 ## Recording
 
@@ -5001,16 +4883,11 @@ The sidebar has eight tabs:
   8× reverse speed). On save these are pushed to the engine (`BRAKE_SETTINGS_SET`
   / `BACKSPIN_SETTINGS_SET`) and re-applied live to every clip already carrying
   that effect; they are also re-sent on each backend reconnect. This tab also
-  provides **Scratch realism** (Off / Medium / High, default Medium). It applies
-  held-platter high-frequency softening and low-level groove texture to every
-  Scratch Editor input source through `SCRATCH_REALISM_SET`, without changing the
-  recorded platter trajectory. This persisted `scratchRealism.level` preference
-  is also re-sent on each backend reconnect. The tab also
-  hosts the **Scratch crossfader cut** key used inside the Scratch Editor — a
-  toggle that closes or opens the crossfader (open at rest) — choosable as **Z**
-  (right-handed, default) or **M** (left-handed). It is a renderer-only
-  preference (`scratch.crossfaderCutKey`, values `KeyZ` / `KeyM`) that is never
-  sent to the backend; an unrecognised persisted value falls back to `KeyZ`.
+  provides **Scratch sound** (`scratchRealism.level`, default `medium`).
+  The renderer sends it through `SCRATCH_REALISM_SET` on save and reconnect.
+  **Scratch crossfader cut** (`scratch.crossfaderCutKey`) is local to the
+  renderer. It accepts `KeyZ` (default) or `KeyM` and applies only when
+  no physical deck is selected.
 - **Stems** — [model downloads, location and removal](#stem-separation),
   forced backup, per-stem cleanup and optional GPU acceleration.
 - **Developer** — diagnostic logging, log folder, DevTools access, MIDI Monitor
@@ -5069,8 +4946,12 @@ latest activity time.
 
 Ticking a supported device opens it for the current session immediately.
 Selecting **Save** persists enabled identifiers in `preferences.json`;
-**Cancel** restores the pre-dialog selection. Persisted deck 1/2 enablement is
-re-applied after a backend reconnect.
+**Cancel** restores the previous selection. Settings use the Windows/JUCE
+device identifier. A saved deck selection takes precedence over **Default
+deck** at startup. On reconnect the renderer restores deck selection and
+the controller's **Scratch travel**, **Crossfader direction** and **Headphone
+cue output**. Choosing a separate cue device clears that choice on other
+controllers. It does not change the main audio device.
 
 **Preferences ▸ Developer ▸ Open MIDI Monitor…** shows up to 200 reports,
 sampling at most one message per enabled input every 250 ms. It does not
@@ -5596,22 +5477,20 @@ would have no visible effect, so we hide the affordance until it's meaningful.
 
 ### Scratch Editor shortcuts
 
-When the Scratch Editor dialog is open, the global timeline shortcuts are
-suspended and this set applies regardless of focus within the editor. Pointer/wheel
-gestures on the platter and crossfader are described in the
-[Scratch Editor](#scratch-editor) section.
+The editor suspends timeline shortcuts. Some keys depend on which control
+has focus. For mouse and trackpad gestures, see
+[using the on-screen platter](midi-controllers.md#scratch-editor-without-a-controller-experimental).
 
 | Input | Effect |
 |---|---|
-| `B` | Build or rebuild the backing bed from the current track, anchor, and length choices. Does not run while editing a text field. |
-| `Space` | Toggle play / pause of the backing channel (disabled until a backing is prepared, while recording, or during scratch replay). |
-| `R` | Toggle record: arm a take, cancel arming, or stop an active take. Recording starts on the first platter touch after arming. Unavailable during scratch replay. |
-| `P` | Play or stop the current recorded scratch draft. Available when a draft exists. |
-| `C` | Clear the current recorded scratch draft. Saved patterns are unaffected. Unavailable during scratch replay. |
-| Tap the virtual platter | **Experimental trackpad control.** Toggle the virtual platter hold. While held, move one finger around the platter or use a two-finger pan to scratch. Small accidental movements are ignored; larger movements respond more quickly. |
-| `Z` / `M` (configurable) | **Crossfader cut toggle** — press to close the crossfader (scratch deck silent), press again to open. The fader starts open. The key is chosen in **Preferences ▸ Effects ▸ Scratch crossfader cut** (**Z** right-handed default, **M** left-handed). Works even when the fader is not focused. |
+| `B` | Build or rebuild the backing from the selected tracks, start and length. |
+| `Space` | Play or pause the prepared backing. Unavailable during recording or replay. |
+| `R` | Arm, cancel or stop recording. Arming clears the current draft. Unavailable during replay. |
+| `P` | Play or stop the current draft, with backing if prepared. |
+| `C` | Clear the draft without deleting a saved pattern. Unavailable during replay. |
+| `Z` or `M` | Toggle the virtual crossfader when no physical deck is selected. Choose the key in **Preferences ▸ Effects ▸ Scratch crossfader cut**. |
 | `←` / `→` (crossfader focused) | Nudge the crossfader by 0.02 (or 0.1 with `Shift`). |
-| `Home` / `End` (crossfader focused) | Jump the crossfader fully open / fully closed. |
+| `Home` / `End` (crossfader focused) | Move the fader all the way left / right. The audible side depends on the deck and fader direction. |
 | `←` `→` `↑` `↓` (platter focused) | Jog the platter by 0.02 turns (0.1 with `Shift`); `Home` / `End` jog by half a turn. |
 | Click a notation point | Select it and focus the notation controls. |
 | `D` (notation focused) | Deselect the current notation point. |

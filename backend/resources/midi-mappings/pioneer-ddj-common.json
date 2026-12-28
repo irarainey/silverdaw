@@ -1,5 +1,10 @@
 {
   "name": "Pioneer DDJ common",
+  "headphoneOutputs": ["DDJ-SB", "DDJ-SB3"],
+  "sources": [
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-SB3.midi.xml",
+    "https://manual.mixxx.org/2.7/en/hardware/controllers/pioneer_ddj_sb.html"
+  ],
   "models": [
     "DDJ-RR",
     "DDJ-RX",
@@ -39,6 +44,7 @@
     { "action": "filter", "encoding": "absolute14", "message": "cc", "data1": 23, "lsbData1": 55, "channels": [6], "decks": [1] },
     { "action": "filter", "encoding": "absolute14", "message": "cc", "data1": 24, "lsbData1": 56, "channels": [6], "decks": [2] },
     { "action": "crossfader", "encoding": "absolute14", "message": "cc", "data1": 31, "lsbData1": 63, "channels": [6], "decks": [0] },
+    { "action": "headphoneLevel", "model": "DDJ-SB3", "encoding": "absolute14", "message": "cc", "data1": 13, "lsbData1": 45, "channels": [6], "decks": [0] },
     { "action": "markerJump", "encoding": "padRange", "message": "note", "data1": 0, "count": 8, "padOffset": 1, "channels": [7, 8], "decks": [1, 2] },
     { "action": "markerToggle", "encoding": "padRange", "message": "note", "data1": 8, "count": 8, "padOffset": 1, "channels": [7, 8], "decks": [1, 2] },
     { "action": "markerJump", "encoding": "padRange", "message": "note", "data1": 64, "count": 8, "padOffset": 1, "channels": [8], "decks": [2] },

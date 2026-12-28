@@ -1,6 +1,7 @@
 {
   "name": "Hercules DJControl Inpulse 500",
   "models": ["DJCONTROL INPULSE 500"],
+  "headphoneOutputs": ["DJCONTROL INPULSE 500"],
   "sources": [
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Hercules_DJControl_Inpulse_500.midi.xml"
   ],

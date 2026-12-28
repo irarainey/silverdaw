@@ -24,6 +24,7 @@ import type { DetectedTempo, FileAnalyse } from './fileAnalysis'
 import type { TrackExportStartPayload } from './trackExport'
 import type { ExportFormat } from './exportFormat'
 import type {
+  MidiScratchSettingsSetPayload,
   ScratchSessionClosePayload,
   ScratchSessionControlPayload,
   ScratchSessionOpenPayload,
@@ -1277,10 +1278,7 @@ export interface MidiDeckSelectionSetPayload {
   deck2Enabled: boolean
 }
 
-export interface MidiScratchSettingsSetPayload {
-  deviceIdentifier: string
-  crossfaderDirection: 'leftToRight' | 'rightToLeft'
-}
+export type { MidiScratchSettingsSetPayload } from './scratch'
 
 /**
  * Ask the backend to enumerate the connected MIDI input devices and reply with a

@@ -363,6 +363,7 @@ describe('midiDeviceStore', () => {
       'new-controller': {
         scrubAudioEnabled: true,
         crossfaderDirection: 'leftToRight',
+        scratchTravelPercent: 60,
         defaultDeck: 'none'
       }
     })
@@ -456,7 +457,8 @@ describe('midiDeviceStore', () => {
     expect(store.crossfaderPosition).toBe(0.75)
   })
 
-  it('sends MIDI_SCRATCH_SETTINGS_SET on hydrate for devices with direction preferences', async () => {
+  it('restores travel and cue output before opening inputs on reconnect', async () => {
+    const cueOutput = { typeName: 'ASIO', deviceName: 'DDJ-RB ASIO' }
     vi.stubGlobal('window', {
       silverdaw: {
         getEnabledMidiInputs: vi.fn().mockResolvedValue({ 'ddj-rb': true }),
@@ -464,7 +466,13 @@ describe('midiDeviceStore', () => {
         getMidiDevicePreferences: vi.fn().mockResolvedValue({
           'ddj-rb': {
             scrubAudioEnabled: false,
-            crossfaderDirection: 'rightToLeft'
+            crossfaderDirection: 'rightToLeft',
+            scratchTravelPercent: 50,
+            cueOutput
+          },
+          legacy: {
+            scrubAudioEnabled: true,
+            crossfaderDirection: 'leftToRight'
           }
         }),
         setMidiDeckSelection
@@ -473,10 +481,18 @@ describe('midiDeviceStore', () => {
     const store = useMidiDeviceStore()
     await store.applyEnabledInputsOnReady()
 
-    expect(sendBridge).toHaveBeenCalledWith('MIDI_SCRATCH_SETTINGS_SET', {
+    expect(sendBridge).toHaveBeenNthCalledWith(1, 'MIDI_SCRATCH_SETTINGS_SET', {
       deviceIdentifier: 'ddj-rb',
-      crossfaderDirection: 'rightToLeft'
+      crossfaderDirection: 'rightToLeft',
+      scratchTravelPercent: 50,
+      cueOutput
     })
+    expect(sendBridge).toHaveBeenNthCalledWith(2, 'MIDI_SCRATCH_SETTINGS_SET', {
+      deviceIdentifier: 'legacy',
+      crossfaderDirection: 'leftToRight',
+      scratchTravelPercent: 75
+    })
+    expect(sendBridge).toHaveBeenNthCalledWith(3, 'MIDI_INPUTS_SET', { identifiers: ['ddj-rb'] })
   })
 
   it('sends MIDI_SCRATCH_SETTINGS_SET when device preferences are applied', () => {
@@ -485,13 +501,15 @@ describe('midiDeviceStore', () => {
       'ddj-rb': {
         scrubAudioEnabled: true,
         crossfaderDirection: 'rightToLeft',
+        scratchTravelPercent: 60,
         defaultDeck: 'none'
       }
     })
 
     expect(sendBridge).toHaveBeenCalledWith('MIDI_SCRATCH_SETTINGS_SET', {
       deviceIdentifier: 'ddj-rb',
-      crossfaderDirection: 'rightToLeft'
+      crossfaderDirection: 'rightToLeft',
+      scratchTravelPercent: 60
     })
   })
 
@@ -501,13 +519,15 @@ describe('midiDeviceStore', () => {
       controller: {
         scrubAudioEnabled: false,
         crossfaderDirection: 'leftToRight',
+        scratchTravelPercent: 100,
         defaultDeck: 'none'
       }
     })
 
     expect(sendBridge).toHaveBeenCalledWith('MIDI_SCRATCH_SETTINGS_SET', {
       deviceIdentifier: 'controller',
-      crossfaderDirection: 'leftToRight'
+      crossfaderDirection: 'leftToRight',
+      scratchTravelPercent: 100
     })
   })
 })

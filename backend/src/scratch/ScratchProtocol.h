@@ -37,6 +37,7 @@ enum class ControlAction
     crossfader,
     backingGain,
     scratchGain,
+    headphoneCue,
     backingLoop
 };
 
@@ -85,8 +86,7 @@ struct SessionControlPayload
     // Monitor-only trim (0..1) for backingGain / scratchGain actions; never recorded.
     double gain = 1.0;
     bool touched = false;
-    // Whether the backing bed auto-restarts at its end (backingLoop action).
-    bool loop = false;
+    bool enabled = false;
 };
 
 struct PlatterKeyframe

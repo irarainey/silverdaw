@@ -20,6 +20,7 @@ void addBufferingPreparationTests(std::vector<TestCase>& tests);
 void addResamplingTests(std::vector<TestCase>& tests);
 void addBridgeTests(std::vector<TestCase>& tests);
 void addMidiControllerMappingTests(std::vector<TestCase>& tests);
+void addMidiScratchTravelTests(std::vector<TestCase>& tests);
 void addWarpTests(std::vector<TestCase>& tests);
 void addScratchDspTests(std::vector<TestCase>& tests);
 void addBackingMonitorSourceTests(std::vector<TestCase>& tests);

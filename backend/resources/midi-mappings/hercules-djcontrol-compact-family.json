@@ -1,6 +1,7 @@
 {
   "name": "Hercules compact Inpulse family",
   "models": ["DJCONTROL STARLIGHT", "DJCONTROL MIX"],
+  "headphoneOutputs": ["DJCONTROL STARLIGHT"],
   "sources": [
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Hercules%20DJControl%20Starlight.midi.xml",
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Hercules%20DJControl%20MIX.midi.xml"
@@ -18,6 +19,7 @@
     { "action": "toneBass", "encoding": "absolute7", "message": "cc", "data1": 2, "channels": [1, 2], "decks": [1, 2] },
     { "action": "filter", "encoding": "absolute7", "message": "cc", "data1": 1, "channels": [1, 2], "decks": [1, 2] },
     { "action": "crossfader", "encoding": "absolute7", "message": "cc", "data1": 0, "channels": [0], "decks": [0] },
+    { "action": "headphoneLevel", "model": "DJCONTROL MIX", "encoding": "absolute7", "message": "cc", "data1": 4, "channels": [0], "decks": [0] },
     { "action": "markerJump", "encoding": "padRange", "message": "note", "data1": 0, "count": 4, "padOffset": 1, "channels": [6, 7], "decks": [1, 2] },
     { "action": "markerToggle", "encoding": "padRange", "message": "note", "data1": 8, "count": 4, "padOffset": 1, "channels": [6, 7], "decks": [1, 2] }
   ],

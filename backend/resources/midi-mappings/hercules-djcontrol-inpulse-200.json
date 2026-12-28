@@ -1,6 +1,7 @@
 {
   "name": "Hercules DJControl Inpulse 200",
   "models": ["DJCONTROL INPULSE 200"],
+  "headphoneOutputs": ["DJCONTROL INPULSE 200"],
   "excludedModels": ["DJCONTROL INPULSE 200 MK2"],
   "sources": [
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Hercules_DJControl_Inpulse_200.midi.xml"

@@ -38,6 +38,7 @@ constexpr DomainRegistrar kRegistrars[] = {
     {"Resampling", addResamplingTests},
     {"Bridge", addBridgeTests},
     {"MidiControllerMapping", addMidiControllerMappingTests},
+    {"MidiScratchTravel", addMidiScratchTravelTests},
     {"Warp", addWarpTests},
     {"ScratchDsp", addScratchDspTests},
     {"BackingMonitorSource", addBackingMonitorSourceTests},

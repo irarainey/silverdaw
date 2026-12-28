@@ -333,6 +333,10 @@ onMounted(() => {
           :clip-name="derived.clipName.value"
           :deck-label="derived.deckLabel.value"
           :is-dirty="persistence.isDirty.value"
+          :cue-available="backing.cueAvailable.value"
+          :cue-enabled="backing.cueEnabled.value"
+          :can-control="session.canControl.value"
+          @cue-toggle="backing.toggleCue"
         />
 
         <div class="dialog-body flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">

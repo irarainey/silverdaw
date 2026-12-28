@@ -3949,26 +3949,12 @@ aligning clips after analysis separately.
   validated JSON profiles. Unsupported MIDI devices remain visible but cannot
   be enabled. See the
   [supported controller reference](midi-controllers.md).
-- [x] **Scratch authoring with on-screen decks** (issue #37) — *shipped.* A
-  studio feature for **creating
-  scratches of an audio clip to use in a mix**, not for live performance. The
-  **Scratch Editor** (a single reused modal, opened from a timeline clip or a
-  library item) prepares a linear scratch source and drives an on-screen platter
-  (33⅓ RPM / 1.8 s revolution) plus a `linear-v1` crossfader with a momentary
-  keyboard cut (Z/M). It **records the platter and crossfader movements** as a
-  compact, editable action pattern (or lets the user draw/edit them by hand),
-  replays them non-destructively over the clip, and saves the result as a
-  reusable **scratch pattern** that can be applied to a clip or rendered to a new
-  library sample. Patterns record from the selected scratch-source position,
-  have time-scaled editable notation with local undo/redo, and replay with
-  smooth follow scrolling. An optional **backing accompaniment monitor** (a
-  60/120 s or full-arrangement bed of selected tracks, with monitor-only gain
-  trims) lets the performer scratch in musical context while recording; **Build**
-  prepares it, including from deck Cue while the editor is open. The held-platter
-  realism preference has Off, Medium, and High levels. Everything is authored,
-  re-editable, and non-destructive. Design contract and decisions:
-  [ADR 0021](adr/0021-scratch-editor-action-patterns.md); feature detail in the
-  [developer guide](developer-guide.md#scratch-editor).
+- [x] **Scratch Editor** (issue #37) — *shipped.* Record platter moves and
+  crossfader cuts with a MIDI deck or the experimental on-screen controls.
+  Edit the take, hear it with optional backing tracks and save it as a
+  reusable Library sample. See [Record and edit a scratch](midi-controllers.md#record-and-edit-a-scratch),
+  the [developer guide](developer-guide.md#scratch-editor) and
+  [ADR 0021](adr/0021-scratch-editor-action-patterns.md).
 
 ### 11.8 Distribution and websites
 

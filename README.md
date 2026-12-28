@@ -15,9 +15,6 @@ audio over the mix or use a supported MIDI deck to record and edit scratches.
 Edits leave the original recordings unchanged. Silverdaw is designed for
 studio work, not live performance.
 
-This page describes **2.0.0, currently in development**. For changes in
-the latest release, see the [1.14.0 changelog](CHANGELOG.md#1140).
-
 ## Installation
 
 Silverdaw runs on Windows 10 (1809 or later) and Windows 11, x64 only.
@@ -81,13 +78,14 @@ See the **[installation guide](INSTALL.md)** for setup and update instructions.
 - **Shape a clip.** Draw fades, swells, dips and hard cuts on the waveform.
   Preview and apply one effect at a time: **Reverse**, a vinyl-style **Brake**
   or a **Backspin**. All three work on warped clips.
-- **[Record scratches](docs/developer-guide.md#scratch-editor).** Capture and
-  edit platter and crossfader moves, adjust vinyl texture, then apply the
-  scratch to a clip or save a sample. An experimental on-screen deck also
-  supports trackpad and keyboard input.
+- **[Record scratches](docs/midi-controllers.md#record-and-edit-a-scratch).**
+  Use a MIDI deck or the experimental on-screen platter. Edit your moves and
+  crossfader cuts, then save the scratch as a reusable Library sample.
 - **[Control Silverdaw from a MIDI deck](docs/midi-controllers.md).** Supported
   decks handle playback, navigation, clip browsing, mixing and scratching,
-  with lights and meters where available.
+  with lights and meters where available. You can
+  [cue scratches in headphones](docs/midi-controllers.md#cue-a-scratch-in-headphones)
+  on a supported controller while the main mix plays through another device.
 
 ### Mix and automate
 
@@ -149,37 +147,43 @@ On a new installation, Silverdaw shows **874 MB** for both default models.
 Together they can separate all four stems in one job.
 
 - **Vocals** require the vocal model (Mel-Band RoFormer, 712 MB).
-- **Drums** and **Bass** share the rhythm model (BS-RoFormer, 162 MB).
+- **Drums** and **Bass** use the same rhythm model (BS-RoFormer, 162 MB).
+  One download lets you separate either part or both together.
   If the vocal model is installed, Silverdaw removes vocals first, even
   when you don't select **Vocals**. You don't need to download it just
   to separate drums or bass.
-- **Other** needs the backup model (htdemucs-ft, 1.18 GB) unless you
-  select all four stems. With all four selected, Silverdaw creates
-  **Other** by subtracting vocals, drums and bass from the mix.
+- **Other** contains the remaining instruments and sounds. If you select
+  all four stems, Silverdaw creates **Other** by subtracting vocals, drums
+  and bass from the mix. This avoids an extra download.
 
 Silverdaw starts loading installed models as you select stems. You can
 click **Start** straight away. Depending on your GPU, available memory and
 GPU pace, the rhythm model may load after vocal separation finishes.
 
-### Managing downloads
+### Managing model downloads
 
 In **Preferences ▸ Stems**, choose **Download Models** to get
 both default models (vocal and rhythm). If one is already installed,
 choose **Download Remaining Model**. Use **Locate…** to select a folder
 containing a copy you already have.
 
-To use the backup instead of both default models, turn on **Always use
-the backup model**. **Separate Stems** will offer to download it if needed.
-
-The original 257 MB drums and bass model still works. To switch, choose
-**Download Smaller Model** in **Preferences ▸ Stems**, or select **Drums**
-or **Bass** in **Separate Stems** and tick **Download and use the smaller
-model** before clicking **Start**. Silverdaw checks the new file before
-replacing its own download. You don't need to remove the old model first.
+> **Upgrading Silverdaw?** If you have the older 257 MB rhythm model, it
+> still works. To save 95 MB, choose **Download Smaller Model** in
+> **Preferences ▸ Stems** or tick **Download and use the smaller model**
+> when separating drums or bass. No need to remove the old model first.
 
 Use **Remove…** or **Remove Download…** to delete a complete or partial
 download. Silverdaw keeps separate copies selected with **Locate…** and
 any stems you've already created.
+
+If you select **Other** without all four stems, Silverdaw uses the
+**backup model** (htdemucs-ft, 1.18 GB) to isolate that part directly.
+**Separate Stems** offers to download it if needed.
+
+If you already have the backup model and want to avoid downloading the
+default models, go to **Preferences ▸ Stems** and turn on **Always use
+the backup model**. This uses the backup for every stem, but the
+separation quality is lower.
 
 ### Using your GPU
 
@@ -202,7 +206,7 @@ give other apps more time between GPU tasks. Separation takes longer
 without changing sound quality.
 
 The badge in **Separating Stems** shows the method in use. It turns
-amber if Silverdaw switches to another GPU method or the CPU.
+amber if Silverdaw switches to another GPU method or the CPU as fallback during separation.
 
 ## Documentation
 

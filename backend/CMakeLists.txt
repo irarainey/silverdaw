@@ -517,6 +517,9 @@ add_library(silverdaw_backend_core STATIC
     src/engine/AudioEngineAudibility.cpp
     src/engine/AudioEngineDevice.cpp
     src/engine/DeviceCallbackGuard.cpp
+    src/engine/ScratchCuePlayer.cpp
+    src/engine/ScratchCueOutput.cpp
+    src/engine/AudioEngineCue.cpp
     src/engine/AudioEngineTransport.cpp
     src/engine/MasterClockSource.cpp
     src/engine/AudioEngineMix.cpp
@@ -598,6 +601,7 @@ add_library(silverdaw_backend_core STATIC
     src/stems/StemSeparatorFactory.cpp)
 
 target_compile_definitions(silverdaw_backend_core PUBLIC
+    JUCE_ASIO=1
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_USE_WINDOWS_MEDIA_FORMAT=1
@@ -898,6 +902,7 @@ if(SILVERDAW_BUILD_TESTS)
         tests/ResamplingTests.cpp
         tests/BridgeTests.cpp
         tests/MidiControllerMappingTests.cpp
+        tests/MidiScratchTravelTests.cpp
         tests/WarpTests.cpp
         tests/ScratchDspTests.cpp
         tests/BackingMonitorSourceTests.cpp

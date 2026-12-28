@@ -1,4 +1,5 @@
 #include "AudioEngine.h"
+#include "ScratchCueOutput.h"
 
 namespace silverdaw
 {

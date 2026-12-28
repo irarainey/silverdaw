@@ -12,6 +12,7 @@ import type {
   FileBrowserFolderIndex as SharedFileBrowserFolderIndex,
   FileBrowserIndexProgress as SharedFileBrowserIndexProgress,
   LatencyCalibrationDto as SharedLatencyCalibrationDto,
+  MidiDevicePreferences,
   OpenedAudioFile as SharedOpenedAudioFile,
   UiPreferences as SharedUiPreferences,
   EnsureStemModelResult as SharedEnsureStemModelResult,
@@ -163,24 +164,8 @@ declare global {
         identifier: string,
         selection: { deck1Enabled: boolean; deck2Enabled: boolean }
       ): void
-      getMidiDevicePreferences(): Promise<
-        Record<
-          string,
-          {
-            scrubAudioEnabled: boolean
-            crossfaderDirection: 'leftToRight' | 'rightToLeft'
-            defaultDeck: 'none' | 'deck1' | 'deck2'
-          }
-        >
-      >
-      setMidiDevicePreferences(
-        identifier: string,
-        preferences: {
-          scrubAudioEnabled: boolean
-          crossfaderDirection: 'leftToRight' | 'rightToLeft'
-          defaultDeck: 'none' | 'deck1' | 'deck2'
-        }
-      ): void
+      getMidiDevicePreferences(): Promise<Record<string, MidiDevicePreferences>>
+      setMidiDevicePreferences(identifier: string, preferences: MidiDevicePreferences): void
       // ── Autosave folder + manifest IPCs ───────────────────────────────
       resolveAutosaveDir(projectId: string): Promise<{ dir: string; filePath: string } | null>
       writeAutosaveManifest(manifest: {
