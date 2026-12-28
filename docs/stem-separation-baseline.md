@@ -2,7 +2,8 @@
 
 The latest comparison covers nine Silverdaw 2.0.0 runs on 28 December 2026
 with Windows 11 x64 and ONNX Runtime 1.28.3. Each machine finished fastest
-with its vendor's Windows ML provider. These are single runs, not averages.
+with its vendor's Windows ML provider. The table shows one recorded run per
+method on each PC, not an average of all tests.
 See [Using your GPU](../README.md#using-your-gpu) for setup instructions.
 
 ## Machines
