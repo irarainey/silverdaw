@@ -79,6 +79,39 @@ struct ScratchDeck
     }
 };
 
+void testInitialScratchFader()
+{
+    ScratchDeck deck{"DDJ-RB"};
+    deck.state.settings.reverseCrossfader = true;
+    deck.mapper.mapMessage(0xb6, 31, 32);
+    deck.mapper.mapMessage(0xb6, 63, 0);
+    const auto id = deck.engine.beginScratchSession("snapshot");
+    deck.router.primeCrossfader("deck", deck.state, deck.mapper);
+    auto audio = std::make_shared<juce::AudioBuffer<float>>(2, 48000);
+    audio->clear();
+    require(deck.engine.completeScratchSession(id, audio, 48000), "prepare with cached fader");
+    const auto snapshot = deck.engine.getScratchSessionSnapshot();
+    constexpr auto position = 4096 / 16383.0;
+    require(snapshot && !snapshot->ownerDeck && !snapshot->selectedDeck && snapshot->crossfaderReversed,
+            "priming cannot claim a deck");
+    requireNear(snapshot->crossfader, position, 1e-9, "show physical position on open");
+    require(deck.engine.scratchMidiRecordToggle(), "arm without touching fader");
+    deck.touch(true);
+    deck.render(512);
+    require(deck.engine.scratchMidiRecordToggle(), "stop take");
+    const auto pattern = deck.engine.takeScratchRecordingPattern();
+    require(pattern && !pattern->crossfader.empty(), "take has an initial keyframe");
+    requireNear(pattern->crossfader.front().value, 1 - position, 1e-9, "first cut uses directed position");
+    deck.lift();
+    deck.input(0xb6, 31, 127);
+    deck.input(0xb6, 63, 127);
+    deck.engine.beginScratchSession("reopen");
+    deck.router.primeCrossfader("deck", deck.state, deck.mapper);
+    requireNear(deck.engine.getScratchSessionSnapshot()->crossfader, 1, 1e-9, "reopen uses latest value");
+    deck.router.releaseAllOwners("deck");
+    requireNear(deck.engine.getScratchSessionSnapshot()->crossfader, 0, 1e-9, "disconnect clears seed");
+}
+
 void testScratchSettings()
 {
     auto payload = parseJson(R"({"deviceIdentifier":"deck","crossfaderDirection":"rightToLeft"})");
@@ -560,6 +593,7 @@ void addMidiScratchTravelTests(std::vector<TestCase>& tests)
     tests.push_back({"MIDI scratch high resolution drift and idle", testScratchTravelDrift});
     tests.push_back({"MIDI scratch long take and automatic stop", testScratchTakeCapture});
     tests.push_back({"MIDI scratch isolated headphone cue and volume", testScratchHeadphoneCue});
+    tests.push_back({"MIDI scratch starts with the cached crossfader", testInitialScratchFader});
     tests.push_back({"MIDI scratch selected deck button toggles headphone cue", testScratchDeckButtonCue});
     tests.push_back({"MIDI scratch separate headphone output and resampling", testSeparateScratchCue});
     tests.push_back({"MIDI scratch cue clock conversion preserves pitch", testCueClockConversion});

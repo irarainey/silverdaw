@@ -1,6 +1,7 @@
 {
   "name": "Pioneer modern standalone",
   "models": ["OMNIS-DUO", "XDJ-RR", "XDJ-RX2", "XDJ-RX3", "XDJ-XZ"],
+  "mixerModeModels": ["OMNIS-DUO", "XDJ-RR", "XDJ-RX2", "XDJ-RX3"],
   "inputs": [
     { "action": "playPause", "encoding": "button", "message": "note", "data1": 0, "channels": [0, 1], "decks": [1, 2] },
     { "action": "previousMarker", "encoding": "button", "message": "note", "data1": 1, "channels": [0, 1], "decks": [1, 2] },

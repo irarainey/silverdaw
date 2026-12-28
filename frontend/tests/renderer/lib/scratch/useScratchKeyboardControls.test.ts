@@ -97,13 +97,24 @@ describe('createScratchKeyboardCutController', () => {
   it('settles the fader to its open resting default on activation', () => {
     const { controller, sendControl } = setup('KeyZ')
 
-    controller.applyRestingOpen()
+    controller.applyRestingOpen(false)
     expect(sendControl).toHaveBeenCalledTimes(1)
     expect(sendControl).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({ action: 'crossfader', value: 0 })
     )
 
+  })
+
+  it('preserves a hardware position before deck selection but still allows unlocked cuts', () => {
+    const { controller, sendControl, state } = setup()
+    controller.applyRestingOpen(true)
+    expect(sendControl).not.toHaveBeenCalled()
+    controller.handleKeyDown({ code: 'KeyZ', repeat: false })
+    expect(sendControl).toHaveBeenCalledWith(expect.objectContaining({ value: 1 }))
+    state.canControl = false
+    controller.handleKeyDown({ code: 'KeyZ', repeat: false })
+    expect(sendControl).toHaveBeenCalledTimes(1)
   })
 
   it('reports a cut value for an immediate visual update after sending it', () => {

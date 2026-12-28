@@ -21,6 +21,9 @@
     { "action": "jogSearch", "encoding": "relative", "message": "cc", "data1": 31, "center": 64, "channels": [0, 1], "decks": [1, 2] },
     { "action": "wheelPitchBend", "encoding": "relative", "message": "cc", "data1": 33, "center": 64, "channels": [0, 1], "decks": [1, 2] },
     { "action": "wheelSearch", "encoding": "relative", "message": "cc", "data1": 38, "center": 64, "channels": [0, 1], "decks": [1, 2] },
+    { "action": "trimPosition", "model": "DDJ-RB", "encoding": "absolute14", "message": "cc", "data1": 4, "lsbData1": 36, "channels": [0, 1], "decks": [1, 2] },
+    { "action": "fxPosition", "model": "DDJ-RB", "encoding": "absolute14", "message": "cc", "data1": 2, "lsbData1": 34, "channels": [4, 5], "decks": [1, 2] },
+    { "action": "tempoPosition", "model": "DDJ-RB", "encoding": "absolute14", "message": "cc", "data1": 0, "lsbData1": 32, "channels": [0, 1], "decks": [1, 2] },
     { "action": "trackGain", "encoding": "absolute14", "message": "cc", "data1": 19, "lsbData1": 51, "channels": [0, 1], "decks": [1, 2] },
     { "action": "toneTreble", "encoding": "absolute14", "message": "cc", "data1": 7, "lsbData1": 39, "channels": [0, 1], "decks": [1, 2] },
     { "action": "toneMid", "encoding": "absolute14", "message": "cc", "data1": 11, "lsbData1": 43, "channels": [0, 1], "decks": [1, 2] },
@@ -39,6 +42,14 @@
     { "purpose": "cueLight", "message": "note", "data1": 12, "channels": [0, 1] },
     { "purpose": "deckSelectionLight", "message": "note", "data1": 84, "channels": [0, 1] },
     { "purpose": "hotCueLights", "message": "note", "data1": 0, "channels": [7, 8] }
+  ],
+  "positionSnapshots": [
+    {
+      "model": "DDJ-RB",
+      "request": [[240, 0, 64, 5, 0, 0, 0, 14, 0, 3, 1, 247]],
+      "first": { "action": "trimPosition", "deck": 1 },
+      "last": { "action": "tempoPosition", "deck": 2 }
+    }
   ],
   "init": [
     [240, 0, 32, 127, 3, 1, 247],

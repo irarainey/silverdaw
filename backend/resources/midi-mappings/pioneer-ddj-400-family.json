@@ -1,8 +1,14 @@
 {
   "name": "Pioneer DDJ-400 family",
   "models": ["DDJ-400", "DDJ-FLX4", "DDJ-FLX6"],
+  "positionSnapshots": [
+    { "model": "DDJ-400", "captureBurst": true, "request": [[240, 0, 64, 5, 0, 0, 2, 6, 0, 3, 1, 247]] },
+    { "model": "DDJ-FLX4", "captureBurst": true, "request": [[240, 0, 64, 5, 0, 0, 4, 5, 0, 80, 2, 247]] }
+  ],
   "headphoneOutputs": ["DDJ-400", "DDJ-FLX4"],
   "sources": [
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-400-script.js",
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-FLX4-script.js",
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-400.midi.xml",
     "https://manual.mixxx.org/2.7/en/hardware/controllers/pioneer_ddj_flx4.html"
   ],
@@ -29,7 +35,8 @@
     { "action": "toneBass", "encoding": "absolute14", "message": "cc", "data1": 15, "lsbData1": 47, "channels": [0, 1], "decks": [1, 2] },
     { "action": "filter", "encoding": "absolute14", "message": "cc", "data1": 23, "lsbData1": 55, "channels": [6], "decks": [1] },
     { "action": "filter", "encoding": "absolute14", "message": "cc", "data1": 24, "lsbData1": 56, "channels": [6], "decks": [2] },
-    { "action": "masterVolume", "encoding": "absolute14", "message": "cc", "data1": 8, "lsbData1": 40, "channels": [6], "decks": [0] },
+    { "action": "masterVolume", "model": "DDJ-400", "encoding": "absolute14", "message": "cc", "data1": 8, "lsbData1": 40, "channels": [6], "decks": [0] },
+    { "action": "masterVolume", "model": "DDJ-FLX6", "encoding": "absolute14", "message": "cc", "data1": 8, "lsbData1": 40, "channels": [6], "decks": [0] },
     { "action": "headphoneLevel", "model": "DDJ-400", "encoding": "absolute14", "message": "cc", "data1": 13, "lsbData1": 45, "channels": [6], "decks": [0] },
     { "action": "crossfader", "encoding": "absolute14", "message": "cc", "data1": 31, "lsbData1": 63, "channels": [6], "decks": [0] },
     { "action": "markerJump", "encoding": "padRange", "message": "note", "data1": 0, "count": 8, "padOffset": 1, "channels": [7, 9], "decks": [1, 2] },

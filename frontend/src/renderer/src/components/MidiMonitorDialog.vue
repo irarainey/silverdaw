@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { MidiInputDevice, MidiMessagePayload } from '@shared/bridge-protocol'
+import MidiPositionTest from './MidiPositionTest.vue'
 
 const props = defineProps<{
   open: boolean
@@ -75,7 +76,7 @@ watch(
       <div
         ref="dialogEl"
         tabindex="-1"
-        class="dialog-card w-[min(760px,94vw)]"
+        class="dialog-card flex max-h-[94vh] w-[min(760px,94vw)] flex-col"
       >
         <div class="dialog-header">
           <h1
@@ -85,7 +86,7 @@ watch(
             MIDI Monitor
           </h1>
         </div>
-        <div class="px-6 py-5 text-xs">
+        <div class="dialog-body silverdaw-scroll overflow-y-auto text-xs">
           <p class="mb-3 text-zinc-500">
             Shows the latest messages from enabled MIDI inputs. Control Change rows show channel, controller code, and value.
           </p>
@@ -94,8 +95,9 @@ watch(
             :value="monitorText"
             readonly
             aria-label="MIDI message log"
-            class="silverdaw-scroll h-80 w-full resize-none rounded border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs leading-relaxed text-zinc-200 outline-none focus:border-sky-500"
+            class="silverdaw-scroll h-48 w-full resize-none rounded border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs leading-relaxed text-zinc-200 outline-none focus:border-sky-500"
           />
+          <MidiPositionTest />
         </div>
         <div class="dialog-footer">
           <button

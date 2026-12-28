@@ -45,6 +45,56 @@ bool ScratchSessionController::midiMovePlatter(const juce::String& deviceIdentif
     return true;
 }
 
+void ScratchSessionController::primeMidiCrossfader(
+    const juce::String& deviceIdentifier, std::optional<double> position, bool reversed)
+{
+    std::scoped_lock lock(sessionMutex);
+    if (!session) return;
+    auto& s = *session;
+    if (!position && s.midiCrossfaderEligibleDeviceIdentifier == deviceIdentifier)
+        s.midiCrossfaderEligibleDeviceIdentifier.reset();
+    if (position)
+    {
+        if (s.crossfaderHasBeenAdjusted || s.ownerDeck || s.status == "recording"
+            || scratchSource.isPatternReplaying()) return;
+        if (s.midiCrossfaderEligibleDeviceIdentifier
+            && *s.midiCrossfaderEligibleDeviceIdentifier != deviceIdentifier)
+            return;
+        s.initialCrossfaderDevice = deviceIdentifier;
+        s.midiCrossfaderReversed = reversed;
+        s.crossfaderDisplay = juce::jlimit(0.0, 1.0, *position);
+        s.crossfader = reversed ? 1.0 - s.crossfaderDisplay : s.crossfaderDisplay;
+    }
+    else
+    {
+        if (s.initialCrossfaderDevice != deviceIdentifier) return;
+        s.initialCrossfaderDevice.reset();
+        if (s.status == "recording")
+        {
+            // Keep the level of the in-flight take without retaining device ownership.
+            s.crossfaderHasBeenAdjusted = true;
+            return;
+        }
+        s.midiCrossfaderReversed = false;
+        alignCrossfader(s.crossfaderDeck.value_or(DeckSide::deck1), {});
+    }
+    if (scratchSource.isActive()) updateGain();
+}
+
+void ScratchSessionController::alignCrossfader(DeckSide deck, const juce::String& deviceIdentifier)
+{
+    auto& s = *session;
+    s.crossfaderDeck = deck;
+    if (s.crossfaderHasBeenAdjusted || s.initialCrossfaderDevice == deviceIdentifier) return;
+    if (s.initialCrossfaderDevice)
+    {
+        s.initialCrossfaderDevice.reset();
+        if (deviceIdentifier.isEmpty()) s.midiCrossfaderReversed = false;
+    }
+    s.crossfaderDisplay = deck == DeckSide::deck1 ? 0.0 : 1.0;
+    s.crossfader = s.midiCrossfaderReversed ? 1.0 - s.crossfaderDisplay : s.crossfaderDisplay;
+}
+
 bool ScratchSessionController::midiSetCrossfader(const juce::String& deviceIdentifier,
                                                  double directedValue,
                                                  double displayValue,
@@ -62,10 +112,8 @@ bool ScratchSessionController::midiSetCrossfader(const juce::String& deviceIdent
         session->midiCrossfaderEligibleDeviceIdentifier = deviceIdentifier;
     if (*session->midiCrossfaderEligibleDeviceIdentifier != deviceIdentifier)
         return false;
-    // Keep the display-only direction mirror in step with the applied routing so
-    // the UI colours the bar by the active direction, not the (gain-entangled)
-    // midiCrossfaderReversed flag.
-    session->crossfaderDisplayReversed = reverseCrossfader;
+    session->initialCrossfaderDevice.reset();
+    if (displayValue >= 0.0) session->midiCrossfaderReversed = reverseCrossfader;
     session->crossfader = juce::jlimit(0.0, 1.0, directedValue);
     session->crossfaderDisplay = displayValue >= 0.0
         ? juce::jlimit(0.0, 1.0, displayValue)
@@ -85,14 +133,13 @@ bool ScratchSessionController::setMidiCrossfaderDirection(
 {
     std::scoped_lock lock(sessionMutex);
     if (!session || !scratchSource.isActive()
-        || !session->midiCrossfaderEligibleDeviceIdentifier
-        || *session->midiCrossfaderEligibleDeviceIdentifier != deviceIdentifier
+        || (session->midiCrossfaderEligibleDeviceIdentifier != deviceIdentifier
+            && session->initialCrossfaderDevice != deviceIdentifier)
         || session->midiCrossfaderReversed == reverseCrossfader)
     {
         return false;
     }
     session->midiCrossfaderReversed = reverseCrossfader;
-    session->crossfaderDisplayReversed = reverseCrossfader;
     session->crossfader = 1.0 - session->crossfader;
     updateGain();
     return true;
@@ -105,16 +152,9 @@ void ScratchSessionController::setSelectedMidiDeck(
     if (!session)
         return;
     session->selectedDeck = deck;
-    session->crossfaderDeck = deck;
     session->midiCrossfaderEligibleDeviceIdentifier = deviceIdentifier;
     session->midiCrossfaderReversed = reverseCrossfader;
-    session->crossfaderDisplayReversed = reverseCrossfader;
-    if (!session->crossfaderHasBeenAdjusted)
-    {
-        const auto deckEdge = deck == DeckSide::deck1 ? 0.0 : 1.0;
-        session->crossfader = reverseCrossfader ? 1.0 - deckEdge : deckEdge;
-        session->crossfaderDisplay = deckEdge;
-    }
+    alignCrossfader(deck, deviceIdentifier);
     if (scratchSource.isActive())
         updateGain();
 }
@@ -156,15 +196,8 @@ bool ScratchSessionController::claimMidiDeck(
         s.ownerDeck = deck;
         s.selectedDeck = deck;
         s.ownerDeviceIdentifier = deviceIdentifier;
-        s.crossfaderDeck = deck;
         s.midiCrossfaderEligibleDeviceIdentifier = deviceIdentifier;
-        if (!s.crossfaderHasBeenAdjusted)
-        {
-            const auto deckEdge = deck == DeckSide::deck1 ? 0.0 : 1.0;
-            s.crossfader =
-                s.midiCrossfaderReversed ? 1.0 - deckEdge : deckEdge;
-            s.crossfaderDisplay = deckEdge;
-        }
+        alignCrossfader(deck, deviceIdentifier);
         resetOwnerTimestamp();
         updateGain();
         s.midiPlatterTargetTurns = scratchSource.snapshot().platterTurns;

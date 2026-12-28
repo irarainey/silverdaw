@@ -11,6 +11,7 @@ import {
 } from '@/lib/midi/midiPlaybackHold'
 import { useTransportStore } from '@/stores/transportStore'
 import type { MidiInputDevice } from '@shared/bridge-protocol'
+import { DEFAULT_MIDI_DEVICE_PREFERENCES } from '@shared/types'
 
 vi.mock('@/lib/bridgeService', () => ({
   send: vi.fn()
@@ -54,6 +55,47 @@ describe('midiDeviceStore', () => {
     const store = useMidiDeviceStore()
     expect(store.inputs).toEqual([])
     expect(store.hydrated).toBe(false)
+  })
+
+  it('locks only mapped controls while a connected device has an active deck', () => {
+    const store = useMidiDeviceStore()
+    useTransportStore().setConnected(true)
+    const deck = input('deck', {
+      enabled: true, controllerProfile: 'MIDI deck', absoluteControls: ['masterVolume', 'filter', 'crossfader']
+    })
+    store.applyList({ inputs: [deck] })
+    expect(store.hasActiveCrossfader).toBe(true)
+    expect([...store.lockedControls]).toEqual(['masterVolume', 'filter', 'crossfader'])
+    store.applyDevicePreferences({ deck: { ...DEFAULT_MIDI_DEVICE_PREFERENCES, lockScratchFader: false } })
+    expect([...store.lockedControls]).toEqual(['masterVolume', 'filter'])
+    store.applyDevicePreferences({ deck: { ...DEFAULT_MIDI_DEVICE_PREFERENCES, lockMixerControls: false } })
+    expect([...store.lockedControls]).toEqual(['crossfader'])
+    store.applyDeckSelection({ deviceIdentifier: 'deck', deck1Enabled: false, deck2Enabled: false })
+    expect(store.hasActiveCrossfader).toBe(false)
+    expect(store.lockedControls.size).toBe(0)
+    store.applyDeckSelection({ deviceIdentifier: 'deck', deck1Enabled: true, deck2Enabled: false })
+    expect(store.lockedControls.has('crossfader')).toBe(true)
+    store.applyList({ inputs: [{ ...deck, enabled: false }] })
+    expect(store.lockedControls.size).toBe(0)
+    store.applyList({ inputs: [deck] })
+    useTransportStore().setConnected(false)
+    expect(store.hasActiveCrossfader).toBe(false)
+    expect(store.lockedControls.size).toBe(0)
+  })
+
+  it('restores the saved deck choice once after a hot reconnect', () => {
+    const store = useMidiDeviceStore()
+    store.enabledByIdentifier = { deck: true }
+    store.deckSelectionByIdentifier.deck = { deck1Enabled: false, deck2Enabled: true }
+    const list = { inputs: [input('deck', { enabled: true })] }
+    store.applyList(list)
+    store.applyList({ inputs: [] })
+    vi.mocked(sendBridge).mockClear()
+    store.applyList(list)
+    store.applyList(list)
+    expect(sendBridge).toHaveBeenCalledExactlyOnceWith('MIDI_DECK_SELECTION_SET', {
+      deviceIdentifier: 'deck', deck1Enabled: false, deck2Enabled: true
+    })
   })
 
   it('mirrors the input list and marks itself hydrated on applyList', () => {

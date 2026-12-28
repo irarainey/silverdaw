@@ -62,19 +62,28 @@ struct MidiOutputBinding
     std::vector<int> channels;
 };
 
+struct MidiPositionSnapshot
+{
+    bool diagnosticOnly = false;
+    bool captureBurst = false;
+    int delayMs = 0;
+    std::vector<std::vector<juce::uint8>> request;
+    MidiPositionKey first;
+    MidiPositionKey last;
+};
+
 struct MidiControllerProfile
 {
     juce::String name;
     std::vector<juce::String> models;
     std::vector<juce::String> excludedModels;
     std::vector<juce::String> headphoneOutputs;
+    std::vector<juce::String> mixerModeModels;
     std::vector<MidiInputBinding> inputs;
     std::vector<MidiOutputBinding> outputs;
-    // Raw MIDI frames (short messages and/or SysEx) sent once when the output
-    // port opens. Used to wake controllers out of their power-on demo/standby
-    // state and to request the current positions of physical controls, sourced
-    // from each controller's Mixxx mapping. Empty when the profile defines none.
     std::vector<std::vector<juce::uint8>> initMessages;
+    std::map<juce::String, MidiPositionSnapshot> positionSnapshots;
+    const MidiPositionSnapshot* snapshotFor(const juce::String& model) const noexcept;
     // Relative ticks per physical platter revolution for scratch.
     // 0 = auto-detect from jog binding encoding (512 for relative, 16384 for absolute14Relative).
     int scratchTicksPerTurn = 0;

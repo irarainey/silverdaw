@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import BusySpinner from './BusySpinner.vue'
 import MidiCueOutputPicker from './MidiCueOutputPicker.vue'
+import type { MidiInputDevice } from '@shared/bridge-protocol'
 import {
   DEFAULT_MIDI_DEVICE_PREFERENCES,
   MIDI_SCRATCH_TRAVEL_MAX,
@@ -23,14 +24,7 @@ const directions = [
 ] as const
 
 const props = defineProps<{
-  inputs: ReadonlyArray<{
-    name: string
-    identifier: string
-    connected: boolean
-    enabled: boolean
-    manufacturer?: string | null
-    controllerProfile: string | null
-  }>
+  inputs: readonly MidiInputDevice[]
   /** True once the first device list has arrived from the backend. */
   hydrated: boolean
   /** True while a user-initiated device rescan is pending. */
@@ -41,6 +35,7 @@ const props = defineProps<{
   setInputEnabled: (identifier: string, enabled: boolean) => void
   devicePreferencesByIdentifier: Record<string, MidiDevicePreferences>
   setScrubAudio: (identifier: string, enabled: boolean) => void
+  setLocks: (identifier: string, locks: Pick<MidiDevicePreferences, 'lockMixerControls' | 'lockScratchFader'>) => void
   setScratchTravel: (identifier: string, percent: number) => void
   setCueOutput: (identifier: string, output: MidiDevicePreferences['cueOutput']) => void
   setCrossfaderDirection: (
@@ -188,12 +183,36 @@ function onScrubAudioChange(identifier: string, event: Event): void {
                 >
                 Play audio while moving the main timeline
               </label>
+              <label
+                v-if="input.absoluteControls?.some(control => control !== 'crossfader')"
+                class="mt-2 flex cursor-pointer items-center gap-2"
+              >
+                <input
+                  type="checkbox"
+                  :checked="preferences(input.identifier).lockMixerControls"
+                  class="h-3.5 w-3.5 accent-sky-500"
+                  @change="setLocks(input.identifier, { lockMixerControls: ($event.target as HTMLInputElement).checked })"
+                >
+                Lock mapped volume, Tone and Filter controls in the app while a deck is active
+              </label>
             </section>
 
             <section class="border-t border-zinc-800 pt-3">
               <h3 class="dialog-section-title mb-1">
                 Scratch Editor
               </h3>
+              <label
+                v-if="input.absoluteControls?.includes('crossfader')"
+                class="mb-2 flex cursor-pointer items-center gap-2"
+              >
+                <input
+                  type="checkbox"
+                  :checked="preferences(input.identifier).lockScratchFader"
+                  class="h-3.5 w-3.5 accent-sky-500"
+                  @change="setLocks(input.identifier, { lockScratchFader: ($event.target as HTMLInputElement).checked })"
+                >
+                Lock the on-screen crossfader while a deck is active
+              </label>
               <div class="flex items-center gap-2">
                 <label class="flex min-w-0 flex-1 items-center gap-2 font-medium">
                   Scratch travel

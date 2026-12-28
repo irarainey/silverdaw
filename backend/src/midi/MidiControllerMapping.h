@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -10,6 +11,7 @@ namespace silverdaw
 {
 
 struct MidiControllerProfile;
+struct MidiPositionSnapshot;
 
 enum class MidiControllerAction
 {
@@ -37,8 +39,19 @@ enum class MidiControllerAction
     filter,
     masterVolume,
     headphoneLevel,
-    crossfader
+    crossfader,
+    trimPosition,
+    fxPosition,
+    tempoPosition
 };
+
+using MidiPositionKey = std::pair<MidiControllerAction, int>;
+
+constexpr bool isSharedMidiPosition(MidiControllerAction action) noexcept
+{
+    return action == MidiControllerAction::crossfader || action == MidiControllerAction::masterVolume
+        || action == MidiControllerAction::headphoneLevel;
+}
 
 enum class MidiControllerValueKind
 {
@@ -54,6 +67,8 @@ struct MidiControllerEvent
     int deck = 0;
     double value = 0.0;
     int pad = 0;
+    std::optional<double> previousValue = std::nullopt;
+    bool initialPosition = false;
 };
 
 struct MidiControllerOutputMessage
@@ -87,7 +102,17 @@ class MidiControllerMapper
 public:
     explicit MidiControllerMapper(const juce::String& deviceName);
 
-    std::optional<MidiControllerEvent> mapMessage(int statusByte, int data1, int data2);
+    std::optional<MidiControllerEvent> mapMessage(int statusByte, int data1, int data2,
+                                                   double arrivalMs = 0.0);
+    bool requestsPositions() const noexcept;
+    const MidiPositionSnapshot* positionTest() const noexcept { return snapshot; }
+    const juce::String& modelName() const noexcept { return model; }
+    std::map<MidiPositionKey, double> decodePositionReport(const juce::Array<juce::var>& replies,
+                                                           bool requireStable = false) const;
+    std::vector<MidiControllerEvent> acceptPositionBurst(const juce::Array<juce::var>& replies);
+    std::optional<bool> hardwareMixerMode(int status, int data1, int data2) const;
+    void beginPositionRequest(double nowMs) noexcept;
+    std::optional<double> position(MidiControllerAction action, int deck = 0) const noexcept;
     std::array<MidiControllerOutputMessage, 2> selectedTrackMeterMessages(
         float peakL, float peakR) const noexcept;
     std::array<MidiControllerOutputMessage, 2> transportPlayMessages(bool playing) const noexcept;
@@ -102,8 +127,14 @@ public:
     bool hasJogTouchBinding() const noexcept;
 
 private:
+    std::optional<MidiControllerEvent> mapPosition(MidiControllerAction action, int deck,
+                                                   double value, double arrivalMs);
+    std::map<MidiPositionKey, double> positions;
+    std::optional<double> requestMs;
+    bool receivingPositions = false;
     juce::String model;
     const MidiControllerProfile* profile = nullptr;
+    const MidiPositionSnapshot* snapshot = nullptr;
     bool shiftPressed[2]{false, false};
     bool jogTouched[2]{false, false};
     std::array<std::array<int, 32>, 16> highResolutionMsb{};

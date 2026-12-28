@@ -23,7 +23,8 @@ std::optional<MidiControllerAction> parseAction(const juce::String& value)
         MidiControllerAction::toneBass,      MidiControllerAction::toneMid,
         MidiControllerAction::toneTreble,    MidiControllerAction::filter,
         MidiControllerAction::masterVolume,  MidiControllerAction::crossfader,
-        MidiControllerAction::headphoneLevel};
+        MidiControllerAction::headphoneLevel, MidiControllerAction::trimPosition,
+        MidiControllerAction::fxPosition,    MidiControllerAction::tempoPosition};
     for (const auto action : actions)
         if (value == midiControllerActionName(action)) return action;
     return std::nullopt;
@@ -263,6 +264,21 @@ bool parseOutputBinding(const juce::var& value, MidiOutputBinding& binding)
     return true;
 }
 
+bool parsePositionKey(const juce::var& value, const MidiControllerProfile& profile,
+                      const juce::String& model, MidiPositionKey& key)
+{
+    const auto action = parseAction(value.getProperty("action", {}).toString());
+    const auto deck = value.getProperty("deck", {});
+    if (!action || !deck.isInt()) return false;
+    key = {*action, static_cast<int>(deck)};
+    return std::any_of(profile.inputs.begin(), profile.inputs.end(), [&](const auto& input)
+    {
+        return input.action == key.first && (input.model.isEmpty() || input.model == model)
+            && (input.encoding == MidiInputEncoding::absolute7 || input.encoding == MidiInputEncoding::absolute14)
+            && std::find(input.decks.begin(), input.decks.end(), key.second) != input.decks.end();
+    });
+}
+
 bool parseProfile(const juce::File& file, MidiControllerProfile& profile)
 {
     juce::var root;
@@ -299,17 +315,21 @@ bool parseProfile(const juce::File& file, MidiControllerProfile& profile)
     {
         return std::find(profile.models.begin(), profile.models.end(), name) != profile.models.end();
     };
-    if (object->hasProperty("headphoneOutputs"))
+    const auto readModels = [&](const juce::Identifier& property, std::vector<juce::String>& destination)
     {
-        const auto* names = object->getProperty("headphoneOutputs").getArray();
+        if (!object->hasProperty(property)) return true;
+        const auto* names = object->getProperty(property).getArray();
         if (names == nullptr) return false;
         for (const auto& item : *names)
         {
             const auto name = item.toString().trim().toUpperCase();
             if (!item.isString() || !knownModel(name)) return false;
-            profile.headphoneOutputs.push_back(name);
+            destination.push_back(name);
         }
-    }
+        return true;
+    };
+    if (!readModels("headphoneOutputs", profile.headphoneOutputs)
+        || !readModels("mixerModeModels", profile.mixerModeModels)) return false;
     for (const auto& input : *inputs)
     {
         MidiInputBinding binding{};
@@ -333,6 +353,48 @@ bool parseProfile(const juce::File& file, MidiControllerProfile& profile)
         profile.outputs.push_back(std::move(binding));
     }
     if (!parseInitMessages(object->getProperty("init"), profile.initMessages)) return false;
+    if (object->hasProperty("positionSnapshots"))
+    {
+        const auto* snapshots = object->getProperty("positionSnapshots").getArray();
+        if (!snapshots) return false;
+        for (const auto& entry : *snapshots)
+        {
+            const auto model = entry.getProperty("model", {});
+            const auto name = model.toString().trim().toUpperCase();
+            MidiPositionSnapshot snapshot;
+            const auto diagnostic = entry.getProperty("diagnosticOnly", false);
+            const auto burst = entry.getProperty("captureBurst", false);
+            const auto delay = entry.getProperty("delayMs", 0);
+            if (!diagnostic.isBool() || !burst.isBool() || !model.isString() || !knownModel(name)
+                || !delay.isInt() || static_cast<int>(delay) < 0 || static_cast<int>(delay) > 5000
+                || !parseInitMessages(entry.getProperty("request", {}), snapshot.request)
+                || snapshot.request.empty() || snapshot.request.size() > 8)
+                return false;
+            for (const auto& frame : snapshot.request)
+            {
+                const bool sysex = frame.front() == 0xf0;
+                if (frame.size() > 64 || frame.size() < 3
+                    || (!sysex && (frame.front() & 0xf0) != 0x90 && (frame.front() & 0xf0) != 0xb0)
+                    || std::any_of(frame.begin() + 1, frame.end() - (sysex ? 1 : 0),
+                                   [](auto byte) { return byte > 127; }))
+                    return false;
+            }
+            snapshot.diagnosticOnly = static_cast<bool>(diagnostic);
+            snapshot.captureBurst = static_cast<bool>(burst);
+            snapshot.delayMs = static_cast<int>(delay);
+            if ((snapshot.captureBurst && snapshot.diagnosticOnly)
+                || (!snapshot.captureBurst && snapshot.delayMs != 0)
+                || ((snapshot.captureBurst || snapshot.diagnosticOnly)
+                    && (entry.hasProperty("first") || entry.hasProperty("last"))))
+                return false;
+            if (!snapshot.diagnosticOnly && !snapshot.captureBurst
+                && (!parsePositionKey(entry["first"], profile, name, snapshot.first)
+                    || !parsePositionKey(entry["last"], profile, name, snapshot.last)))
+                return false;
+            if (!profile.positionSnapshots.emplace(name, std::move(snapshot)).second)
+                return false;
+        }
+    }
     // Parse optional scratchTicksPerTurn; 0 = auto-detect from jog encoding.
     if (!parseOptionalInt(*object, "scratchTicksPerTurn", 0, profile.scratchTicksPerTurn)
         || profile.scratchTicksPerTurn < 0)
@@ -452,6 +514,12 @@ const MidiControllerProfile* findMidiControllerProfile(const juce::String& devic
             }
     }
     return bestMatch;
+}
+
+const MidiPositionSnapshot* MidiControllerProfile::snapshotFor(const juce::String& model) const noexcept
+{
+    const auto it = positionSnapshots.find(model);
+    return it == positionSnapshots.end() ? nullptr : &it->second;
 }
 
 HeadphoneRoute headphoneRouteFor(const juce::String& deviceName)

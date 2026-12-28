@@ -86,6 +86,13 @@ See the **[installation guide](INSTALL.md)** for setup and update instructions.
   with lights and meters where available. You can
   [cue scratches in headphones](docs/midi-controllers.md#cue-a-scratch-in-headphones)
   on a supported controller while the main mix plays through another device.
+  Mapped on-screen controls lock by default.
+  [Supported decks](docs/midi-controllers.md#which-controllers-report-starting-positions)
+  report the scratch crossfader and mapped master and headphone levels on
+  connection. Track volume, Tone and Filter stay as saved until you move
+  the corresponding control. Use MIDI Monitor to view connection messages,
+  [test startup positions](docs/midi-controllers.md#test-startup-positions)
+  and [submit a mapping report](docs/midi-controllers.md#submit-a-mapping-report).
 
 ### Mix and automate
 
@@ -214,7 +221,7 @@ amber if Silverdaw switches to another GPU method or the CPU as fallback during 
 - **[Developer Guide](docs/developer-guide.md)** — architecture, internals,
   build and run instructions, and contributor workflows.
 - **[MIDI deck controllers](docs/midi-controllers.md)** — supported devices,
-  setup, mapped controls, feedback, limitations, and troubleshooting.
+  setup, mapped controls, feedback and [MIDI diagnostics](docs/midi-controllers.md#diagnose-a-controller).
 
 ## License
 

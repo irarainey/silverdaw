@@ -97,6 +97,12 @@ bool AudioEngine::scratchMidiSetCrossfader(const juce::String& deviceIdentifier,
         deviceIdentifier, directedValue, displayValue, reverseCrossfader);
 }
 
+void AudioEngine::primeScratchMidiCrossfader(const juce::String& deviceIdentifier,
+                                             std::optional<double> position, bool reversed)
+{
+    scratchController.primeMidiCrossfader(deviceIdentifier, position, reversed);
+}
+
 bool AudioEngine::setScratchMidiCrossfaderDirection(
     const juce::String& deviceIdentifier, bool reverseCrossfader)
 {

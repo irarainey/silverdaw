@@ -1,14 +1,4 @@
-// Toggle crossfader cut driven by a single configurable key (Z or M). The
-// resting default is open (deck audible); each press switches the fader between
-// open and closed. The open default is asserted when the virtual fallback
-// becomes controllable so the visible fader and audio agree before any key is
-// pressed.
-//
-// This is the keyboard/trackpad path only; it never touches the MIDI crossfader
-// controls, which own their own direction and gain handling.
-//
-// The stateful key→crossfader mapping lives in a pure controller so it is unit
-// testable without a DOM; the composable is only the Vue lifecycle + window glue.
+// The virtual cut key toggles between the audible and silent edges of a deck.
 
 import { onBeforeUnmount, onMounted, watch } from 'vue'
 import type { Ref } from 'vue'
@@ -28,7 +18,7 @@ interface ScratchKeyboardCutOptions {
 
 export interface ScratchKeyboardCutController {
   handleKeyDown(event: { code: string; repeat: boolean }): void
-  applyRestingOpen(): void
+  applyRestingOpen(hasHardwareFader: boolean): void
 }
 
 /**
@@ -57,9 +47,10 @@ export function createScratchKeyboardCutController(
       const nextClosed = !closed
       if (sendCut(nextClosed)) closed = nextClosed
     },
-    applyRestingOpen(): void {
+    applyRestingOpen(hasHardwareFader): void {
       closed = false
-      sendCut(false)
+      // A measured fader can already be in use before the first deck is selected.
+      if (!hasHardwareFader) sendCut(false)
     }
   }
 }
@@ -67,6 +58,7 @@ export function createScratchKeyboardCutController(
 interface ScratchKeyboardControlsOptions {
   activeSessionId: Ref<string | null>
   canControl: Ref<boolean>
+  hasHardwareFader: () => boolean
   selectedDeck: Ref<ScratchDeckSide | null | undefined>
   sendControl: (payload: ScratchSessionControlPayload) => void
   buildBacking: () => void
@@ -118,7 +110,7 @@ export function useScratchKeyboardControls(options: ScratchKeyboardControlsOptio
   watch(
     () => canControl.value && activeSessionId.value !== null,
     (ready) => {
-      if (ready) controller.applyRestingOpen()
+      if (ready) controller.applyRestingOpen(options.hasHardwareFader())
     },
     { immediate: true }
   )

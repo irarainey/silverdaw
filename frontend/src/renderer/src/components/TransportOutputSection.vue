@@ -3,9 +3,11 @@ import type { ComponentPublicInstance } from 'vue'
 import { MAX_MASTER_DB, formatLinearAsDb, linearToTaperPosition } from '@/lib/audio/db'
 import type { QuickSwitchDevice } from '@/lib/transport/useAudioQuickSwitch'
 import { useAudioDeviceStore } from '@/stores/audioDeviceStore'
+import { useMidiDeviceStore } from '@/stores/midiDeviceStore'
 import MasterMeter from '@/components/MasterMeter.vue'
 
 const audioMenuOpen = defineModel<boolean>('audioMenuOpen', { required: true })
+const midi = useMidiDeviceStore()
 
 const props = defineProps<{
   audioDevices: ReturnType<typeof useAudioDeviceStore>
@@ -160,8 +162,10 @@ const props = defineProps<{
         max="1"
         step="0.001"
         aria-label="Master volume"
+        :disabled="midi.lockedControls.has('masterVolume')"
+        :title="midi.lockedControls.has('masterVolume') ? 'Controlled by MIDI' : undefined"
         :value="linearToTaperPosition(masterVolume, MAX_MASTER_DB)"
-        class="silverdaw-master-volume h-1 w-28 cursor-pointer appearance-none rounded bg-zinc-700 accent-sky-400 outline-none focus:outline-none focus-visible:outline-none"
+        class="silverdaw-master-volume h-1 w-28 cursor-pointer appearance-none rounded bg-zinc-700 accent-sky-400 outline-none focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
         @input="onMasterVolumeInput($event)"
         @pointerup="($event.currentTarget as HTMLInputElement).blur()"
         @change="($event.currentTarget as HTMLInputElement).blur()"

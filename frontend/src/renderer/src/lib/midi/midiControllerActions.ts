@@ -189,7 +189,7 @@ function flushDialCatchUps(timestamp: number): void {
 
 function handleDialValue(
   key: string,
-  hardwareValue: number,
+  { value: hardwareValue, previousValue }: Extract<MidiControlPayload, { kind: 'absolute' }>,
   read: () => number | null,
   apply: (value: number) => void
 ): void {
@@ -206,7 +206,7 @@ function handleDialValue(
     return
   }
 
-  const lastMidiValue = lastMidiDialValues.get(key)
+  const lastMidiValue = previousValue ?? lastMidiDialValues.get(key)
   const softwareHasDrifted =
     lastMidiValue === undefined || Math.abs(current - lastMidiValue) > DIAL_VALUE_EPSILON
   if (softwareHasDrifted && Math.abs(current - hardwareValue) > DIAL_VALUE_EPSILON) {
@@ -275,11 +275,19 @@ function applyAbsoluteControl(payload: Extract<MidiControlPayload, { kind: 'abso
   const project = useProjectStore()
   if (payload.control === 'crossfader') return
   if (payload.control === 'masterVolume') {
+    const key = `${payload.deviceIdentifier}:masterVolume`
+    const apply = (value: number): void => project.setMasterVolume(taperPositionToLinear(value, MAX_MASTER_DB))
+    if (payload.initialPosition) {
+      dialCatchUps.delete(key)
+      lastMidiDialValues.set(key, payload.value)
+      apply(payload.value)
+      return
+    }
     handleDialValue(
-      `${payload.deviceIdentifier}:masterVolume`,
-      payload.value,
-      () => linearToTaperPosition(useProjectStore().masterVolume, MAX_MASTER_DB),
-      (value) => useProjectStore().setMasterVolume(taperPositionToLinear(value, MAX_MASTER_DB))
+      key,
+      payload,
+      () => linearToTaperPosition(project.masterVolume, MAX_MASTER_DB),
+      apply
     )
     return
   }
@@ -297,7 +305,7 @@ function applyAbsoluteControl(payload: Extract<MidiControlPayload, { kind: 'abso
   // Physical deck identifies the source control, not a Silverdaw track assignment.
   handleDialValue(
     key,
-    payload.value,
+    payload,
     () => readTrackControl(trackId, payload.control),
     (value) => applyTrackControl(trackId, payload.control, value)
   )

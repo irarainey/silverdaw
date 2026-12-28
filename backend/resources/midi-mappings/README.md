@@ -15,9 +15,32 @@ profile. It is provenance metadata rather than a runtime field.
 
 Optional fields affecting the device at runtime:
 
-- `init`: raw MIDI frames, each an array of byte values. With a mapped output
-  port open, these are sent once after the input starts. The DDJ-RB/SR2 profile
-  uses both SysEx and a short message. There is no periodic keep-alive.
+- `init`: default setup frames, each an array of byte values. After the
+  input starts, the backend sends these once when the matching output
+  opens, unless an automatic snapshot replaces them for that model.
+  Diagnostic-only entries leave `init` unchanged. There is no periodic
+  keep-alive.
+- `positionSnapshots`: one entry per exact `model`. Start with
+  `diagnosticOnly: true` and a `request` array of MIDI frames (decimal bytes).
+  Use only model-specific position queries or documented app connection
+  messages. Keep connection-only messages diagnostic-only. **MIDI Monitor**
+  can send the full request or a single frame without feeding the live
+  mapper. Compare
+  [submitted reports](../../../docs/midi-controllers.md#submit-a-mapping-report)
+  with one control moved between tests. Verify the
+  order, deck assignments, resolution and absence of mapped button events.
+  To enable automatic capture, remove `diagnosticOnly` and choose one
+  strategy. For a known order, specify `first` and `last` as
+  `{ "action": "...", "deck": 1 }` matching absolute bindings (DDJ-RB).
+  Otherwise use `captureBurst: true` to isolate 500 ms of input and require
+  the crossfader plus another distinct mapped position. An optional
+  `delayMs` (0–5000) postpones a burst request, not its reply timeout.
+  The automatic sequence replaces `init` for that model. See
+  `reloop-beatmix-mk2.json` for delayed requests and `pioneer-ddj-common.json`
+  for the DDJ-SB3's two frames.
+- `mixerModeModels`: exact model names that report the mixer mode on
+  `B4 65` (`00` for MIDI, `7F` for hardware). The monitor displays it;
+  Silverdaw never sends a mode change.
 - `scratchTicksPerTurn`: jog ticks per physical platter revolution in the
   Scratch Editor. Omit it or set it to `0` to infer 16,384 for an
   `absolute14Relative` jog binding, otherwise 512. This is hardware
@@ -60,9 +83,10 @@ Supported input actions:
 | `browseTracks`, `browsePress` | Select tracks or clips and enter/leave clip-browse mode. |
 | `timelineZoom` | Zoom the timeline, or extend the clip selection while clip-browse mode is active. |
 | `markerJump`, `markerToggle` | Jump to the pad's numbered marker, or toggle a marker at the exact playhead position, respectively. |
-| `trackGain` | Change the selected track's fader. |
-| `toneBass`, `toneMid`, `toneTreble`, `filter` | Change the selected track's Tone/Filter controls. |
-| `masterVolume` | Change the project master volume. |
+| `trackGain` | Change the selected track's fader on movement only. |
+| `toneBass`, `toneMid`, `toneTreble`, `filter` | Change the selected track's Tone/Filter controls on movement only. |
+| `masterVolume` | Set project master volume from the automatic reading and subsequent movements. |
+| `trimPosition`, `fxPosition`, `tempoPosition` | Cache the physical position only. |
 | `headphoneLevel` | Change only the Scratch Editor headphone level. Use the volume knob, not the cue mix knob. |
 | `crossfader` | Report the hardware position without changing the arrangement mix. In the Scratch Editor the fader changes scratch gain and its movement can be recorded. |
 

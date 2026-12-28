@@ -8,6 +8,7 @@
 
 import { computed, onBeforeUnmount } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
+import { useMidiDeviceStore } from '@/stores/midiDeviceStore'
 import { useFxGesture } from '@/lib/fx/useFxGesture'
 import { useFxAutomation } from '@/lib/fx/useFxAutomation'
 import ClipEffectModule from '@/components/ClipEffectModule.vue'
@@ -17,6 +18,7 @@ import type { AutomationParamId } from '@shared/bridge-protocol'
 const props = defineProps<{ trackId: string; gridArea?: string }>()
 
 const project = useProjectStore()
+const midi = useMidiDeviceStore()
 const gesture = useFxGesture('tone')
 const fxAuto = useFxAutomation(computed(() => props.trackId))
 
@@ -102,6 +104,7 @@ onBeforeUnmount(gesture.endGesture)
         :max="15"
         :step="0.5"
         :detent="0"
+        :midi-locked="project.selectedTrackId === trackId && midi.lockedControls.has(band.param)"
         :assistive-label="band.label + ' gain in decibels'"
         title="Double-click to reset to 0 dB"
         automatable

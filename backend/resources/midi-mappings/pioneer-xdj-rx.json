@@ -1,6 +1,7 @@
 {
   "name": "Pioneer XDJ-RX",
   "models": ["XDJ-RX"],
+  "mixerModeModels": ["XDJ-RX"],
   "inputs": [
     { "action": "playPause", "encoding": "button", "message": "note", "data1": 0, "channels": [0, 1], "decks": [1, 2] },
     { "action": "previousMarker", "encoding": "button", "message": "note", "data1": 1, "channels": [0, 1], "decks": [1, 2] },

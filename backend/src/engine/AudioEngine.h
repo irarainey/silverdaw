@@ -434,6 +434,8 @@ class AudioEngine : private AudioEngineGraphState,
                                   bool reverseCrossfader = false);
     bool setScratchMidiCrossfaderDirection(const juce::String& deviceIdentifier,
                                            bool reverseCrossfader);
+    void primeScratchMidiCrossfader(const juce::String& deviceIdentifier,
+                                    std::optional<double> position, bool reversed);
     void setScratchRealismLevel(scratch::ScratchRealismLevel level) noexcept;
     void setScratchHeadphoneLevel(float level) noexcept { sourcePlayer.setHeadphoneLevel(level); }
     void setScratchCueOutput(const juce::String& typeName, const juce::String& deviceName);

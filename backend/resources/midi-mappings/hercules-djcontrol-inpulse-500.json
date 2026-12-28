@@ -1,8 +1,12 @@
 {
   "name": "Hercules DJControl Inpulse 500",
   "models": ["DJCONTROL INPULSE 500"],
+  "positionSnapshots": [
+    { "model": "DJCONTROL INPULSE 500", "captureBurst": true, "request": [[176, 127, 127]] }
+  ],
   "headphoneOutputs": ["DJCONTROL INPULSE 500"],
   "sources": [
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Hercules-DJControl-Inpulse-500-script.js",
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Hercules_DJControl_Inpulse_500.midi.xml"
   ],
   "inputs": [

@@ -922,6 +922,11 @@ bool dispatchMidi(const DispatchContext& ctx)
         silverdaw::handleMidiDevicesRequest(ctx.bridge);
         return true;
     }
+    if (ctx.type == "MIDI_POSITION_TEST")
+    {
+        silverdaw::handleMidiPositionTest(ctx.payload, ctx.bridge);
+        return true;
+    }
     if (ctx.type == "MIDI_INPUTS_SET")
     {
         silverdaw::handleMidiInputsSet(ctx.payload, ctx.bridge);

@@ -2,6 +2,9 @@
   "name": "Pioneer DDJ common",
   "headphoneOutputs": ["DDJ-SB", "DDJ-SB3"],
   "sources": [
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-SB2-scripts.js",
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-SB3-scripts.js",
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-SX-scripts.js",
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-SB3.midi.xml",
     "https://manual.mixxx.org/2.7/en/hardware/controllers/pioneer_ddj_sb.html"
   ],
@@ -17,6 +20,17 @@
     "DDJ-SX",
     "DDJ-SX2",
     "DDJ-SZ"
+  ],
+  "positionSnapshots": [
+    { "model": "DDJ-SB2", "captureBurst": true, "request": [[155, 9, 127]] },
+    { "model": "DDJ-SB3", "captureBurst": true, "request": [[240, 0, 32, 127, 3, 1, 247], [155, 9, 127]] },
+    { "model": "DDJ-SX", "captureBurst": true, "request": [[155, 8, 127]] },
+    { "model": "DDJ-RR", "diagnosticOnly": true, "request": [[155, 9, 127]] },
+    { "model": "DDJ-RX", "diagnosticOnly": true, "request": [[155, 9, 127]] },
+    { "model": "DDJ-RZ", "diagnosticOnly": true, "request": [[155, 9, 127]] },
+    { "model": "DDJ-RZX", "diagnosticOnly": true, "request": [[155, 9, 127]] },
+    { "model": "DDJ-SX2", "diagnosticOnly": true, "request": [[155, 9, 127]] },
+    { "model": "DDJ-SZ", "diagnosticOnly": true, "request": [[155, 9, 127]] }
   ],
   "inputs": [
     { "action": "playPause", "encoding": "button", "message": "note", "data1": 11, "channels": [0, 1], "decks": [1, 2] },
@@ -44,6 +58,7 @@
     { "action": "filter", "encoding": "absolute14", "message": "cc", "data1": 23, "lsbData1": 55, "channels": [6], "decks": [1] },
     { "action": "filter", "encoding": "absolute14", "message": "cc", "data1": 24, "lsbData1": 56, "channels": [6], "decks": [2] },
     { "action": "crossfader", "encoding": "absolute14", "message": "cc", "data1": 31, "lsbData1": 63, "channels": [6], "decks": [0] },
+    { "action": "masterVolume", "model": "DDJ-SB3", "encoding": "absolute14", "message": "cc", "data1": 8, "lsbData1": 40, "channels": [6], "decks": [0] },
     { "action": "headphoneLevel", "model": "DDJ-SB3", "encoding": "absolute14", "message": "cc", "data1": 13, "lsbData1": 45, "channels": [6], "decks": [0] },
     { "action": "markerJump", "encoding": "padRange", "message": "note", "data1": 0, "count": 8, "padOffset": 1, "channels": [7, 8], "decks": [1, 2] },
     { "action": "markerToggle", "encoding": "padRange", "message": "note", "data1": 8, "count": 8, "padOffset": 1, "channels": [7, 8], "decks": [1, 2] },

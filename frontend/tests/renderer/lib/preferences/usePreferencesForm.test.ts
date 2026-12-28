@@ -142,6 +142,8 @@ describe('usePreferencesForm', () => {
     const expected = {
       'ddj-rb': {
         scrubAudioEnabled: false,
+        lockMixerControls: true,
+        lockScratchFader: true,
         crossfaderDirection: 'rightToLeft' as const,
         scratchTravelPercent: 75,
         defaultDeck: 'none' as const
@@ -155,6 +157,20 @@ describe('usePreferencesForm', () => {
     expect(midiDevices.isScrubAudioEnabled('ddj-rb')).toBe(false)
   })
 
+  it('starts both MIDI locks on and only applies independent opt-outs on save', async () => {
+    const form = usePreferencesForm()
+    await form.loadCurrent()
+    form.setMidiLocks('deck', { lockScratchFader: false })
+    expect(form.hasChanges.value).toBe(true)
+    form.setMidiLocks('deck', { lockScratchFader: true })
+    expect(form.hasChanges.value).toBe(false)
+    form.setMidiLocks('deck', { lockMixerControls: false })
+    expect(useMidiDeviceStore().devicePreferencesByIdentifier.deck).toBeUndefined()
+    await form.save()
+    expect(useMidiDeviceStore().devicePreferencesByIdentifier.deck)
+      .toMatchObject({ lockMixerControls: false, lockScratchFader: true })
+  })
+
   it('saves the per-device Default deck preference', async () => {
     const form = usePreferencesForm()
     await form.loadCurrent()
@@ -165,6 +181,8 @@ describe('usePreferencesForm', () => {
 
     expect(window.silverdaw.setMidiDevicePreferences).toHaveBeenCalledWith('ddj-rb', {
       scrubAudioEnabled: false,
+      lockMixerControls: true,
+      lockScratchFader: true,
       crossfaderDirection: 'leftToRight',
       scratchTravelPercent: 75,
       defaultDeck: 'deck2'

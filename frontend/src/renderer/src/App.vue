@@ -533,7 +533,9 @@ const startupScreenVisible = computed(
 // Falls back to mounting on dismissal so a project opened before warming completes still works.
 const timelinePrewarmed = ref(false)
 
-useMidiControllerActions(isInteractionBlocked)
+useMidiControllerActions(isInteractionBlocked, () =>
+  startupScreenVisible.value || appStore.pendingProjectAction !== null || transport.engineRecovery !== 'ok'
+)
 
 onBeforeUnmount(() => {
   log.info('app', 'beforeUnmount')
