@@ -14,11 +14,7 @@ class VinylScratchProcessor
     {
         double maxAbsRate = 8.0;
         double rateSmoothingSeconds = 0.004;
-        // Heavier rate smoothing applied only while the platter is actively held,
-        // emulating vinyl rotational inertia so light/high-resolution jog wheels feel
-        // less twitchy on fast moves. The release path keeps `rateSmoothingSeconds`
-        // (fast snap back to motor speed / slipmat behaviour), so this never
-        // re-introduces release lag.
+        // Held-platter inertia is independent of motor pickup on release.
         double manualRateSmoothingSeconds = 0.013;
         double gainSmoothingSeconds = 0.002;
         double boundaryFadeSeconds = 0.003;
@@ -34,16 +30,17 @@ class VinylScratchProcessor
                float initialGain = 1.0F) noexcept;
 
     void setTargetRate(double rate) noexcept;
+    void setMotorRate(double rate) noexcept;
+    void setPlatterTarget(double positionSamples, double rate) noexcept;
     void setTargetGain(float gain) noexcept;
 
-    // Select the active rate-smoothing weight: `true` engages the heavier
-    // manual-scratch inertia (platter touched), `false` the fast release/motor
-    // response. Audio-thread callable; cheap (a single assignment).
+    // Select held-platter inertia rather than the fast release/replay response.
     void setManualWeightEngaged(bool engaged) noexcept;
 
     void process(const juce::AudioBuffer<float>& source,
                  juce::AudioBuffer<float>& destination, int destinationStartSample,
-                 int numSamples, double targetGainStep = 0.0) noexcept;
+                 int numSamples, double targetGainStep = 0.0,
+                 juce::AudioBuffer<float>* preFader = nullptr) noexcept;
 
     double getSourcePosition() const noexcept { return sourcePosition; }
     double getCurrentRate() const noexcept { return currentRate; }
@@ -63,6 +60,7 @@ class VinylScratchProcessor
 
     static float interpolate(const float* source, int sourceSamples, double position, double rate) noexcept;
     float boundaryGain(int sourceSamples) const noexcept;
+    float speedGate() const noexcept;
     static float smoothStep(double value) noexcept;
 
     Settings settings;
@@ -70,6 +68,9 @@ class VinylScratchProcessor
     double sourcePosition = 0.0;
     double currentRate = 0.0;
     double targetRate = 0.0;
+    double motorRate = 0.0;
+    double platterTarget = -1.0;
+    float rateGain = 0.0F;
     double rateSmoothing = 1.0;
     double rateSmoothingFast = 1.0;
     double rateSmoothingHeavy = 1.0;

@@ -134,6 +134,7 @@ void AudioEngine::finaliseAudioDevice(bool fellBack)
 
     // Publish readiness last so any thread that observes it sees the finalised device state.
     audioReady.store(true, std::memory_order_release);
+    refreshScratchCueOutput();
 }
 
 juce::String AudioEngine::openDefaultOutputOnly()
@@ -167,6 +168,7 @@ void AudioEngine::shutdown()
     stop();
     unloadPreview();
     deviceManager.removeChangeListener(&deviceChangeListener);
+    closeScratchCueOutput();
     deviceManager.removeAudioCallback(&deviceCallbackGuard);
     sourcePlayer.setSource(nullptr);
     topMixer.removeAllInputs();
@@ -245,11 +247,14 @@ void AudioEngine::refreshAudioDevices()
 juce::String AudioEngine::selectOutputDevice(const juce::String& typeName, const juce::String& deviceName)
 {
     const bool needsInitialisation = ! isAudioReady();
+    closeScratchCueOutput();
     const auto err = selectOutputDeviceBlocking(typeName, deviceName);
     if (err.isEmpty() && needsInitialisation)
     {
         finaliseAudioDevice(/*fellBack*/ false);
     }
+    else if (!needsInitialisation)
+        refreshScratchCueOutput();
     return err;
 }
 
@@ -305,8 +310,18 @@ juce::String AudioEngine::selectOutputDeviceBlocking(const juce::String& typeNam
         setup.inputDeviceName = {};
         setup.inputChannels.clear();
         setup.useDefaultInputChannels = false;
-        setup.useDefaultOutputChannels = true;
-        return deviceManager.setAudioDeviceSetup(setup, /*treatAsChosenDevice*/ true);
+        // JUCE remembers the last explicit channel count even after a driver switch.
+        setup.useDefaultOutputChannels = false;
+        setup.outputChannels.clear();
+        const auto channels = ScratchCuePlayer::outputChannelsFor(wantType, wantDevice);
+        setup.outputChannels.setRange(0, channels, true);
+        auto error = deviceManager.setAudioDeviceSetup(setup, /*treatAsChosenDevice*/ true);
+        if (error.isNotEmpty() && channels > 2)
+        {
+            setup.outputChannels.setRange(2, channels - 2, false);
+            error = deviceManager.setAudioDeviceSetup(setup, /*treatAsChosenDevice*/ true);
+        }
+        return error;
     };
 
     auto err = attempt(typeName, deviceName);
@@ -455,6 +470,7 @@ void AudioEngine::onDeviceListChanged()
             juce::String err;
             {
                 const juce::ScopedValueSetter<bool> guard(restoringChosenOutput, true);
+                closeScratchCueOutput();
                 err = selectOutputDeviceBlocking(chosenOutputTypeName, chosenOutputDeviceName);
             }
             if (err.isNotEmpty()) failedRestoreDeviceName = chosenOutputDeviceName;
@@ -467,6 +483,7 @@ void AudioEngine::onDeviceListChanged()
     }
     rebuildBeatRepeatSnapshotsForCurrentSampleRate();
 
+    refreshScratchCueOutput();
     if (deviceListChangedCallback)
     {
         deviceListChangedCallback();

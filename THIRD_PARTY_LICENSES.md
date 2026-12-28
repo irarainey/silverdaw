@@ -24,6 +24,13 @@ optional model downloads listed below retain their own licences. Paths under
   `FetchContent`. The Windows build applies the buffering and resampling
   patches in `backend/cmake/`.
 
+### ASIO SDK — © 2025 Steinberg Media Technologies GmbH
+
+- **Licence**: [GNU General Public License v3](https://www.gnu.org/licenses/gpl-3.0.html).
+- **Source**: The headers and `LICENSE.txt` bundled with JUCE in
+  `modules/juce_audio_devices/native/asio/`. Silverdaw uses the GPL option
+  for ASIO audio devices.
+
 ### VST3 SDK — © 2025 Steinberg Media Technologies GmbH
 
 - **Licence**: MIT.

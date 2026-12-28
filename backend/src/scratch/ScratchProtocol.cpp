@@ -58,6 +58,8 @@ std::optional<ControlAction> controlAction(const juce::String& value)
     {
         return ControlAction::scratchGain;
     }
+    if (value == "headphoneCue")
+        return ControlAction::headphoneCue;
     if (value == "backingLoop")
     {
         return ControlAction::backingLoop;
@@ -240,6 +242,7 @@ std::optional<SessionControlPayload> parseSessionControlPayload(const juce::var&
             result.gain = *value;
             break;
         }
+        case ControlAction::headphoneCue:
         case ControlAction::backingLoop:
         {
             const auto enabled = requiredBool(payload, "enabled");
@@ -247,7 +250,7 @@ std::optional<SessionControlPayload> parseSessionControlPayload(const juce::var&
             {
                 return std::nullopt;
             }
-            result.loop = *enabled;
+            result.enabled = *enabled;
             break;
         }
     }

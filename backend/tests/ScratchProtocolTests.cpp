@@ -106,6 +106,14 @@ void testScratchSessionPayloads()
             "scratch gain action should be retained");
     requireNear(scratchGain->gain, 0.25, 1.0e-12, "scratch gain value should be retained");
 
+    const auto cue = scratch::parseSessionControlPayload(parseJson(
+        R"json({"protocolVersion":1,"sessionId":"session-1","action":"headphoneCue","enabled":true})json"));
+    require(cue && cue->action == scratch::ControlAction::headphoneCue && cue->enabled,
+            "headphone cue should parse independently of the fader");
+    require(!scratch::parseSessionControlPayload(parseJson(
+        R"json({"protocolVersion":1,"sessionId":"session-1","action":"headphoneCue","enabled":1})json")),
+            "headphone cue must have a boolean switch");
+
     require(!scratch::parseSessionControlPayload(parseJson(
                  R"json({"protocolVersion":1,"sessionId":"session-1","action":"scratchGain","value":1.5})json"))
                  .has_value(),

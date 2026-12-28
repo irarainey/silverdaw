@@ -219,7 +219,9 @@ export interface LatencyCalibrationDto {
   measuredAt: string
 }
 
-export type MidiCrossfaderDirection = 'leftToRight' | 'rightToLeft'
+export type MidiCrossfaderDirection = import('./bridge/scratch').MidiScratchSettingsSetPayload['crossfaderDirection']
+export const MIDI_SCRATCH_TRAVEL_MIN = 50
+export const MIDI_SCRATCH_TRAVEL_MAX = 100
 
 /** Which deck a device auto-selects at startup when it has no saved cue selection. */
 export type MidiDefaultDeck = 'none' | 'deck1' | 'deck2'
@@ -227,12 +229,15 @@ export type MidiDefaultDeck = 'none' | 'deck1' | 'deck2'
 export interface MidiDevicePreferences {
   scrubAudioEnabled: boolean
   crossfaderDirection: MidiCrossfaderDirection
+  scratchTravelPercent: number
+  cueOutput?: import('./bridge/scratch').MidiCueOutput
   defaultDeck: MidiDefaultDeck
 }
 
 export const DEFAULT_MIDI_DEVICE_PREFERENCES: Readonly<MidiDevicePreferences> = {
   scrubAudioEnabled: false,
   crossfaderDirection: 'leftToRight',
+  scratchTravelPercent: 75,
   defaultDeck: 'none'
 }
 

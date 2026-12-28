@@ -2,8 +2,9 @@
 
 Use a [supported deck](#supported-controllers-and-profile-coverage) to
 control playback, move around the timeline, jump to markers, adjust the
-selected track and record editable scratches. You can enable several decks
-at once. Silverdaw is for studio work, not live performance.
+selected track and [record editable scratches](#record-and-edit-a-scratch).
+You can enable several decks at once. Silverdaw is for studio work, not
+live performance.
 
 Silverdaw doesn't sequence MIDI notes or control virtual instruments.
 It doesn't support MIDI keyboards, standalone pad controllers or devices
@@ -29,28 +30,31 @@ Silverdaw remembers each controller's settings and deck selection by its
 Windows device identifier, even when disconnected. If a driver changes
 that identifier, enable the controller again.
 
-Each supported controller tile also has device-specific preferences:
+Each supported controller has its own settings:
 
-- **Play audio while moving the main timeline** controls whether held platter
-  movement produces scratch audio. It is off by default. When off, the jog wheel
-  still moves the playhead silently.
-- **Crossfader direction** controls which way the fader cuts the scratch in
-  the Scratch Editor. Choose **Left to right** (default) or **Right to left**.
-  The hardware fader does not crossfade arrangement tracks.
 - **Default deck** applies at startup if there is no saved deck selection.
   Choose **Deck 1 (Left)**, **Deck 2 (Right)**, or **None** (default), which
   leaves both decks enabled.
+- **Play audio while moving the main timeline** lets you hear short sections
+  of the project as you move the playhead with the platter. It's off by default.
+  It has no effect in the Scratch Editor.
+- **Scratch travel** sets how far the jog wheel moves the sound in the Scratch
+  Editor. Start at **75%** (the default). Move towards **50%** for finer
+  control or **100%** to cover more of the sound. **Reset** restores 75%.
+  After saving, the change applies from the next gesture on that device.
+  It does not affect the timeline, on-screen deck or recorded patterns.
+- **Crossfader direction** controls which way the fader cuts the scratch in
+  the Scratch Editor. Choose **Left to right** (default) or **Right to left**.
+  The hardware fader does not crossfade arrangement tracks.
+- **Headphone cue output** lets you [hear the scratch in headphones](#cue-a-scratch-in-headphones)
+  even when the crossfader is closed.
 
 ## What the controls do
 
-The available physical controls vary by profile. When a profile contains the
-corresponding binding, Silverdaw applies these actions:
-
-> **Note:** Not every supported controller provides every mapping or function.
-> Check the supported-controller table below for the controls available on each
-> device. This table describes ordinary timeline behaviour; while the
-> [Scratch Editor](#scratch-editor-with-a-physical-deck) is open, Play, Cue,
-> the platter, and the crossfader are repurposed for the session instead.
+These are the controls **with the Scratch Editor closed**. See
+[your model](#supported-controllers-and-profile-coverage) for the available
+controls and [Scratch Editor controls](#scratch-editor-with-a-physical-deck)
+for what changes when you open the editor.
 
 | Controller control | Silverdaw action |
 | --- | --- |
@@ -58,11 +62,11 @@ corresponding binding, Silverdaw applies these actions:
 | Cue | Moves to the previous timeline marker, or the timeline start if none remains. The start of an active timeline range counts as a temporary marker. |
 | Shift + Cue | Moves to the next timeline marker, or the timeline end if none remains. An active range's start again counts as a marker. Some controllers send a dedicated shifted Cue message. |
 | Sync | Hold while jogging to step along the selected snap grid. With the grid set to Free, each step is relative to the playhead instead. Sync does not change tempo. |
-| Jog wheel or platter | Moves the playhead. While playing, touching an enabled platter holds the transport until every touched platter is released; the Play button pulses during the hold. Moving a held platter auditions forward or backward grains only if its scrub-audio preference is on. Profiles with a search binding can jog faster. |
+| Jog wheel or platter | Moves the playhead. Touching a platter during playback pauses the project and makes Play pulse. Playback resumes when you release all held platters, unless you paused it yourself. |
 | Browse encoder | Selects tracks. Pressing it enters clip-browse mode on the selected track; rotation then selects clips, shifted rotation extends the clip range, and another press exits clip-browse mode. |
 | Shift + Browse | Where the profile maps shifted rotation or a dedicated zoom message, zooms the timeline outside clip-browse mode. Each step uses the same increment as Zoom In or Zoom Out. |
 | Hot-cue pads | Jump to the corresponding numbered timeline marker. A shifted or dedicated clear pad toggles a marker at the playhead: it removes the marker the playhead is sitting on, or adds one there when it is not. This is the same action as the `M` key. Profiles expose four or eight marker pads according to the hardware. |
-| Headphone Cue / PFL | Enables or disables input from that physical deck. This is useful when a controller exposes more than one deck channel. |
+| Headphone Cue / PFL | Turns input from that deck on or off. It does not send the timeline to headphones. |
 | Channel fader | Changes the currently selected Silverdaw track's volume. |
 | EQ and filter | Changes Bass, Mid, Treble, or Filter on the currently selected track and opens Track FX. Profiles only expose controls present on that model. |
 | Master level | Changes the project master volume on profiles that bind it, even with an editor or dialog open. |
@@ -73,11 +77,9 @@ Physical deck numbers identify the source control; they are not assigned to
 specific Silverdaw tracks. Channel faders, EQ, and filter controls always target
 the track currently selected in the arrangement.
 
-Silverdaw cannot read every dial and slider's position when a controller first
-connects. When you first move an absolute fader, dial, or knob whose hardware
-value differs from the on-screen value, it catches up gradually instead of
-jumping. This soft adjustment prevents an abrupt change after selecting a track
-or editing a value on screen.
+If a channel fader, EQ or filter knob differs from the on-screen setting,
+the value catches up gradually when you move it. This avoids a sudden change
+after switching tracks. The Scratch Editor crossfader follows your cuts directly.
 
 ## Controller feedback
 
@@ -100,7 +102,8 @@ The source profiles are stored in
 `midi-mappings` directory beside the backend executable, which is where the
 installed app loads them. The model names below are matched case-insensitively.
 A profile can support several models that share the same verified protocol.
-Controls not listed for a profile are not mapped.
+For headphone outputs and volume controls, see the
+[headphone compatibility table](#cue-a-scratch-in-headphones).
 
 | Supported model names | Mapped input coverage | Output feedback |
 | --- | --- | --- |
@@ -129,74 +132,124 @@ The Hercules DJControl Inpulse 200 MK2 and Hercules DJControl Inpulse 300 MK2
 are explicitly excluded because their byte-level mappings have not been
 verified. A similar name does not make an unlisted controller compatible.
 
-## Scratch Editor without a controller (experimental)
+## Record and edit a scratch
 
-The Scratch Editor is designed around supported physical decks, which are the
-primary way to perform scratches. The on-screen virtual deck is an experimental,
-less expressive fallback when no controller is connected: use a trackpad and
-keyboard to create a simple scratch, then edit its notation into a more complex
-pattern.
+Right-click a timeline clip and choose **Open ▸ Scratch Editor**, or
+right-click a Library item and choose **Open in Scratch Editor**. You can
+use a [physical deck](#scratch-editor-with-a-physical-deck) or the
+[on-screen platter](#scratch-editor-without-a-controller-experimental).
 
-- **Platter (experimental trackpad control).** Two-finger pan across the
-  on-screen platter jogs it, exactly like touching a physical platter.
-  Rightward or downward movement scratches forward; leftward or upward
-  scratches back. The gesture only registers while your fingers are moving —
-  Windows precision touchpads report nothing while fingers rest — so the
-  platter releases automatically a moment after you stop. Tap the virtual
-  platter to toggle its hold. While held, move one finger around the platter or
-  use a two-finger pan to scratch. Small accidental movements are ignored;
-  larger movements respond more quickly.
-- **Platter (mouse and keyboard).** Click and drag around the platter to
-  scratch, or focus it and use the arrow keys; hold Shift for larger steps.
-- **Backing transport.** Press **Space** to toggle the prepared backing bed.
-  It does not control scratch replay; press **P** to play or stop a recorded
-  scratch.
-- **Crossfader cut (keyboard).** Press the configured key to close the
-  crossfader and silence the virtual deck; press it again to open the fader.
-  The resting default is open (audible). Choose **Z** (right-handed) or **M** (left-handed)
-  to suit your scratching hand in **Preferences ▸ Effects ▸ Scratch crossfader
-  cut** (the default is Z).
-- **Scratch realism.** Choose **Off**, **Medium** (the default), or **High** in
-  **Preferences ▸ Effects** to add increasing held-platter softening and
-  low-level groove texture. It affects on-screen and MIDI scratching only
-  while the platter is held.
+1. **Find your starting sound.** Move the platter to the word or beat you
+   want. Before recording, the sound stops when you stop moving the platter.
+2. **Add backing if you want it.** In **Backing deck**, choose **Tracks**,
+   **From** (Start or Playhead) and **Length**, then select **Build**.
+   **Full** plays to the end of the last clip on the selected tracks.
+   Press `Space` to play or pause the backing alone. If you change the
+   tracks, start or length, build it again.
+3. **Arm recording.** Save any take you want to keep first. Clicking
+   **Record** or pressing `R` clears the draft. Touch the platter to start
+   recording, or move it if it has no touch sensor. Press `R` again before
+   starting to cancel.
+4. **Perform the scratch.** Move the platter back and forth and use the
+   crossfader to cut the sound in and out. During recording, lifting your
+   hand lets the sound play forward. It picks up speed over about 20 ms,
+   like vinyl on a slipmat.
+5. **Stop and listen.** Select **Stop** or press `R`. Press `P` or click
+   **Play** beside **Record** to hear the take. Recording and replay both
+   start the backing from the beginning of the section you built. **Loop**
+   repeats the backing for practice only. A take stops at the end of the
+   backing or, without backing, when the sound plays to the end.
+6. **Edit the moves.** Drag points in the platter and crossfader lanes.
+   Double-click to add a point or right-click an editable point to remove it.
+   With a lane in focus, press `Ctrl` + `Z` to undo an edit. **Clear**
+   discards the draft, not a previously saved sample.
+7. **Save to the Library.** Click **Save** at the bottom of the editor.
+   Drag the sample onto the timeline to use it. To change it later, choose
+   **Open in Scratch Editor** on the saved Library item. Saving again updates
+   that item. The original audio stays intact. If you close the editor
+   instead, **Save** in the prompt keeps your edits in the project but
+   doesn't create or update the Library audio.
 
-These on-screen controls share the same session model as a physical deck, so
-you can begin a pattern without hardware and later refine it with a controller
-or in the notation editor.
+The editor records platter movement and crossfader cuts, not the backing
+or your listening levels. **Monitor** adjusts the backing and **Scratch**
+adjusts the scratch in the main mix. Neither sets headphone volume.
+
+**Preferences ▸ Effects ▸ Scratch sound** softens the treble and adds
+a little vinyl noise while you hold the platter. Choose **Off**, **Medium**
+(default) or **High**. This affects what you hear while scratching, not how
+far the wheel moves or how the saved sample sounds.
 
 ## Scratch Editor with a physical deck
 
-While the Scratch Editor is open, a supported controller's **Play** and **Cue**
-buttons and its platter/crossfader are repurposed for the session; this differs from their
-ordinary timeline roles described above, which only apply with the editor
-closed.
+Only one platter controls the scratch at a time. Lifting your hand leaves
+that deck selected. The label at the top of the editor shows the selected
+deck. Available controls vary by [model](#supported-controllers-and-profile-coverage).
 
-- **Headphone Cue / PFL** selects one physical deck and disables the other on
-  that controller. The crossfader controls scratch gain for the selected deck;
-  fader moves made during recording become part of the take.
-- **Play** drives scratch recording instead of transport playback, mirroring
-  the on-screen Record button's three phases: idle → **armed** (press arms;
-  nothing records yet), armed → **cancelled** (a second press before any touch
-  discards the arm), recording → **stopped** (a press while recording
-  finalizes the take). The first eligible platter touch (or movement on a
-  touch-less platter) starts the armed take.
-- **Cue** runs **Build**, the same action as the backing panel's Build button.
-  It prepares or rebuilds the selected backing tracks, anchor, and length. With
-  the editor closed, Cue keeps its ordinary previous-marker behaviour unchanged.
-- **Touch is authoritative, not the ordinary jog behaviour above.** On a
-  capacitive platter, the touch sensor decides ownership and release: lifting
-  off returns the platter to motor speed immediately. Jog movement that
-  arrives after release (a lift-off nudge) is dropped rather than applied or
-  used to re-claim the platter, so releasing can never be delayed by
-  after-release movement. The separately encoded **search / outer-wheel**
-  controls remain ordinary timeline controls only: because they do not report
-  touch, they cannot safely participate in Scratch Editor ownership and remain
-  unavailable to the modal editor. A touch-less, movement-only platter instead
-  infers release after a short pause in movement.
+| Physical control | In the Scratch Editor |
+| --- | --- |
+| Play | Arms recording, cancels it before you start, or stops a take. It doesn't play the backing or replay the scratch. |
+| Cue beside Play | Builds or rebuilds the backing. This is not the headphone button. |
+| Headphone Cue / PFL | Selects one deck. If that deck is already the only one selected, the button switches headphone monitoring on or off instead. Switching decks leaves monitoring unchanged. |
+| Platter | Hold still to keep the sound in place. Extra movement after you lift your hand is ignored. Wheels without a touch sensor release after a short pause. Separate search and outer-wheel controls don't scratch. |
+| Crossfader | Cuts the scratch in the main mix without cutting the backing or the headphone cue. |
+| Headphone level | Sets the listening volume on supported controllers. |
 
-See [ADR 0021](adr/0021-scratch-editor-action-patterns.md) for the full session
-and recording model.
+### Cue a scratch in headphones
+
+Headphones let you find a cue point with the crossfader closed. You hear the
+live scratch alone, not the backing or a replay of the take.
+
+1. Plug headphones into the controller and start with the volume low.
+2. Choose the main mix device in **Preferences ▸ Audio**. In **Preferences ▸
+   MIDI**, enable the controller and choose **Headphone cue output**:
+
+   | Main mix plays through | Choose |
+   | --- | --- |
+   | Speakers or another interface | The controller's four-output driver. For example, choose **DDJ-RB ASIO — ASIO**, not the stereo Windows Line output. |
+   | The same four-output controller | **Use main output device** (default). Outputs 1/2 carry the main mix and 3/4 carry the cue. |
+
+3. Select **Save** and open the Scratch Editor. Switch **Headphone Cue**
+   at the top right to **On**. The controller's deck lights show which
+   decks are enabled, not whether you can hear the cue.
+4. Close the crossfader, move the platter and gradually turn up the
+   controller's headphone **level** knob, not its cue mix knob.
+
+Cue starts off each time you open the editor. Turning it off leaves the
+selected deck and volume unchanged. Only one separate cue output can be
+active. Choosing one on another controller replaces the previous choice.
+
+**Cue disabled?** A stereo output alone won't work. Check that the driver
+provides four separate outputs on a supported model below. Close other apps
+using the driver and reopen the editor. If the device is missing, use
+**Rescan output devices** in **Preferences ▸ Audio**.
+
+| Headphone volume | Controller outputs |
+| --- | --- |
+| MIDI knob | Pioneer DJ DDJ-RB, DDJ-400, DDJ-SB3; Numark DJ2GO2 Touch, Mixtrack Pro 3 |
+| Built-in volume control | Pioneer DJ DDJ-SB, DDJ-FLX4; Hercules DJControl Starlight, Inpulse 200, 300, 500 |
+
+**Cue on but silent?** If the knob sends MIDI, Silverdaw stays muted until
+it receives a volume setting. Turn the knob slowly on the controller where
+you chose the cue output.
+
+The Numark Mixtrack 3 and Hercules DJControl MIX send volume changes but
+don't provide a supported headphone output of their own. To use their
+knobs, choose an output from the **MIDI knob** row above.
+
+## Scratch Editor without a controller (experimental)
+
+- **Trackpad:** Pan with two fingers over the platter. Right or down moves
+  forward; left or up moves back. The platter releases shortly after you stop
+  moving. To keep it held, tap the platter. Move one finger around it or pan
+  with two fingers, then tap again to release.
+- **Mouse or keyboard:** Drag around the platter, or focus it and use the
+  arrow keys. Hold `Shift` for larger steps.
+- **Cuts:** With no physical deck selected, press `Z` to close the fader and
+  press it again to open it. To use `M` instead, change **Preferences ▸
+  Effects ▸ Scratch crossfader cut**.
+
+See [Scratch Editor shortcuts](developer-guide.md#scratch-editor-shortcuts)
+for keyboard controls and precise edits.
 
 ## Diagnose a controller
 

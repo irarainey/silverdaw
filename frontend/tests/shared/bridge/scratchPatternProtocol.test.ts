@@ -3,10 +3,33 @@ import {
   SCRATCH_PROTOCOL_VERSION,
   SCRATCH_PATTERN_VERSION,
   SCRATCH_CROSSFADER_CURVE_VERSION,
+  MidiScratchSettingsSetPayloadSchema,
   ScratchPatternSavePayloadSchema,
   ScratchPatternDeletePayloadSchema,
   ScratchPatternRenamePayloadSchema
 } from '@shared/bridge-protocol'
+
+it('accepts legacy MIDI settings and only whole scratch travel percentages from 50 to 100', () => {
+  const device = { deviceIdentifier: 'a', crossfaderDirection: 'leftToRight' }
+  expect(MidiScratchSettingsSetPayloadSchema.parse(device).scratchTravelPercent).toBe(75)
+  for (const scratchTravelPercent of [50, 60, 75, 100]) {
+    const payload = { ...device, scratchTravelPercent }
+    expect(MidiScratchSettingsSetPayloadSchema.parse(payload)).toEqual(payload)
+  }
+  for (const scratchTravelPercent of [49, 101, 60.1, '60', null, Infinity]) {
+    expect(MidiScratchSettingsSetPayloadSchema.safeParse({ ...device, scratchTravelPercent }).success)
+      .toBe(false)
+  }
+})
+
+it('requires a driver and endpoint together for a separate cue output', () => {
+  const device = { deviceIdentifier: 'a', crossfaderDirection: 'leftToRight' }
+  const cueOutput = { typeName: 'ASIO', deviceName: 'DDJ-RB ASIO' }
+  expect(MidiScratchSettingsSetPayloadSchema.parse({ ...device, cueOutput }).cueOutput).toEqual(cueOutput)
+  for (const invalid of [null, { typeName: 'ASIO' }, { ...cueOutput, typeName: '' }]) {
+    expect(MidiScratchSettingsSetPayloadSchema.safeParse({ ...device, cueOutput: invalid }).success).toBe(false)
+  }
+})
 
 function makePattern() {
   return {

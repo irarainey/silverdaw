@@ -87,6 +87,7 @@ class ScratchActionRecorder
     std::atomic<State> currentState{State::idle};
     Config config;
     std::int64_t startTimeUs = 0;
+    std::optional<PlatterKeyframe> pendingPlatter;
     std::vector<PlatterKeyframe> platterLane;
     std::vector<CrossfaderKeyframe> crossfaderLane;
     std::optional<Pattern> completedPattern;

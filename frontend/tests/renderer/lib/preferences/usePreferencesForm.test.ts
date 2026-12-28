@@ -143,6 +143,7 @@ describe('usePreferencesForm', () => {
       'ddj-rb': {
         scrubAudioEnabled: false,
         crossfaderDirection: 'rightToLeft' as const,
+        scratchTravelPercent: 75,
         defaultDeck: 'none' as const
       }
     }
@@ -165,8 +166,40 @@ describe('usePreferencesForm', () => {
     expect(window.silverdaw.setMidiDevicePreferences).toHaveBeenCalledWith('ddj-rb', {
       scrubAudioEnabled: false,
       crossfaderDirection: 'leftToRight',
+      scratchTravelPercent: 75,
       defaultDeck: 'deck2'
     })
+  })
+
+  it('saves travel alone for one controller and treats a reset as unchanged', async () => {
+    const form = usePreferencesForm()
+    await form.loadCurrent()
+    form.setMidiScratchTravel('other', 100)
+    form.setMidiScratchTravel('other', 75)
+    expect(form.hasChanges.value).toBe(false)
+    form.setMidiScratchTravel('ddj-rb', 60)
+    expect(form.hasChanges.value).toBe(true)
+    await form.save()
+    expect(window.silverdaw.setMidiDevicePreferences).toHaveBeenCalledTimes(1)
+    expect(window.silverdaw.setMidiDevicePreferences).toHaveBeenCalledWith(
+      'ddj-rb', expect.objectContaining({ scratchTravelPercent: 60 })
+    )
+  })
+
+  it('saves only one headphone destination without changing the main audio device', async () => {
+    const form = usePreferencesForm()
+    const select = vi.spyOn(useAudioDeviceStore(), 'selectDevice')
+    await form.loadCurrent()
+    const cueOutput = { typeName: 'ASIO', deviceName: 'DDJ-RB ASIO' }
+    form.setMidiCueOutput('other', cueOutput)
+    form.setMidiCueOutput('ddj-rb', cueOutput)
+    expect(form.midiDevicePreferencesDraft.value.other?.cueOutput).toBeUndefined()
+    expect(form.hasChanges.value).toBe(true)
+    await form.save()
+    expect(window.silverdaw.setMidiDevicePreferences).toHaveBeenCalledWith(
+      'ddj-rb', expect.objectContaining({ cueOutput })
+    )
+    expect(select).not.toHaveBeenCalled()
   })
 
   it('discards per-device MIDI preference drafts', async () => {
@@ -174,6 +207,7 @@ describe('usePreferencesForm', () => {
       'ddj-rb': {
         scrubAudioEnabled: false,
         crossfaderDirection: 'rightToLeft',
+        scratchTravelPercent: 75,
         defaultDeck: 'none'
       }
     })
@@ -182,11 +216,14 @@ describe('usePreferencesForm', () => {
 
     form.setMidiScrubAudio('ddj-rb', true)
     form.setMidiCrossfaderDirection('ddj-rb', 'leftToRight')
+    form.setMidiScratchTravel('ddj-rb', 50)
+    form.setMidiCueOutput('ddj-rb', { typeName: 'ASIO', deviceName: 'DDJ-RB ASIO' })
     form.discardMidiInputChanges()
 
     expect(form.midiDevicePreferencesDraft.value['ddj-rb']).toEqual({
       scrubAudioEnabled: false,
       crossfaderDirection: 'rightToLeft',
+      scratchTravelPercent: 75,
       defaultDeck: 'none'
     })
   })

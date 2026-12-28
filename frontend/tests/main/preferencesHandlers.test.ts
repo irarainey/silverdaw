@@ -121,25 +121,49 @@ describe('preferences IPC: setStems', () => {
     setPreferences?.({}, 'ddj-rb', {
       scrubAudioEnabled: false,
       crossfaderDirection: 'rightToLeft',
+      scratchTravelPercent: 75,
       defaultDeck: 'deck1'
     })
 
+    for (const scratchTravelPercent of [49, 101, 50.5, '75', null, NaN]) {
+      setPreferences?.({}, 'ddj-rb', {
+        scrubAudioEnabled: true,
+        crossfaderDirection: 'leftToRight',
+        scratchTravelPercent,
+        defaultDeck: 'deck2'
+      })
+    }
     expect(store.midiDevicePreferences['ddj-rb']).toEqual({
       scrubAudioEnabled: false,
       crossfaderDirection: 'rightToLeft',
+      scratchTravelPercent: 75,
       defaultDeck: 'deck1'
     })
     expect(flush).toHaveBeenCalledTimes(1)
   })
 
+  it('persists a complete headphone route and removes it when using the main device', () => {
+    const save = handlers.get('prefs:setMidiDevicePreferences')
+    const prefs = { scrubAudioEnabled: false, crossfaderDirection: 'leftToRight', defaultDeck: 'none' }
+    const cueOutput = { typeName: 'ASIO', deviceName: 'DDJ-RB ASIO' }
+    save?.({}, 'deck', { ...prefs, cueOutput })
+    save?.({}, 'deck', { ...prefs, cueOutput: { typeName: 'ASIO' } })
+    expect(sanitiseMidiDevicePreferences(store.midiDevicePreferences).deck?.cueOutput).toEqual(cueOutput)
+    save?.({}, 'deck', prefs)
+    expect(store.midiDevicePreferences.deck?.cueOutput).toBeUndefined()
+    expect(flush).toHaveBeenCalledTimes(2)
+  })
+
   it('defaults corrupt MIDI device preference fields safely', () => {
     expect(sanitiseMidiDevicePreferences({
       valid: { scrubAudioEnabled: false, crossfaderDirection: 'rightToLeft', defaultDeck: 'deck2' },
-      partial: { scrubAudioEnabled: 'no' },
+      partial: { scrubAudioEnabled: 'no', scratchTravelPercent: 120, cueOutput: { deviceName: '' } },
+      adjusted: { scratchTravelPercent: 60 },
       wrong: 'enabled'
     })).toEqual({
-      valid: { scrubAudioEnabled: false, crossfaderDirection: 'rightToLeft', defaultDeck: 'deck2' },
-      partial: { scrubAudioEnabled: false, crossfaderDirection: 'leftToRight', defaultDeck: 'none' }
+      valid: { scrubAudioEnabled: false, crossfaderDirection: 'rightToLeft', defaultDeck: 'deck2', scratchTravelPercent: 75 },
+      partial: { scrubAudioEnabled: false, crossfaderDirection: 'leftToRight', defaultDeck: 'none', scratchTravelPercent: 75 },
+      adjusted: { scrubAudioEnabled: false, crossfaderDirection: 'leftToRight', defaultDeck: 'none', scratchTravelPercent: 60 }
     })
   })
 })

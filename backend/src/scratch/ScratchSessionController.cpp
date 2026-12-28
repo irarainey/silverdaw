@@ -254,9 +254,12 @@ bool ScratchSessionController::controlSession(const SessionControlPayload& contr
             return true;
         }
 
+        case ControlAction::headphoneCue:
+            return scratchSource.setCueEnabled(control.enabled);
+
         case ControlAction::backingLoop:
         {
-            s.backingLoop = control.loop;
+            s.backingLoop = control.enabled;
             return true;
         }
 
@@ -346,6 +349,9 @@ bool ScratchSessionController::reconcileSourceEndLocked()
     if (!session || !scratchSource.isActive())
         return false;
 
+    if (session->status == "recording")
+        drainRecordingLocked();
+
     if (backingReadyLocked())
     {
         // The backing window bounds the session. The short scratch source uses
@@ -369,21 +375,17 @@ bool ScratchSessionController::reconcileSourceEndLocked()
         return false;
     }
 
-    scratchSource.setPlaying(false);
-    stopBackingLocked();
-    const auto sourceState = scratchSource.snapshot();
     if (session->status == "recording")
+        stopRecordingLocked();
+    else
     {
-        ScratchActionRecorder::FinalSnapshot finalState;
-        finalState.platterTurns = sourceState.platterTurns;
-        finalState.touched = sourceState.touched;
-        finalState.crossfader = session->crossfader;
-        recorder.stop(finalState);
+        scratchSource.setPlaying(false);
+        stopBackingLocked();
     }
     // Reset both sources to start so the next Play begins fresh. Status ready.
     scratchSource.seekUs(0);
     backingSource.seekUs(0);
-    if (session->status == "playing" || session->status == "recording")
+    if (session->status == "playing")
         session->status = "ready";
     return true;
 }
@@ -436,6 +438,9 @@ ScratchSessionController::getSnapshot() const
     result.backingLoop = session->backingLoop;
     result.backingGain = session->backingGain;
     result.scratchMonitorGain = session->scratchMonitorGain;
+    const auto cue = scratchSource.cueState();
+    result.headphoneCueAvailable = cue != ScratchAudioSource::CueState::unavailable;
+    result.headphoneCueEnabled = cue == ScratchAudioSource::CueState::on;
     if (scratchSource.isActive())
     {
         const auto sourceState = scratchSource.snapshot();

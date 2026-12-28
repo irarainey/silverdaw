@@ -48,10 +48,11 @@ function onScratchGain(event: Event): void {
         min="0"
         max="1"
         step="0.01"
-        class="h-1 flex-1 cursor-pointer accent-sky-500 outline-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40"
+        class="h-1 min-w-0 flex-1 cursor-pointer accent-sky-500 outline-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40"
         :value="scratchGain"
         :disabled="scratchGainDisabled"
-        aria-label="Scratch monitor level"
+        aria-label="Scratch level in the main mix"
+        title="Adjust the scratch in the main mix. Headphone volume is set on the controller."
         @input="onScratchGain"
       >
       <span class="w-8 text-right font-mono text-[10px] tabular-nums text-zinc-400">{{ scratchGainPct }}</span>

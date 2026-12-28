@@ -21,6 +21,11 @@ constexpr std::int64_t kCrossfaderCaptureIntervalUs = 16000;
 constexpr double kPlatterCoalesceToleranceTurns = 0.002;
 constexpr double kCrossfaderCoalesceTolerance = 0.01;
 
+bool isMotionLandmark(double before, double after) noexcept
+{
+    return before * after < 0.0 || (before == 0.0) != (after == 0.0);
+}
+
 // Ramer–Douglas–Peucker simplification over the inclusive index range [lo, hi],
 // whose endpoints are already retained. Deviation is measured *vertically* — the
 // value error at each point's own timestamp against the chord — so the guarantee
@@ -100,6 +105,7 @@ bool ScratchActionRecorder::start(const Config& cfg)
 
     config = cfg;
     startTimeUs = monotonicUs();
+    pendingPlatter.reset();
     platterLane.clear();
     crossfaderLane.clear();
     completedPattern.reset();
@@ -118,7 +124,13 @@ bool ScratchActionRecorder::stop(const FinalSnapshot& finalState)
     if (currentState.load(std::memory_order_relaxed) != State::recording)
         return false;
 
-    const auto durationUs = elapsedUs();
+    // A completed audio block can lead the message clock by part of a buffer.
+    const auto durationUs = juce::jmax(elapsedUs(),
+        pendingPlatter ? pendingPlatter->timeUs : platterLane.back().timeUs);
+    if (pendingPlatter && pendingPlatter->timeUs < durationUs
+        && static_cast<std::int64_t>(platterLane.size()) < kMaxLivePlatterPoints)
+        platterLane.push_back(*pendingPlatter);
+    pendingPlatter.reset();
 
     // Mandatory final boundary keyframes at exactly durationUs using the
     // authoritative current snapshot (platterTurns/touched/crossfader) rather
@@ -198,27 +210,31 @@ void ScratchActionRecorder::recordPlatterAt(
     if (currentState.load(std::memory_order_relaxed) != State::recording)
         return;
 
-    if (timeUs <= 0 && !platterLane.empty())
+    if (timeUs <= (pendingPlatter ? pendingPlatter->timeUs : platterLane.back().timeUs)
+        || !std::isfinite(absoluteTurns) || std::abs(absoluteTurns) > kMaxAbsoluteTurns)
         return;
 
-    // Enforce strictly increasing timestamps
-    if (!platterLane.empty() && timeUs <= platterLane.back().timeUs)
-        return;
-
-    if (!platterLane.empty()
-        && touched == platterLane.back().touched
-        && timeUs - platterLane.back().timeUs < kPlatterCaptureIntervalUs)
-        return;
+    // Retain the last sub-interval sample when a stroke turns, stops or lifts.
+    if (pendingPlatter)
+    {
+        const auto before = pendingPlatter->turns - platterLane.back().turns;
+        const auto after = absoluteTurns - pendingPlatter->turns;
+        if ((isMotionLandmark(before, after) || touched != pendingPlatter->touched)
+            && static_cast<std::int64_t>(platterLane.size()) < kMaxLivePlatterPoints)
+            platterLane.push_back(*pendingPlatter);
+        pendingPlatter.reset();
+    }
 
     // Enforce bounds — reserve one slot for mandatory final keyframe.
     if (static_cast<std::int64_t>(platterLane.size()) >= kMaxLivePlatterPoints)
         return;
 
-    if (!std::isfinite(absoluteTurns)
-        || std::abs(absoluteTurns) > kMaxAbsoluteTurns)
-        return;
-
-    platterLane.push_back({timeUs, absoluteTurns, touched});
+    const PlatterKeyframe point{timeUs, absoluteTurns, touched};
+    if (touched == platterLane.back().touched
+        && timeUs - platterLane.back().timeUs < kPlatterCaptureIntervalUs)
+        pendingPlatter = point;
+    else
+        platterLane.push_back(point);
 }
 
 void ScratchActionRecorder::recordCrossfader(double value)
@@ -235,7 +251,8 @@ void ScratchActionRecorder::recordCrossfader(double value)
         return;
 
     if (!crossfaderLane.empty()
-        && timeUs - crossfaderLane.back().timeUs < kCrossfaderCaptureIntervalUs)
+        && timeUs - crossfaderLane.back().timeUs < kCrossfaderCaptureIntervalUs
+        && (value == crossfaderLane.back().value || (value != 0.0 && value != 1.0)))
         return;
 
     if (static_cast<std::int64_t>(crossfaderLane.size()) >= kMaxLiveCrossfaderPoints)
@@ -289,20 +306,21 @@ void ScratchActionRecorder::coalescePlatter(std::vector<PlatterKeyframe>& lane)
     keep[0] = 1;
     keep[last] = 1;
 
-    // Touch state is semantically load-bearing (it gates replay and rendering),
-    // so a touch transition is force-kept on both sides and RDP runs *within*
-    // each constant-touch run. This keeps every touch change while still
-    // simplifying the movement inside a run.
+    // Simplify between landmarks, never across a cue reversal or hold.
     std::size_t runStart = 0;
     for (std::size_t i = 1; i < lane.size(); ++i)
     {
-        if (lane[i].touched != lane[i - 1].touched)
+        const bool touchEdge = lane[i].touched != lane[i - 1].touched;
+        const auto before = i > 1 ? lane[i - 1].turns - lane[i - 2].turns : 0.0;
+        const auto after = lane[i].turns - lane[i - 1].turns;
+        if (touchEdge || isMotionLandmark(before, after))
         {
             keep[i - 1] = 1;
-            keep[i] = 1;
+            if (touchEdge)
+                keep[i] = 1;
             rdpMarkKeep(lane, runStart, i - 1, kPlatterCoalesceToleranceTurns,
                         [](const PlatterKeyframe& k) { return k.turns; }, keep);
-            runStart = i;
+            runStart = touchEdge ? i : i - 1;
         }
     }
     rdpMarkKeep(lane, runStart, last, kPlatterCoalesceToleranceTurns,

@@ -151,6 +151,27 @@ void testRecorderTouchStateAndDirectionChange()
     require(hadTouchChange, "touch state transitions should be preserved after coalescing");
 }
 
+void testRecorderKeepsShortCueReversal()
+{
+    scratch::ScratchActionRecorder recorder;
+    scratch::ScratchActionRecorder::Config config;
+    config.initialTouched = true;
+    require(recorder.start(config), "start cue take");
+    recorder.recordPlatterAt(2000, 0.001, true);
+    recorder.recordPlatterAt(4000, 0.0, true);
+    recorder.recordPlatterAt(6000, 0.0, true);
+    recorder.recordPlatterAt(8000, -0.001, true);
+    recorder.recordPlatterAt(10000, -0.001, false);
+    require(recorder.stop(defaultFinalSnapshot(-0.001)), "stop cue take");
+    const auto pattern = recorder.takeCompletedPattern();
+    require(pattern && pattern->platter.size() >= 6, "preserve the short stroke and hold");
+    const auto& lane = pattern->platter;
+    require(lane[1].timeUs == 2000 && lane[1].turns == 0.001,
+            "small cue reversal below the simplification tolerance must survive");
+    require(lane[2].timeUs == 4000 && lane[3].timeUs == 6000,
+            "preserve both edges of the stationary hold");
+}
+
 void testRecorderCrossfaderAfterSoftTakeover()
 {
     scratch::ScratchActionRecorder recorder;
@@ -190,6 +211,22 @@ void testRecorderCrossfaderAfterSoftTakeover()
         require(pattern->crossfader[i].value >= 0.0 && pattern->crossfader[i].value <= 1.0,
                 "crossfader values should be bounded [0,1]");
     }
+}
+
+void testRecorderRapidCut()
+{
+    scratch::ScratchActionRecorder recorder;
+    require(recorder.start({}), "start fader take");
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    recorder.recordCrossfader(1.0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    recorder.recordCrossfader(0.0);
+    require(recorder.stop(defaultFinalSnapshot()), "stop fader take");
+    const auto pattern = recorder.takeCompletedPattern();
+    require(pattern && pattern->crossfader.size() >= 3
+                && pattern->crossfader[1].value == 1.0
+                && pattern->crossfader.back().value == 0.0,
+            "a full cut between ordinary capture intervals must not disappear");
 }
 
 void testRecorderReducesDenseControlNoise()
@@ -766,7 +803,9 @@ void addScratchRecorderTests(std::vector<TestCase>& tests)
     tests.push_back({"scratch recorder start and reset", testRecorderStartAndReset});
     tests.push_back({"scratch recorder platter capture", testRecorderPlatterCapture});
     tests.push_back({"scratch recorder touch state and direction changes", testRecorderTouchStateAndDirectionChange});
+    tests.push_back({"scratch recorder keeps short cue reversals and holds", testRecorderKeepsShortCueReversal});
     tests.push_back({"scratch recorder crossfader after soft takeover", testRecorderCrossfaderAfterSoftTakeover});
+    tests.push_back({"scratch recorder rapid full cut", testRecorderRapidCut});
     tests.push_back({"scratch recorder reduces dense control noise", testRecorderReducesDenseControlNoise});
     tests.push_back({"scratch recorder strict ordering and bounds", testRecorderStrictOrderingAndBounds});
     tests.push_back({"scratch recorder stop abort and stale controls", testRecorderStopAndAbortControls});

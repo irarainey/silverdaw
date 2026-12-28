@@ -1,4 +1,22 @@
 import { z } from 'zod'
+import { DEFAULT_MIDI_DEVICE_PREFERENCES, MIDI_SCRATCH_TRAVEL_MAX, MIDI_SCRATCH_TRAVEL_MIN } from '../types'
+
+export const MidiScratchTravelSchema = z.int()
+  .min(MIDI_SCRATCH_TRAVEL_MIN)
+  .max(MIDI_SCRATCH_TRAVEL_MAX)
+  .default(DEFAULT_MIDI_DEVICE_PREFERENCES.scratchTravelPercent)
+export const MidiCueOutputSchema = z.object({
+  typeName: z.string().min(1).max(256),
+  deviceName: z.string().min(1).max(512)
+})
+export type MidiCueOutput = z.infer<typeof MidiCueOutputSchema>
+export const MidiScratchSettingsSetPayloadSchema = z.object({
+  deviceIdentifier: z.string().min(1),
+  crossfaderDirection: z.enum(['leftToRight', 'rightToLeft']),
+  scratchTravelPercent: MidiScratchTravelSchema,
+  cueOutput: MidiCueOutputSchema.optional()
+})
+export type MidiScratchSettingsSetPayload = z.input<typeof MidiScratchSettingsSetPayloadSchema>
 
 export const SCRATCH_PROTOCOL_VERSION = 1 as const
 export const SCRATCH_PATTERN_VERSION = 1 as const
@@ -228,6 +246,11 @@ export const ScratchSessionControlPayloadSchema = z.discriminatedUnion('action',
   }),
   z.object({
     ...ScratchSessionControlBase,
+    action: z.literal('headphoneCue'),
+    enabled: z.boolean()
+  }),
+  z.object({
+    ...ScratchSessionControlBase,
     action: z.literal('backingLoop'),
     enabled: z.boolean()
   })
@@ -257,6 +280,8 @@ export const ScratchSessionStatePayloadSchema = z.object({
   backingLoop: z.boolean().optional(),
   backingGain: z.number().finite().min(0).max(1).optional(),
   scratchMonitorGain: z.number().finite().min(0).max(1).optional(),
+  headphoneCueAvailable: z.boolean().optional(),
+  headphoneCueEnabled: z.boolean().optional(),
   replaying: z.boolean().optional(),
   replayPositionNormalized: z.number().finite().min(0).max(1).optional(),
   backingError: z.string().min(1).optional(),

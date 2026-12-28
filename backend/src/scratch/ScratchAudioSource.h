@@ -53,14 +53,27 @@ class ScratchAudioSource final : public juce::AudioSource
 
     void setPlaying(bool shouldPlay) noexcept;
     void setTouched(bool isTouched) noexcept;
+    void setMidiTargetTurns(double turns) noexcept;
     void setManualRate(double semanticRate, double holdSeconds = 0.05) noexcept;
     void setRealismLevel(ScratchRealismLevel level) noexcept;
+    enum class CueState { unavailable, off, on };
+    void setCueAvailable(bool available) noexcept
+    {
+        cue.store(available ? CueState::off : CueState::unavailable, std::memory_order_relaxed);
+    }
+    bool setCueEnabled(bool enabled) noexcept;
+    CueState cueState() const noexcept { return cue.load(std::memory_order_relaxed); }
+    // Audio thread only: borrowed for one synchronous pull of the stereo graph.
+    void setCueOutput(juce::AudioBuffer<float>* output) noexcept { cueOutput = output; }
     struct RenderedPlatterSample { std::int64_t timeUs; double turns; bool touched; };
     void beginRenderedPlatterCapture() noexcept;
     void endRenderedPlatterCapture() noexcept;
     bool popRenderedPlatterSample(RenderedPlatterSample& sample) noexcept;
+    bool consumeCaptureOverflow() noexcept;
     void setGain(float gain) noexcept;
     void seekUs(std::int64_t positionUs) noexcept;
+    void seekTurns(double turns) noexcept;
+    double lastSourceTurn() const noexcept;
     void beginPatternReplay(const PatternReplaySnapshot* snapshot) noexcept;
     void endPatternReplay() noexcept;
     bool consumeEndReached() noexcept;
@@ -90,6 +103,8 @@ class ScratchAudioSource final : public juce::AudioSource
     double preparedSampleRate() const noexcept { return sourceSampleRate; }
 
   private:
+    double lastSourceSample() const noexcept;
+    void seekSourceSample(double sample) noexcept;
     void renderReplayGain(const juce::AudioSourceChannelInfo& info, const PatternReplaySnapshot& replay,
                           const EvalResult& blockMidpoint) noexcept;
     // Waits for any in-flight audio callback to finish.  Must be called from
@@ -102,6 +117,9 @@ class ScratchAudioSource final : public juce::AudioSource
     double sourceSamplesPerOutputSample = 1.0;
     VinylScratchProcessor processor;
     ScratchRealismProcessor realismProcessor;
+    ScratchRealismProcessor cueRealismProcessor;
+    std::atomic<CueState> cue{CueState::unavailable};
+    juce::AudioBuffer<float>* cueOutput = nullptr;
 
     std::atomic<bool> active{false};
     // In-flight counter: incremented at callback entry, decremented at exit.
@@ -109,6 +127,7 @@ class ScratchAudioSource final : public juce::AudioSource
     std::atomic<int> callbackInFlight{0};
     std::atomic<bool> motorPlaying{false};
     std::atomic<bool> platterTouched{false};
+    std::atomic<double> midiTargetSourceSample{-1.0};
     std::atomic<double> manualSemanticRate{0.0};
     std::atomic<std::int64_t> manualRateUntilOutputSample{0};
     static constexpr std::size_t kRenderedCaptureCapacity = 16384;
@@ -116,10 +135,11 @@ class ScratchAudioSource final : public juce::AudioSource
     std::atomic<std::size_t> renderedCaptureWrite{0};
     std::atomic<std::size_t> renderedCaptureRead{0};
     std::atomic<bool> renderedCaptureActive{false};
+    std::atomic<bool> renderedCaptureOverflow{false};
     std::atomic<std::int64_t> renderedCaptureStartSample{0};
     std::atomic<float> targetGain{1.0F};
     std::atomic<std::int64_t> outputSampleCounter{0};
-    std::atomic<std::int64_t> pendingSeekSourceSample{0};
+    std::atomic<double> pendingSeekSourceSample{0.0};
     std::atomic<std::uint64_t> seekGeneration{0};
     std::atomic<bool> sourceEndReached{false};
     std::atomic<const PatternReplaySnapshot*> replaySnapshot{nullptr};

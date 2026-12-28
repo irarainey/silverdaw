@@ -6,6 +6,10 @@ In development. Not yet released.
 
 ### Added
 
+- You can cue scratches on a supported controller while the main mix plays
+  through another device.
+- Press the selected deck's headphone cue button to switch monitoring on or off.
+- **Preferences ▸ MIDI** lets you adjust scratch travel for each controller.
 - **Export Mixdown** can fade the mix to silence over the last few seconds.
 - You can switch between **Dark** and **Light** in **Preferences ▸ General ▸ Theme**.
 - In **Files**, you can detect BPM and key for selected tracks or entire
@@ -47,6 +51,7 @@ In development. Not yet released.
 
 ### Changed
 
+- **Scratch realism** is now called **Scratch sound** in Preferences.
 - The timeline scrolls more smoothly during playback, especially when zoomed in.
 - Scrolling through tracks and zooming the timeline need fewer redraws.
 - Off-screen track meters pause until they come back into view.
@@ -95,6 +100,12 @@ In development. Not yet released.
 
 ### Fixed
 
+- The playhead no longer jumps when you release the platter after rapid
+  back-and-forth MIDI scratching.
+- Changing scratch direction no longer causes clicks.
+- Playback eases back up to speed when you release a held platter.
+- Scratch recordings retain short reversals and motion in long or automatically
+  stopped takes.
 - Imported MP3 clips and their stems no longer extend past the end of the audio.
 - Stem separation reports when DirectML stops responding.
 - Duplicated clips now keep **Brake** or **Backspin**.

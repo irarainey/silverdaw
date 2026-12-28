@@ -1,6 +1,6 @@
 # Architecture — Silverdaw
 
-_Last reviewed: 2026-12-27 · Owner: @irarainey_
+_Last reviewed: 2026-12-28 · Owner: @irarainey_
 
 Linked from `CONTEXT.md`; read when a task touches structure, boundaries, or
 data flow. Keep this a lean overview — push detail into `docs/developer-guide.md`
@@ -77,6 +77,10 @@ hosted plugin — it still draws no Silverdaw interface of its own.
   reaches the optional input monitor through a lock-free ring. Latency and clock
   drift between the two devices are corrected offline at finalise, never in real
   time. See ADR 0030.
+- **Headphone cue callback:** when the Scratch Editor uses a separate controller
+  output, its real-time callback reads only the pre-crossfader scratch from a
+  lock-free ring and resamples it to the controller's clock. The main device
+  remains the only callback that advances the graph.
 - **IXWebSocket I/O threads:** parse JSON, gate AUTH, then `callAsync`.
 - **Peaks worker pool:** `juce::ThreadPool` (4) computes/loads peaks off-thread,
   coalesces matching source/resolution jobs, writes the cache, and emits a small

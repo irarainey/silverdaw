@@ -233,6 +233,26 @@ void testScratchDirectionChangeRemainsContinuous()
             "scratch reversal should converge to the requested reverse rate");
 }
 
+void testScratchMidiReversalBrakesWithoutClicking()
+{
+    juce::AudioBuffer<float> source(1, 8192);
+    std::fill_n(source.getWritePointer(0), source.getNumSamples(), 0.75F);
+    juce::AudioBuffer<float> output(1, 512);
+    VinylScratchProcessor processor;
+    processor.prepare(kSampleRate);
+    processor.reset(4096.0, 1.0);
+    processor.setManualWeightEngaged(true);
+    processor.setPlatterTarget(5120.0, 1.0);
+    processor.process(source, output, 0, 256);
+    const auto turningPoint = processor.getSourcePosition();
+    processor.setPlatterTarget(4096.0, -1.0);
+    processor.process(source, output, 256, 256);
+    require(processor.getSourcePosition() < turningPoint, "the pull must reverse in the next block");
+    for (int i = 256; i < output.getNumSamples(); ++i)
+        require(std::abs(output.getSample(0, i) - output.getSample(0, i - 1)) < 0.02F,
+                "braking through zero must not cut the waveform abruptly");
+}
+
 void testScratchRejectsInvalidDestinationRange()
 {
     juce::AudioBuffer<float> source(1, 128);
@@ -298,6 +318,7 @@ void addScratchDspTests(std::vector<TestCase>& tests)
     tests.push_back({"scratch DSP suppresses high-speed aliasing", testScratchSuppressesHighSpeedAliasing});
     tests.push_back({"scratch DSP smooths crossfader gain", testScratchGainChangesAreSmoothed});
     tests.push_back({"scratch DSP smooths direction changes", testScratchDirectionChangeRemainsContinuous});
+    tests.push_back({"scratch DSP brakes MIDI reversals without clicks", testScratchMidiReversalBrakesWithoutClicking});
     tests.push_back({"scratch DSP rejects invalid output ranges", testScratchRejectsInvalidDestinationRange});
     tests.push_back({"scratch DSP clamps forward boundary without overshoot", testScratchClampsForwardBoundaryWithoutHiddenOvershoot});
     tests.push_back({"scratch DSP clamps reverse boundary and allows reentry", testScratchClampsReverseBoundaryAndAllowsReentry});

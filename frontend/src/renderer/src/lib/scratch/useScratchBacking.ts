@@ -6,6 +6,7 @@ import {
   buildBackingGainPayload,
   buildBackingLoopPayload,
   buildBackingPreparePayload,
+  buildHeadphoneCuePayload,
   buildScratchGainPayload
 } from '@/lib/scratch/scratchControlHelpers'
 import type {
@@ -123,6 +124,14 @@ export function useScratchBacking(
   // Values mirror the authoritative session state so external changes reconcile.
   const monitorGain = computed(() => state.value?.backingGain ?? 1)
   const scratchGain = computed(() => state.value?.scratchMonitorGain ?? 0.85)
+  const cueAvailable = computed(() => state.value?.headphoneCueAvailable === true)
+  const cueEnabled = computed(() => state.value?.headphoneCueEnabled === true)
+
+  function toggleCue(): void {
+    const sid = sessionId.value
+    if (!sid || !cueAvailable.value) return
+    sendBridge('SCRATCH_SESSION_CONTROL', buildHeadphoneCuePayload(sid, !cueEnabled.value))
+  }
 
   function setMonitorGain(value: number): void {
     const sid = sessionId.value
@@ -209,6 +218,9 @@ export function useScratchBacking(
     canPrepare,
     monitorGain,
     scratchGain,
+    cueAvailable,
+    cueEnabled,
+    toggleCue,
     loop,
     isSelected,
     toggleTrack,

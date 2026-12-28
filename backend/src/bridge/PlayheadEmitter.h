@@ -59,6 +59,8 @@ class PlayheadEmitter : public juce::Timer
     int scratchStateTick = 0;
     juce::String lastScratchStatus;
     double lastScratchCrossfader = -1.0;
+    bool lastCueAvailable = false;
+    bool lastCueEnabled = false;
     // Wall-clock throttle for the perf.tracks per-track output-peak diagnostic.
     // Pinpoints which track falls silent (e.g. after a gain/filter change) since the
     // master meter alone hides a single muted track behind the others. Peaks are

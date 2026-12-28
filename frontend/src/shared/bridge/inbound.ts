@@ -948,7 +948,8 @@ export type PreviewEndedPayload = z.infer<typeof PreviewEndedPayloadSchema>
 export const AudioDeviceTypeListingSchema = z.object({
   /** JUCE type name used as the `AUDIO_DEVICE_SELECT` discriminator. */
   name: z.string(),
-  devices: z.array(z.string())
+  devices: z.array(z.string()),
+  cueDevices: z.array(z.string()).optional()
 })
 export type AudioDeviceTypeListing = z.infer<typeof AudioDeviceTypeListingSchema>
 

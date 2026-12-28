@@ -1,6 +1,7 @@
 {
   "name": "Hercules DJControl Inpulse 300",
   "models": ["DJCONTROL INPULSE 300"],
+  "headphoneOutputs": ["DJCONTROL INPULSE 300"],
   "excludedModels": ["DJCONTROL INPULSE 300 MK2"],
   "inputs": [
     { "action": "browsePress", "encoding": "button", "message": "note", "data1": 0, "channels": [0], "decks": [0] },

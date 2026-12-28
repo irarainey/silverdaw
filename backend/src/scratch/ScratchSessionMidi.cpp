@@ -16,16 +16,8 @@ bool ScratchSessionController::midiSetTouch(const juce::String& deviceIdentifier
     {
         std::scoped_lock lock(sessionMutex);
         if (!session || !scratchSource.isActive()
-            || !claimMidiDeck(deviceIdentifier, deck, true))
+            || !claimMidiDeck(deviceIdentifier, deck))
             return false;
-        // Fresh-gesture timing baseline (see pointer touch): the first move
-        // seeds its own elapsed rather than measuring the touch→move gap.
-        session->lastPlatterMoveMs = 0.0;
-        // Retain an absolute physical endpoint independently of the live
-        // velocity path, which avoids accumulating rounding drift across
-        // touch/release gestures.
-        session->midiPlatterTargetTurns = scratchSource.snapshot().platterTurns;
-        session->midiPlatterTargetActive = true;
         if (session->armed)
             beginArmedRecordingLocked();
         return true;
@@ -41,17 +33,14 @@ bool ScratchSessionController::midiMovePlatter(const juce::String& deviceIdentif
 {
     std::scoped_lock lock(sessionMutex);
     if (!session || !scratchSource.isActive() || scratchSource.isPatternReplaying()
-        || !claimMidiDeck(deviceIdentifier, deck, true))
+        || !claimMidiDeck(deviceIdentifier, deck))
         return false;
     if (session->armed)
         beginArmedRecordingLocked();
-    if (!session->midiPlatterTargetActive)
-    {
-        session->midiPlatterTargetTurns = scratchSource.snapshot().platterTurns;
-        session->midiPlatterTargetActive = true;
-    }
-    session->midiPlatterTargetTurns += deltaTurns;
+    session->midiPlatterTargetTurns = juce::jlimit(
+        0.0, scratchSource.lastSourceTurn(), session->midiPlatterTargetTurns + deltaTurns);
     applyPlatterMove(deltaTurns, timestampMs);
+    scratchSource.setMidiTargetTurns(session->midiPlatterTargetTurns);
 
     return true;
 }
@@ -143,13 +132,7 @@ bool ScratchSessionController::releaseMidiOwner(
         return false;
     }
     scratchSource.setTouched(false);
-    if (session->midiPlatterTargetActive)
-    {
-        scratchSource.seekUs(static_cast<std::int64_t>(
-            VinylScratchProcessor::secondsForTurns(session->midiPlatterTargetTurns)
-            * 1000000.0));
-        session->midiPlatterTargetActive = false;
-    }
+    scratchSource.seekTurns(session->midiPlatterTargetTurns);
     session->ownerDeck.reset();
     session->ownerDeviceIdentifier.reset();
     resetOwnerTimestamp();
@@ -158,7 +141,7 @@ bool ScratchSessionController::releaseMidiOwner(
 }
 
 bool ScratchSessionController::claimMidiDeck(
-    const juce::String& deviceIdentifier, DeckSide deck, bool touchesPlatter)
+    const juce::String& deviceIdentifier, DeckSide deck)
 {
     auto& s = *session;
     if (deviceIdentifier.isEmpty()
@@ -184,9 +167,10 @@ bool ScratchSessionController::claimMidiDeck(
         }
         resetOwnerTimestamp();
         updateGain();
-    }
-    if (touchesPlatter)
+        s.midiPlatterTargetTurns = scratchSource.snapshot().platterTurns;
+        scratchSource.setMidiTargetTurns(s.midiPlatterTargetTurns);
         scratchSource.setTouched(true);
+    }
     return true;
 }
 

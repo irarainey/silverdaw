@@ -6,6 +6,7 @@
 import { ipcMain, dialog, nativeTheme, type BrowserWindow } from 'electron'
 import { WINDOW_BACKGROUND } from '../window'
 import { IPC } from '../../shared/ipc-channels'
+import { MidiScratchSettingsSetPayloadSchema } from '../../shared/bridge/scratch'
 import { getDefaultDebugLogDirectory } from '../preferences'
 import type {
   AudioInputPrefs,
@@ -321,21 +322,29 @@ export function registerPreferencesHandlers(ctx: PreferencesHandlersContext): vo
       if (typeof identifier !== 'string' || !preferences || typeof preferences !== 'object') return
       const key = identifier.trim()
       const candidate = preferences as Partial<MidiDevicePreferences>
+      const settings = MidiScratchSettingsSetPayloadSchema.safeParse({
+        deviceIdentifier: key,
+        crossfaderDirection: candidate.crossfaderDirection,
+        scratchTravelPercent: candidate.scratchTravelPercent,
+        cueOutput: candidate.cueOutput
+      })
       if (
-        key.length === 0 ||
+        !settings.success ||
         typeof candidate.scrubAudioEnabled !== 'boolean' ||
-        (candidate.crossfaderDirection !== 'leftToRight' &&
-          candidate.crossfaderDirection !== 'rightToLeft') ||
         (candidate.defaultDeck !== 'none' &&
           candidate.defaultDeck !== 'deck1' &&
           candidate.defaultDeck !== 'deck2')
       ) {
         return
       }
+      const { crossfaderDirection, scratchTravelPercent, cueOutput } = settings.data
       const current = prefs.get().midiDevicePreferences[key]
       if (
         current?.scrubAudioEnabled === candidate.scrubAudioEnabled &&
-        current.crossfaderDirection === candidate.crossfaderDirection &&
+        current.crossfaderDirection === crossfaderDirection &&
+        current.scratchTravelPercent === scratchTravelPercent &&
+        current.cueOutput?.typeName === cueOutput?.typeName &&
+        current.cueOutput?.deviceName === cueOutput?.deviceName &&
         current.defaultDeck === candidate.defaultDeck
       ) {
         return
@@ -344,7 +353,9 @@ export function registerPreferencesHandlers(ctx: PreferencesHandlersContext): vo
         ...prefs.get().midiDevicePreferences,
         [key]: {
           scrubAudioEnabled: candidate.scrubAudioEnabled,
-          crossfaderDirection: candidate.crossfaderDirection,
+          crossfaderDirection,
+          scratchTravelPercent,
+          ...(cueOutput && { cueOutput }),
           defaultDeck: candidate.defaultDeck
         }
       }

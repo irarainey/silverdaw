@@ -5,7 +5,9 @@ namespace silverdaw
 
 juce::String AudioEngine::beginScratchSession(const juce::String& clipId)
 {
-    return scratchController.beginSession(clipId);
+    const auto id = scratchController.beginSession(clipId);
+    refreshScratchCueOutput();
+    return id;
 }
 
 bool AudioEngine::completeScratchSession(
@@ -19,7 +21,9 @@ bool AudioEngine::completeScratchSession(
 bool AudioEngine::failScratchSession(const juce::String& sessionId,
                                      const juce::String& error)
 {
-    return scratchController.failSession(sessionId, error);
+    if (!scratchController.failSession(sessionId, error)) return false;
+    closeScratchCueOutput();
+    return true;
 }
 
 bool AudioEngine::setScratchPreparationProgress(
@@ -30,7 +34,9 @@ bool AudioEngine::setScratchPreparationProgress(
 
 bool AudioEngine::closeScratchSession(const juce::String& sessionId)
 {
-    return scratchController.closeSession(sessionId);
+    if (!scratchController.closeSession(sessionId)) return false;
+    closeScratchCueOutput();
+    return true;
 }
 
 bool AudioEngine::beginScratchBackingPreparation(const juce::String& sessionId)

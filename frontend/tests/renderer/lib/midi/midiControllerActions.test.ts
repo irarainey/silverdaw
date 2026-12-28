@@ -399,6 +399,7 @@ describe('MIDI controller actions', () => {
       'ddj-rb': {
         scrubAudioEnabled: true,
         crossfaderDirection: 'leftToRight',
+        scratchTravelPercent: 60,
         defaultDeck: 'none'
       }
     })

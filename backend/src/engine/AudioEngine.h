@@ -3,6 +3,8 @@
 #include "AudioEngineGraphState.h"
 #include "AudioEnginePlaybackState.h"
 #include "AudioEngineScratchState.h"
+#include "DeviceCallbackGuard.h"
+#include "ScratchCuePlayer.h"
 #include "ProjectStateTypes.h"
 #include "scratch/ScratchProtocol.h"
 
@@ -433,6 +435,8 @@ class AudioEngine : private AudioEngineGraphState,
     bool setScratchMidiCrossfaderDirection(const juce::String& deviceIdentifier,
                                            bool reverseCrossfader);
     void setScratchRealismLevel(scratch::ScratchRealismLevel level) noexcept;
+    void setScratchHeadphoneLevel(float level) noexcept { sourcePlayer.setHeadphoneLevel(level); }
+    void setScratchCueOutput(const juce::String& typeName, const juce::String& deviceName);
     bool hasActiveScratchSession() const;
     void setScratchMidiSelectedDeck(const juce::String& deviceIdentifier,
                                     scratch::DeckSide deck,
@@ -468,6 +472,7 @@ class AudioEngine : private AudioEngineGraphState,
 
     // Test-only: direct access to the scratch audio source for render verification.
     scratch::ScratchAudioSource& scratchSourceForTest() { return scratchSource; }
+    ScratchCuePlayer& outputPlayerForTest() { return sourcePlayer; }
     // Test-only: direct access to the backing monitor source for verifying
     // clearScratchSession() and replay-backing teardown.
     scratch::BackingMonitorSource& backingSourceForTest() { return backingSource; }
@@ -567,6 +572,14 @@ class AudioEngine : private AudioEngineGraphState,
     }
 
   private:
+    ScratchCuePlayer sourcePlayer{scratchSource};
+    DeviceCallbackGuard deviceCallbackGuard{sourcePlayer};
+    juce::String cueTypeName, cueDeviceName;
+    std::unique_ptr<ScratchCueOutput> cueOutput;
+    void refreshScratchCueOutput();
+    void closeScratchCueOutput();
+    void publishScratchCueOutput(bool separate);
+
     double trackSeekSecondsFor(const Track& track, juce::int64 masterSamples) const;
     void applyTrackGain(Track& track, float gain);
 

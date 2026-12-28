@@ -1,4 +1,5 @@
 #include "ScratchSessionController.h"
+#include "Log.h"
 
 namespace silverdaw::scratch
 {
@@ -67,6 +68,15 @@ bool ScratchSessionController::midiRecordToggle()
     return true;
 }
 
+void ScratchSessionController::drainRecordingLocked()
+{
+    ScratchAudioSource::RenderedPlatterSample rendered;
+    while (scratchSource.popRenderedPlatterSample(rendered))
+        recorder.recordPlatterAt(rendered.timeUs, rendered.turns, rendered.touched);
+    if (scratchSource.consumeCaptureOverflow())
+        silverdaw::log::warn("scratch", "Platter capture overflow: some motion was not recorded");
+}
+
 bool ScratchSessionController::stopRecordingLocked()
 {
     auto& s = *session;
@@ -77,16 +87,8 @@ bool ScratchSessionController::stopRecordingLocked()
     // mandatory final keyframes reflect the true source state at the moment of
     // stop, not merely the last recorded sample.
     scratchSource.endRenderedPlatterCapture();
-    const auto recordingDurationUs = recorder.currentDurationUs();
-    ScratchAudioSource::RenderedPlatterSample rendered;
-    while (scratchSource.popRenderedPlatterSample(rendered))
-    {
-        if (rendered.timeUs >= recordingDurationUs)
-            continue;
-        recorder.recordPlatterAt(
-            rendered.timeUs, rendered.turns, rendered.touched);
-    }
     const auto snap = scratchSource.snapshot();
+    drainRecordingLocked();
     ScratchActionRecorder::FinalSnapshot finalState;
     finalState.platterTurns = snap.platterTurns;
     finalState.touched = snap.touched;

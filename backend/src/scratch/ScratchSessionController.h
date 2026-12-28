@@ -56,6 +56,8 @@ class ScratchSessionController
         // Monitor-only trims (0..1); never baked into recorded patterns.
         double backingGain = 1.0;
         double scratchMonitorGain = 1.0;
+        bool headphoneCueAvailable = false;
+        bool headphoneCueEnabled = false;
         // Draft/pattern replay progress for UI playheads. `replaying` is true
         // while a replay drives the scratch source; the normalized position runs
         // 0→1 across the replayed (cropped) pattern window.
@@ -146,7 +148,6 @@ class ScratchSessionController
         double crossfaderDisplay = 0.0;
         double lastPlatterMoveMs = 0.0;
         double midiPlatterTargetTurns = 0.0;
-        bool midiPlatterTargetActive = false;
         bool midiCrossfaderReversed = false;
         // Display-only mirror of the crossfader direction preference (true =
         // right-to-left). Kept separate from midiCrossfaderReversed, which is
@@ -181,10 +182,11 @@ class ScratchSessionController
 
     // Private helpers; callers hold sessionMutex and have validated an active source.
     bool claimDeck(DeckSide deck);
-    bool claimMidiDeck(const juce::String& deviceIdentifier, DeckSide deck, bool touchesPlatter);
+    bool claimMidiDeck(const juce::String& deviceIdentifier, DeckSide deck);
     // Called with the lock held on an active source when a gesture arrives while
     // armed; performs the same start sequence as recordStart and clears arming.
     bool beginArmedRecordingLocked();
+    void drainRecordingLocked();
     // Finalises the in-progress take (mandatory final keyframes, stop playback,
     // return to ready) — shared by the on-screen recordStop and the MIDI Play
     // toggle. Caller holds sessionMutex and has verified status == "recording".

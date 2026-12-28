@@ -225,9 +225,10 @@ void testScratchRealismChangesHeldAudioWithoutChangingTrajectory()
         require(capturedAny, "scratch trajectory capture should produce samples");
         return last.turns;
     };
-    requireNear(captureTurns(scratch::ScratchRealismLevel::off),
-                captureTurns(scratch::ScratchRealismLevel::high), 1.0e-12,
-                "scratch realism must not alter recorded platter trajectory");
+    const auto clean = captureTurns(scratch::ScratchRealismLevel::off);
+    for (auto level : {scratch::ScratchRealismLevel::medium, scratch::ScratchRealismLevel::high})
+        requireNear(captureTurns(level), clean, 1.0e-12,
+                    "scratch sound must not alter recorded platter trajectory");
 }
 
 void testScratchSessionLifecycleAndOwnership()
@@ -1050,7 +1051,7 @@ void testScratchCrossfaderDirectionInversion()
 {
     // Test that reverse crossfader setting inverts the physical value.
     MidiScratchDeviceState state;
-    state.reverseCrossfader = false;
+    state.settings.reverseCrossfader = false;
 
     // Without inversion: physical 0.8 passes through as-is.
     MidiControllerEvent event;
@@ -1060,25 +1061,25 @@ void testScratchCrossfaderDirectionInversion()
     event.value = 0.8;
     // The inversion logic in routeImmediate:
     //   directedValue = reverseCrossfader ? 1.0 - value : value
-    const auto normalDirected = state.reverseCrossfader ? 1.0 - event.value : event.value;
+    const auto normalDirected = state.settings.reverseCrossfader ? 1.0 - event.value : event.value;
     requireNear(normalDirected, 0.8, 1.0e-12,
                 "normal direction should pass through physical value");
 
     // With inversion: physical 0.8 → directed 0.2.
-    state.reverseCrossfader = true;
-    const auto invertedDirected = state.reverseCrossfader ? 1.0 - event.value : event.value;
+    state.settings.reverseCrossfader = true;
+    const auto invertedDirected = state.settings.reverseCrossfader ? 1.0 - event.value : event.value;
     requireNear(invertedDirected, 0.2, 1.0e-12,
                 "reversed direction should invert physical value");
 
     // Physical 0.0 → directed 1.0.
     event.value = 0.0;
-    const auto invertedZero = state.reverseCrossfader ? 1.0 - event.value : event.value;
+    const auto invertedZero = state.settings.reverseCrossfader ? 1.0 - event.value : event.value;
     requireNear(invertedZero, 1.0, 1.0e-12,
                 "reversed direction should map physical 0.0 to directed 1.0");
 
     // Physical 1.0 → directed 0.0.
     event.value = 1.0;
-    const auto invertedOne = state.reverseCrossfader ? 1.0 - event.value : event.value;
+    const auto invertedOne = state.settings.reverseCrossfader ? 1.0 - event.value : event.value;
     requireNear(invertedOne, 0.0, 1.0e-12,
                 "reversed direction should map physical 1.0 to directed 0.0");
 
@@ -1125,7 +1126,7 @@ void testScratchCrossfaderDirectionInversion()
     MidiScratchRouter router;
     router.setEngine(engine);
     MidiScratchDeviceState routedState;
-    routedState.reverseCrossfader = true;
+    routedState.settings.reverseCrossfader = true;
     MidiControllerEvent routedEvent;
     routedEvent.action = MidiControllerAction::crossfader;
     routedEvent.kind = MidiControllerValueKind::absolute;
@@ -1391,7 +1392,7 @@ void testScratchBackingLoopRestartsAtEnd()
     scratch::SessionControlPayload loop;
     loop.sessionId = sessionId;
     loop.action = scratch::ControlAction::backingLoop;
-    loop.loop = true;
+    loop.enabled = true;
     require(controller.controlSession(loop), "enabling backing loop should be accepted");
     require(controller.getSnapshot()->backingLoop == true,
             "snapshot should publish the enabled loop flag");
@@ -1414,7 +1415,7 @@ void testScratchBackingLoopRestartsAtEnd()
             "looped backing should restart away from the end boundary");
 
     // Disabling loop restores the terminating behaviour at the next end.
-    loop.loop = false;
+    loop.enabled = false;
     require(controller.controlSession(loop), "disabling backing loop should be accepted");
     renderBackingBlocks(backing, static_cast<int>(sampleRate * 0.2), 128);
     require(controller.reconcileSourceEnd(),

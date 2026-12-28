@@ -24,11 +24,15 @@ juce::var buildAudioDevicesListEnvelope(const silverdaw::AudioEngine::AudioDevic
         auto* typeObj = new juce::DynamicObject();
         typeObj->setProperty("name", t.typeName);
         juce::Array<juce::var> devices;
+        juce::Array<juce::var> cueDevices;
         for (const auto& d : t.deviceNames)
         {
             devices.add(d);
+            if (ScratchCuePlayer::outputChannelsFor(t.typeName, d) > 2)
+                cueDevices.add(d);
         }
         typeObj->setProperty("devices", juce::var(devices));
+        if (!cueDevices.isEmpty()) typeObj->setProperty("cueDevices", juce::var(cueDevices));
         types.add(juce::var(typeObj));
     }
     obj->setProperty("types", juce::var(types));

@@ -30,8 +30,11 @@ enum class MidiOutputPurpose
     hotCueLights
 };
 
+enum class HeadphoneRoute { none, midiLevel, hardwareLevel };
+
 struct MidiInputBinding
 {
+    juce::String model;
     MidiControllerAction action;
     std::optional<MidiControllerAction> shiftedAction;
     std::optional<MidiControllerAction> touchedAction;
@@ -64,6 +67,7 @@ struct MidiControllerProfile
     juce::String name;
     std::vector<juce::String> models;
     std::vector<juce::String> excludedModels;
+    std::vector<juce::String> headphoneOutputs;
     std::vector<MidiInputBinding> inputs;
     std::vector<MidiOutputBinding> outputs;
     // Raw MIDI frames (short messages and/or SysEx) sent once when the output
@@ -76,7 +80,9 @@ struct MidiControllerProfile
     int scratchTicksPerTurn = 0;
 };
 
-const MidiControllerProfile* findMidiControllerProfile(const juce::String& deviceName);
+const MidiControllerProfile* findMidiControllerProfile(const juce::String& deviceName,
+                                                       juce::String* matchedModel = nullptr);
+HeadphoneRoute headphoneRouteFor(const juce::String& deviceName);
 const MidiOutputBinding* findMidiOutputBinding(const MidiControllerProfile& profile,
                                                MidiOutputPurpose purpose) noexcept;
 

@@ -149,6 +149,34 @@ void testMidiMappingMapsHighResolutionControls()
                 crossfader->kind == MidiControllerValueKind::absolute &&
                 crossfader->value > 0.49 && crossfader->value < 0.51,
             "a complete configured 14-bit pair should normalize near its midpoint");
+
+    require(!mapper.mapMessage(0xb6, 13, 64), "headphone level needs a complete pair");
+    const auto level = mapper.mapMessage(0xb6, 45, 0);
+    require(level && level->action == MidiControllerAction::headphoneLevel && level->deck == 0,
+            "DDJ-RB headphones level is shared, not a deck selection");
+    requireNear(level->value, 8192.0 / 16383.0, 1.0e-8, "decode the full headphone position");
+    MidiControllerMapper other{"DDJ-SR2"};
+    other.mapMessage(0xb6, 13, 64);
+    require(!other.mapMessage(0xb6, 45, 0), "do not infer headphone controls for sibling models");
+    for (const auto* name : {"DDJ-400", "DDJ-SB3"})
+    {
+        MidiControllerMapper headphones{name};
+        headphones.mapMessage(0xb6, 13, 127);
+        const auto full = headphones.mapMessage(0xb6, 45, 127);
+        require(full && full->action == MidiControllerAction::headphoneLevel && full->value == 1.0,
+                "14-bit headphone level should reach full scale");
+    }
+    struct Knob { const char* name; int status; int cc; };
+    for (const auto knob : {Knob{"Numark DJ2GO2 Touch", 0xbf, 12},
+                            Knob{"Mixtrack Pro 3", 0xb0, 8}, Knob{"Mixtrack 3", 0xb0, 8},
+                            Knob{"Hercules DJControl MIX", 0xb0, 4}})
+    {
+        MidiControllerMapper headphones{knob.name};
+        const auto half = headphones.mapMessage(knob.status, knob.cc, 64);
+        require(half && half->action == MidiControllerAction::headphoneLevel && half->deck == 0,
+                "7-bit headphone level must not be confused with cue mix or the crossfader");
+        requireNear(half->value, 64.0 / 127.0, 1.0e-8, "decode 7-bit headphone level");
+    }
 }
 
 void testMidiMappingMapsBrowseAndPads()

@@ -5,6 +5,7 @@ import {
   buildBackingLoopPayload,
   buildBackingPreparePayload,
   buildCrossfaderPayload,
+  buildHeadphoneCuePayload,
   buildPlatterMovePayload,
   buildPlatterTouchPayload,
   buildScratchGainPayload,
@@ -290,6 +291,18 @@ describe('buildBackingGainPayload / buildScratchGainPayload', () => {
   it('clamps gain to [0, 1]', () => {
     expect(buildBackingGainPayload('s', 3)).toMatchObject({ value: 1 })
     expect(buildScratchGainPayload('s', -2)).toMatchObject({ value: 0 })
+  })
+})
+
+describe('buildHeadphoneCuePayload', () => {
+  it('uses a session toggle, not a gain or deck selection', () => {
+    for (const enabled of [true, false]) {
+      const payload = buildHeadphoneCuePayload('session', enabled)
+      expect(ScratchSessionControlPayloadSchema.parse(payload)).toMatchObject({
+        sessionId: 'session', action: 'headphoneCue', enabled
+      })
+      expect(ScratchSessionControlPayloadSchema.safeParse({ ...payload, enabled: 1 }).success).toBe(false)
+    }
   })
 })
 

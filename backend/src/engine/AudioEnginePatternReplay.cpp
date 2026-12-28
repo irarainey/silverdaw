@@ -69,6 +69,7 @@ void AudioEngine::clearScratchSession()
     if (isScratchPatternReplaying())
         stopScratchPatternReplay();
     scratchController.clearSession();
+    closeScratchCueOutput();
 }
 
 void AudioEngine::rebuildClipPatternSnapshot(const juce::String& clipId,
