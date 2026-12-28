@@ -1,6 +1,9 @@
 {
   "name": "Pioneer DDJ-SX3",
   "models": ["DDJ-SX3"],
+  "positionSnapshots": [
+    { "model": "DDJ-SX3", "diagnosticOnly": true, "request": [[155, 9, 127]] }
+  ],
   "inputs": [
     { "action": "playPause", "encoding": "button", "message": "note", "data1": 11, "channels": [0, 1], "decks": [1, 2] },
     { "action": "previousMarker", "shiftedAction": "nextMarker", "encoding": "button", "message": "note", "data1": 12, "channels": [0, 1], "decks": [1, 2] },

@@ -31,4 +31,15 @@ describe('MIDI startup position report', () => {
     expect(positionTestSummary({ ...result, replies: [], positions: [] })).toContain('No short')
     expect(MidiPositionResultSchema.safeParse({ ...result, replies: [[176, 128, 0]] }).success).toBe(false)
   })
+
+  it('shows passive connection timing without inventing a request or exposing port details', () => {
+    const connection = { ...result, connection: true, request: [], offsetsMs: [1, 1.25, 4, 5] }
+    const report = formatPositionReport(MidiPositionResultSchema.parse(connection))
+    expect(report).toContain('No position request sent.')
+    expect(report).toContain('+1.25 ms  B0 33 00')
+    expect(report).not.toContain(result.deviceIdentifier)
+    expect(MidiPositionResultSchema.safeParse({ ...connection, offsetsMs: [1] }).success).toBe(false)
+    expect(formatPositionReport({ ...result, connection: true, requestOffsetMs: 1501 }))
+      .toContain('+1501.00 ms  Sent: 9B 09 7F')
+  })
 })

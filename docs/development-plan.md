@@ -1,6 +1,6 @@
 # Silverdaw — Technical Design & Implementation Plan
 
-**In development: [2.0.0](#release-acceptance-200).**
+**Current release: [2.0.0](#release-acceptance-200).**
 Release checks and completed phases describe the builds at the time.
 For current behaviour, see the [developer guide](developer-guide.md).
 The [backlog](#11-feature-backlog-candidate-enhancements) distinguishes
@@ -8,15 +8,15 @@ implemented features from proposals.
 
 ## Release acceptance (2.0.0)
 
-This version is not yet released. **Preferences ▸ General** offers
-**Dark** (default) and **Light** themes.
+**Preferences ▸ General** offers **Dark** (default) and **Light** themes.
 In [Files](developer-guide.md#file-browser-files-tab), you can edit genres
 and personal tags, resize columns and filter by text, tags, BPM and key.
 Detect BPM and key for selected files or whole folders and reuse the results
 on import. [Clear Caches…](developer-guide.md#clear-application-caches)
 removes the folder index and saved analysis, not your personal tags.
 See the [2.0.0 changelog](../CHANGELOG.md#200) for the full list, including
-mixdown fades, stem model downloads and GPU support.
+mixdown fades, [MIDI controller startup positions](midi-controllers.md#which-controllers-report-starting-positions),
+stem model downloads and GPU support.
 
 ## Release acceptance (1.14.0)
 

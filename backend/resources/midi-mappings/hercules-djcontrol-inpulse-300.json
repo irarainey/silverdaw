@@ -5,7 +5,7 @@
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Hercules-DJControl-Inpulse-300-script.js"
   ],
   "positionSnapshots": [
-    { "model": "DJCONTROL INPULSE 300", "diagnosticOnly": true, "request": [[176, 127, 127]] }
+    { "model": "DJCONTROL INPULSE 300", "captureBurst": true, "request": [[176, 127, 127]] }
   ],
   "headphoneOutputs": ["DJCONTROL INPULSE 300"],
   "excludedModels": ["DJCONTROL INPULSE 300 MK2"],

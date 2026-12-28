@@ -179,9 +179,9 @@ export const useMidiDeviceStore = defineStore('midiDevice', {
       this.positionResult = null
     },
 
-    testPositions(deviceIdentifier: string): boolean {
+    testPositions(deviceIdentifier: string, connection = false, frame = 0): boolean {
       this.positionResult = null
-      return sendBridge('MIDI_POSITION_TEST', { deviceIdentifier })
+      return sendBridge('MIDI_POSITION_TEST', { deviceIdentifier, connection, frame })
     },
 
     applyControl(payload: MidiControlPayload): void {

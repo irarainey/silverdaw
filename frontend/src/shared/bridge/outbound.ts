@@ -744,7 +744,7 @@ export interface BridgeOutboundMap {
   PREVIEW_SET_BACKSPIN: PreviewSetBackspinPayload
   AUDIO_DEVICES_REQUEST: AudioDevicesRequestPayload
   MIDI_DEVICES_REQUEST: undefined
-  MIDI_POSITION_TEST: { deviceIdentifier: string }
+  MIDI_POSITION_TEST: { deviceIdentifier: string; connection?: boolean; frame?: number }
   MIDI_INPUTS_SET: MidiInputsSetPayload
   MIDI_DECK_SELECTION_SET: MidiDeckSelectionSetPayload
   MIDI_SCRATCH_SETTINGS_SET: MidiScratchSettingsSetPayload

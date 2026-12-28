@@ -20,6 +20,8 @@ export const MidiInputDeviceSchema = z.object({
   manufacturer: z.string().nullable().optional(),
   controllerProfile: z.string().nullable(),
   positionTestModel: z.string().optional(),
+  positionTestFrames: z.number().int().min(1).max(8).optional(),
+  mixerMode: z.enum(['hardware', 'midi']).optional(),
   absoluteControls: z.array(MidiAbsoluteControlSchema).optional(),
   lastActivityMs: z.number().nullable()
 })
@@ -48,13 +50,16 @@ export const MidiPositionResultSchema = z.object({
   status: z.enum(['complete', 'unavailable', 'busy', 'interrupted']),
   request: z.array(z.array(midiByte).min(1).max(64)).max(8),
   replies: z.array(z.tuple([midiByte, dataByte, dataByte])).max(256),
+  offsetsMs: z.array(z.number().nonnegative()).max(256).optional(),
+  connection: z.boolean().optional(),
+  requestOffsetMs: z.number().nonnegative().optional(),
   positions: z.array(z.object({
     control: z.string().min(1),
     deck: z.number().int().min(0).max(2),
     value: z.number().min(0).max(1)
   })).max(256),
   truncated: z.boolean()
-})
+}).refine(result => !result.offsetsMs || result.offsetsMs.length === result.replies.length)
 export type MidiPositionResult = z.infer<typeof MidiPositionResultSchema>
 
 const MidiDeckSchema = z.union([z.literal(1), z.literal(2)])

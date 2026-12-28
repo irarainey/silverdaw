@@ -194,7 +194,7 @@ out of monolithic implementation files.
 
 ## Current status and roadmap
 
-This guide describes **2.0.0 (unreleased)**. For changes by version, see the
+This guide describes **2.0.0**. For changes by version, see the
 [changelog](../CHANGELOG.md). The [development plan](development-plan.md)
 separates release checks from proposed work. The
 [performance review](../frontend/performance/README.md) records the
@@ -801,14 +801,19 @@ The MIDI control path uses these domain envelopes:
   one input. See [MIDI controller preferences](#midi-controller-preferences).
 - `MIDI_DEVICES_LIST` reports every detected input with its identifier,
   connection/enabled state, recognised profile label, latest activity,
-  mapped `absoluteControls` and optional `positionTestModel`.
+  mapped `absoluteControls`, optional `positionTestModel` and
+  `positionTestFrames`, and `mixerMode` when reported by a supported mixer.
 - `MIDI_MESSAGE` carries a rate-limited raw-message sample for the MIDI Monitor.
-- `MIDI_POSITION_TEST { deviceIdentifier }` requests one profile-defined
-  diagnostic on an enabled device. The renderer cannot supply MIDI bytes.
+- `MIDI_POSITION_TEST { deviceIdentifier, connection?, frame? }` retrieves
+  the current connection capture when `connection` is true. Otherwise it
+  sends the profile request: `frame` is zero for the full sequence or a
+  one-based index into it. The renderer cannot supply MIDI bytes.
 - `MIDI_POSITION_RESULT` returns the model, status, request, up to 256
   three-byte channel replies, decoded positions and a truncation flag.
-  Only `complete` and `interrupted` include the sent request and produce a
-  copyable report. `busy` and `unavailable` mean no request was sent.
+  `offsetsMs` follows reply order. For `connection` reports, offsets and
+  `requestOffsetMs` are relative to input opening, otherwise to the test.
+  A connection report without a request is still copyable. `busy` and
+  `unavailable` mean no request was sent.
 - `MIDI_CONTROL` carries one decoded semantic button, relative, or absolute
   controller action. Absolute controls can include the previous physical
   position (`previousValue`) for smooth catch-up. `initialPosition` marks
@@ -1109,18 +1114,24 @@ Device matching is case-insensitive, uses token boundaries, honours
 - JUCE's MIDI callback queues short messages in a preallocated 512-slot
   `AbstractFifo` per input. It never parses JSON, allocates or waits. A 60 Hz
   message-thread timer decodes the messages and logs any overflow count.
-- Only the DDJ-RB requests positions automatically. On opening an enabled
-  input, `MidiControllerMapper` caches the 19 reported positions by action
-  and deck. It forwards the initial master and crossfader positions and
-  routes headphone level locally. Track positions stay in the mapper until
-  the corresponding control moves. The cache lives only for that open input.
-  Device-list changes reconcile saved inputs without reopening unaffected ports.
+- On opening an enabled input, the backend keeps a bounded connection
+  capture for MIDI Monitor. Reading it doesn't send messages. Automatic
+  requests use the [model-specific profile](midi-controllers.md#which-controllers-report-starting-positions).
+  The DDJ-RB uses the first and last controls of its ordered 19-position
+  reply. Other automatic models use an isolated decoder for 500 ms after
+  sending. Only a stable, non-truncated burst with a crossfader and at least
+  one other distinct mapped position seeds the live cache. No buttons, jogs or
+  track changes are replayed. Missing or incomplete responses fall back to
+  live movement and are logged with diagnostic logging enabled.
+- `MidiControllerMapper` caches positions by action and deck for the life
+  of the open input. It forwards initial master and crossfader positions
+  and routes headphone level locally. Device changes reconcile saved
+  inputs without reopening unaffected ports.
 - A manual position test intercepts the selected input for 500 ms before
   normal mapping. An isolated decoder reads the replies without priming
   live controls. Tests cannot start while a scratch session is open.
-  The [startup support table](midi-controllers.md#which-controllers-report-starting-positions)
-  distinguishes the DDJ-RB from other DDJ models and other manufacturers
-  with diagnostic-only requests.
+  `MidiPositionCommands.cpp` also blocks overlapping tests and restricts
+  single-message tests to the matched model's request.
 - The scratch engine receives each eligible movement. For the renderer,
   the backend groups relative jog changes per deck about every 33 ms and
   sends only the latest crossfader position per timer tick. Headphone level
@@ -1196,8 +1207,10 @@ changes retry missing outputs.
 On opening the output, the backend resets mapped lights and meters, then
 sends the model's automatic position request **instead of** profile `init`
 frames, or `init` alone if no automatic request applies. The DDJ-SR2 keeps
-its original setup sequence despite sharing the DDJ-RB profile. Neither
-sequence repeats. For two seconds (`kFeedbackWarmupMs`), feedback bypasses
+its original setup sequence and isolates its replies. Beatmix MK2 waits
+1.5 seconds before sending. The existing input timer skips late requests
+after live interaction. No request repeats. For two seconds
+(`kFeedbackWarmupMs`), feedback bypasses
 deduplication to restore lights and meters missed during power-up.
 
 ## Engine resilience and recovery

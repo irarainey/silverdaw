@@ -11,11 +11,9 @@ It doesn't support MIDI keyboards, standalone pad controllers or devices
 that require HID or periodic keep-alive messages. A controller profile can
 send one-time setup messages, including SysEx, when the device connects.
 
-> **Have a different deck?** Only the Pioneer DJ DDJ-RB has been tested on
-> physical hardware here. Other listed models have mappings, but they may
-> need corrections. Use [MIDI Monitor](#diagnose-a-controller) to identify
-> controls and [submit a mapping report](#submit-a-mapping-report). You don't
-> need to edit a profile or write code.
+> **Missing a control?** Use [MIDI Monitor](#diagnose-a-controller) to
+> identify it and [submit a mapping report](#submit-a-mapping-report).
+> You don't need to edit a profile or write code.
 
 ## Connect and enable a controller
 
@@ -31,8 +29,8 @@ Silverdaw remembers each controller's settings and deck selection by its
 Windows device identifier, even when disconnected. If a driver changes
 that identifier, enable the controller again.
 
-Silverdaw can [read starting positions](#which-controllers-report-starting-positions)
-on the DDJ-RB. You can test for the same ability on other models.
+Silverdaw [reads starting positions](#which-controllers-report-starting-positions)
+when you enable a supported deck, start the app or reconnect the device.
 
 Each supported controller has its own settings:
 
@@ -104,29 +102,34 @@ There is no single request that works on every Pioneer DDJ.
 
 | Controller | What to expect |
 | --- | --- |
-| Pioneer DJ DDJ-RB | **Verified automatic detection** at startup, on enable and on reconnect. You can also run the manual test. |
-| Pioneer DJ DDJ-200, DDJ-400, DDJ-FLX4, DDJ-SB2, DDJ-SB3, DDJ-SX | **Manual test only.** Each has a known request worth trying. Replies need confirmation on these models. |
-| Hercules DJControl Inpulse 200, 300 and 500, Starlight and MIX; Denon MC7000; Numark DJ2GO2 Touch | **Manual test only.** Reports from these models are welcome too. |
-| Other mapped controllers, including DDJ-SR2, DDJ-FLX6, DDJ-SX2 and DDJ-SX3 | No startup test yet. [Capture individual controls](#identify-a-control) instead. |
+| Pioneer DJ DDJ-RB, DDJ-400, DDJ-SB3; Numark DJ2GO2 Touch; Hercules DJControl MIX | Automatic crossfader, master volume and headphone level. |
+| Pioneer DJ DDJ-200, DDJ-FLX4, DDJ-SB2, DDJ-SX; Hercules DJControl Inpulse 200, 300, 500 and Starlight; Denon MC7000 | Automatic crossfader. |
+| Reloop Beatmix 2 MK2, Beatmix 4 MK2 and the shared Beatmix 2/4 MK2 name | Automatic crossfader. Leave the controls still for two seconds while the deck starts. |
+| Pioneer DJ DDJ-RR, DDJ-RX, DDJ-RZ, DDJ-RZX, DDJ-SX2, DDJ-SX3 and DDJ-SZ | Manual test only. The test announces the app connection and listens for positions. |
+| All other mapped controllers | Use **View Connection** or [capture individual controls](#identify-a-control). |
 
-On the **DDJ-RB**, Silverdaw reads 19 positions. Start with the master and
-headphone levels low. With either lock on or off:
+Start with the master and headphone levels low. Leave controls still while
+the deck connects. On automatic models, with either lock on or off:
 
-- **Master volume** follows the physical knob as soon as the project is
-  ready, even if the saved level was different. You don't need to move it.
-- **Scratch crossfader and headphone level** start at their physical
+- **Mapped master volume** follows the physical knob once the reading and
+  project are ready, even if the saved level was different. On the DDJ-FLX4
+  the knob adjusts the hardware output instead and doesn't lock the app's
+  master slider.
+- **Scratch crossfader and mapped headphone level** start at their physical
   positions. With several controllers enabled, select the deck you want
-  before recording.
+  before recording. A headphone level reading doesn't add audio outputs;
+  see [headphone compatibility](#cue-a-scratch-in-headphones).
 - **Track volume, Tone and Filter** stay as saved. Silverdaw remembers the
   physical positions for the first movement, not as values to apply on
-  connection or track selection. Trim, FX and tempo are read but don't
-  change the mix.
+  connection or track selection. The DDJ-RB reports 19 positions, including
+  trim, FX and tempo, which don't change the mix.
 
-For the **manual test** models, Silverdaw sends a request specific to the
-model or family, not a copy of the DDJ-RB command. The DDJ-SB2 and DDJ-SB3
-share one request, for example, but the DDJ-SX uses a different one. A
-successful [test](#test-startup-positions) doesn't turn on automatic detection
-or set the starting position in the Scratch Editor.
+If the deck doesn't reply, Silverdaw continues without a warning. Move the
+control to set its value. With **Preferences ▸ Developer ▸ Write diagnostic
+logs** enabled, the backend records failed reads in `backend.log`.
+An automatic read is a one-time request, not a periodic keep-alive.
+The [manual test](#test-startup-positions) is available on automatic models
+too. It doesn't change your mix or the Scratch Editor.
 
 ## Controller feedback
 
@@ -160,15 +163,15 @@ For headphone outputs and volume controls, see the
 | Hercules DJControl Inpulse 200 | Play, Cue/Shift+Cue, Sync, deck selection, Browse, jog/touch, four marker pads, channel fader, Bass, filter, crossfader | Play, Cue, deck selection, marker pads |
 | Hercules DJControl Inpulse 300 | Play, Cue/Shift+Cue, Sync, deck selection, Browse, jog/touch, eight marker pads, channel fader, three-band EQ, filter, crossfader | Play, Cue, deck selection, marker pads |
 | Hercules DJControl Inpulse 500 | Play, Cue/Shift+Cue, Sync, deck selection, Browse, jog/touch, eight marker pads, high-resolution channel fader and three-band EQ, filter, crossfader | Selected-track meter, Play, Cue, deck selection, marker pads |
-| Hercules DJControl Starlight; DJControl MIX | Play, Cue/Shift+Cue, Sync, deck selection, jog/touch, four marker pads, channel fader, Bass, filter, crossfader | Play, Cue, deck selection, marker pads |
-| Numark DJ2GO2 Touch | Play, Cue, Sync, deck selection, Browse, jog/touch, four marker pads, channel fader, crossfader | Play, Cue, deck selection, marker pads |
-| Numark Mixtrack 3; Mixtrack Pro 3 | Play, Cue, Sync, Shift, deck selection, Browse/zoom, jog/touch, four marker pads, channel fader, three-band EQ, filter, crossfader | Play, Cue, deck selection, marker pads |
+| Hercules DJControl Starlight; DJControl MIX | Play, Cue/Shift+Cue, Sync, deck selection, jog/touch, four marker pads, channel fader, Bass, filter, crossfader, master level (MIX only) | Play, Cue, deck selection, marker pads |
+| Numark DJ2GO2 Touch | Play, Cue, Sync, deck selection, Browse, jog/touch, four marker pads, channel fader, master level, crossfader | Play, Cue, deck selection, marker pads |
+| Numark Mixtrack 3; Mixtrack Pro 3 | Play, Cue, Sync, Shift, deck selection, Browse/zoom, jog/touch, four marker pads, channel fader, three-band EQ, filter, master level, crossfader | Play, Cue, deck selection, marker pads |
 | Pioneer DJ DDJ-ERGO; DDJ-WeGO; DDJ-WeGO2; DDJ-WeGO3; DDJ-WeGO4 | Play, Cue/Shift+Cue, Sync, Shift, deck selection, Browse/zoom, jog/touch/search, crossfader | None |
-| Pioneer DJ DDJ-RR; DDJ-RX; DDJ-RZ; DDJ-RZX; DDJ-SB; DDJ-SB2; DDJ-SB3; DDJ-SR; DDJ-SX; DDJ-SX2; DDJ-SZ | Play, Cue/Shift+Cue, Sync, Shift, deck selection, Browse/zoom, jog/touch/search, eight marker pads, channel fader, three-band EQ, filter, crossfader | Selected-track meter, Play, Cue, deck selection, marker pads |
+| Pioneer DJ DDJ-RR; DDJ-RX; DDJ-RZ; DDJ-RZX; DDJ-SB; DDJ-SB2; DDJ-SB3; DDJ-SR; DDJ-SX; DDJ-SX2; DDJ-SZ | Play, Cue/Shift+Cue, Sync, Shift, deck selection, Browse/zoom, jog/touch/search, eight marker pads, channel fader, three-band EQ, filter, master level (SB3 only), crossfader | Selected-track meter, Play, Cue, deck selection, marker pads |
 | Pioneer DJ DDJ-RB; DDJ-SR2 | Same coverage as the common DDJ profile, plus master level | Selected-track meter, Play, Cue, deck selection, marker pads |
 | Pioneer DJ DDJ-1000; DDJ-800; DDJ-FLX10 | Play, Cue/Shift+Cue, Sync, Shift, deck selection, Browse/zoom, jog/touch/search, eight marker pads, channel fader, three-band EQ, filter, crossfader | Selected-track meter, Play, Cue, deck selection, marker pads |
 | Pioneer DJ DDJ-200 | Play, Cue/Shift+Cue, Sync, Shift, deck selection, jog/touch/search, eight marker pads, channel fader, three-band EQ, filter, crossfader | Play, Cue, deck selection, marker pads |
-| Pioneer DJ DDJ-400; DDJ-FLX4; DDJ-FLX6 | Play, Cue/Shift+Cue, Sync, Shift, deck selection, Browse/zoom, jog/touch/search, eight marker pads, channel fader, three-band EQ, filter, master level, crossfader | Selected-track meter, Play, Cue, deck selection, marker pads |
+| Pioneer DJ DDJ-400; DDJ-FLX4; DDJ-FLX6 | Play, Cue/Shift+Cue, Sync, Shift, deck selection, Browse/zoom, jog/touch/search, eight marker pads, channel fader, three-band EQ, filter, master level (400 and FLX6 only), crossfader | Selected-track meter, Play, Cue, deck selection, marker pads |
 | Pioneer DJ DDJ-REV5 | Play, Cue/Shift+Cue, Sync, Shift, deck selection, Browse/zoom, jog/touch/search, eight marker pads, channel fader, three-band EQ, filter, crossfader | Selected-track meter, Play, Cue, deck selection, marker pads |
 | Pioneer DJ DDJ-REV7 | Play, Cue, Sync, Shift, Browse/zoom, scratch platter, eight marker pads, channel fader, crossfader | Marker pads |
 | Pioneer DJ DDJ-SX3 | Play, Cue/Shift+Cue, Sync, Shift, deck selection, Browse/zoom, jog/touch/search, eight marker pads, channel fader, three-band EQ, filter, crossfader | Selected-track meter, Play, Cue, deck selection, marker pads |
@@ -278,7 +281,8 @@ using the driver and reopen the editor. If the device is missing, use
 | Built-in volume control | Pioneer DJ DDJ-SB, DDJ-FLX4; Hercules DJControl Starlight, Inpulse 200, 300, 500 |
 
 **Cue on but silent?** With a MIDI knob, the cue stays muted until the
-controller reports a level. The DDJ-RB can do this on connection. Otherwise,
+controller reports a level. [Automatic models](#which-controllers-report-starting-positions)
+with a mapped headphone knob do this on connection. Otherwise,
 turn the knob slowly on the controller where you chose the cue output.
 
 The Numark Mixtrack 3 and Hercules DJControl MIX send volume changes but
@@ -306,6 +310,9 @@ Enable the controller in **Edit ▸ Preferences… ▸ MIDI**, then go to
 **Developer ▸ MIDI diagnostics ▸ Open MIDI Monitor…**. You don't need to
 turn on diagnostic logging or Developer Tools.
 
+- Select any enabled controller and choose **View Connection** to see
+  its first messages, including any startup request. This reads the current
+  connection's report without sending anything, even on an input-only deck.
 - To identify a missing or incorrect mapping, [operate one control](#identify-a-control).
 - To see whether a controller can report many positions at once,
   [run the startup test](#test-startup-positions).
@@ -332,12 +339,16 @@ removes the log and the test report, not the controller mapping.
 
 1. Close the Scratch Editor. In **MIDI Monitor ▸ Startup positions**, choose
    an [eligible controller](#which-controllers-report-starting-positions).
-2. Select **Test Startup Positions**. Leave the controls still for half a
+2. Select **Test Startup Positions**. On the DDJ-SB3 you can compare
+   **Message 1 only**, **Message 2 only** and **Full request**. Copy each
+   report separately. Leave the controls still for half a
    second. Silverdaw sends the request for that model and captures replies
    instead of applying them to your mix.
 3. Select **Copy Report** and paste the first report somewhere before testing
    again. It includes the model, exact request, mapped positions and up to
    256 raw three-byte MIDI replies in order, separate from the sampled log.
+   Times are in milliseconds from the request, or from input opening for
+   **View Connection**.
 4. Change just one control, for example the left channel fader from bottom
    to top. Leave it still, repeat the test and copy the second report.
 
@@ -377,13 +388,18 @@ to check which messages vary on their own. If possible, reconnect the deck
 and repeat that position once more. Turn down your speakers and headphones
 before testing volume controls.
 
-These comparisons can identify a control, its range and direction. They
-don't capture reply timing, longer SysEx replies or how to drive lights and
-meters. A silent test doesn't rule out support. We may need a manufacturer
-MIDI chart or another hardware test before enabling automatic detection.
+These comparisons can identify a control, its range, direction and timing.
+They don't capture longer SysEx replies or how to drive lights and meters.
+A silent test doesn't rule out support. Include the **View Connection**
+report too, especially if that is the only option.
 The monitor doesn't create or install a mapping.
 
 ### Troubleshooting
+
+**Mixer controls missing on an XDJ-RR, XDJ-RX, XDJ-RX2, XDJ-RX3 or
+OMNIS-DUO?** Select the controller in MIDI Monitor. When it reports hardware
+mixing, choose **MIDI CONTROL** under **Mixer Mode** on the unit to control
+the software mixer. Silverdaw never switches the mode for you.
 
 **DDJ-RB lights start cycling when idle?** The controller enters demo mode
 after 10 minutes by default. Silverdaw's startup request is not a periodic

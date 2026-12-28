@@ -2,7 +2,7 @@
   "name": "Hercules DJControl Inpulse 500",
   "models": ["DJCONTROL INPULSE 500"],
   "positionSnapshots": [
-    { "model": "DJCONTROL INPULSE 500", "diagnosticOnly": true, "request": [[176, 127, 127]] }
+    { "model": "DJCONTROL INPULSE 500", "captureBurst": true, "request": [[176, 127, 127]] }
   ],
   "headphoneOutputs": ["DJCONTROL INPULSE 500"],
   "sources": [

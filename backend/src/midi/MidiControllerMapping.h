@@ -47,6 +47,12 @@ enum class MidiControllerAction
 
 using MidiPositionKey = std::pair<MidiControllerAction, int>;
 
+constexpr bool isSharedMidiPosition(MidiControllerAction action) noexcept
+{
+    return action == MidiControllerAction::crossfader || action == MidiControllerAction::masterVolume
+        || action == MidiControllerAction::headphoneLevel;
+}
+
 enum class MidiControllerValueKind
 {
     button,
@@ -61,7 +67,7 @@ struct MidiControllerEvent
     int deck = 0;
     double value = 0.0;
     int pad = 0;
-    std::optional<double> previousValue{};
+    std::optional<double> previousValue = std::nullopt;
     bool initialPosition = false;
 };
 
@@ -101,7 +107,10 @@ public:
     bool requestsPositions() const noexcept;
     const MidiPositionSnapshot* positionTest() const noexcept { return snapshot; }
     const juce::String& modelName() const noexcept { return model; }
-    std::map<MidiPositionKey, double> decodePositionReport(const juce::Array<juce::var>& replies) const;
+    std::map<MidiPositionKey, double> decodePositionReport(const juce::Array<juce::var>& replies,
+                                                           bool requireStable = false) const;
+    std::vector<MidiControllerEvent> acceptPositionBurst(const juce::Array<juce::var>& replies);
+    std::optional<bool> hardwareMixerMode(int status, int data1, int data2) const;
     void beginPositionRequest(double nowMs) noexcept;
     std::optional<double> position(MidiControllerAction action, int deck = 0) const noexcept;
     std::array<MidiControllerOutputMessage, 2> selectedTrackMeterMessages(

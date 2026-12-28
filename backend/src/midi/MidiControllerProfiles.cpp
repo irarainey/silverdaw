@@ -315,17 +315,21 @@ bool parseProfile(const juce::File& file, MidiControllerProfile& profile)
     {
         return std::find(profile.models.begin(), profile.models.end(), name) != profile.models.end();
     };
-    if (object->hasProperty("headphoneOutputs"))
+    const auto readModels = [&](const juce::Identifier& property, std::vector<juce::String>& destination)
     {
-        const auto* names = object->getProperty("headphoneOutputs").getArray();
+        if (!object->hasProperty(property)) return true;
+        const auto* names = object->getProperty(property).getArray();
         if (names == nullptr) return false;
         for (const auto& item : *names)
         {
             const auto name = item.toString().trim().toUpperCase();
             if (!item.isString() || !knownModel(name)) return false;
-            profile.headphoneOutputs.push_back(name);
+            destination.push_back(name);
         }
-    }
+        return true;
+    };
+    if (!readModels("headphoneOutputs", profile.headphoneOutputs)
+        || !readModels("mixerModeModels", profile.mixerModeModels)) return false;
     for (const auto& input : *inputs)
     {
         MidiInputBinding binding{};
@@ -359,7 +363,10 @@ bool parseProfile(const juce::File& file, MidiControllerProfile& profile)
             const auto name = model.toString().trim().toUpperCase();
             MidiPositionSnapshot snapshot;
             const auto diagnostic = entry.getProperty("diagnosticOnly", false);
-            if (!diagnostic.isBool() || !model.isString() || !knownModel(name)
+            const auto burst = entry.getProperty("captureBurst", false);
+            const auto delay = entry.getProperty("delayMs", 0);
+            if (!diagnostic.isBool() || !burst.isBool() || !model.isString() || !knownModel(name)
+                || !delay.isInt() || static_cast<int>(delay) < 0 || static_cast<int>(delay) > 5000
                 || !parseInitMessages(entry.getProperty("request", {}), snapshot.request)
                 || snapshot.request.empty() || snapshot.request.size() > 8)
                 return false;
@@ -373,7 +380,14 @@ bool parseProfile(const juce::File& file, MidiControllerProfile& profile)
                     return false;
             }
             snapshot.diagnosticOnly = static_cast<bool>(diagnostic);
-            if (!snapshot.diagnosticOnly
+            snapshot.captureBurst = static_cast<bool>(burst);
+            snapshot.delayMs = static_cast<int>(delay);
+            if ((snapshot.captureBurst && snapshot.diagnosticOnly)
+                || (!snapshot.captureBurst && snapshot.delayMs != 0)
+                || ((snapshot.captureBurst || snapshot.diagnosticOnly)
+                    && (entry.hasProperty("first") || entry.hasProperty("last"))))
+                return false;
+            if (!snapshot.diagnosticOnly && !snapshot.captureBurst
                 && (!parsePositionKey(entry["first"], profile, name, snapshot.first)
                     || !parsePositionKey(entry["last"], profile, name, snapshot.last)))
                 return false;

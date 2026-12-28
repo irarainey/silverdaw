@@ -2,7 +2,7 @@
   "name": "Hercules DJControl Inpulse 200",
   "models": ["DJCONTROL INPULSE 200"],
   "positionSnapshots": [
-    { "model": "DJCONTROL INPULSE 200", "diagnosticOnly": true, "request": [[176, 127, 127]] }
+    { "model": "DJCONTROL INPULSE 200", "captureBurst": true, "request": [[176, 127, 127]] }
   ],
   "headphoneOutputs": ["DJCONTROL INPULSE 200"],
   "excludedModels": ["DJCONTROL INPULSE 200 MK2"],

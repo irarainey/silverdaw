@@ -119,16 +119,27 @@ public:
     {
         if (output || !supportsMidiControllerOutput(name)) return;
         output = openMatchingMidiOutput(name, controllerMapper.modelName());
-        if (!output) return;
+        if (!output)
+        {
+            if (!missingOutputLogged && controllerMapper.requestsPositions())
+                log::warn("midi", controllerMapper.modelName() + ": no matching output for startup positions");
+            missingOutputLogged = true;
+            return;
+        }
         resetControllerFeedback();
-        const auto& frames = controllerMapper.initMessages();
-        if (frames.empty()) return;
-        initSentMs = juce::Time::getMillisecondCounterHiRes();
-        controllerMapper.beginPositionRequest(initSentMs);
-        sendFrames(frames);
+        if (controllerMapper.initMessages().empty()) return;
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        const auto* query = controllerMapper.positionTest();
+        initDueMs = now + (query ? query->delayMs : 0);
+        startIfReady(now);
     }
 
-    void sendFrames(const std::vector<std::vector<juce::uint8>>& frames) const
+    void startIfReady(double now);
+    bool capturePosition(const QueuedMidiMessage& raw);
+    void testPositions(BridgeServer& bridge, bool viewConnection, int frame, bool scratching);
+    void finishTest(BridgeServer& bridge, const juce::String& status);
+
+    void sendFrames(const MidiFrames& frames) const
     {
         for (const auto& frame : frames)
             output->sendMessageNow(juce::MidiMessage(frame.data(), static_cast<int>(frame.size())));
@@ -196,7 +207,12 @@ public:
     bool hasControllerMapping = false;
     MidiControllerMapper controllerMapper;
     std::optional<MidiPositionTest> positionTest;
-    double initSentMs = 0.0;
+    MidiPositionTest connection{0.0, true};
+    std::optional<double> initDueMs;
+    std::optional<bool> hardwareMixer;
+    bool startupPending = false;
+    bool missingOutputLogged = false;
+    bool hasInteracted = false;
     MidiDeckActivationState deckActivation;
     MidiScratchDeviceState scratchState;
     std::atomic<juce::int64> lastActivityMs{0};

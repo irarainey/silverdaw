@@ -1,6 +1,11 @@
 {
   "name": "Reloop Beatmix 2/4 MK2",
   "models": ["BEATMIX 2 MK2", "BEATMIX 4 MK2", "BEATMIX 2/4 MK2"],
+  "positionSnapshots": [
+    { "model": "BEATMIX 2 MK2", "captureBurst": true, "delayMs": 1500, "request": [[240, 0, 32, 127, 3, 1, 247]] },
+    { "model": "BEATMIX 4 MK2", "captureBurst": true, "delayMs": 1500, "request": [[240, 0, 32, 127, 3, 1, 247]] },
+    { "model": "BEATMIX 2/4 MK2", "captureBurst": true, "delayMs": 1500, "request": [[240, 0, 32, 127, 3, 1, 247]] }
+  ],
   "sources": [
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Reloop-Beatmix-2-4-MK2.midi.xml",
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Reloop-Beatmix-2-4-MK2-scripts.js"

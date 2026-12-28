@@ -65,6 +65,8 @@ struct MidiOutputBinding
 struct MidiPositionSnapshot
 {
     bool diagnosticOnly = false;
+    bool captureBurst = false;
+    int delayMs = 0;
     std::vector<std::vector<juce::uint8>> request;
     MidiPositionKey first;
     MidiPositionKey last;
@@ -76,6 +78,7 @@ struct MidiControllerProfile
     std::vector<juce::String> models;
     std::vector<juce::String> excludedModels;
     std::vector<juce::String> headphoneOutputs;
+    std::vector<juce::String> mixerModeModels;
     std::vector<MidiInputBinding> inputs;
     std::vector<MidiOutputBinding> outputs;
     std::vector<std::vector<juce::uint8>> initMessages;

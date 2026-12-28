@@ -29,7 +29,11 @@ void addControllerCapabilities(juce::DynamicObject& obj, const juce::String& nam
     juce::String model;
     const auto* profile = findMidiControllerProfile(name, &model);
     if (!profile) return;
-    if (profile->snapshotFor(model)) obj.setProperty("positionTestModel", model);
+    if (const auto* query = profile->snapshotFor(model))
+    {
+        obj.setProperty("positionTestModel", model);
+        obj.setProperty("positionTestFrames", static_cast<int>(query->request.size()));
+    }
     juce::Array<juce::var> controls;
     for (const auto& binding : profile->inputs)
     {
@@ -80,6 +84,8 @@ public:
             juce::var lastActivity;
             if (active != nullptr)
             {
+                if (active->hardwareMixer)
+                    inputObj->setProperty("mixerMode", *active->hardwareMixer ? "hardware" : "midi");
                 const auto activity = active->lastActivityMs.load(std::memory_order_relaxed);
                 if (activity > 0)
                     lastActivity = static_cast<double>(activity);
@@ -114,35 +120,18 @@ public:
         reconcileInputs();
     }
 
-    void testPositions(const juce::String& identifier, BridgeServer& targetBridge)
+    void testPositions(const juce::String& identifier, BridgeServer& targetBridge,
+                       bool connection, int frame)
     {
         bridge = &targetBridge;
-        auto* active = findActive(identifier);
-        const auto nowMs = juce::Time::getMillisecondCounterHiRes();
-        const auto* query = active ? active->controllerMapper.positionTest() : nullptr;
-        if (!active || !query || !active->output)
+        if (auto* active = findActive(identifier))
         {
-            bridge->broadcast("MIDI_POSITION_RESULT",
-                MidiPositionTest(nowMs).result(identifier, nullptr, "unavailable"));
+            active->testPositions(targetBridge, connection, frame,
+                scratchRouter.engine() && scratchRouter.engine()->hasActiveScratchSession());
             return;
         }
-        if (active->positionTest || nowMs - active->initSentMs < MidiPositionTest::durationMs
-            || (scratchRouter.engine() && scratchRouter.engine()->hasActiveScratchSession()))
-        {
-            bridge->broadcast("MIDI_POSITION_RESULT",
-                MidiPositionTest(nowMs).result(identifier, &active->controllerMapper, "busy"));
-            return;
-        }
-        active->positionTest.emplace(nowMs);
-        active->sendFrames(query->request);
-    }
-
-    void finishTest(ActiveMidiInput& active, const juce::String& status)
-    {
-        if (!active.positionTest) return;
-        bridge->broadcast("MIDI_POSITION_RESULT", active.positionTest->result(
-            active.identifier, &active.controllerMapper, status));
-        active.positionTest.reset();
+        log::warn("midi", "position test requested for inactive input");
+        targetBridge.broadcast("MIDI_POSITION_RESULT", MidiPositionTest(0).result(identifier, nullptr, "unavailable"));
     }
 
     void reconcileInputs()
@@ -160,7 +149,9 @@ public:
                 ++it;
                 continue;
             }
-            finishTest(**it, "interrupted");
+            (*it)->finishTest(*bridge, "interrupted");
+            if ((*it)->startupPending || (*it)->initDueMs)
+                log::info("midi", (*it)->controllerMapper.modelName() + ": startup capture interrupted");
             scratchRouter.releaseAllOwners(id);
             it = activeInputs.erase(it);
         }
@@ -184,6 +175,7 @@ public:
             if (active->input != nullptr)
             {
                 // The input must already be listening when the output requests positions.
+                active->connection = MidiPositionTest(juce::Time::getMillisecondCounterHiRes(), true);
                 active->input->start();
                 active->connectOutput();
                 silverdaw::log::info(
@@ -362,9 +354,28 @@ private:
         bridge->broadcast("MIDI_DEVICES_LIST", buildEnvelope());
     }
 
+    void finishStartup(ActiveMidiInput& active, double now)
+    {
+        if (!active.startupPending || !active.connection.expired(now)) return;
+        active.startupPending = false;
+        const auto timestamp = juce::Time::currentTimeMillis();
+        for (const auto& event : active.connection.finishStartup(active.controllerMapper))
+        {
+            if (!active.deckActivation.allows(event)) continue;
+            if (event.action == MidiControllerAction::headphoneLevel)
+                scratchRouter.routeImmediate(active.identifier, active.scratchState, timestamp, event, bridge);
+            else
+            {
+                if (event.action == MidiControllerAction::crossfader) primeScratchFader();
+                broadcastMappedControl(active, timestamp, event);
+            }
+        }
+    }
+
     void timerCallback() override
     {
         bool activityChanged = false;
+        bool modeChanged = false;
         for (const auto& active : activeInputs)
         {
             // Deck-selection LEDs are reset-only (not emitter-driven), so
@@ -380,6 +391,8 @@ private:
             if (dropped > 0)
             {
                 if (active->positionTest) active->positionTest->truncated = true;
+                if (!active->connection.expired(juce::Time::getMillisecondCounterHiRes()) || active->startupPending)
+                    active->connection.truncated = true;
                 silverdaw::log::warn("midi", "dropped " + juce::String(dropped) +
                                                   " queued message(s) from " + active->name);
                 // A lost lift or half a position pair makes the scratch gesture ambiguous.
@@ -398,8 +411,14 @@ private:
             bool received = false;
             while (active->pop(raw))
             {
-                if (active->positionTest && active->positionTest->capture(
-                    raw.arrivalMs, raw.statusByte, raw.data1, raw.data2)) continue;
+                finishStartup(*active, raw.arrivalMs);
+                if (active->capturePosition(raw)) continue;
+                if (const auto mode = active->controllerMapper.hardwareMixerMode(raw.statusByte, raw.data1, raw.data2);
+                    mode && mode != active->hardwareMixer)
+                {
+                    active->hardwareMixer = mode;
+                    modeChanged = true;
+                }
                 latest = raw;
                 received = true;
                 if (active->hasControllerMapping)
@@ -408,6 +427,7 @@ private:
                         active->controllerMapper.mapMessage(raw.statusByte, raw.data1, raw.data2, raw.arrivalMs);
                     if (mapped.has_value())
                     {
+                        active->hasInteracted = true;
                         if (mapped->initialPosition && mapped->action == MidiControllerAction::crossfader)
                         {
                             primeScratchFader();
@@ -479,8 +499,11 @@ private:
                     }
                 }
             }
-            if (active->positionTest && active->positionTest->expired(juce::Time::getMillisecondCounterHiRes()))
-                finishTest(*active, "complete");
+            const auto elapsedMs = juce::Time::getMillisecondCounterHiRes();
+            finishStartup(*active, elapsedMs);
+            active->startIfReady(elapsedMs);
+            if (active->positionTest && active->positionTest->expired(elapsedMs))
+                active->finishTest(*bridge, "complete");
             if (latestCrossfaderControl)
             {
                 broadcastMappedControl(
@@ -527,7 +550,7 @@ private:
         }
 
         const auto now = juce::Time::currentTimeMillis();
-        if (activityChanged && bridge != nullptr && now - lastDeviceListBroadcastMs >= 250)
+        if (bridge != nullptr && (modeChanged || (activityChanged && now - lastDeviceListBroadcastMs >= 250)))
         {
             lastDeviceListBroadcastMs = now;
             bridge->broadcast("MIDI_DEVICES_LIST", buildEnvelope());
@@ -658,8 +681,10 @@ void handleMidiDevicesRequest(silverdaw::BridgeServer& bridge)
 void handleMidiPositionTest(const juce::var& payload, BridgeServer& bridge)
 {
     const auto id = payload.getProperty("deviceIdentifier", {});
-    if (id.isString() && id.toString().isNotEmpty())
-        midiInputMonitor().testPositions(id.toString(), bridge);
+    const auto connection = payload.getProperty("connection", false);
+    const auto frame = payload.getProperty("frame", 0);
+    if (id.isString() && id.toString().isNotEmpty() && connection.isBool() && frame.isInt())
+        midiInputMonitor().testPositions(id.toString(), bridge, static_cast<bool>(connection), static_cast<int>(frame));
 }
 
 void handleMidiInputsSet(const juce::var& payload, silverdaw::BridgeServer& bridge)

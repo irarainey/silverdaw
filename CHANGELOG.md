@@ -30,10 +30,10 @@
   through another device.
 - Press the selected deck's headphone cue button to switch monitoring on or off.
 - **Preferences ▸ MIDI** lets you adjust scratch travel for each controller.
-- Master volume and scratch controls start at their DDJ-RB positions.
+- Supported MIDI decks set the starting positions of mapped master and scratch controls.
 - Track volume, Tone and Filter wait for you to move the hardware control.
 - Mapped mixer controls and the scratch crossfader now lock by default.
-- **MIDI Monitor** can test startup positions and copy a report to share.
+- **MIDI Monitor** shows connection messages and copies timed startup reports.
 - **Export Mixdown** can fade the mix to silence over the last few seconds.
 - You can switch between **Dark** and **Light** in **Preferences ▸ General ▸ Theme**.
 - In **Files**, you can detect BPM and key for selected tracks or entire

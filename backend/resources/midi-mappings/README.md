@@ -22,18 +22,25 @@ Optional fields affecting the device at runtime:
   keep-alive.
 - `positionSnapshots`: one entry per exact `model`. Start with
   `diagnosticOnly: true` and a `request` array of MIDI frames (decimal bytes).
-  Use only documented position queries for that model. **MIDI Monitor** sends
-  them once on demand without feeding the live mapper. Compare
+  Use only model-specific position queries or documented app connection
+  messages. Keep connection-only messages diagnostic-only. **MIDI Monitor**
+  can send the full request or a single frame without feeding the live
+  mapper. Compare
   [submitted reports](../../../docs/midi-controllers.md#submit-a-mapping-report)
   with one control moved between tests. Verify the
   order, deck assignments, resolution and absence of mapped button events.
-  To enable automatic capture, remove `diagnosticOnly` and specify `first` and
-  `last` as `{ "action": "...", "deck": 1 }` matching absolute bindings.
-  This sequence replaces `init` for that model, so include any required
-  handshake. In `pioneer-ddj-common-master.json` only the DDJ-RB uses the
-  automatic request. The DDJ-SR2 still uses `init`. See
-  `pioneer-ddj-400-family.json` for two different diagnostic requests and
-  a third model with no request.
+  To enable automatic capture, remove `diagnosticOnly` and choose one
+  strategy. For a known order, specify `first` and `last` as
+  `{ "action": "...", "deck": 1 }` matching absolute bindings (DDJ-RB).
+  Otherwise use `captureBurst: true` to isolate 500 ms of input and require
+  the crossfader plus another distinct mapped position. An optional
+  `delayMs` (0–5000) postpones a burst request, not its reply timeout.
+  The automatic sequence replaces `init` for that model. See
+  `reloop-beatmix-mk2.json` for delayed requests and `pioneer-ddj-common.json`
+  for the DDJ-SB3's two frames.
+- `mixerModeModels`: exact model names that report the mixer mode on
+  `B4 65` (`00` for MIDI, `7F` for hardware). The monitor displays it;
+  Silverdaw never sends a mode change.
 - `scratchTicksPerTurn`: jog ticks per physical platter revolution in the
   Scratch Editor. Omit it or set it to `0` to infer 16,384 for an
   `absolute14Relative` jog binding, otherwise 512. This is hardware

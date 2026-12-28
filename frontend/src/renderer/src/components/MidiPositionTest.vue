@@ -5,14 +5,18 @@ import { formatPositionReport, positionTestSummary } from '@/lib/midi/midiPositi
 import BusySpinner from './BusySpinner.vue'
 
 const midi = useMidiDeviceStore()
-const inputs = computed(() => midi.inputs.filter(input =>
-  input.enabled && input.connected && input.positionTestModel))
+const inputs = computed(() => midi.inputs.filter(input => input.enabled && input.connected))
 const selected = ref('')
+const device = computed(() => inputs.value.find(input => input.identifier === selected.value))
+const frame = ref(0)
 const pending = ref('')
 const notice = ref('')
 const reportEl = ref<HTMLTextAreaElement | null>(null)
-const report = computed(() => midi.positionResult?.request.length
-  ? formatPositionReport(midi.positionResult) : '')
+const result = computed(() => midi.positionResult?.status === 'interrupted'
+  || midi.positionResult?.deviceIdentifier === selected.value
+  ? midi.positionResult : null)
+const report = computed(() => result.value && (result.value.request.length || result.value.connection)
+  ? formatPositionReport(result.value) : '')
 let timeout: ReturnType<typeof setTimeout> | undefined
 
 watch(inputs, devices => {
@@ -20,8 +24,12 @@ watch(inputs, devices => {
     selected.value = devices[0]?.identifier ?? ''
   }
 }, { immediate: true })
-watch(() => midi.positionResult, result => {
-  if (result?.deviceIdentifier === pending.value) {
+watch(selected, () => {
+  frame.value = 0
+  notice.value = ''
+})
+watch(() => midi.positionResult, response => {
+  if (response?.deviceIdentifier === pending.value) {
     clearTimeout(timeout)
     pending.value = ''
   }
@@ -29,10 +37,10 @@ watch(() => midi.positionResult, result => {
 })
 onBeforeUnmount(() => clearTimeout(timeout))
 
-function testPositions(): void {
+function testPositions(connection: boolean): void {
   if (!selected.value || pending.value) return
   notice.value = ''
-  if (!midi.testPositions(selected.value)) {
+  if (!midi.testPositions(selected.value, connection, connection ? 0 : frame.value)) {
     notice.value = 'The audio engine is disconnected. Reconnect and try again.'
     return
   }
@@ -61,10 +69,8 @@ async function copyReport(): Promise<void> {
     </h2>
     <template v-if="inputs.length">
       <p class="text-zinc-400">
-        Leave the controls still. The test pauses this input for half a second.
-        Copy each report before moving one dial and testing again.
-        Share both reports and the dial positions via Help &gt; Submit Feedback.
-        Nothing is uploaded automatically.
+        View the messages received when the controller connected without sending another request.
+        Share reports via Help &gt; Submit Feedback. Nothing is uploaded automatically.
       </p>
       <div class="flex items-center gap-2">
         <select
@@ -83,9 +89,52 @@ async function copyReport(): Promise<void> {
         </select>
         <button
           type="button"
+          class="dialog-btn-cancel"
+          :disabled="!!pending"
+          @click="testPositions(true)"
+        >
+          View Connection
+        </button>
+      </div>
+      <p
+        v-if="device?.mixerMode"
+        class="text-zinc-300"
+      >
+        {{ device.mixerMode === 'hardware'
+          ? 'Hardware mixing is on. Choose MIDI CONTROL in the controller’s Mixer Mode settings to use its mixer controls in Silverdaw.'
+          : 'The controller is in MIDI mixer mode.' }}
+      </p>
+      <div
+        v-if="device?.positionTestModel"
+        class="flex flex-wrap items-center gap-2"
+      >
+        <p class="w-full text-zinc-400">
+          Leave the controls still. The test pauses this input for half a second.
+          Copy each report before moving one dial and testing again.
+        </p>
+        <select
+          v-if="(device.positionTestFrames ?? 0) > 1"
+          v-model="frame"
+          class="app-select"
+          aria-label="Position request"
+          :disabled="!!pending"
+        >
+          <option :value="0">
+            Full request
+          </option>
+          <option
+            v-for="index in device.positionTestFrames"
+            :key="index"
+            :value="index"
+          >
+            Message {{ index }} only
+          </option>
+        </select>
+        <button
+          type="button"
           class="dialog-btn-primary"
           :disabled="!!pending"
-          @click="testPositions"
+          @click="testPositions(false)"
         >
           Test Startup Positions
         </button>
@@ -95,7 +144,7 @@ async function copyReport(): Promise<void> {
       v-else
       class="text-zinc-400"
     >
-      Enable a controller in Preferences &gt; MIDI. Only models with a known request can be tested.
+      Enable a controller in Preferences &gt; MIDI.
     </p>
     <div
       role="status"
@@ -107,8 +156,8 @@ async function copyReport(): Promise<void> {
       <template v-else-if="notice">
         {{ notice }}
       </template>
-      <template v-else-if="midi.positionResult">
-        {{ positionTestSummary(midi.positionResult) }}
+      <template v-else-if="result">
+        {{ positionTestSummary(result) }}
       </template>
       <button
         v-if="report"

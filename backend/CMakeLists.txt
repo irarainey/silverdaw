@@ -434,6 +434,7 @@ add_library(silverdaw_backend_core STATIC
     src/commands/FileAnalysisCommands.cpp
     src/commands/MarkerCommands.cpp
     src/commands/MidiDeviceCommands.cpp
+    src/commands/MidiPositionCommands.cpp
     src/commands/MixdownCommands.cpp
     src/commands/PeakJobCoordinator.cpp
     src/commands/PreviewCommands.cpp

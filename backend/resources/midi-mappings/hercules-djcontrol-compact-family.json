@@ -2,8 +2,8 @@
   "name": "Hercules compact Inpulse family",
   "models": ["DJCONTROL STARLIGHT", "DJCONTROL MIX"],
   "positionSnapshots": [
-    { "model": "DJCONTROL STARLIGHT", "diagnosticOnly": true, "request": [[176, 127, 127]] },
-    { "model": "DJCONTROL MIX", "diagnosticOnly": true, "request": [[176, 127, 127]] }
+    { "model": "DJCONTROL STARLIGHT", "captureBurst": true, "request": [[176, 127, 127]] },
+    { "model": "DJCONTROL MIX", "captureBurst": true, "request": [[176, 127, 127]] }
   ],
   "headphoneOutputs": ["DJCONTROL STARLIGHT"],
   "sources": [
@@ -25,6 +25,7 @@
     { "action": "toneBass", "encoding": "absolute7", "message": "cc", "data1": 2, "channels": [1, 2], "decks": [1, 2] },
     { "action": "filter", "encoding": "absolute7", "message": "cc", "data1": 1, "channels": [1, 2], "decks": [1, 2] },
     { "action": "crossfader", "encoding": "absolute7", "message": "cc", "data1": 0, "channels": [0], "decks": [0] },
+    { "action": "masterVolume", "model": "DJCONTROL MIX", "encoding": "absolute7", "message": "cc", "data1": 3, "channels": [0], "decks": [0] },
     { "action": "headphoneLevel", "model": "DJCONTROL MIX", "encoding": "absolute7", "message": "cc", "data1": 4, "channels": [0], "decks": [0] },
     { "action": "markerJump", "encoding": "padRange", "message": "note", "data1": 0, "count": 4, "padOffset": 1, "channels": [6, 7], "decks": [1, 2] },
     { "action": "markerToggle", "encoding": "padRange", "message": "note", "data1": 8, "count": 4, "padOffset": 1, "channels": [6, 7], "decks": [1, 2] }

@@ -257,7 +257,7 @@ bool MidiControllerMapper::requestsPositions() const noexcept
 }
 
 std::map<MidiPositionKey, double> MidiControllerMapper::decodePositionReport(
-    const juce::Array<juce::var>& replies) const
+    const juce::Array<juce::var>& replies, bool requireStable) const
 {
     // A diagnostic must not prime live CC pairs, modifiers, or pickup state.
     MidiControllerMapper decoder(model);
@@ -265,8 +265,10 @@ std::map<MidiPositionKey, double> MidiControllerMapper::decodePositionReport(
     {
         const auto event = decoder.mapMessage(static_cast<int>(reply[0]),
             static_cast<int>(reply[1]), static_cast<int>(reply[2]));
-        if (event && event->kind == MidiControllerValueKind::absolute)
-            decoder.positions[{event->action, event->deck}] = event->value;
+        if (!event || event->kind != MidiControllerValueKind::absolute) continue;
+        // Two status requests may return the same position, but motion isn't a snapshot.
+        if (requireStable && event->previousValue && *event->previousValue != event->value) return {};
+        decoder.positions[{event->action, event->deck}] = event->value;
     }
     return std::move(decoder.positions);
 }
@@ -274,8 +276,37 @@ std::map<MidiPositionKey, double> MidiControllerMapper::decodePositionReport(
 void MidiControllerMapper::beginPositionRequest(double nowMs) noexcept
 {
     if (!requestsPositions()) return;
+    highResolutionMsbPending = {};
+    if (snapshot->captureBurst) return;
     requestMs = nowMs;
     receivingPositions = false;
+}
+
+std::optional<bool> MidiControllerMapper::hardwareMixerMode(int status, int data1, int data2) const
+{
+    if (status != 0xb4 || data1 != 0x65 || (data2 != 0 && data2 != 127) || !profile)
+        return std::nullopt;
+    const auto& models = profile->mixerModeModels;
+    if (std::find(models.begin(), models.end(), model) == models.end()) return std::nullopt;
+    return data2 == 127;
+}
+
+std::vector<MidiControllerEvent> MidiControllerMapper::acceptPositionBurst(
+    const juce::Array<juce::var>& replies)
+{
+    if (!snapshot || !snapshot->captureBurst) return {};
+    auto readings = decodePositionReport(replies, true);
+    // A single knob (or a stream of its values) is not a surface snapshot.
+    if (readings.size() < 2 || readings.count({MidiControllerAction::crossfader, 0}) == 0)
+        return {};
+    positions = std::move(readings);
+    std::vector<MidiControllerEvent> shared;
+    for (const auto& [key, value] : positions)
+    {
+        if (key.second != 0 || !isSharedMidiPosition(key.first)) continue;
+        shared.push_back({key.first, MidiControllerValueKind::absolute, 0, value, 0, {}, true});
+    }
+    return shared;
 }
 
 std::optional<double> MidiControllerMapper::position(MidiControllerAction action, int deck) const noexcept

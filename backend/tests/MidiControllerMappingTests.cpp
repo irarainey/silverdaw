@@ -1,6 +1,7 @@
 #include "TestRegistry.h"
 
 #include "midi/MidiControllerMapping.h"
+#include "midi/MidiControllerProfiles.h"
 #include "midi/MidiPositionTest.h"
 
 #include <array>
@@ -430,17 +431,25 @@ void testMidiPositionDiagnostics()
 {
     for (const auto* name : {"DDJ-200", "DDJ-400", "DDJ-FLX4", "DDJ-SB2", "DDJ-SB3", "DDJ-SX",
                              "DJControl Inpulse 200", "DJControl Inpulse 300", "DJControl Inpulse 500",
-                             "DJControl Starlight", "DJControl Mix", "MC7000", "DJ2GO2 Touch"})
+                             "DJControl Starlight", "DJControl Mix", "MC7000", "DJ2GO2 Touch",
+                             "Beatmix 2 MK2", "Beatmix 4 MK2", "Beatmix 2/4 MK2"})
+    {
+        MidiControllerMapper mapper{name};
+        require(mapper.requestsPositions() && mapper.positionTest()->captureBurst
+                && !mapper.initMessages().empty(), "automatic snapshots use the exact model's request");
+    }
+    for (const auto* name : {"DDJ-RR", "DDJ-RX", "DDJ-RZ", "DDJ-RZX", "DDJ-SX2", "DDJ-SX3", "DDJ-SZ"})
     {
         MidiControllerMapper mapper{name};
         require(mapper.positionTest() && !mapper.requestsPositions() && mapper.initMessages().empty(),
-                "unverified position requests require explicit testing");
+                "app connection notifications require explicit testing");
     }
-    for (const auto* name : {"DDJ-SB", "DDJ-SX2", "DDJ-FLX6", "DDJ-SR2", "unknown"})
+    for (const auto* name : {"DDJ-SB", "DDJ-FLX6", "DDJ-SR2", "unknown"})
         require(!MidiControllerMapper(name).positionTest(), "never guess a sibling model's command");
 
     MidiControllerMapper mapper{"DDJ-SB2"};
     MidiPositionTest probe{1000};
+    probe.recordRequest(1000, mapper.initMessages());
     require(!probe.capture(999, 0xb0, 4, 30), "ignore stale queued messages");
     require(probe.capture(1001, 0xb0, 19, 60) && probe.capture(1002, 0xb0, 51, 42),
             "intercept both halves of a position");
@@ -456,6 +465,93 @@ void testMidiPositionDiagnostics()
     for (int i = 0; i < 260; ++i) probe.capture(1010, 0xb0, 5, 80);
     require(probe.truncated && probe.result("port", &mapper, "complete")["replies"].size() == 256,
             "mark incomplete reports and bound bridge traffic");
+}
+
+void testMidiStartupBurst()
+{
+    using Action = MidiControllerAction;
+    MidiControllerMapper mapper{"DDJ-SB3"};
+    MidiPositionTest capture{1000, true};
+    capture.capture(1001, 0xb6, 8, 127);
+    capture.recordRequest(1010, mapper.initMessages());
+    capture.capture(1011, 0xb6, 40, 127);
+    capture.capture(1012, 0x90, 11, 127);
+    capture.capture(1013, 0xb6, 31, 0);
+    capture.capture(1014, 0xb6, 63, 0);
+    capture.capture(1015, 0xb0, 19, 100);
+    capture.capture(1016, 0xb0, 51, 0);
+    const auto events = capture.finishStartup(mapper);
+    require(events.size() == 1 && events.front().action == Action::crossfader
+            && events.front().initialPosition && events.front().value == 0.0,
+            "only complete shared positions after the request are applied, never buttons");
+    const auto report = capture.result("id", &mapper, "complete");
+    require(report["request"].size() == 2 && report["request"][0][0].toString() == "240"
+            && report["request"][1][0].toString() == "155"
+            && static_cast<double>(report["requestOffsetMs"]) == 10.0
+            && static_cast<double>(report["offsetsMs"][0]) == 1.0,
+            "keep both SB3 frames and the timing of passive input");
+    mapper.mapMessage(0xb0, 19, 100);
+    require(!mapper.mapMessage(0xb0, 51, 0), "repeating a connection value is not a movement");
+    mapper.mapMessage(0xb0, 19, 101);
+    const auto moved = mapper.mapMessage(0xb0, 51, 0);
+    require(moved && moved->previousValue == 12800 / 16383.0 && !moved->initialPosition,
+            "first movement uses the cached channel position");
+
+    MidiControllerMapper compact{"DJ2GO2 Touch"};
+    MidiPositionTest partial{1000, true};
+    partial.recordRequest(1000, compact.initMessages());
+    partial.capture(1001, 0xbf, 10, 127);
+    require(partial.finishStartup(compact).empty() && !compact.position(Action::masterVolume),
+            "an isolated master reading must not raise the output");
+    partial.capture(1002, 0xbf, 8, 62);
+    partial.capture(1003, 0xbf, 12, 0);
+    partial.truncated = true;
+    require(partial.finishStartup(compact).empty() && !compact.position(Action::crossfader),
+            "dropped messages invalidate the whole startup burst");
+    partial.truncated = false;
+    partial.capture(1004, 0xbf, 8, 62);
+    require(partial.finishStartup(compact).size() == 3 && compact.position(Action::headphoneLevel) == 0.0
+            && compact.position(Action::masterVolume) == 1.0, "identical replies sync shared seven-bit controls once");
+    partial.capture(1005, 0xbf, 10, 1);
+    MidiControllerMapper unstable{"DJ2GO2 Touch"};
+    require(partial.finishStartup(unstable).empty() && !unstable.position(Action::masterVolume),
+            "conflicting replies must not set the master or seed a partial cache");
+
+    MidiControllerMapper beatmix{"Beatmix 4 MK2"};
+    MidiPositionTest delayed{1000, true};
+    delayed.recordRequest(1000 + beatmix.positionTest()->delayMs, beatmix.initMessages());
+    require(!delayed.awaitingReply(2499) && delayed.awaitingReply(2500) && delayed.expired(3000),
+            "Beatmix warm-up precedes the full reply window");
+    require(!delayed.capture(3001, 0xb5, 47, 1) && delayed.finishStartup(beatmix).empty()
+            && beatmix.mapMessage(0xb5, 47, 1).has_value(), "silence cannot disable live input");
+}
+
+void testMidiMixerCapabilities()
+{
+    for (const auto* name : {"XDJ-RR", "XDJ-RX", "XDJ-RX2", "XDJ-RX3", "OMNIS-DUO"})
+    {
+        const MidiControllerMapper mapper{name};
+        require(mapper.hardwareMixerMode(0xb4, 101, 127) == true
+                && mapper.hardwareMixerMode(0xb4, 101, 0) == false
+                && !mapper.hardwareMixerMode(0xb4, 101, 1).has_value(), "decode mixer mode endpoints only");
+    }
+    require(!MidiControllerMapper("XDJ-XZ").hardwareMixerMode(0xb4, 101, 127), "no inferred mode on XZ");
+    for (const auto* name : {"DDJ-SB3", "DDJ-400", "DDJ-FLX6", "DDJ-FLX4", "DDJ-SB2"})
+    {
+        MidiControllerMapper mapper{name};
+        mapper.mapMessage(0xb6, 8, 64);
+        const auto event = mapper.mapMessage(0xb6, 40, 0);
+        const bool software = mapper.modelName() != "DDJ-FLX4" && mapper.modelName() != "DDJ-SB2";
+        require(software ? event && event->action == MidiControllerAction::masterVolume : !event,
+                "do not double-attenuate hardware outputs or inherit a sibling's master");
+    }
+    for (const auto* name : {"Mixtrack 3", "Mixtrack Pro 3", "DJControl MIX"})
+    {
+        MidiControllerMapper mapper{name};
+        const auto event = mapper.mapMessage(0xb0, mapper.modelName() == "DJCONTROL MIX" ? 3 : 10, 63);
+        require(event && event->action == MidiControllerAction::masterVolume && event->value == 63 / 127.0,
+                "map software master independently of headphone level");
+    }
 }
 
 void testMidiPositionSnapshot()
@@ -544,6 +640,8 @@ void addMidiControllerMappingTests(std::vector<TestCase>& tests)
     tests.push_back({"MIDI profile exposes init frames", testMidiProfileInitMessages});
     tests.push_back({"MIDI DDJ-RB syncs shared positions without track edits", testMidiPositionSnapshot});
     tests.push_back({"MIDI position diagnostics isolate model queries and raw replies", testMidiPositionDiagnostics});
+    tests.push_back({"MIDI startup isolates timed bursts and rejects partial replies", testMidiStartupBurst});
+    tests.push_back({"MIDI mixer modes and software master levels", testMidiMixerCapabilities});
 }
 
 } // namespace silverdaw::tests
