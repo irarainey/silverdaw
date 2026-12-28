@@ -67,8 +67,8 @@ void ScratchCueOutput::resetReader() noexcept
 }
 
 void ScratchCueOutput::audioDeviceIOCallbackWithContext(
-    const float* const*, int, float* const* outputs, int numOutputs, int samples,
-    const juce::AudioIODeviceCallbackContext&)
+    const float* const* /*inputs*/, int /*numInputs*/, float* const* outputs, int numOutputs,
+    int samples, const juce::AudioIODeviceCallbackContext& /*context*/)
 {
     for (int ch = 0; ch < numOutputs; ++ch)
         if (outputs[ch] != nullptr) juce::FloatVectorOperations::clear(outputs[ch], samples);
@@ -109,7 +109,7 @@ void ScratchCueOutput::audioDeviceIOCallbackWithContext(
     for (int ch = 0; ch < 2; ++ch)
     {
         auto* out = outputs[ch + 2];
-        auto* input = ring.getReadPointer(ch, start);
+        const auto* input = ring.getReadPointer(ch, start);
         if (second > 0)
         {
             wrapped.copyFrom(ch, 0, input, first);

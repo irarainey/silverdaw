@@ -19,10 +19,10 @@ class ScratchCueOutput final : public juce::AudioIODeviceCallback
     void silence() noexcept { sending.store(false, std::memory_order_release); }
     void audioDeviceAboutToStart(juce::AudioIODevice* output) override;
     void audioDeviceStopped() override;
-    void audioDeviceError(const juce::String&) override { audioDeviceStopped(); }
-    void audioDeviceIOCallbackWithContext(const float* const*, int, float* const* outputs,
-                                          int numOutputs, int samples,
-                                          const juce::AudioIODeviceCallbackContext&) override;
+    void audioDeviceError(const juce::String& /*errorMessage*/) override { audioDeviceStopped(); }
+    void audioDeviceIOCallbackWithContext(const float* const* inputs, int numInputs,
+                                          float* const* outputs, int numOutputs, int samples,
+                                          const juce::AudioIODeviceCallbackContext& context) override;
 
     juce::AudioBuffer<float> buffer;
     const bool hardwareLevel;

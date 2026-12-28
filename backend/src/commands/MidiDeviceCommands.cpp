@@ -365,7 +365,7 @@ public:
         scratchRouter.setEngine(engine);
     }
 
-    void setScratchSettings(const juce::String& identifier, MidiScratchSettings settings)
+    void setScratchSettings(const juce::String& identifier, const MidiScratchSettings& settings)
     {
         scratchRouter.setSettings(identifier, settings);
         for (const auto& active : activeInputs)
@@ -465,8 +465,11 @@ private:
     void updateCueController()
     {
         for (const auto& input : activeInputs)
-            if (input->scratchState.settings.cueDeviceName.isNotEmpty())
-                return scratchRouter.selectCueController(input->identifier);
+        {
+            if (input->scratchState.settings.cueDeviceName.isEmpty()) continue;
+            scratchRouter.selectCueController(input->identifier);
+            return;
+        }
         scratchRouter.selectCueController({});
     }
 

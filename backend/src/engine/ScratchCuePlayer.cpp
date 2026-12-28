@@ -115,8 +115,8 @@ void ScratchCuePlayer::audioDeviceIOCallbackWithContext(
         return;
     }
 
-    auto* cueChannels = external != nullptr ? external->buffer.getArrayOfWritePointers()
-                                           : outputs + masterChannels;
+    const auto* cueChannels = external != nullptr ? external->buffer.getArrayOfWritePointers()
+                                                 : outputs + masterChannels;
     juce::AudioBuffer<float> cue(cueChannels, masterChannels, numSamples);
     if (external != nullptr) cue.clear();
     platter.setCueOutput(&cue);

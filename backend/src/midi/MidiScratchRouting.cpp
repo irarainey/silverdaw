@@ -19,14 +19,14 @@ std::optional<MidiScratchSettings> MidiScratchSettings::parse(const juce::var& p
         || !(percent.isInt() || percent.isInt64() || percent.isDouble()))
         return std::nullopt;
     const auto value = static_cast<double>(percent);
-    if (!(value >= 50.0 && value <= 100.0) || std::floor(value) != value)
+    if (!std::isfinite(value) || value < 50.0 || value > 100.0 || std::floor(value) != value)
         return std::nullopt;
     MidiScratchSettings settings;
     settings.reverseCrossfader = direction.toString() == "rightToLeft";
     settings.travelPercent = static_cast<int>(value);
     if (payload.hasProperty("cueOutput"))
     {
-        const auto output = payload["cueOutput"];
+        const auto& output = payload["cueOutput"];
         const auto type = output.getProperty("typeName", {});
         const auto device = output.getProperty("deviceName", {});
         if (!type.isString() || !device.isString() || type.toString().length() > 256
@@ -50,7 +50,7 @@ void MidiScratchRouter::setEngine(AudioEngine& engine)
     scratchEngine = &engine;
 }
 
-void MidiScratchRouter::setSettings(const juce::String& identifier, MidiScratchSettings settings)
+void MidiScratchRouter::setSettings(const juce::String& identifier, const MidiScratchSettings& settings)
 {
     deviceSettings[identifier] = settings;
 }

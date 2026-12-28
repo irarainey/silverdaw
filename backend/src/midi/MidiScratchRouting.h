@@ -54,7 +54,7 @@ class MidiScratchRouter
 public:
     void setEngine(AudioEngine& engine);
 
-    void setSettings(const juce::String& identifier, MidiScratchSettings settings);
+    void setSettings(const juce::String& identifier, const MidiScratchSettings& settings);
     MidiScratchSettings settingsFor(const juce::String& identifier) const;
     void selectCueController(const juce::String& identifier);
 
