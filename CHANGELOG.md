@@ -2,28 +2,8 @@
 
 ## 2.0.0
 
-In development. Not yet released.
-
 ### Added
 
-- You can cue scratches on a supported controller while the main mix plays
-  through another device.
-- Press the selected deck's headphone cue button to switch monitoring on or off.
-- **Preferences ▸ MIDI** lets you adjust scratch travel for each controller.
-- **Export Mixdown** can fade the mix to silence over the last few seconds.
-- You can switch between **Dark** and **Light** in **Preferences ▸ General ▸ Theme**.
-- In **Files**, you can detect BPM and key for selected tracks or entire
-  folders without importing them.
-- You can retry failed analyses individually or by folder in **Files**.
-- Folders in **Files** show their file count and analysis progress.
-- **Files** lists subfolders it couldn't scan.
-- **Files** lets you edit genres and personal tags across projects without
-  changing the audio files.
-- **Edit Tags** suggests common genres and styles even on untagged files.
-- **Files** shows genres and tags as pills and remembers your column widths.
-- In **Files**, you can combine filters for BPM, key, genre, personal tags,
-  track name, artist and file name.
-- The Library reuses saved BPM and key results across projects.
 - Silverdaw now includes the Windows ML runtime for stem separation.
 - Stem separation supports **AMD HIP**, **Intel OpenVINO** and
   **NVIDIA TensorRT RTX** on compatible GPUs.
@@ -46,6 +26,24 @@ In development. Not yet released.
   stem's progress in chunks.
 - **Separating Stems** shows which CPU or GPU method is in use and
   highlights any switch during separation.
+- You can cue scratches on a supported controller while the main mix plays
+  through another device.
+- Press the selected deck's headphone cue button to switch monitoring on or off.
+- **Preferences ▸ MIDI** lets you adjust scratch travel for each controller.
+- **Export Mixdown** can fade the mix to silence over the last few seconds.
+- You can switch between **Dark** and **Light** in **Preferences ▸ General ▸ Theme**.
+- In **Files**, you can detect BPM and key for selected tracks or entire
+  folders without importing them.
+- You can retry failed analyses individually or by folder in **Files**.
+- Folders in **Files** show their file count and analysis progress.
+- **Files** lists subfolders it couldn't scan.
+- **Files** lets you edit genres and personal tags across projects without
+  changing the audio files.
+- **Edit Tags** suggests common genres and styles even on untagged files.
+- **Files** shows genres and tags as pills and remembers your column widths.
+- In **Files**, you can combine filters for BPM, key, genre, personal tags,
+  track name, artist and file name.
+- The Library reuses saved BPM and key results across projects.
 - **Preferences ▸ Developer** can clear Files caches and unused temporary
   stems, tags and cover art from unsaved projects.
 
