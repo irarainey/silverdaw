@@ -105,11 +105,17 @@ zoomed in. Scrolling and zooming redraw less of the arrangement. Off-screen
 meters pause until you bring them back into view, and new stem tracks reuse
 the waveforms Silverdaw already drew during separation.
 
-## Mixdown, themes and storage
+## New light theme
+
+Prefer a brighter workspace? The new **Light** theme pairs charcoal text
+with a soft grey background. In **Preferences ▸ General ▸ Theme**, choose
+**Light** and click **Save**. The change takes effect immediately and applies
+across all projects. **Dark** remains the default.
+
+## Mixdown and storage
 
 - **Export Mixdown** now defaults to the end of the last clip. Use
   **Fade out** to bring your mix to silence over the final few seconds.
-- Choose **Light** or **Dark** in **Preferences ▸ General ▸ Theme**.
 - [Clear caches](developer-guide.md#clear-application-caches) to free up
   space taken by saved analysis and unused temporary project files.
 
