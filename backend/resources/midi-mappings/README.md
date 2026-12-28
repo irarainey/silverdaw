@@ -15,9 +15,25 @@ profile. It is provenance metadata rather than a runtime field.
 
 Optional fields affecting the device at runtime:
 
-- `init`: raw MIDI frames, each an array of byte values. With a mapped output
-  port open, these are sent once after the input starts. The DDJ-RB/SR2 profile
-  uses both SysEx and a short message. There is no periodic keep-alive.
+- `init`: default setup frames, each an array of byte values. After the
+  input starts, the backend sends these once when the matching output
+  opens, unless an automatic snapshot replaces them for that model.
+  Diagnostic-only entries leave `init` unchanged. There is no periodic
+  keep-alive.
+- `positionSnapshots`: one entry per exact `model`. Start with
+  `diagnosticOnly: true` and a `request` array of MIDI frames (decimal bytes).
+  Use only documented position queries for that model. **MIDI Monitor** sends
+  them once on demand without feeding the live mapper. Compare
+  [submitted reports](../../../docs/midi-controllers.md#submit-a-mapping-report)
+  with one control moved between tests. Verify the
+  order, deck assignments, resolution and absence of mapped button events.
+  To enable automatic capture, remove `diagnosticOnly` and specify `first` and
+  `last` as `{ "action": "...", "deck": 1 }` matching absolute bindings.
+  This sequence replaces `init` for that model, so include any required
+  handshake. In `pioneer-ddj-common-master.json` only the DDJ-RB uses the
+  automatic request. The DDJ-SR2 still uses `init`. See
+  `pioneer-ddj-400-family.json` for two different diagnostic requests and
+  a third model with no request.
 - `scratchTicksPerTurn`: jog ticks per physical platter revolution in the
   Scratch Editor. Omit it or set it to `0` to infer 16,384 for an
   `absolute14Relative` jog binding, otherwise 512. This is hardware
@@ -63,6 +79,7 @@ Supported input actions:
 | `trackGain` | Change the selected track's fader. |
 | `toneBass`, `toneMid`, `toneTreble`, `filter` | Change the selected track's Tone/Filter controls. |
 | `masterVolume` | Change the project master volume. |
+| `trimPosition`, `fxPosition`, `tempoPosition` | Cache the physical position only. |
 | `headphoneLevel` | Change only the Scratch Editor headphone level. Use the volume knob, not the cue mix knob. |
 | `crossfader` | Report the hardware position without changing the arrangement mix. In the Scratch Editor the fader changes scratch gain and its movement can be recorded. |
 

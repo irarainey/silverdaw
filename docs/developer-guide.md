@@ -791,7 +791,7 @@ handler-level fault that the engine **caught and survived**. Their behaviour and
 the recovery UX they drive are described under
 [Engine resilience and recovery](#engine-resilience-and-recovery).
 
-The MIDI control path uses eight domain envelopes:
+The MIDI control path uses these domain envelopes:
 
 - `MIDI_DEVICES_REQUEST` asks the backend to enumerate connected inputs.
 - `MIDI_INPUTS_SET { identifiers }` replaces the set of enabled inputs. The
@@ -800,10 +800,18 @@ The MIDI control path uses eight domain envelopes:
 - `MIDI_DECK_SELECTION_SET` restores which physical decks are enabled for
   one input. See [MIDI controller preferences](#midi-controller-preferences).
 - `MIDI_DEVICES_LIST` reports every detected input with its identifier,
-  connection/enabled state, recognised profile label, and latest activity.
+  connection/enabled state, recognised profile label, latest activity,
+  mapped `absoluteControls` and optional `positionTestModel`.
 - `MIDI_MESSAGE` carries a rate-limited raw-message sample for the MIDI Monitor.
+- `MIDI_POSITION_TEST { deviceIdentifier }` requests one profile-defined
+  diagnostic on an enabled device. The renderer cannot supply MIDI bytes.
+- `MIDI_POSITION_RESULT` returns the model, status, request, up to 256
+  three-byte channel replies, decoded positions and a truncation flag.
+  Only `complete` and `interrupted` include the sent request and produce a
+  copyable report. `busy` and `unavailable` mean no request was sent.
 - `MIDI_CONTROL` carries one decoded semantic button, relative, or absolute
-  controller action.
+  controller action. Absolute controls can include the previous physical
+  position (`previousValue`) for smooth catch-up.
 - `MIDI_DECK_SELECTION` reports a physical deck-selection change made from the
   controller.
 - `MIDI_SCRATCH_SETTINGS_SET` identifies the controller by `deviceIdentifier`
@@ -1100,6 +1108,17 @@ Device matching is case-insensitive, uses token boundaries, honours
 - JUCE's MIDI callback queues short messages in a preallocated 512-slot
   `AbstractFifo` per input. It never parses JSON, allocates or waits. A 60 Hz
   message-thread timer decodes the messages and logs any overflow count.
+- Only the DDJ-RB requests positions automatically. On opening an enabled
+  input, `MidiControllerMapper` caches the 19 reported positions by action
+  and deck without issuing project edits. The cache lives only for that open
+  input. Device-list changes reconcile saved inputs without reopening
+  unaffected ports.
+- A manual position test intercepts the selected input for 500 ms before
+  normal mapping. An isolated decoder reads the replies without priming
+  live controls. Tests cannot start while a scratch session is open.
+  The [startup support table](midi-controllers.md#which-controllers-report-starting-positions)
+  distinguishes the DDJ-RB from other DDJ models and other manufacturers
+  with diagnostic-only requests.
 - The scratch engine receives each eligible movement. For the renderer,
   the backend groups relative jog changes per deck about every 33 ms and
   sends only the latest crossfader position per timer tick. Headphone level
@@ -1125,10 +1144,11 @@ The final platter release resumes playback, while an explicit pause cancels
 that resume. Browse controls switch between track selection, clip
 selection/range extension, and Shift-modified timeline zoom; clockwise zooms
 in and anticlockwise zooms out.
-Absolute channel faders, Tone EQ, and Filter target the currently selected
-track, with a short catch-up transition when hardware and software positions
-differ. Master volume is applied to the project. Crossfader input is retained
-as controller telemetry outside the Scratch Editor.
+Absolute channel faders, Tone and Filter target the selected track. These
+controls and project master volume use a short catch-up transition when
+hardware and software positions differ. On the DDJ-RB, the first movement
+can use the cached position as `previousValue`. The crossfader never
+changes the arrangement mix.
 
 The header switch and PFL on the exclusively selected deck share the
 session-only `headphoneCue` control. `MidiScratchRouter::routeDeckButton`
@@ -1160,20 +1180,18 @@ build the backing. The backend handles the platter, crossfader, recording
 button, deck selection and headphone controls directly. The renderer does
 not apply those actions a second time.
 
-If a profile defines output bindings, the backend opens one unambiguous MIDI
-output whose name matches the input. It can then send selected-track meters,
-Play/Cue state, active-deck state, and marker-pad lights. Missing output
-feedback does not prevent controller input.
+After `input->start()`, `ActiveMidiInput::connectOutput` looks for an output
+if the profile has feedback bindings or the matched model has a position
+request. It requires one case-insensitive exact name match or, if none,
+one partial match for the same model. Input works without output. Device
+changes retry missing outputs.
 
-After `input->start()`, the backend sends any profile `init` messages once.
-These can wake a controller or request knob and fader positions. Starting
-the input first ensures it receives the replies.
-
-The backend clears the mapped lights and meters, then repeats the current
-state for two seconds (`kFeedbackWarmupMs`). This handles controllers that
-ignore early messages while starting up. The reset also invalidates cached
-values so a missed update can be sent again. Transport Cue and marker pads
-stay dark until a project loads. Deck-selection lights follow enabled decks.
+On opening the output, the backend resets mapped lights and meters, then
+sends the model's automatic position request **instead of** profile `init`
+frames, or `init` alone if no automatic request applies. The DDJ-SR2 keeps
+its original setup sequence despite sharing the DDJ-RB profile. Neither
+sequence repeats. For two seconds (`kFeedbackWarmupMs`), feedback bypasses
+deduplication to restore lights and meters missed during power-up.
 
 ## Engine resilience and recovery
 
@@ -4147,9 +4165,12 @@ the released platter plays to the end of the source.
 | **Monitor** (100% initially) | Backing level | No |
 | **Headphone Cue** and controller headphone level | Live scratch before the crossfader and Scratch slider | No |
 
-The on-screen fader follows the physical position. `crossfaderReversed`
-controls the direction of the coloured bar, not deck ownership. Releasing
-the platter leaves the bar unchanged.
+With one active controller, the editor can start at its cached crossfader
+position without claiming a deck. With several, the controller's deck
+selection or platter touch identifies the source. The on-screen fader
+shows the physical position. The direction setting reverses the value used
+for gain and recording, not deck ownership. The first recorded fader point
+uses that value even if the fader hasn't moved during the take.
 
 ### Capture, editing and replay
 
@@ -4953,10 +4974,16 @@ the controller's **Scratch travel**, **Crossfader direction** and **Headphone
 cue output**. Choosing a separate cue device clears that choice on other
 controllers. It does not change the main audio device.
 
-**Preferences ▸ Developer ▸ Open MIDI Monitor…** shows up to 200 reports,
-sampling at most one message per enabled input every 250 ms. It does not
-show every message. See [MIDI deck controllers](midi-controllers.md) for
-setup, supported models, controls, feedback and troubleshooting.
+Per-device `lockMixerControls` and `lockScratchFader` default to off. The
+renderer locks only mapped controls while the input is connected and enabled
+with at least one active deck. The mixer lock follows the selected track.
+
+**Preferences ▸ Developer ▸ Open MIDI Monitor…** shows up to 200 rows,
+sampling at most one message per enabled input every 250 ms. The separate
+[startup test](midi-controllers.md#test-startup-positions) captures replies
+without this sampling. Users can [submit a mapping report](midi-controllers.md#submit-a-mapping-report)
+with two captures and the control changed between them. The copied report
+omits the Windows port identifier. Nothing is uploaded automatically.
 
 ### Saved preferences
 
@@ -5488,7 +5515,7 @@ has focus. For mouse and trackpad gestures, see
 | `R` | Arm, cancel or stop recording. Arming clears the current draft. Unavailable during replay. |
 | `P` | Play or stop the current draft, with backing if prepared. |
 | `C` | Clear the draft without deleting a saved pattern. Unavailable during replay. |
-| `Z` or `M` | Toggle the virtual crossfader when no physical deck is selected. Choose the key in **Preferences ▸ Effects ▸ Scratch crossfader cut**. |
+| `Z` or `M` | Toggle the unlocked virtual crossfader when no physical deck is selected. Choose the key in **Preferences ▸ Effects ▸ Scratch crossfader cut**. |
 | `←` / `→` (crossfader focused) | Nudge the crossfader by 0.02 (or 0.1 with `Shift`). |
 | `Home` / `End` (crossfader focused) | Move the fader all the way left / right. The audible side depends on the deck and fader direction. |
 | `←` `→` `↑` `↓` (platter focused) | Jog the platter by 0.02 turns (0.1 with `Shift`); `Home` / `End` jog by half a turn. |

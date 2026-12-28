@@ -13,12 +13,14 @@ juce::var buildMidiDevicesListEnvelope();
 
 // Enumerates connected MIDI input devices and broadcasts MIDI_DEVICES_LIST.
 void handleMidiDevicesRequest(BridgeServer& bridge);
+void handleMidiPositionTest(const juce::var& payload, BridgeServer& bridge);
 
 // Opens exactly the requested connected MIDI inputs, then broadcasts their state.
 void handleMidiInputsSet(const juce::var& payload, BridgeServer& bridge);
 void handleMidiDeckSelectionSet(const juce::var& payload, BridgeServer& bridge);
 void handleMidiScratchSettingsSet(const juce::var& payload);
 void setMidiScratchEngine(AudioEngine& engine);
+void primeMidiScratchFader();
 
 // Mirrors the selected track peak to supported enabled controller channel meters.
 void sendMidiSelectedTrackMeter(float peakL, float peakR, bool playing);

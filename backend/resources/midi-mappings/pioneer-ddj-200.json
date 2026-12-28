@@ -1,6 +1,12 @@
 {
   "name": "Pioneer DDJ-200",
   "models": ["DDJ-200"],
+  "sources": [
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-200-scripts.js"
+  ],
+  "positionSnapshots": [
+    { "model": "DDJ-200", "diagnosticOnly": true, "request": [[240, 0, 64, 5, 0, 0, 2, 10, 0, 3, 1, 247]] }
+  ],
   "inputs": [
     { "action": "playPause", "encoding": "button", "message": "note", "data1": 11, "channels": [0, 1], "decks": [1, 2] },
     { "action": "previousMarker", "encoding": "button", "message": "note", "data1": 12, "channels": [0, 1], "decks": [1, 2] },

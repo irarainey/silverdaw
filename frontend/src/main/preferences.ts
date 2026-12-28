@@ -546,6 +546,8 @@ export function sanitiseMidiDevicePreferences(
     const cueOutput = MidiCueOutputSchema.safeParse(candidate.cueOutput).data
     out[key] = {
       ...(cueOutput && { cueOutput }),
+      ...(candidate.lockMixerControls === true && { lockMixerControls: true }),
+      ...(candidate.lockScratchFader === true && { lockScratchFader: true }),
       scrubAudioEnabled:
         typeof candidate.scrubAudioEnabled === 'boolean'
           ? candidate.scrubAudioEnabled

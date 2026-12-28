@@ -48,6 +48,7 @@ export interface PreferencesForm {
   setMidiInputEnabled: (identifier: string, enabled: boolean) => void
   midiDevicePreferencesDraft: Ref<Record<string, MidiDevicePreferences>>
   setMidiScrubAudio: (identifier: string, enabled: boolean) => void
+  setMidiLocks: (identifier: string, locks: Pick<MidiDevicePreferences, 'lockMixerControls' | 'lockScratchFader'>) => void
   setMidiScratchTravel: (identifier: string, percent: number) => void
   setMidiCueOutput: (identifier: string, output: MidiDevicePreferences['cueOutput']) => void
   setMidiCrossfaderDirection: (
@@ -211,6 +212,8 @@ export function usePreferencesForm(): PreferencesForm {
       const previous = effectiveMidiDevicePreferences(initial, identifier)
       return (
         next.scrubAudioEnabled !== previous.scrubAudioEnabled ||
+        !!next.lockMixerControls !== !!previous.lockMixerControls ||
+        !!next.lockScratchFader !== !!previous.lockScratchFader ||
         next.crossfaderDirection !== previous.crossfaderDirection ||
         next.scratchTravelPercent !== previous.scratchTravelPercent ||
         next.cueOutput?.typeName !== previous.cueOutput?.typeName ||
@@ -757,6 +760,7 @@ export function usePreferencesForm(): PreferencesForm {
     setMidiInputEnabled,
     midiDevicePreferencesDraft,
     setMidiScrubAudio,
+    setMidiLocks: updateMidiPreferences,
     setMidiScratchTravel,
     setMidiCueOutput,
     setMidiCrossfaderDirection,

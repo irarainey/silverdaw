@@ -22,6 +22,7 @@ import type {
   MidiControlPayload,
   MidiDeckSelectionPayload,
   MidiDevicesListPayload,
+  MidiPositionResult,
   MidiMessagePayload
 } from './midi-inbound'
 
@@ -1223,6 +1224,7 @@ export interface BridgeInboundMap {
   AUDIO_DEVICE_CHANGED: AudioDeviceChangedPayload
   MIDI_DEVICES_LIST: MidiDevicesListPayload
   MIDI_MESSAGE: MidiMessagePayload
+  MIDI_POSITION_RESULT: MidiPositionResult
   MIDI_CONTROL: MidiControlPayload
   MIDI_DECK_SELECTION: MidiDeckSelectionPayload
   SCRATCH_SESSION_STATE: ScratchSessionStatePayload
@@ -1316,6 +1318,7 @@ const INBOUND_TYPES: ReadonlySet<BridgeInboundType> = new Set<BridgeInboundType>
   'AUDIO_DEVICE_CHANGED',
   'MIDI_DEVICES_LIST',
   'MIDI_MESSAGE',
+  'MIDI_POSITION_RESULT',
   'MIDI_CONTROL',
   'MIDI_DECK_SELECTION',
   'SCRATCH_SESSION_STATE',

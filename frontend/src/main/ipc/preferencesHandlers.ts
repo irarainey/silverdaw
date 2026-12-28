@@ -331,6 +331,8 @@ export function registerPreferencesHandlers(ctx: PreferencesHandlersContext): vo
       if (
         !settings.success ||
         typeof candidate.scrubAudioEnabled !== 'boolean' ||
+        (candidate.lockMixerControls !== undefined && typeof candidate.lockMixerControls !== 'boolean') ||
+        (candidate.lockScratchFader !== undefined && typeof candidate.lockScratchFader !== 'boolean') ||
         (candidate.defaultDeck !== 'none' &&
           candidate.defaultDeck !== 'deck1' &&
           candidate.defaultDeck !== 'deck2')
@@ -341,6 +343,8 @@ export function registerPreferencesHandlers(ctx: PreferencesHandlersContext): vo
       const current = prefs.get().midiDevicePreferences[key]
       if (
         current?.scrubAudioEnabled === candidate.scrubAudioEnabled &&
+        !!current.lockMixerControls === !!candidate.lockMixerControls &&
+        !!current.lockScratchFader === !!candidate.lockScratchFader &&
         current.crossfaderDirection === crossfaderDirection &&
         current.scratchTravelPercent === scratchTravelPercent &&
         current.cueOutput?.typeName === cueOutput?.typeName &&
@@ -353,6 +357,8 @@ export function registerPreferencesHandlers(ctx: PreferencesHandlersContext): vo
         ...prefs.get().midiDevicePreferences,
         [key]: {
           scrubAudioEnabled: candidate.scrubAudioEnabled,
+          ...(candidate.lockMixerControls && { lockMixerControls: true }),
+          ...(candidate.lockScratchFader && { lockScratchFader: true }),
           crossfaderDirection,
           scratchTravelPercent,
           ...(cueOutput && { cueOutput }),

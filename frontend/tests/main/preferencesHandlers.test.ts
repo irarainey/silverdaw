@@ -154,10 +154,22 @@ describe('preferences IPC: setStems', () => {
     expect(flush).toHaveBeenCalledTimes(2)
   })
 
+  it('round trips opt-in control locks and rejects non-boolean flags', () => {
+    const save = handlers.get('prefs:setMidiDevicePreferences')
+    const prefs = { scrubAudioEnabled: false, crossfaderDirection: 'leftToRight', defaultDeck: 'none' }
+    save?.({}, 'deck', { ...prefs, lockMixerControls: true, lockScratchFader: true })
+    save?.({}, 'deck', { ...prefs, lockScratchFader: 'yes' })
+    expect(sanitiseMidiDevicePreferences(store.midiDevicePreferences).deck)
+      .toMatchObject({ lockMixerControls: true, lockScratchFader: true })
+    save?.({}, 'deck', { ...prefs, lockScratchFader: true })
+    expect(store.midiDevicePreferences.deck?.lockMixerControls).toBeUndefined()
+    expect(store.midiDevicePreferences.deck?.lockScratchFader).toBe(true)
+  })
+
   it('defaults corrupt MIDI device preference fields safely', () => {
     expect(sanitiseMidiDevicePreferences({
       valid: { scrubAudioEnabled: false, crossfaderDirection: 'rightToLeft', defaultDeck: 'deck2' },
-      partial: { scrubAudioEnabled: 'no', scratchTravelPercent: 120, cueOutput: { deviceName: '' } },
+      partial: { scrubAudioEnabled: 'no', scratchTravelPercent: 120, cueOutput: { deviceName: '' }, lockMixerControls: 'true' },
       adjusted: { scratchTravelPercent: 60 },
       wrong: 'enabled'
     })).toEqual({

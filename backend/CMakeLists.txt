@@ -462,6 +462,7 @@ add_library(silverdaw_backend_core STATIC
     src/core/Log.cpp
     # midi
     src/midi/MidiControllerMapping.cpp
+    src/midi/MidiPositionTest.cpp
     src/midi/MidiControllerProfiles.cpp
     src/midi/MidiScratchRouting.cpp
     # scratch

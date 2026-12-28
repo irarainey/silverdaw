@@ -61,14 +61,33 @@ MidiScratchSettings MidiScratchRouter::settingsFor(const juce::String& identifie
     return it != deviceSettings.end() ? it->second : MidiScratchSettings{};
 }
 
-void MidiScratchRouter::selectCueController(const juce::String& identifier)
+void MidiScratchRouter::selectCueController(const juce::String& identifier, std::optional<double> level)
 {
     if (scratchEngine == nullptr) return;
     cueController = identifier;
-    if (identifier.isNotEmpty() && headphoneController != identifier)
+    if (level)
+    {
+        headphoneController = identifier;
+        scratchEngine->setScratchHeadphoneLevel(static_cast<float>(*level));
+    }
+    else if (identifier.isNotEmpty() && headphoneController != identifier)
         scratchEngine->setScratchHeadphoneLevel(0.0F);
     const auto settings = settingsFor(identifier);
     scratchEngine->setScratchCueOutput(settings.cueTypeName, settings.cueDeviceName);
+}
+
+void MidiScratchRouter::primeCrossfader(const juce::String& identifier,
+                                       const MidiScratchDeviceState& state,
+                                       const MidiControllerMapper& mapper)
+{
+    if (!scratchEngine) return;
+    if (const auto position = mapper.position(MidiControllerAction::crossfader))
+        scratchEngine->primeScratchMidiCrossfader(identifier, position, state.settings.reverseCrossfader);
+}
+
+void MidiScratchRouter::clearInitialCrossfader(const juce::String& identifier)
+{
+    if (scratchEngine) scratchEngine->primeScratchMidiCrossfader(identifier, std::nullopt, false);
 }
 
 void MidiScratchRouter::releaseAllOwners(const juce::String& identifier)
@@ -76,6 +95,7 @@ void MidiScratchRouter::releaseAllOwners(const juce::String& identifier)
     if (scratchEngine == nullptr)
         return;
     scratchEngine->releaseScratchMidiOwner(identifier);
+    clearInitialCrossfader(identifier);
     if (headphoneController == identifier)
     {
         scratchEngine->setScratchHeadphoneLevel(0.0F);

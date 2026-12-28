@@ -2,6 +2,9 @@
   "name": "Pioneer DDJ common",
   "headphoneOutputs": ["DDJ-SB", "DDJ-SB3"],
   "sources": [
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-SB2-scripts.js",
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-SB3-scripts.js",
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-SX-scripts.js",
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Pioneer-DDJ-SB3.midi.xml",
     "https://manual.mixxx.org/2.7/en/hardware/controllers/pioneer_ddj_sb.html"
   ],
@@ -17,6 +20,11 @@
     "DDJ-SX",
     "DDJ-SX2",
     "DDJ-SZ"
+  ],
+  "positionSnapshots": [
+    { "model": "DDJ-SB2", "diagnosticOnly": true, "request": [[155, 9, 127]] },
+    { "model": "DDJ-SB3", "diagnosticOnly": true, "request": [[155, 9, 127]] },
+    { "model": "DDJ-SX", "diagnosticOnly": true, "request": [[155, 8, 127]] }
   ],
   "inputs": [
     { "action": "playPause", "encoding": "button", "message": "note", "data1": 11, "channels": [0, 1], "decks": [1, 2] },

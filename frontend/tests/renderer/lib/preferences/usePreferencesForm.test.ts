@@ -155,6 +155,20 @@ describe('usePreferencesForm', () => {
     expect(midiDevices.isScrubAudioEnabled('ddj-rb')).toBe(false)
   })
 
+  it('saves independent MIDI locks only on save and treats missing flags as off', async () => {
+    const form = usePreferencesForm()
+    await form.loadCurrent()
+    form.setMidiLocks('deck', { lockScratchFader: true })
+    expect(form.hasChanges.value).toBe(true)
+    form.setMidiLocks('deck', { lockScratchFader: false })
+    expect(form.hasChanges.value).toBe(false)
+    form.setMidiLocks('deck', { lockMixerControls: true })
+    expect(useMidiDeviceStore().devicePreferencesByIdentifier.deck).toBeUndefined()
+    await form.save()
+    expect(useMidiDeviceStore().devicePreferencesByIdentifier.deck)
+      .toMatchObject({ lockMixerControls: true, lockScratchFader: false })
+  })
+
   it('saves the per-device Default deck preference', async () => {
     const form = usePreferencesForm()
     await form.loadCurrent()

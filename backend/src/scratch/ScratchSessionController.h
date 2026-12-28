@@ -109,6 +109,8 @@ class ScratchSessionController
                          double deltaTurns, double timestampMs);
     bool midiSetCrossfader(const juce::String& deviceIdentifier, double directedValue,
                            double displayValue = -1.0, bool reverseCrossfader = false);
+    void primeMidiCrossfader(const juce::String& deviceIdentifier,
+                             std::optional<double> position, bool reversed);
     bool setMidiCrossfaderDirection(const juce::String& deviceIdentifier,
                                     bool reverseCrossfader);
     void setSelectedMidiDeck(const juce::String& deviceIdentifier, DeckSide deck,
@@ -144,16 +146,12 @@ class ScratchSessionController
         std::optional<juce::String> ownerDeviceIdentifier;
         std::optional<DeckSide> crossfaderDeck;
         std::optional<juce::String> midiCrossfaderEligibleDeviceIdentifier;
+        std::optional<juce::String> initialCrossfaderDevice;
         double crossfader = 0.0;
         double crossfaderDisplay = 0.0;
         double lastPlatterMoveMs = 0.0;
         double midiPlatterTargetTurns = 0.0;
         bool midiCrossfaderReversed = false;
-        // Display-only mirror of the crossfader direction preference (true =
-        // right-to-left). Kept separate from midiCrossfaderReversed, which is
-        // entangled with gain, so the UI can colour the bar by direction without
-        // affecting audio.
-        bool crossfaderDisplayReversed = false;
         // When armed, the first eligible platter gesture atomically claims the
         // deck and begins recording, so a performer never presses a button with
         // both hands on the gear.
@@ -183,6 +181,7 @@ class ScratchSessionController
     // Private helpers; callers hold sessionMutex and have validated an active source.
     bool claimDeck(DeckSide deck);
     bool claimMidiDeck(const juce::String& deviceIdentifier, DeckSide deck);
+    void alignCrossfader(DeckSide deck, const juce::String& deviceIdentifier);
     // Called with the lock held on an active source when a gesture arrives while
     // armed; performs the same start sequence as recordStart and clears arming.
     bool beginArmedRecordingLocked();

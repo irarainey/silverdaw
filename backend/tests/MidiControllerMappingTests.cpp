@@ -1,6 +1,7 @@
 #include "TestRegistry.h"
 
 #include "midi/MidiControllerMapping.h"
+#include "midi/MidiPositionTest.h"
 
 #include <array>
 
@@ -411,20 +412,102 @@ void testMidiDeckActivation()
 
 void testMidiProfileInitMessages()
 {
-    MidiControllerMapper ddjRb{"DDJ-RB"};
+    MidiControllerMapper ddjRb{"2 - DDJ-RB"};
     const auto& init = ddjRb.initMessages();
-    require(init.size() == 3,
-            "DDJ-RB should expose its three JSON-defined init frames");
-    require(init[0] == std::vector<juce::uint8>{0xF0, 0x00, 0x20, 0x7F, 0x03, 0x01, 0xF7},
-            "DDJ-RB init frame 0 should be the SB3-family software-connected handshake");
-    require(init[1] == std::vector<juce::uint8>{0xF0, 0x00, 0x40, 0x05, 0x00, 0x00, 0x02, 0x06, 0x00, 0x03, 0x01, 0xF7},
-            "DDJ-RB init frame 1 should be the rekordbox position-request SysEx");
-    require(init[2] == std::vector<juce::uint8>{0x9B, 0x09, 0x7F},
-            "DDJ-RB init frame 2 should be the Mixxx short position-request/wake message");
+    require(init.size() == 1 && init.front() == std::vector<juce::uint8>{
+                0xf0, 0, 0x40, 5, 0, 0, 0, 0x0e, 0, 3, 1, 0xf7},
+            "only send the hardware-verified DDJ-RB query");
+    MidiControllerMapper sr2{"DDJ-SR2"};
+    require(!sr2.requestsPositions() && sr2.initMessages().size() == 3,
+            "preserve the shared profile's ordinary SR2 startup");
 
     MidiControllerMapper unmapped{"MPK mini"};
     require(unmapped.initMessages().empty(),
             "an unmapped device should expose no init frames");
+}
+
+void testMidiPositionDiagnostics()
+{
+    for (const auto* name : {"DDJ-200", "DDJ-400", "DDJ-FLX4", "DDJ-SB2", "DDJ-SB3", "DDJ-SX",
+                             "DJControl Inpulse 200", "DJControl Inpulse 300", "DJControl Inpulse 500",
+                             "DJControl Starlight", "DJControl Mix", "MC7000", "DJ2GO2 Touch"})
+    {
+        MidiControllerMapper mapper{name};
+        require(mapper.positionTest() && !mapper.requestsPositions() && mapper.initMessages().empty(),
+                "unverified position requests require explicit testing");
+    }
+    for (const auto* name : {"DDJ-SB", "DDJ-SX2", "DDJ-FLX6", "DDJ-SR2", "unknown"})
+        require(!MidiControllerMapper(name).positionTest(), "never guess a sibling model's command");
+
+    MidiControllerMapper mapper{"DDJ-SB2"};
+    MidiPositionTest probe{1000};
+    require(!probe.capture(999, 0xb0, 4, 30), "ignore stale queued messages");
+    require(probe.capture(1001, 0xb0, 19, 60) && probe.capture(1002, 0xb0, 51, 42),
+            "intercept both halves of a position");
+    require(probe.capture(1003, 0xf0, 0, 1), "do not route a SysEx prefix");
+    require(!probe.capture(1500, 0xb0, 5, 80), "resume normal controls after timeout");
+    const auto report = probe.result("port", &mapper, "complete");
+    require(report["request"][0][1].toString() == "9" && report["replies"].size() == 2
+            && report["replies"][1][2].toString() == "42", "report exact request and replies in order");
+    require(report["positions"].size() == 1 && report["positions"][0]["control"].toString() == "trackGain",
+            "decode a mapped position using the selected model");
+    requireNear(static_cast<double>(report["positions"][0]["value"]), (60 * 128 + 42) / 16383.0,
+                1e-10, "preserve 14-bit precision in the position report");
+    for (int i = 0; i < 260; ++i) probe.capture(1010, 0xb0, 5, 80);
+    require(probe.truncated && probe.result("port", &mapper, "complete")["replies"].size() == 256,
+            "mark incomplete reports and bound bridge traffic");
+}
+
+void testMidiPositionSnapshot()
+{
+    using Action = MidiControllerAction;
+    MidiControllerMapper mapper{"DDJ-RB"};
+    mapper.beginPositionRequest(1000);
+    // Hardware capture in wire order. No project action may escape the burst.
+    struct Pair { int status, cc, value; Action action; int deck; };
+    const Pair reports[] = {
+        {0xb0, 4, 8037, Action::trimPosition, 1}, {0xb1, 4, 7891, Action::trimPosition, 2},
+        {0xb0, 7, 8192, Action::toneTreble, 1}, {0xb1, 7, 8192, Action::toneTreble, 2},
+        {0xb0, 11, 8192, Action::toneMid, 1}, {0xb1, 11, 8192, Action::toneMid, 2},
+        {0xb0, 15, 8192, Action::toneBass, 1}, {0xb1, 15, 8192, Action::toneBass, 2},
+        {0xb0, 19, 13059, Action::trackGain, 1}, {0xb1, 19, 10825, Action::trackGain, 2},
+        {0xb6, 31, 928, Action::crossfader, 0}, {0xb6, 13, 4767, Action::headphoneLevel, 0},
+        {0xb6, 8, 10429, Action::masterVolume, 0},
+        {0xb6, 23, 8192, Action::filter, 1}, {0xb6, 24, 8192, Action::filter, 2},
+        {0xb4, 2, 8192, Action::fxPosition, 1}, {0xb5, 2, 8192, Action::fxPosition, 2},
+        {0xb0, 0, 8192, Action::tempoPosition, 1}, {0xb1, 0, 8192, Action::tempoPosition, 2}
+    };
+    for (const auto& report : reports)
+    {
+        require(!mapper.mapMessage(report.status, report.cc, report.value >> 7, 1001), "wait for LSB");
+        const auto event = mapper.mapMessage(report.status, report.cc + 32, report.value & 127, 1002);
+        if (report.action == Action::crossfader || report.action == Action::headphoneLevel)
+            require(event && event->initialPosition, "local monitoring receives marked initial positions");
+        else
+            require(!event, "initial positions must not edit the project");
+        requireNear(mapper.position(report.action, report.deck).value_or(-1), report.value / 16383.0,
+                    1.0e-10, "retain each high-resolution position by deck");
+    }
+    require(!mapper.mapMessage(0x90, 23, 127) && !mapper.mapMessage(0x91, 23, 127),
+            "status notes are not button presses");
+    mapper.mapMessage(0xb6, 8, 81, 1003);
+    require(!mapper.mapMessage(0xb6, 40, 61, 1003), "unchanged master is not a gesture");
+    mapper.mapMessage(0xb6, 8, 0, 1004);
+    const auto moved = mapper.mapMessage(0xb6, 40, 0, 1004);
+    require(moved && !moved->initialPosition && moved->value == 0.0
+            && moved->previousValue == 10429 / 16383.0, "first live master movement uses snapshot");
+    MidiControllerMapper reopened{"DDJ-RB"};
+    require(!reopened.position(Action::masterVolume), "port opens never inherit old values");
+    reopened.beginPositionRequest(1000);
+    reopened.mapMessage(0xb0, 4, 64, 1001);
+    reopened.mapMessage(0xb0, 36, 0, 1001);
+    reopened.mapMessage(0xb0, 7, 64, 2000);
+    require(reopened.mapMessage(0xb0, 39, 0, 2000).has_value(), "partial reply cannot block live controls");
+    MidiControllerMapper partial{"DDJ-RB"};
+    partial.beginPositionRequest(1000);
+    partial.mapMessage(0xb6, 8, 64, 1002);
+    require(!partial.mapMessage(0xb6, 40, 0, 1002) && partial.position(Action::masterVolume),
+            "an immediate reply missing its opening pair must not change the mix");
 }
 } // namespace
 
@@ -454,6 +537,8 @@ void addMidiControllerMappingTests(std::vector<TestCase>& tests)
                      testMidiMappingBuildsConfiguredOutputs});
     tests.push_back({"MIDI mapping applies deck activation", testMidiDeckActivation});
     tests.push_back({"MIDI profile exposes init frames", testMidiProfileInitMessages});
+    tests.push_back({"MIDI DDJ-RB captures initial positions without edits", testMidiPositionSnapshot});
+    tests.push_back({"MIDI position diagnostics isolate model queries and raw replies", testMidiPositionDiagnostics});
 }
 
 } // namespace silverdaw::tests

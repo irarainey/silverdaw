@@ -18,6 +18,7 @@ import {
   isPluginScanProgressPayload,
   isMidiDevicesListPayload,
   isMidiMessagePayload,
+  MidiPositionResultSchema,
   isMidiControlPayload,
   isMidiDeckSelectionPayload,
   isClipAckPayload,
@@ -206,6 +207,10 @@ function narrowPayload(type: BridgeInboundType, payload: unknown): BridgeInbound
       return isMidiDevicesListPayload(payload) ? { type, payload } : payloadMismatch(type, payload)
     case 'MIDI_MESSAGE':
       return isMidiMessagePayload(payload) ? { type, payload } : payloadMismatch(type, payload)
+    case 'MIDI_POSITION_RESULT': {
+      const result = MidiPositionResultSchema.safeParse(payload)
+      return result.success ? { type, payload: result.data } : payloadMismatch(type, payload)
+    }
     case 'MIDI_CONTROL':
       return isMidiControlPayload(payload) ? { type, payload } : payloadMismatch(type, payload)
     case 'MIDI_DECK_SELECTION':

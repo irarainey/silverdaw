@@ -3,6 +3,7 @@
 #include "AudioEngine.h"
 #include "BridgeServer.h"
 #include "Log.h"
+#include "MidiDeviceCommands.h"
 #include "PeaksCache.h"
 #include "ProjectSession.h"
 #include "ProjectState.h"
@@ -137,6 +138,7 @@ void handleScratchSessionOpen(const juce::var& payload,
     const auto fromLibrary = request->libraryItemId.isNotEmpty();
     const auto identity = fromLibrary ? request->libraryItemId : request->clipId;
     const auto sessionId = engine.beginScratchSession(identity);
+    primeMidiScratchFader();
     session.preparedScratch = {};
     const auto clip = fromLibrary
         ? projectState.getLibraryItemPreparationInfo(request->libraryItemId)

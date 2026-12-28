@@ -796,6 +796,21 @@ describe('MIDI controller actions', () => {
     expect(project.markers.map((marker) => marker.positionMs)).toEqual([2346])
   })
 
+  it('uses the initial position to follow a matching dial immediately but eases a mismatch', () => {
+    seedProject()
+    const project = useProjectStore()
+    project.selectedTrackId = 't1'
+    const movement = {
+      deviceIdentifier: 'ddj-rb', timestampMs: 1, kind: 'absolute', deck: 1, value: 1
+    } as const
+    handleMidiControl({ ...movement, control: 'toneTreble', previousValue: 8192 / 16383 })
+    handleMidiControl({ ...movement, control: 'filter', previousValue: 0.1 })
+    expect(project.tracks[0]?.toneTrebleDb).toBe(15)
+    expect(project.tracks[0]?.toneFilter).toBeUndefined()
+    animationFrame?.(globalThis.performance.now() + 200)
+    expect(project.tracks[0]?.toneFilter).toBe(1)
+  })
+
   it('anchors mixer controls to current values before applying movement', () => {
     seedProject()
     const project = useProjectStore()

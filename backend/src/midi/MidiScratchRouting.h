@@ -56,7 +56,10 @@ public:
 
     void setSettings(const juce::String& identifier, const MidiScratchSettings& settings);
     MidiScratchSettings settingsFor(const juce::String& identifier) const;
-    void selectCueController(const juce::String& identifier);
+    void selectCueController(const juce::String& identifier, std::optional<double> level = {});
+    void primeCrossfader(const juce::String& identifier, const MidiScratchDeviceState& state,
+                          const MidiControllerMapper& mapper);
+    void clearInitialCrossfader(const juce::String& identifier);
 
     // Release all scratch ownership held by a device (e.g. on device close).
     void releaseAllOwners(const juce::String& identifier);

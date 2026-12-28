@@ -1,4 +1,5 @@
 #include "ScratchSessionController.h"
+#include "ScratchPatternEvaluator.h"
 
 #include <cmath>
 
@@ -45,6 +46,7 @@ bool ScratchSessionController::completeSession(
     }
     // activate is safe: it quiesces the callback internally.
     scratchSource.activate(std::move(preparedAudio), preparedSampleRate);
+    if (session->initialCrossfaderDevice) updateGain();
     session->status = "ready";
     session->preparationProgress = 1.0;
     session->error.clear();
@@ -230,6 +232,7 @@ bool ScratchSessionController::controlSession(const SessionControlPayload& contr
                 return false;
             const auto displayValue = juce::jlimit(0.0, 1.0, control.crossfader);
             s.crossfaderDisplay = displayValue;
+            s.initialCrossfaderDevice.reset();
             s.crossfader = s.midiCrossfaderReversed
                 ? 1.0 - displayValue
                 : displayValue;
@@ -300,14 +303,7 @@ bool ScratchSessionController::claimDeck(DeckSide deck)
     if (!s.ownerDeck)
     {
         s.ownerDeck = deck;
-        s.crossfaderDeck = deck;
-        if (!s.crossfaderHasBeenAdjusted)
-        {
-            const auto deckEdge = deck == DeckSide::deck1 ? 0.0 : 1.0;
-            s.crossfader =
-                s.midiCrossfaderReversed ? 1.0 - deckEdge : deckEdge;
-            s.crossfaderDisplay = deckEdge;
-        }
+        alignCrossfader(deck, {});
         resetOwnerTimestamp();
     }
     scratchSource.setTouched(true);
@@ -393,16 +389,10 @@ bool ScratchSessionController::reconcileSourceEndLocked()
 void ScratchSessionController::updateGain()
 {
     const auto& s = *session;
-    double sideGain = 1.0;
     const auto deck = s.ownerDeck ? s.ownerDeck : s.crossfaderDeck;
-    if (deck == DeckSide::deck1)
-        sideGain = s.midiCrossfaderReversed
-            ? s.crossfader
-            : 1.0 - s.crossfader;
-    else if (deck == DeckSide::deck2)
-        sideGain = s.midiCrossfaderReversed
-            ? 1.0 - s.crossfader
-            : s.crossfader;
+    // Without a measured or edited position, start open on either deck.
+    const auto sideGain = deck && (s.initialCrossfaderDevice || s.crossfaderHasBeenAdjusted)
+        ? ScratchPatternEvaluator::linearV1Gain(s.crossfader, *deck) : 1.0;
     scratchSource.setGain(static_cast<float>(sideGain * s.scratchMonitorGain));
 }
 
@@ -426,7 +416,7 @@ ScratchSessionController::getSnapshot() const
     result.error = session->error;
     result.preparationProgress = session->preparationProgress;
     result.crossfader = session->crossfaderDisplay;
-    result.crossfaderReversed = session->crossfaderDisplayReversed;
+    result.crossfaderReversed = session->midiCrossfaderReversed;
     result.selectedDeck = session->selectedDeck;
     result.ownerDeck = session->ownerDeck;
     result.ownerDeviceIdentifier = session->ownerDeviceIdentifier;
@@ -453,7 +443,7 @@ ScratchSessionController::getSnapshot() const
         result.replayPositionNormalized = scratchSource.replayPositionNormalized();
         if (result.replaying)
         {
-            result.crossfader = session->crossfaderDisplayReversed
+            result.crossfader = session->midiCrossfaderReversed
                 ? 1.0 - sourceState.replayCrossfaderPosition
                 : sourceState.replayCrossfaderPosition;
         }

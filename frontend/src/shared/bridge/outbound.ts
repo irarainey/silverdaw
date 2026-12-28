@@ -744,6 +744,7 @@ export interface BridgeOutboundMap {
   PREVIEW_SET_BACKSPIN: PreviewSetBackspinPayload
   AUDIO_DEVICES_REQUEST: AudioDevicesRequestPayload
   MIDI_DEVICES_REQUEST: undefined
+  MIDI_POSITION_TEST: { deviceIdentifier: string }
   MIDI_INPUTS_SET: MidiInputsSetPayload
   MIDI_DECK_SELECTION_SET: MidiDeckSelectionSetPayload
   MIDI_SCRATCH_SETTINGS_SET: MidiScratchSettingsSetPayload
@@ -1468,6 +1469,7 @@ export const bridgeOutboundPayloadKinds: {
   PREVIEW_SET_BACKSPIN: 'payload',
   AUDIO_DEVICES_REQUEST: 'payload',
   MIDI_DEVICES_REQUEST: 'none',
+  MIDI_POSITION_TEST: 'payload',
   MIDI_INPUTS_SET: 'payload',
   MIDI_DECK_SELECTION_SET: 'payload',
   MIDI_SCRATCH_SETTINGS_SET: 'payload',

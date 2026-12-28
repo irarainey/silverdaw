@@ -29,6 +29,7 @@ defineProps<{
   automatable?: boolean
   /** When true, a curve owns this value: dim the slider and flag it automated. */
   automated?: boolean
+  midiLocked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -71,18 +72,18 @@ function num(target: EventTarget | null): number {
     <input
       v-slider-detent="detent"
       class="fx-range-input w-full"
-      :class="{ 'fx-range-input--disabled opacity-70': automated }"
+      :class="{ 'fx-range-input--disabled opacity-70': automated || midiLocked }"
       type="range"
       :min="min"
       :max="max"
       :step="step"
       :value="value"
-      :disabled="automated"
+      :disabled="automated || midiLocked"
       :aria-label="assistiveLabel"
-      :title="automated ? 'Automated over the timeline — edit the lane to change this' : title"
+      :title="automated ? 'Automated over the timeline — edit the lane to change this' : midiLocked ? 'Controlled by MIDI' : title"
       @input="emit('input', num($event.target))"
       @change="emit('change', num($event.target))"
-      @dblclick="emit('reset')"
+      @dblclick="!midiLocked && !automated && emit('reset')"
     >
   </label>
 </template>

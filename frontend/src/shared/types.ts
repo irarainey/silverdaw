@@ -228,6 +228,8 @@ export type MidiDefaultDeck = 'none' | 'deck1' | 'deck2'
 
 export interface MidiDevicePreferences {
   scrubAudioEnabled: boolean
+  lockMixerControls?: boolean
+  lockScratchFader?: boolean
   crossfaderDirection: MidiCrossfaderDirection
   scratchTravelPercent: number
   cueOutput?: import('./bridge/scratch').MidiCueOutput

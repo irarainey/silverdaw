@@ -1,8 +1,14 @@
 {
   "name": "Hercules compact Inpulse family",
   "models": ["DJCONTROL STARLIGHT", "DJCONTROL MIX"],
+  "positionSnapshots": [
+    { "model": "DJCONTROL STARLIGHT", "diagnosticOnly": true, "request": [[176, 127, 127]] },
+    { "model": "DJCONTROL MIX", "diagnosticOnly": true, "request": [[176, 127, 127]] }
+  ],
   "headphoneOutputs": ["DJCONTROL STARLIGHT"],
   "sources": [
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Hercules-DJControl-Starlight-scripts.js",
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Hercules-DJControl-MIX-scripts.js",
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Hercules%20DJControl%20Starlight.midi.xml",
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Hercules%20DJControl%20MIX.midi.xml"
   ],

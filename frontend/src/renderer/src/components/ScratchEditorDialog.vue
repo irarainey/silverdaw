@@ -15,6 +15,7 @@ import { useScratchTransportControls } from '@/lib/scratch/useScratchTransportCo
 import { virtualKeyboardCutDisplayValue } from '@/lib/scratch/scratchControlHelpers'
 import { useFocusTrap } from '@/lib/useFocusTrap'
 import { useProjectStore } from '@/stores/projectStore'
+import { useMidiDeviceStore } from '@/stores/midiDeviceStore'
 import { useTransportStore } from '@/stores/transportStore'
 import { usePreviewStore } from '@/stores/previewStore'
 import { useLibraryStore } from '@/stores/libraryStore'
@@ -38,6 +39,7 @@ const emit = defineEmits<{ (event: 'close'): void }>()
 
 const ui = useUiStore()
 const project = useProjectStore()
+const midi = useMidiDeviceStore()
 const projectTransport = useTransportStore()
 const preview = usePreviewStore()
 const library = useLibraryStore()
@@ -65,12 +67,13 @@ const replay = useScratchReplay({
   stopPatternReplay: () => project.stopPatternReplay()
 })
 const keyboardCutVisualValue = ref<number | null>(null)
+const crossfaderLocked = computed(() => midi.lockedControls.has('crossfader'))
 const usesVirtualCrossfader = computed(() => {
   const selectedDeck = session.state.value?.selectedDeck
   return selectedDeck !== 1 && selectedDeck !== 2
 })
 const virtualCutControlsEnabled = computed(
-  () => replay.controlsEnabled.value && usesVirtualCrossfader.value
+  () => replay.controlsEnabled.value && usesVirtualCrossfader.value && !crossfaderLocked.value
 )
 const displayCrossfaderValue = computed(
   () => keyboardCutVisualValue.value ?? derived.crossfaderValue.value
@@ -94,13 +97,14 @@ watch(
     }
   }
 )
-watch(usesVirtualCrossfader, () => {
+watch([usesVirtualCrossfader, crossfaderLocked, () => midi.hasActiveCrossfader], () => {
   keyboardCutVisualValue.value = null
 })
 
 useScratchKeyboardControls({
   activeSessionId: session.activeSessionId,
   canControl: virtualCutControlsEnabled,
+  hasHardwareFader: () => midi.hasActiveCrossfader,
   selectedDeck: computed(() => session.state.value?.selectedDeck),
   sendControl: session.sendControl,
   buildBacking: backing.prepare,
@@ -165,6 +169,7 @@ const pointerDispatch = useScratchPointerDispatch({
 })
 
 function onCrossfaderChange(value: number): void {
+  if (crossfaderLocked.value) return
   keyboardCutVisualValue.value = null
   pointerDispatch.onCrossfaderChange(value)
 }
@@ -391,7 +396,7 @@ onMounted(() => {
               :platter-disabled="!replay.controlsEnabled.value"
               :crossfader-value="displayCrossfaderValue"
               :crossfader-reversed="derived.crossfaderReversed.value"
-              :crossfader-disabled="!replay.controlsEnabled.value"
+              :crossfader-disabled="!replay.controlsEnabled.value || crossfaderLocked"
               :record-phase="recordControl.recordPhase.value"
               :record-button-label="recordControl.recordButtonLabel.value"
               :record-button-class="recordControl.recordButtonClass.value"

@@ -10,6 +10,7 @@
 
 import { computed, onBeforeUnmount } from 'vue'
 import { useProjectStore } from '@/stores/projectStore'
+import { useMidiDeviceStore } from '@/stores/midiDeviceStore'
 import { useFxGesture } from '@/lib/fx/useFxGesture'
 import { useFxAutomation } from '@/lib/fx/useFxAutomation'
 import ClipEffectModule from '@/components/ClipEffectModule.vue'
@@ -18,6 +19,7 @@ import FxRangeControl from '@/components/FxRangeControl.vue'
 const props = defineProps<{ trackId: string; gridArea?: string }>()
 
 const project = useProjectStore()
+const midi = useMidiDeviceStore()
 const gesture = useFxGesture('filter')
 const fxAuto = useFxAutomation(computed(() => props.trackId))
 
@@ -91,6 +93,7 @@ onBeforeUnmount(gesture.endGesture)
         :max="1"
         :step="0.01"
         :detent="0"
+        :midi-locked="project.selectedTrackId === trackId && midi.lockedControls.has('filter')"
         assistive-label="Filter sweep, low-pass left to high-pass right"
         title="Double-click to recentre (off)"
         automatable

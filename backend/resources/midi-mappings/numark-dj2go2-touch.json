@@ -1,8 +1,12 @@
 {
   "name": "Numark DJ2GO2 Touch",
   "models": ["DJ2GO2 TOUCH"],
+  "positionSnapshots": [
+    { "model": "DJ2GO2 TOUCH", "diagnosticOnly": true, "request": [[240, 0, 1, 63, 60, 72, 247]] }
+  ],
   "headphoneOutputs": ["DJ2GO2 TOUCH"],
   "sources": [
+    "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Numark_DJ2GO2_Touch_scripts.js",
     "https://github.com/mixxxdj/mixxx/blob/main/res/controllers/Numark_DJ2GO2_Touch.midi.xml"
   ],
   "inputs": [

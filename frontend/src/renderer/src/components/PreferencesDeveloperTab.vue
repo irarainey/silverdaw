@@ -84,7 +84,8 @@ const { confirming, clearing, blocked, keepWorkspace, message, failed, clear } =
         MIDI diagnostics
       </h2>
       <p class="mb-3 text-zinc-500">
-        Inspect the control codes and values sent by enabled MIDI input devices.
+        Inspect control messages from enabled MIDI devices. On selected models,
+        you can also test startup positions and copy a report to help improve mappings.
       </p>
       <button
         type="button"

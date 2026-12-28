@@ -3,11 +3,14 @@
 import { defineStore } from 'pinia'
 import { send as sendBridge } from '@/lib/bridgeService'
 import { log } from '@/lib/log'
+import { useTransportStore } from '@/stores/transportStore'
 import type {
+  MidiAbsoluteControl,
   MidiControlPayload,
   MidiDeckSelectionPayload,
   MidiDevicesListPayload,
   MidiInputDevice,
+  MidiPositionResult,
   MidiMessagePayload
 } from '@shared/bridge-protocol'
 import { DEFAULT_MIDI_DEVICE_PREFERENCES } from '@shared/types'
@@ -64,6 +67,7 @@ interface MidiDeviceState {
   /** True from a user-initiated rescan until the backend replies. */
   rescanning: boolean
   monitorMessages: MidiMessagePayload[]
+  positionResult: MidiPositionResult | null
   shiftPressed: Record<1 | 2, boolean>
   syncPressed: Record<1 | 2, boolean>
   jogTouched: Record<1 | 2, boolean>
@@ -81,12 +85,40 @@ export const useMidiDeviceStore = defineStore('midiDevice', {
     deckSelectionSyncPending: false,
     rescanning: false,
     monitorMessages: [],
+    positionResult: null,
     shiftPressed: { 1: false, 2: false },
     syncPressed: { 1: false, 2: false },
     jogTouched: { 1: false, 2: false },
     crossfaderPosition: 0.5,
     lastControl: null
   }),
+
+  getters: {
+    activeDeckInputs(state): MidiInputDevice[] {
+      if (!useTransportStore().connected) return []
+      return state.inputs.filter(input => {
+        const decks = state.deckSelectionByIdentifier[input.identifier]
+        return input.connected && input.enabled && (!decks || decks.deck1Enabled || decks.deck2Enabled)
+      })
+    },
+
+    hasActiveCrossfader(): boolean {
+      return this.activeDeckInputs.some(input => input.absoluteControls?.includes('crossfader'))
+    },
+
+    lockedControls(): ReadonlySet<MidiAbsoluteControl> {
+      const locked = new Set<MidiAbsoluteControl>()
+      for (const input of this.activeDeckInputs) {
+        const prefs = this.devicePreferencesByIdentifier[input.identifier]
+        for (const control of input.absoluteControls ?? []) {
+          if (control === 'crossfader' ? prefs?.lockScratchFader : prefs?.lockMixerControls) {
+            locked.add(control)
+          }
+        }
+      }
+      return locked
+    }
+  },
 
   actions: {
     applyList(payload: MidiDevicesListPayload): void {
@@ -100,14 +132,14 @@ export const useMidiDeviceStore = defineStore('midiDevice', {
           releaseMidiPlaybackHoldsForDevice(input.identifier)
         }
       }
+      const opened = payload.inputs.filter(input => input.enabled &&
+        !this.inputs.some(previous => previous.identifier === input.identifier && previous.enabled))
       this.inputs = [...payload.inputs]
       this.hydrated = true
       this.finishRescan()
       this.reconcileStartupInputDiscovery(wasAwaitingStartupEnableResult)
-      if (!this.deckSelectionSyncPending) return
-
       let appliedSelectionToEnabledInput = false
-      for (const input of payload.inputs) {
+      for (const input of this.deckSelectionSyncPending ? payload.inputs : opened) {
         if (!input.enabled || !this.enabledByIdentifier[input.identifier]) continue
         appliedSelectionToEnabledInput = true
         let selection = this.deckSelectionByIdentifier[input.identifier]
@@ -145,6 +177,12 @@ export const useMidiDeviceStore = defineStore('midiDevice', {
 
     clearMonitorMessages(): void {
       this.monitorMessages = []
+      this.positionResult = null
+    },
+
+    testPositions(deviceIdentifier: string): boolean {
+      this.positionResult = null
+      return sendBridge('MIDI_POSITION_TEST', { deviceIdentifier })
     },
 
     applyControl(payload: MidiControlPayload): void {
@@ -253,7 +291,7 @@ export const useMidiDeviceStore = defineStore('midiDevice', {
     },
 
     pushEnabledInputs(): void {
-      const identifiers = Object.keys(this.enabledByIdentifier)
+      const identifiers = Object.keys(this.enabledByIdentifier).filter(id => this.enabledByIdentifier[id])
       this.deckSelectionSyncPending = sendBridge('MIDI_INPUTS_SET', {
         identifiers
       })

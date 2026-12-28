@@ -44,8 +44,9 @@ bool supportsMidiControllerMapping(const juce::String& deviceName)
 
 bool supportsMidiControllerOutput(const juce::String& deviceName)
 {
-    const auto* profile = findMidiControllerProfile(deviceName);
-    return profile != nullptr && !profile->outputs.empty();
+    juce::String model;
+    const auto* profile = findMidiControllerProfile(deviceName, &model);
+    return profile && (!profile->outputs.empty() || profile->snapshotFor(model));
 }
 
 std::optional<juce::String> midiControllerManufacturerName(const juce::String& deviceName)
@@ -86,6 +87,9 @@ const char* midiControllerActionName(MidiControllerAction action) noexcept
         case MidiControllerAction::masterVolume: return "masterVolume";
         case MidiControllerAction::headphoneLevel: return "headphoneLevel";
         case MidiControllerAction::crossfader: return "crossfader";
+        case MidiControllerAction::trimPosition: return "trimPosition";
+        case MidiControllerAction::fxPosition: return "fxPosition";
+        case MidiControllerAction::tempoPosition: return "tempoPosition";
     }
     return "";
 }
@@ -136,13 +140,15 @@ bool MidiDeckActivationState::allows(const MidiControllerEvent& event) const noe
 }
 
 MidiControllerMapper::MidiControllerMapper(const juce::String& deviceName)
-    : profile(findMidiControllerProfile(deviceName, &model))
+    : profile(findMidiControllerProfile(deviceName, &model)),
+      snapshot(profile ? profile->snapshotFor(model) : nullptr)
 {
 }
 
 std::optional<MidiControllerEvent> MidiControllerMapper::mapMessage(int statusByte,
                                                                     int data1,
-                                                                    int data2)
+                                                                    int data2,
+                                                                    double arrivalMs)
 {
     if (profile == nullptr || data1 < 0 || data1 > 127 || data2 < 0 || data2 > 127)
         return std::nullopt;
@@ -212,8 +218,7 @@ std::optional<MidiControllerEvent> MidiControllerMapper::mapMessage(int statusBy
         }
 
         if (binding.encoding == MidiInputEncoding::absolute7)
-            return MidiControllerEvent{binding.action, MidiControllerValueKind::absolute, deck,
-                                       static_cast<double>(data2) / 127.0};
+            return mapPosition(binding.action, deck, data2 / 127.0, arrivalMs);
 
         const auto channelIndex = static_cast<std::size_t>(channel);
         const auto controllerIndex = static_cast<std::size_t>(binding.data1);
@@ -241,10 +246,80 @@ std::optional<MidiControllerEvent> MidiControllerMapper::mapMessage(int statusBy
             return MidiControllerEvent{binding.action, MidiControllerValueKind::relative, deck,
                                        static_cast<double>(delta)};
         }
-        return MidiControllerEvent{binding.action, MidiControllerValueKind::absolute, deck,
-                                   static_cast<double>(combined) / 16383.0};
+        return mapPosition(binding.action, deck, combined / 16383.0, arrivalMs);
     }
     return std::nullopt;
+}
+
+bool MidiControllerMapper::requestsPositions() const noexcept
+{
+    return snapshot && !snapshot->diagnosticOnly;
+}
+
+std::map<MidiPositionKey, double> MidiControllerMapper::decodePositionReport(
+    const juce::Array<juce::var>& replies) const
+{
+    // A diagnostic must not prime live CC pairs, modifiers, or pickup state.
+    MidiControllerMapper decoder(model);
+    for (const auto& reply : replies)
+    {
+        const auto event = decoder.mapMessage(static_cast<int>(reply[0]),
+            static_cast<int>(reply[1]), static_cast<int>(reply[2]));
+        if (event && event->kind == MidiControllerValueKind::absolute)
+            decoder.positions[{event->action, event->deck}] = event->value;
+    }
+    return std::move(decoder.positions);
+}
+
+void MidiControllerMapper::beginPositionRequest(double nowMs) noexcept
+{
+    if (!requestsPositions()) return;
+    requestMs = nowMs;
+    receivingPositions = false;
+}
+
+std::optional<double> MidiControllerMapper::position(MidiControllerAction action, int deck) const noexcept
+{
+    const auto it = positions.find({action, deck});
+    return it == positions.end() ? std::nullopt : std::optional<double>{it->second};
+}
+
+std::optional<MidiControllerEvent> MidiControllerMapper::mapPosition(
+    MidiControllerAction action, int deck, double value, double arrivalMs)
+{
+    MidiControllerEvent event{action, MidiControllerValueKind::absolute, deck, value};
+    if (requestsPositions())
+    {
+        const MidiPositionKey key{action, deck};
+        // Replies are ordinary controls. Match the profile's burst boundaries,
+        // using callback arrival time so a busy message thread cannot distort them.
+        constexpr double replyWindowMs = 250.0;
+        constexpr double maxPairGapMs = 20.0;
+        if (requestMs && arrivalMs >= *requestMs)
+        {
+            if (arrivalMs - *requestMs > (receivingPositions ? maxPairGapMs : replyWindowMs))
+                requestMs.reset();
+            // A truncated burst can lose its first pair. Quarantine immediate
+            // control reports too, but require the marker for a delayed reply.
+            else if (receivingPositions || key == snapshot->first || arrivalMs - *requestMs <= maxPairGapMs)
+            {
+                if (!receivingPositions) positions.clear();
+                receivingPositions = true;
+                requestMs = arrivalMs;
+                event.initialPosition = positions.find(key) == positions.end();
+                if (key == snapshot->last || !event.initialPosition) requestMs.reset();
+            }
+        }
+        event.previousValue = position(action, deck);
+        positions[key] = value;
+        if (action != MidiControllerAction::headphoneLevel && action != MidiControllerAction::crossfader
+            && (event.initialPosition || event.previousValue == value))
+            return std::nullopt;
+    }
+    if (action == MidiControllerAction::trimPosition || action == MidiControllerAction::fxPosition
+        || action == MidiControllerAction::tempoPosition)
+        return std::nullopt;
+    return event;
 }
 
 std::array<MidiControllerOutputMessage, 2> MidiControllerMapper::selectedTrackMeterMessages(
@@ -329,6 +404,7 @@ std::array<MidiControllerOutputMessage, 16> MidiControllerMapper::hotCueLightMes
 const std::vector<std::vector<juce::uint8>>& MidiControllerMapper::initMessages() const noexcept
 {
     static const std::vector<std::vector<juce::uint8>> empty;
+    if (requestsPositions()) return snapshot->request;
     return profile != nullptr ? profile->initMessages : empty;
 }
 

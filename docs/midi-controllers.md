@@ -11,10 +11,11 @@ It doesn't support MIDI keyboards, standalone pad controllers or devices
 that require HID or periodic keep-alive messages. A controller profile can
 send one-time setup messages, including SysEx, when the device connects.
 
-> **Hardware testing:** The Pioneer DJ DDJ-RB is the only controller tested on
-> physical hardware so far. Other listed devices have profile coverage but may
-> need refinement; please report any issue with the device name and MIDI Monitor
-> output.
+> **Have a different deck?** Only the Pioneer DJ DDJ-RB has been tested on
+> physical hardware here. Other listed models have mappings, but they may
+> need corrections. Use [MIDI Monitor](#diagnose-a-controller) to identify
+> controls and [submit a mapping report](#submit-a-mapping-report). You don't
+> need to edit a profile or write code.
 
 ## Connect and enable a controller
 
@@ -30,6 +31,9 @@ Silverdaw remembers each controller's settings and deck selection by its
 Windows device identifier, even when disconnected. If a driver changes
 that identifier, enable the controller again.
 
+Silverdaw can [read starting positions](#which-controllers-report-starting-positions)
+on the DDJ-RB. You can test for the same ability on other models.
+
 Each supported controller has its own settings:
 
 - **Default deck** applies at startup if there is no saved deck selection.
@@ -38,6 +42,12 @@ Each supported controller has its own settings:
 - **Play audio while moving the main timeline** lets you hear short sections
   of the project as you move the playhead with the platter. It's off by default.
   It has no effect in the Scratch Editor.
+- **Main timeline** lets you lock the on-screen master volume and the selected
+  track's volume, Tone and Filter. Only controls mapped on your model lock.
+- **Scratch Editor** has a separate lock for the on-screen crossfader and
+  keyboard cuts. You can still edit cuts in a recorded take. Both locks are
+  off by default. They apply only while the controller is connected and
+  enabled with at least one deck active.
 - **Scratch travel** sets how far the jog wheel moves the sound in the Scratch
   Editor. Start at **75%** (the default). Move towards **50%** for finer
   control or **100%** to cover more of the sound. **Reset** restores 75%.
@@ -77,9 +87,35 @@ Physical deck numbers identify the source control; they are not assigned to
 specific Silverdaw tracks. Channel faders, EQ, and filter controls always target
 the track currently selected in the arrangement.
 
-If a channel fader, EQ or filter knob differs from the on-screen setting,
+If a channel fader, Tone, Filter or master knob differs from the on-screen setting,
 the value catches up gradually when you move it. This avoids a sudden change
 after switching tracks. The Scratch Editor crossfader follows your cuts directly.
+
+## Which controllers report starting positions?
+
+**Normal deck controls and startup detection are separate.** A mapped fader
+can work when you move it even if the deck never reports where it started.
+There is no single request that works on every Pioneer DDJ.
+
+| Controller | What to expect |
+| --- | --- |
+| Pioneer DJ DDJ-RB | **Verified automatic detection** at startup, on enable and on reconnect. You can also run the manual test. |
+| Pioneer DJ DDJ-200, DDJ-400, DDJ-FLX4, DDJ-SB2, DDJ-SB3, DDJ-SX | **Manual test only.** Each has a known request worth trying. Replies need confirmation on these models. |
+| Hercules DJControl Inpulse 200, 300 and 500, Starlight and MIX; Denon MC7000; Numark DJ2GO2 Touch | **Manual test only.** Reports from these models are welcome too. |
+| Other mapped controllers, including DDJ-SR2, DDJ-FLX6, DDJ-SX2 and DDJ-SX3 | No startup test yet. [Capture individual controls](#identify-a-control) instead. |
+
+On the **DDJ-RB**, Silverdaw reads 19 positions without changing the project.
+The channel faders, Tone, Filter and master level take effect when you move
+them. Trim, FX and tempo positions are read but don't change the mix. The
+Scratch Editor can use the physical crossfader for the first cut and the
+headphone level for cue. Start with headphone volume low. With several
+controllers enabled, select the deck you want before recording.
+
+For the **manual test** models, Silverdaw sends a request specific to the
+model or family, not a copy of the DDJ-RB command. The DDJ-SB2 and DDJ-SB3
+share one request, for example, but the DDJ-SX uses a different one. A
+successful [test](#test-startup-positions) doesn't turn on automatic detection
+or set the starting position in the Scratch Editor.
 
 ## Controller feedback
 
@@ -91,9 +127,9 @@ controller, Silverdaw can update:
 - Hot-cue lights for the current marker count.
 - Selected-track level meters.
 
-Feedback needs a mapped output. Silverdaw first tries the first output with
-the same name as the input (ignoring case); otherwise it tries a partial name
-match only if there is exactly one. Input can still work without an output.
+Feedback and position requests need a matching MIDI output. Silverdaw looks
+for one exact name match, ignoring case, then a unique partial match for the
+same model. Without an output you can still use the input and inspect messages.
 
 ## Supported controllers and profile coverage
 
@@ -102,6 +138,8 @@ The source profiles are stored in
 `midi-mappings` directory beside the backend executable, which is where the
 installed app loads them. The model names below are matched case-insensitively.
 A profile can support several models that share the same verified protocol.
+Sharing a profile does not mean the models use the same
+[startup request](#which-controllers-report-starting-positions).
 For headphone outputs and volume controls, see the
 [headphone compatibility table](#cue-a-scratch-in-headphones).
 
@@ -228,9 +266,9 @@ using the driver and reopen the editor. If the device is missing, use
 | MIDI knob | Pioneer DJ DDJ-RB, DDJ-400, DDJ-SB3; Numark DJ2GO2 Touch, Mixtrack Pro 3 |
 | Built-in volume control | Pioneer DJ DDJ-SB, DDJ-FLX4; Hercules DJControl Starlight, Inpulse 200, 300, 500 |
 
-**Cue on but silent?** If the knob sends MIDI, Silverdaw stays muted until
-it receives a volume setting. Turn the knob slowly on the controller where
-you chose the cue output.
+**Cue on but silent?** With a MIDI knob, the cue stays muted until the
+controller reports a level. The DDJ-RB can do this on connection. Otherwise,
+turn the knob slowly on the controller where you chose the cue output.
 
 The Numark Mixtrack 3 and Hercules DJControl MIX send volume changes but
 don't provide a supported headphone output of their own. To use their
@@ -244,28 +282,104 @@ knobs, choose an output from the **MIDI knob** row above.
   with two fingers, then tap again to release.
 - **Mouse or keyboard:** Drag around the platter, or focus it and use the
   arrow keys. Hold `Shift` for larger steps.
-- **Cuts:** With no physical deck selected, press `Z` to close the fader and
-  press it again to open it. To use `M` instead, change **Preferences ▸
-  Effects ▸ Scratch crossfader cut**.
+- **Cuts:** With no physical deck selected and the fader unlocked, press `Z`
+  to close the fader and press it again to open it. To use `M` instead,
+  change **Preferences ▸ Effects ▸ Scratch crossfader cut**.
 
 See [Scratch Editor shortcuts](developer-guide.md#scratch-editor-shortcuts)
 for keyboard controls and precise edits.
 
 ## Diagnose a controller
 
-Open **Preferences ▸ Developer ▸ Open MIDI Monitor…**. The monitor shows the
-latest Note On, Note Off, Control Change, Pitch Bend, and other short messages
-from enabled inputs, including their controller code and value. It samples
-at most one message per input every 250 ms and keeps the latest 200 reports;
-it is not a complete MIDI trace. Clearing it does not change the mapping.
+Enable the controller in **Edit ▸ Preferences… ▸ MIDI**, then go to
+**Developer ▸ MIDI diagnostics ▸ Open MIDI Monitor…**. You don't need to
+turn on diagnostic logging or Developer Tools.
+
+- To identify a missing or incorrect mapping, [operate one control](#identify-a-control).
+- To see whether a controller can report many positions at once,
+  [run the startup test](#test-startup-positions).
+- If the device is **Not supported yet**, Silverdaw can't open it or test it.
+  You can still [request support](#submit-a-mapping-report) using its exact name.
+
+### Identify a control
+
+1. Stop playback and turn down the output. The ordinary monitor doesn't
+   block the hardware master volume.
+2. Select **Clear**. Move just one dial or fader slowly, or press and release
+   one button. Pause between actions. For a shifted control, note which
+   button you held.
+3. Select the relevant rows in the message log and press `Ctrl+C`. Note the
+   deck, control label and movement, for example, “Deck 2 Filter, centre to
+   fully right”. Repeat for each control you want to report.
+
+The log shows the device, message type, channel, code and value. It samples
+at most one message per input every 250 ms and keeps the latest 200 rows.
+It can miss quick presses or part of a high-resolution value. **Clear**
+removes the log and the test report, not the controller mapping.
+
+### Test startup positions
+
+1. Close the Scratch Editor. In **MIDI Monitor ▸ Startup positions**, choose
+   an [eligible controller](#which-controllers-report-starting-positions).
+2. Select **Test Startup Positions**. Leave the controls still for half a
+   second. Silverdaw sends the request for that model and captures replies
+   instead of applying them to your mix.
+3. Select **Copy Report** and paste the first report somewhere before testing
+   again. It includes the model, exact request, mapped positions and up to
+   256 raw three-byte MIDI replies in order, separate from the sampled log.
+4. Change just one control, for example the left channel fader from bottom
+   to top. Leave it still, repeat the test and copy the second report.
+
+A list of possible positions is evidence, not a verified mapping. The two
+reports help identify which messages belong to the control you moved.
+If the report is incomplete, repeat the test. If no positions were recognised
+or no messages arrived, that result is useful too. Only controls Silverdaw
+already knows can appear by name. The raw replies can help identify others.
+
+**No Copy Report button?** If the controller is busy, close the Scratch
+Editor or wait a moment and try again. If there's no matching MIDI output,
+reconnect the device and enable it again. In either case the request wasn't
+sent, so there's no report to copy.
+
+### Submit a mapping report
+
+Use **Help ▸ Submit Feedback** to open the [feedback site](https://silverdaw.featurebase.app)
+or open a [GitHub issue](https://github.com/irarainey/silverdaw/issues).
+Paste your reports or selected log rows into the post. **Copy Report** only
+copies text; nothing is submitted automatically. Review it before sharing.
+Leave out Windows port identifiers, project files, audio and diagnostic logs.
+
+Include:
+
+- The manufacturer, exact model and revision, name shown in **Preferences ▸
+  MIDI**, and Silverdaw version. Include the firmware version and controller
+  mode if you know them.
+- Which deck and control you used, what you did, what you expected and what
+  actually happened. Label any before-and-after reports.
+- For an unsupported device, the name shown in Windows and a link to its
+  official MIDI message list if available. No monitor output is required.
+
+**For a startup mapping**, label each full report with the physical position,
+for example **Deck 1 Filter: fully left**, **centre**, then **fully right**.
+Keep all other controls still. Repeat one position without changing anything
+to check which messages vary on their own. If possible, reconnect the deck
+and repeat that position once more. Turn down your speakers and headphones
+before testing volume controls.
+
+These comparisons can identify a control, its range and direction. They
+don't capture reply timing, longer SysEx replies or how to drive lights and
+meters. A silent test doesn't rule out support. We may need a manufacturer
+MIDI chart or another hardware test before enabling automatic detection.
+The monitor doesn't create or install a mapping.
+
+### Troubleshooting
 
 If a listed controller is shown as unsupported:
 
 1. Select **Rescan MIDI inputs**.
 2. Confirm that Windows reports the expected model name.
 3. Reconnect the controller, then rescan again.
-4. Report the exact device name. If the device can be enabled but a control
-   does not work, include its MIDI Monitor output too.
+4. [Submit a mapping report](#submit-a-mapping-report) with the exact device name.
 
 Model detection uses the Windows-reported input name. Matching is
 case-insensitive, requires model-name boundaries, and selects the longest
@@ -273,6 +387,7 @@ matching model when names overlap.
 
 ## Adding support for another controller
 
+To help without writing code, [submit a mapping report](#submit-a-mapping-report).
 Controller mappings are data-driven JSON profiles. Contributors should follow
 the schema and validation guidance in
 [`backend/resources/midi-mappings/README.md`](../backend/resources/midi-mappings/README.md).

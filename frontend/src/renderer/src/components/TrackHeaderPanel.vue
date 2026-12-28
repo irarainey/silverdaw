@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Track-header overlay aligned to the PixiJS timeline rows.
 
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
+import { useMidiDeviceStore } from '@/stores/midiDeviceStore'
 import { useProjectStore, isTrackSilenced } from '@/stores/projectStore'
 import { useUiStore } from '@/stores/uiStore'
 import { importAudioIntoTrack } from '@/lib/importAudio'
@@ -32,6 +33,10 @@ withDefaults(defineProps<{ scrollY?: number; onWheel?: (e: WheelEvent) => void }
 const emit = defineEmits<{ exportTrack: [trackId: string] }>()
 
 const project = useProjectStore()
+const midi = useMidiDeviceStore()
+const lockedGainTrackId = computed(() =>
+  midi.lockedControls.has('trackGain') ? project.selectedTrackId : null
+)
 const ui = useUiStore()
 
 const headerWidth = computed(() => ui.trackHeaderWidth)
@@ -84,6 +89,10 @@ const {
   onGainInput,
   onGainKeydown
 } = useTrackHeaderEditing()
+
+watch(lockedGainTrackId, id => {
+  if (id && editingGainTrackId.value === id) editingGainTrackId.value = null
+})
 
 // ─── Pan slider (under the gain fader) ──────────────────────────────────────
 const { panDisplay, onPanInput, onPanChange, onPanReset } = useTrackPan()
@@ -345,8 +354,9 @@ function isTrackFxShowing(trackId: string): boolean {
                   max="1"
                   step="0.001"
                   :value="volumeToSliderPosition(track.volume)"
-                  :title="'Volume ' + formatLinearAsDb(track.volume, { unit: true })"
-                  class="track-volume h-1 w-full cursor-pointer appearance-none rounded-full bg-zinc-700"
+                  :disabled="lockedGainTrackId === track.id"
+                  :title="lockedGainTrackId === track.id ? 'Controlled by MIDI' : 'Volume ' + formatLinearAsDb(track.volume, { unit: true })"
+                  class="track-volume h-1 w-full cursor-pointer appearance-none rounded-full bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
                   @input="(e) => project.setTrackVolumeLocal(track.id, sliderPositionToVolume(Number((e.target as HTMLInputElement).value)))"
                   @change="(e) => project.setTrackVolume(track.id, sliderPositionToVolume(Number((e.target as HTMLInputElement).value)))"
                 >
@@ -374,8 +384,9 @@ function isTrackFxShowing(trackId: string): boolean {
                 v-else
                 type="button"
                 data-borderless-button="true"
-                class="w-10 shrink-0 cursor-text appearance-none border-0 bg-transparent p-0 text-right font-mono text-[10px] tabular-nums text-zinc-500 outline-none hover:text-zinc-200 focus-visible:text-sky-300"
-                :title="`Volume ${formatLinearAsDb(track.volume, { unit: true })} — double-click to type a dB value (e.g. -3, +1.5, -inf)`"
+                :disabled="lockedGainTrackId === track.id"
+                class="w-10 shrink-0 cursor-text appearance-none border-0 bg-transparent p-0 text-right font-mono text-[10px] tabular-nums text-zinc-500 outline-none hover:text-zinc-200 focus-visible:text-sky-300 disabled:cursor-not-allowed disabled:opacity-50"
+                :title="lockedGainTrackId === track.id ? 'Controlled by MIDI' : `Volume ${formatLinearAsDb(track.volume, { unit: true })} — double-click to type a dB value (e.g. -3, +1.5, -inf)`"
                 @dblclick.stop="startGainEdit(track.id, track.volume)"
               >
                 {{ volumeDbText(track.volume) }}
