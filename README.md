@@ -15,9 +15,6 @@ audio over the mix or use a supported MIDI deck to record and edit scratches.
 Edits leave the original recordings unchanged. Silverdaw is designed for
 studio work, not live performance.
 
-This page describes **2.0.0, currently in development**. For changes in
-the latest release, see the [1.14.0 changelog](CHANGELOG.md#1140).
-
 ## Installation
 
 Silverdaw runs on Windows 10 (1809 or later) and Windows 11, x64 only.
