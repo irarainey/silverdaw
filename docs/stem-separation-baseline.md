@@ -1,65 +1,102 @@
 # Stem separation baseline
 
-Recorded 27 December 2026 on Windows 11 x64 with a development build of
-Silverdaw 2.0.0 and ONNX Runtime 1.28.3. Results are single runs unless
-noted. See [Using your GPU](../README.md#using-your-gpu) for setup instructions.
+The latest comparison covers nine Silverdaw 2.0.0 runs on 28 December 2026
+with Windows 11 x64 and ONNX Runtime 1.28.3. Each machine finished fastest
+with its vendor's Windows ML provider. These are single runs, not averages.
+See [Using your GPU](../README.md#using-your-gpu) for setup instructions.
 
 ## Machines
 
-| Machine | CPU | Physical / logical cores | RAM | RAM reported by engine | GPU | Driver |
+| Machine | CPU | Physical / logical cores | Installed RAM | RAM reported by engine | GPU | Driver |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| HP | AMD Ryzen AI Max+ 395 | 16 / 32 | 64 GB | 48,923 MB | Radeon 8060S | 32.0.31029.5001 |
 | ASUS | Intel Core Ultra 9 285H | 16 / 16 | 32 GB | 32,126 MB | Intel Arc 140T | 32.0.101.9261 |
+| HP | AMD Ryzen AI Max+ 395 | 16 / 32 | 64 GB | 48,923 MB | Radeon 8060S | 32.0.31029.5001 |
+| Lenovo | Intel Core Ultra 9 275HX | 24 / 24 | 32 GB | 32,190 MB | NVIDIA GeForce RTX 5070 Ti Laptop GPU | 32.0.16.1656 |
 
-Both GPUs use shared memory. RAM is what Windows made available to the
-engine, not a claim about the amount physically installed.
+The ASUS and HP GPUs use shared memory. The Lenovo also has integrated
+Intel graphics, but both GPU runs used the NVIDIA adapter (11,944 MiB
+dedicated). The engine reports system RAM visible to Windows, not peak
+memory use during separation.
 
 ## Four-stem reference runs
 
-All runs used **Fast**, all four stems, preload on, **Full** GPU pace,
-dereverb and all cleanup options off. The input was 12,589,679 samples at
-44.1 kHz (4:45.48). Vocals took 27 chunks. Drums and bass shared one
-36-chunk rhythm pass. Other was computed from the residual.
+Use `backend.log` `[stem-perf] summary` → `totalMs` from job start to ready,
+not the session length. This excludes time in the picker and final UI
+imports. Pass times are `step operation=separate durationMs` for `vocals`
+and `drums`, including model loads within each pass. Totals also include
+preparation, any outstanding preload wait and writing.
+
+`renderer.log` `frame-summary` counts visible frame gaps of at least 50 ms.
+The counts are per job, not rates. A gap measures app frame delivery, not
+a system-wide freeze. Session starts below are UTC.
+
+### Balanced, 28 December 2026
+
+All nine runs used **Balanced**, four stems, preload on, **Full** GPU pace
+and no dereverb or cleanup. Each processed 10,512,623 samples at 44.1 kHz
+(3:58.38). `main.log` confirmed both models were already downloaded.
+Mel-Band RoFormer ran 26 vocal chunks. The two-output BS-RoFormer rhythm
+model ran 35 chunks on the vocal-removed input for drums and bass. Other
+was the residual. All jobs finished 61/61 chunks and returned four stems
+without a logged retry or provider fallback.
 
 | Machine | Method | Session start (UTC) | Vocals (s) | Rhythm (s) | Engine total (m:ss.ss) | Slow frames | Longest frame gap (ms) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| HP | DirectML | 12:11:59 | 90.41 | 112.04 | 3:23.20 | 1,223 | 360 |
-| HP | CPU | 12:16:42 | 195.64 | 267.81 | 7:44.65 | 2 | 54 |
-| ASUS | Intel OpenVINO | 12:22:53 | 34.57 | 54.75 | 1:32.37 | 0 | 26 |
-| ASUS | DirectML | 12:26:28 | 273.90 | 271.07 | 9:05.98 | 686 | 2,012 |
-| ASUS | CPU | 12:54:19 | 393.26 | 503.71 | 14:57.88 | 27 | 63 |
+| ASUS | Intel OpenVINO | 14:00:42 | 33.82 | 51.10 | 1:28.17 | 1 | 51 |
+| ASUS | DirectML | 14:05:01 | 273.71 | 259.79 | 8:54.29 | 452 | 84 |
+| ASUS | CPU | 14:15:18 | 372.17 | 545.53 | 15:18.58 | 2,991 | 296 |
+| HP | AMD HIP | 14:02:52 | 26.19 | 96.90 | 2:06.43 | 131 | 2,445 |
+| HP | DirectML | 14:06:23 | 90.87 | 111.62 | 3:23.15 | 1,459 | 391 |
+| HP | CPU | 14:11:28 | 202.98 | 266.00 | 7:50.40 | 2,858 | 85 |
+| Lenovo | NVIDIA TensorRT RTX | 14:10:42 | 6.35 | 43.98 | 1:11.02 | 4 | 98 |
+| Lenovo | DirectML | 14:14:49 | 36.65 | 54.36 | 1:33.32 | 11 | 101 |
+| Lenovo | CPU | 14:18:23 | 391.20 | 539.15 | 15:32.18 | 11 | 156 |
 
-Use `backend.log` `[stem-perf] summary totalMs` from job start to ready,
-not the session length. This excludes time in the picker and final UI
-imports. Preloading overlapped the picker by different amounts. Pass times
-are `step operation=separate durationMs` for `vocals` and `drums`, including
-model loads during each pass. Totals also include preparation and writing.
-`renderer.log` `frame-summary` measures the app's frame delivery, not a
-system-wide freeze. Compare both time and frame gaps on future runs.
+Speedups divide the same machine's CPU or DirectML total by its Windows ML
+total, before rounding. Real-time speed divides audio length by engine time.
+First stem is the engine's `partialAtMs` for vocals, not just the vocal pass.
 
-## HP output comparison
+| Machine / Windows ML provider | vs CPU | vs DirectML | Real-time speed | First stem (s) |
+| --- | ---: | ---: | ---: | ---: |
+| ASUS / OpenVINO | 10.42× | 6.06× | 2.70× | 36.45 |
+| HP / HIP | 3.72× | 1.61× | 1.89× | 29.09 |
+| Lenovo / TensorRT RTX | 13.13× | 1.31× | 3.36× | 26.45 |
 
-DirectML and CPU had matching vocal input RMS on all 27 chunks. The table
-compares each output tensor's logged RMS with the same CPU chunk using
-`100 × (DirectML / CPU − 1)`. These are not waveform differences.
+TensorRT RTX spent 19.54 s loading the vocal model before the vocal pass
+and 19.58 s loading the rhythm model during the rhythm pass. Together
+these took 55% of its engine time. OpenVINO and HIP began loading vocals
+in the picker, leaving 2.39 s and 2.69 s to wait after Start. Rhythm loading
+took 4.53 s and 23.04 s respectively. These are not cold-start comparisons.
 
-| Tensor | DirectML median change |
-| --- | ---: |
-| Vocal output | +0.006% |
-| Rhythm output 1 | +0.001% |
-| Rhythm output 2 | +0.001% |
+The HP had fewer slow frames with HIP than DirectML, but the longest gap
+was on HIP during rhythm separation. The renderer timer still ticked 24
+times during that 2.45 s gap and recorded no long task. The ASUS CPU run
+included visibility changes, so its count excludes hidden intervals.
 
-DirectML stayed within 0.6% of CPU on every output. The rhythm inputs
-differ after vocal subtraction. The HP logs did not include the output
-WAVs. Before claiming a speed improvement, compare all four WAVs with CPU,
-listen to Other and check for provider retries.
+### Balanced output checks
 
-In a separate test on one vocal window, DirectML scored 30.50 dB against
-CPU. Repeat inference took 3.234 s.
+Each Windows ML provider assigned every node in both graphs to the GPU
+(`assignment` reported `otherNodes=0` for both). The HP provider warned
+that it preferred MIGraphX, but both passes used the requested HIP profile.
+
+The logged vocal input RMS matched across all nine runs on every chunk.
+No tensor log reported NaN or infinity. Across 96 output tensors per run
+(26 vocal and 35 per rhythm output), the largest absolute RMS changes
+relative to the same machine's CPU chunk were:
+
+| Machine | Windows ML | DirectML |
+| --- | ---: | ---: |
+| ASUS | 0.143% | 0.039% |
+| HP | 0.015% | 0.461% |
+| Lenovo | 0.038% | 0.110% |
+
+These are maxima of `100 × |GPU RMS / CPU RMS − 1|` from logged values.
+Rhythm inputs can differ after vocal subtraction. The logs contain no WAVs,
+so these checks cannot establish waveform agreement or separation quality.
 
 ## AMD HIP benchmarks on the Radeon 8060S
 
-With the original four-output rhythm model on the same 4:45.48 input,
+With the original four-output rhythm model on a 4:45.48 input,
 the fastest standalone run used the Windows ML
 AMD GPU provider's `profile=hip` for vocals and built-in DirectML for rhythm.
 It used both existing packs unchanged. Only the Radeon 8060S was tested.

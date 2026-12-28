@@ -194,26 +194,24 @@ separation quality is lower.
 
 ### Using your GPU
 
-**We recommend using a compatible GPU** for stem separation. It can be
-much faster than the CPU, especially on full songs. Silverdaw uses the
-**CPU** by default, so open **Preferences ▸ Stems** and look under
-**Stem separation method** to switch.
+For full songs, try the GPU method marked **Recommended** in
+**Preferences ▸ Stems ▸ Stem separation method**. Click **Install** if
+needed, select the method and click **Save**. If no Windows ML method is
+available, try **DirectML**. It's built in. **CPU** is the default.
 
-- **DirectML** is built in and needs no separate installation.
-- Depending on your hardware, Windows ML may also offer **AMD HIP**,
-  **Intel OpenVINO** or **NVIDIA TensorRT RTX**.
+In our [three-PC comparison](docs/stem-separation-baseline.md#four-stem-reference-runs),
+**AMD HIP**, **Intel OpenVINO** and **NVIDIA TensorRT RTX** each beat
+DirectML and CPU on their respective PCs. With **Balanced** selected,
+they separated a four-minute song into four stems in about 1–2 minutes.
+On short clips, loading the models can take longer than separating the audio.
 
-Look for the method marked **Recommended**. If it has an **Install**
-button, click it and wait for installation to finish. Make sure the
-method you want is selected, then click **Save**. You can switch between
-CPU and GPU without downloading the stem models again.
+Leave **GPU pace** on **Full** for speed. If other apps feel sluggish, try
+**Moderate** or **Gentle**. Separation takes longer without changing sound
+quality.
 
-**GPU pace** defaults to **Full**. Choose **Moderate** or **Gentle** to
-give other apps more time between GPU tasks. Separation takes longer
-without changing sound quality.
-
-The badge in **Separating Stems** shows the method in use. It turns
-amber if Silverdaw switches to another GPU method or the CPU as fallback during separation.
+The badge in **Separating Stems** shows the method in use. It turns amber
+if Silverdaw switches methods. You can change methods without downloading
+the stem models again.
 
 ## Documentation
 

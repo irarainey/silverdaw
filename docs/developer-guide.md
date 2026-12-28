@@ -3242,6 +3242,11 @@ An installable method stays disabled until installation succeeds. Selecting
 CPU turns off GPU inference without uninstalling anything. DirectML bypasses
 Windows ML provider discovery for inference.
 
+For full songs, try the [recommended GPU method](../README.md#using-your-gpu)
+first. In the [four-stem comparison](stem-separation-baseline.md#four-stem-reference-runs),
+each PC's Windows ML provider finished ahead of DirectML and CPU. For short
+clips, include model loading time when comparing methods.
+
 If the catalogue confirms a saved provider is no longer installed,
 Silverdaw switches to **DirectML** and names the missing provider once.
 A failed catalogue check doesn't change the preference. If an installed
