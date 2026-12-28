@@ -275,11 +275,19 @@ function applyAbsoluteControl(payload: Extract<MidiControlPayload, { kind: 'abso
   const project = useProjectStore()
   if (payload.control === 'crossfader') return
   if (payload.control === 'masterVolume') {
+    const key = `${payload.deviceIdentifier}:masterVolume`
+    const apply = (value: number): void => project.setMasterVolume(taperPositionToLinear(value, MAX_MASTER_DB))
+    if (payload.initialPosition) {
+      dialCatchUps.delete(key)
+      lastMidiDialValues.set(key, payload.value)
+      apply(payload.value)
+      return
+    }
     handleDialValue(
-      `${payload.deviceIdentifier}:masterVolume`,
+      key,
       payload,
-      () => linearToTaperPosition(useProjectStore().masterVolume, MAX_MASTER_DB),
-      (value) => useProjectStore().setMasterVolume(taperPositionToLinear(value, MAX_MASTER_DB))
+      () => linearToTaperPosition(project.masterVolume, MAX_MASTER_DB),
+      apply
     )
     return
   }

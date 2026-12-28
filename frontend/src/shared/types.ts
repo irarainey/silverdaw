@@ -238,6 +238,8 @@ export interface MidiDevicePreferences {
 
 export const DEFAULT_MIDI_DEVICE_PREFERENCES: Readonly<MidiDevicePreferences> = {
   scrubAudioEnabled: false,
+  lockMixerControls: true,
+  lockScratchFader: true,
   crossfaderDirection: 'leftToRight',
   scratchTravelPercent: 75,
   defaultDeck: 'none'

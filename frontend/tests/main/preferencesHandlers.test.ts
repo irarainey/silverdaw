@@ -135,6 +135,8 @@ describe('preferences IPC: setStems', () => {
     }
     expect(store.midiDevicePreferences['ddj-rb']).toEqual({
       scrubAudioEnabled: false,
+      lockMixerControls: true,
+      lockScratchFader: true,
       crossfaderDirection: 'rightToLeft',
       scratchTravelPercent: 75,
       defaultDeck: 'deck1'
@@ -154,28 +156,29 @@ describe('preferences IPC: setStems', () => {
     expect(flush).toHaveBeenCalledTimes(2)
   })
 
-  it('round trips opt-in control locks and rejects non-boolean flags', () => {
+  it('round trips independent control lock opt-outs and rejects non-boolean flags', () => {
     const save = handlers.get('prefs:setMidiDevicePreferences')
     const prefs = { scrubAudioEnabled: false, crossfaderDirection: 'leftToRight', defaultDeck: 'none' }
-    save?.({}, 'deck', { ...prefs, lockMixerControls: true, lockScratchFader: true })
+    save?.({}, 'deck', { ...prefs, lockMixerControls: false, lockScratchFader: false })
     save?.({}, 'deck', { ...prefs, lockScratchFader: 'yes' })
     expect(sanitiseMidiDevicePreferences(store.midiDevicePreferences).deck)
-      .toMatchObject({ lockMixerControls: true, lockScratchFader: true })
-    save?.({}, 'deck', { ...prefs, lockScratchFader: true })
-    expect(store.midiDevicePreferences.deck?.lockMixerControls).toBeUndefined()
+      .toMatchObject({ lockMixerControls: false, lockScratchFader: false })
+    save?.({}, 'deck', { ...prefs, lockMixerControls: false, lockScratchFader: true })
+    expect(store.midiDevicePreferences.deck?.lockMixerControls).toBe(false)
     expect(store.midiDevicePreferences.deck?.lockScratchFader).toBe(true)
   })
 
   it('defaults corrupt MIDI device preference fields safely', () => {
+    const locks = { lockMixerControls: true, lockScratchFader: true }
     expect(sanitiseMidiDevicePreferences({
       valid: { scrubAudioEnabled: false, crossfaderDirection: 'rightToLeft', defaultDeck: 'deck2' },
       partial: { scrubAudioEnabled: 'no', scratchTravelPercent: 120, cueOutput: { deviceName: '' }, lockMixerControls: 'true' },
       adjusted: { scratchTravelPercent: 60 },
       wrong: 'enabled'
     })).toEqual({
-      valid: { scrubAudioEnabled: false, crossfaderDirection: 'rightToLeft', defaultDeck: 'deck2', scratchTravelPercent: 75 },
-      partial: { scrubAudioEnabled: false, crossfaderDirection: 'leftToRight', defaultDeck: 'none', scratchTravelPercent: 75 },
-      adjusted: { scrubAudioEnabled: false, crossfaderDirection: 'leftToRight', defaultDeck: 'none', scratchTravelPercent: 60 }
+      valid: { ...locks, scrubAudioEnabled: false, crossfaderDirection: 'rightToLeft', defaultDeck: 'deck2', scratchTravelPercent: 75 },
+      partial: { ...locks, scrubAudioEnabled: false, crossfaderDirection: 'leftToRight', defaultDeck: 'none', scratchTravelPercent: 75 },
+      adjusted: { ...locks, scrubAudioEnabled: false, crossfaderDirection: 'leftToRight', defaultDeck: 'none', scratchTravelPercent: 60 }
     })
   })
 })

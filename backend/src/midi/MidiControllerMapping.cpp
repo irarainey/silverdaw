@@ -312,8 +312,11 @@ std::optional<MidiControllerEvent> MidiControllerMapper::mapPosition(
         }
         event.previousValue = position(action, deck);
         positions[key] = value;
+        // Only shared controls have an unambiguous target before the first gesture.
+        if (event.initialPosition && deck != 0)
+            return std::nullopt;
         if (action != MidiControllerAction::headphoneLevel && action != MidiControllerAction::crossfader
-            && (event.initialPosition || event.previousValue == value))
+            && event.previousValue == value)
             return std::nullopt;
     }
     if (action == MidiControllerAction::trimPosition || action == MidiControllerAction::fxPosition

@@ -139,6 +139,7 @@ export const MidiControlPayloadSchema = z.union([
     control: MidiGlobalAbsoluteControlSchema,
     deck: z.null(),
     value: midiPosition,
+    initialPosition: z.boolean().optional(),
     previousValue: midiPosition.optional()
   })
 ])

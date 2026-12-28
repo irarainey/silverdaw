@@ -42,12 +42,10 @@ Each supported controller has its own settings:
 - **Play audio while moving the main timeline** lets you hear short sections
   of the project as you move the playhead with the platter. It's off by default.
   It has no effect in the Scratch Editor.
-- **Main timeline** lets you lock the on-screen master volume and the selected
+- **Main timeline** locks the on-screen master volume and the selected
   track's volume, Tone and Filter. Only controls mapped on your model lock.
 - **Scratch Editor** has a separate lock for the on-screen crossfader and
-  keyboard cuts. You can still edit cuts in a recorded take. Both locks are
-  off by default. They apply only while the controller is connected and
-  enabled with at least one deck active.
+  keyboard cuts. You can still edit cuts in a recorded take.
 - **Scratch travel** sets how far the jog wheel moves the sound in the Scratch
   Editor. Start at **75%** (the default). Move towards **50%** for finer
   control or **100%** to cover more of the sound. **Reset** restores 75%.
@@ -58,6 +56,12 @@ Each supported controller has its own settings:
   The hardware fader does not crossfade arrangement tracks.
 - **Headphone cue output** lets you [hear the scratch in headphones](#cue-a-scratch-in-headphones)
   even when the crossfader is closed.
+
+**Both locks are on by default** while the controller is connected and
+enabled with at least one deck active. To use the mouse or keyboard too,
+untick either lock in **Preferences ▸ MIDI** and select **Save**. The locks
+only restrict manual changes in the app. They don't change which positions
+Silverdaw reads or applies.
 
 ## What the controls do
 
@@ -87,9 +91,10 @@ Physical deck numbers identify the source control; they are not assigned to
 specific Silverdaw tracks. Channel faders, EQ, and filter controls always target
 the track currently selected in the arrangement.
 
-If a channel fader, Tone, Filter or master knob differs from the on-screen setting,
-the value catches up gradually when you move it. This avoids a sudden change
-after switching tracks. The Scratch Editor crossfader follows your cuts directly.
+**Selecting a track never copies the deck's settings onto it.** Track volume,
+Tone and Filter keep their project values until you move the corresponding
+fader or dial. Only that control catches up to the hardware position. This
+also applies when the on-screen controls are locked.
 
 ## Which controllers report starting positions?
 
@@ -104,12 +109,18 @@ There is no single request that works on every Pioneer DDJ.
 | Hercules DJControl Inpulse 200, 300 and 500, Starlight and MIX; Denon MC7000; Numark DJ2GO2 Touch | **Manual test only.** Reports from these models are welcome too. |
 | Other mapped controllers, including DDJ-SR2, DDJ-FLX6, DDJ-SX2 and DDJ-SX3 | No startup test yet. [Capture individual controls](#identify-a-control) instead. |
 
-On the **DDJ-RB**, Silverdaw reads 19 positions without changing the project.
-The channel faders, Tone, Filter and master level take effect when you move
-them. Trim, FX and tempo positions are read but don't change the mix. The
-Scratch Editor can use the physical crossfader for the first cut and the
-headphone level for cue. Start with headphone volume low. With several
-controllers enabled, select the deck you want before recording.
+On the **DDJ-RB**, Silverdaw reads 19 positions. Start with the master and
+headphone levels low. With either lock on or off:
+
+- **Master volume** follows the physical knob as soon as the project is
+  ready, even if the saved level was different. You don't need to move it.
+- **Scratch crossfader and headphone level** start at their physical
+  positions. With several controllers enabled, select the deck you want
+  before recording.
+- **Track volume, Tone and Filter** stay as saved. Silverdaw remembers the
+  physical positions for the first movement, not as values to apply on
+  connection or track selection. Trim, FX and tempo are read but don't
+  change the mix.
 
 For the **manual test** models, Silverdaw sends a request specific to the
 model or family, not a copy of the DDJ-RB command. The DDJ-SB2 and DDJ-SB3
@@ -373,6 +384,20 @@ MIDI chart or another hardware test before enabling automatic detection.
 The monitor doesn't create or install a mapping.
 
 ### Troubleshooting
+
+**DDJ-RB lights start cycling when idle?** The controller enters demo mode
+after 10 minutes by default. Silverdaw's startup request is not a periodic
+keep-alive. To disable demo mode on the controller:
+
+1. Close Silverdaw and other DJ software. Unplug the controller's USB cable.
+2. Hold **Shift** and **Play/Pause** on the left deck while reconnecting USB
+   to enter Utilities mode.
+3. On the left deck, press the performance pad marked **OFF** in the
+   [DDJ-RB manual diagram on page 17](https://www.manualslib.com/manual/1107913/Pioneer-Ddj-Rb.html?page=17).
+4. Unplug USB to save the setting, then reconnect normally.
+
+This setting applies even when Silverdaw isn't running. Other models may
+use different steps.
 
 If a listed controller is shown as unsupported:
 

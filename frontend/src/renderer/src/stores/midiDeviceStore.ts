@@ -111,9 +111,8 @@ export const useMidiDeviceStore = defineStore('midiDevice', {
       for (const input of this.activeDeckInputs) {
         const prefs = this.devicePreferencesByIdentifier[input.identifier]
         for (const control of input.absoluteControls ?? []) {
-          if (control === 'crossfader' ? prefs?.lockScratchFader : prefs?.lockMixerControls) {
-            locked.add(control)
-          }
+          const lock = control === 'crossfader' ? 'lockScratchFader' : 'lockMixerControls'
+          if (prefs?.[lock] ?? DEFAULT_MIDI_DEVICE_PREFERENCES[lock]) locked.add(control)
         }
       }
       return locked

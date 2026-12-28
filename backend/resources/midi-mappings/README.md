@@ -76,9 +76,9 @@ Supported input actions:
 | `browseTracks`, `browsePress` | Select tracks or clips and enter/leave clip-browse mode. |
 | `timelineZoom` | Zoom the timeline, or extend the clip selection while clip-browse mode is active. |
 | `markerJump`, `markerToggle` | Jump to the pad's numbered marker, or toggle a marker at the exact playhead position, respectively. |
-| `trackGain` | Change the selected track's fader. |
-| `toneBass`, `toneMid`, `toneTreble`, `filter` | Change the selected track's Tone/Filter controls. |
-| `masterVolume` | Change the project master volume. |
+| `trackGain` | Change the selected track's fader on movement only. |
+| `toneBass`, `toneMid`, `toneTreble`, `filter` | Change the selected track's Tone/Filter controls on movement only. |
+| `masterVolume` | Set project master volume from the automatic reading and subsequent movements. |
 | `trimPosition`, `fxPosition`, `tempoPosition` | Cache the physical position only. |
 | `headphoneLevel` | Change only the Scratch Editor headphone level. Use the volume knob, not the cue mix knob. |
 | `crossfader` | Report the hardware position without changing the arrangement mix. In the Scratch Editor the fader changes scratch gain and its movement can be recorded. |

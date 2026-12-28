@@ -17,7 +17,7 @@ import type {
   PathPrefs,
   ToastPrefs
 } from '../preferences'
-import type { MidiDeckSelection, MidiDevicePreferences } from '../../shared/types'
+import { DEFAULT_MIDI_DEVICE_PREFERENCES, type MidiDeckSelection, type MidiDevicePreferences } from '../../shared/types'
 import { clampAudioInputGainDb, clampAutosaveSeconds, sanitiseDeviceSelection, sanitiseLatencyCalibrations, sanitiseStemPrefs, sanitiseBrakePrefs, sanitiseBackspinPrefs, sanitiseScratchRealismPrefs, sanitiseScratchPrefs, sanitiseUiPrefs } from '../preferences'
 import type { PrefsService } from '../prefsService'
 
@@ -340,11 +340,12 @@ export function registerPreferencesHandlers(ctx: PreferencesHandlersContext): vo
         return
       }
       const { crossfaderDirection, scratchTravelPercent, cueOutput } = settings.data
+      const { lockMixerControls, lockScratchFader } = { ...DEFAULT_MIDI_DEVICE_PREFERENCES, ...candidate }
       const current = prefs.get().midiDevicePreferences[key]
       if (
         current?.scrubAudioEnabled === candidate.scrubAudioEnabled &&
-        !!current.lockMixerControls === !!candidate.lockMixerControls &&
-        !!current.lockScratchFader === !!candidate.lockScratchFader &&
+        current.lockMixerControls === lockMixerControls &&
+        current.lockScratchFader === lockScratchFader &&
         current.crossfaderDirection === crossfaderDirection &&
         current.scratchTravelPercent === scratchTravelPercent &&
         current.cueOutput?.typeName === cueOutput?.typeName &&
@@ -357,8 +358,8 @@ export function registerPreferencesHandlers(ctx: PreferencesHandlersContext): vo
         ...prefs.get().midiDevicePreferences,
         [key]: {
           scrubAudioEnabled: candidate.scrubAudioEnabled,
-          ...(candidate.lockMixerControls && { lockMixerControls: true }),
-          ...(candidate.lockScratchFader && { lockScratchFader: true }),
+          lockMixerControls,
+          lockScratchFader,
           crossfaderDirection,
           scratchTravelPercent,
           ...(cueOutput && { cueOutput }),

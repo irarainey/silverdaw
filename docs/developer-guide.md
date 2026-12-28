@@ -811,7 +811,8 @@ The MIDI control path uses these domain envelopes:
   copyable report. `busy` and `unavailable` mean no request was sent.
 - `MIDI_CONTROL` carries one decoded semantic button, relative, or absolute
   controller action. Absolute controls can include the previous physical
-  position (`previousValue`) for smooth catch-up.
+  position (`previousValue`) for smooth catch-up. `initialPosition` marks
+  automatic master and crossfader reports, not track edits or manual tests.
 - `MIDI_DECK_SELECTION` reports a physical deck-selection change made from the
   controller.
 - `MIDI_SCRATCH_SETTINGS_SET` identifies the controller by `deviceIdentifier`
@@ -1110,9 +1111,10 @@ Device matching is case-insensitive, uses token boundaries, honours
   message-thread timer decodes the messages and logs any overflow count.
 - Only the DDJ-RB requests positions automatically. On opening an enabled
   input, `MidiControllerMapper` caches the 19 reported positions by action
-  and deck without issuing project edits. The cache lives only for that open
-  input. Device-list changes reconcile saved inputs without reopening
-  unaffected ports.
+  and deck. It forwards the initial master and crossfader positions and
+  routes headphone level locally. Track positions stay in the mapper until
+  the corresponding control moves. The cache lives only for that open input.
+  Device-list changes reconcile saved inputs without reopening unaffected ports.
 - A manual position test intercepts the selected input for 500 ms before
   normal mapping. An isolated decoder reads the replies without priming
   live controls. Tests cannot start while a scratch session is open.
@@ -1144,11 +1146,16 @@ The final platter release resumes playback, while an explicit pause cancels
 that resume. Browse controls switch between track selection, clip
 selection/range extension, and Shift-modified timeline zoom; clockwise zooms
 in and anticlockwise zooms out.
-Absolute channel faders, Tone and Filter target the selected track. These
-controls and project master volume use a short catch-up transition when
-hardware and software positions differ. On the DDJ-RB, the first movement
-can use the cached position as `previousValue`. The crossfader never
-changes the arrangement mix.
+The initial master position sets project master gain through the normal
+volume taper, without waiting for movement or a catch-up animation. During
+startup or recovery the renderer holds the latest reading until the project
+is ready, so loading its saved gain doesn't overwrite the hardware setting.
+The crossfader never changes the arrangement mix.
+
+Channel faders, Tone and Filter target the selected track **only on
+movement**. Neither connection nor track selection writes these settings.
+Live movements use a short catch-up transition when hardware and software
+positions differ. The first movement can use the cached `previousValue`.
 
 The header switch and PFL on the exclusively selected deck share the
 session-only `headphoneCue` control. `MidiScratchRouter::routeDeckButton`
@@ -4974,9 +4981,11 @@ the controller's **Scratch travel**, **Crossfader direction** and **Headphone
 cue output**. Choosing a separate cue device clears that choice on other
 controllers. It does not change the main audio device.
 
-Per-device `lockMixerControls` and `lockScratchFader` default to off. The
-renderer locks only mapped controls while the input is connected and enabled
-with at least one active deck. The mixer lock follows the selected track.
+Per-device `lockMixerControls` and `lockScratchFader` default to on, including
+for older preferences without those fields. Explicit `false` values persist
+independently. The renderer locks only mapped controls while the input is
+connected and enabled with at least one active deck. The mixer lock follows
+the selected track. Neither lock gates startup readings or hardware input.
 
 **Preferences ▸ Developer ▸ Open MIDI Monitor…** shows up to 200 rows,
 sampling at most one message per enabled input every 250 ms. The separate

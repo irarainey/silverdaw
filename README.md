@@ -86,7 +86,9 @@ See the **[installation guide](INSTALL.md)** for setup and update instructions.
   with lights and meters where available. You can
   [cue scratches in headphones](docs/midi-controllers.md#cue-a-scratch-in-headphones)
   on a supported controller while the main mix plays through another device.
-  Silverdaw reads starting positions automatically only on the DDJ-RB.
+  Mapped on-screen controls lock by default. On the DDJ-RB, master volume
+  and scratch controls start at their physical positions. Track volume,
+  Tone and Filter stay as saved until you move the corresponding control.
   On the DDJ-200, DDJ-400, DDJ-FLX4, DDJ-SB2, DDJ-SB3, DDJ-SX and
   selected controllers from other brands, you can
   [test startup positions](docs/midi-controllers.md#test-startup-positions)

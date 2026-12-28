@@ -411,6 +411,8 @@ private:
                         if (mapped->initialPosition && mapped->action == MidiControllerAction::crossfader)
                         {
                             primeScratchFader();
+                            if (active->deckActivation.allows(*mapped))
+                                broadcastMappedControl(*active, raw.timestampMs, *mapped);
                             continue;
                         }
                         if (mapped->action == MidiControllerAction::deckToggle)
@@ -612,6 +614,7 @@ private:
         if (event.deck > 0) message->setProperty("deck", event.deck);
         else message->setProperty("deck", juce::var());
         if (event.pad > 0) message->setProperty("pad", event.pad);
+        if (event.initialPosition) message->setProperty("initialPosition", true);
         if (event.previousValue) message->setProperty("previousValue", *event.previousValue);
         if (event.kind == MidiControllerValueKind::button)
             message->setProperty("pressed", event.value > 0.5);

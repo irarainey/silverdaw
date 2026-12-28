@@ -463,7 +463,7 @@ void testMidiPositionSnapshot()
     using Action = MidiControllerAction;
     MidiControllerMapper mapper{"DDJ-RB"};
     mapper.beginPositionRequest(1000);
-    // Hardware capture in wire order. No project action may escape the burst.
+    // Hardware capture in wire order. Track settings wait for a physical movement.
     struct Pair { int status, cc, value; Action action; int deck; };
     const Pair reports[] = {
         {0xb0, 4, 8037, Action::trimPosition, 1}, {0xb1, 4, 7891, Action::trimPosition, 2},
@@ -481,10 +481,11 @@ void testMidiPositionSnapshot()
     {
         require(!mapper.mapMessage(report.status, report.cc, report.value >> 7, 1001), "wait for LSB");
         const auto event = mapper.mapMessage(report.status, report.cc + 32, report.value & 127, 1002);
-        if (report.action == Action::crossfader || report.action == Action::headphoneLevel)
-            require(event && event->initialPosition, "local monitoring receives marked initial positions");
+        if (report.deck == 0)
+            require(event && event->initialPosition && event->action == report.action
+                    && event->value == report.value / 16383.0, "sync shared controls on connection");
         else
-            require(!event, "initial positions must not edit the project");
+            require(!event, "initial positions must not edit a track");
         requireNear(mapper.position(report.action, report.deck).value_or(-1), report.value / 16383.0,
                     1.0e-10, "retain each high-resolution position by deck");
     }
@@ -506,8 +507,12 @@ void testMidiPositionSnapshot()
     MidiControllerMapper partial{"DDJ-RB"};
     partial.beginPositionRequest(1000);
     partial.mapMessage(0xb6, 8, 64, 1002);
-    require(!partial.mapMessage(0xb6, 40, 0, 1002) && partial.position(Action::masterVolume),
-            "an immediate reply missing its opening pair must not change the mix");
+    const auto master = partial.mapMessage(0xb6, 40, 0, 1002);
+    require(master && master->initialPosition && partial.position(Action::masterVolume),
+            "recognise the initial master even when the opening pair is missing");
+    partial.mapMessage(0xb0, 19, 64, 1003);
+    require(!partial.mapMessage(0xb0, 51, 0, 1003) && partial.position(Action::trackGain, 1),
+            "a partial reply must not set track gain");
 }
 } // namespace
 
@@ -537,7 +542,7 @@ void addMidiControllerMappingTests(std::vector<TestCase>& tests)
                      testMidiMappingBuildsConfiguredOutputs});
     tests.push_back({"MIDI mapping applies deck activation", testMidiDeckActivation});
     tests.push_back({"MIDI profile exposes init frames", testMidiProfileInitMessages});
-    tests.push_back({"MIDI DDJ-RB captures initial positions without edits", testMidiPositionSnapshot});
+    tests.push_back({"MIDI DDJ-RB syncs shared positions without track edits", testMidiPositionSnapshot});
     tests.push_back({"MIDI position diagnostics isolate model queries and raw replies", testMidiPositionDiagnostics});
 }
 

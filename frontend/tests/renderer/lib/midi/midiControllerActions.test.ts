@@ -1,5 +1,10 @@
 import { createPinia, setActivePinia } from 'pinia'
+import { nextTick, ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_MIDI_DEVICE_PREFERENCES } from '@shared/types'
+import { MidiControlPayloadSchema } from '@shared/bridge-protocol'
+import { linearToTaperPosition, MAX_MASTER_DB } from '@/lib/audio/db'
+import { useMidiControllerActions } from '@/lib/midi/useMidiControllerActions'
 import {
   handleMidiControl,
   resetMidiControllerActionsForTests,
@@ -794,6 +799,40 @@ describe('MIDI controller actions', () => {
       pressed: true
     })
     expect(project.markers.map((marker) => marker.positionMs)).toEqual([2346])
+  })
+
+  it.each([true, false])('syncs the initial master and crossfader without track edits (locked: %s)', async locked => {
+    seedProject()
+    const project = useProjectStore()
+    project.selectedTrackId = 't1'
+    const midi = useMidiDeviceStore()
+    useTransportStore().setConnected(true)
+    midi.applyList({ inputs: [{
+      identifier: 'deck', name: 'DDJ-RB', enabled: true, connected: true,
+      controllerProfile: 'MIDI deck', lastActivityMs: null,
+      absoluteControls: ['masterVolume', 'crossfader', 'trackGain', 'filter']
+    }] })
+    if (!locked) midi.applyDevicePreferences({
+      deck: { ...DEFAULT_MIDI_DEVICE_PREFERENCES, lockMixerControls: false, lockScratchFader: false }
+    })
+    const starting = ref(true)
+    useMidiControllerActions(() => true, () => starting.value)
+    const initial = {
+      deviceIdentifier: 'deck', timestampMs: 1, kind: 'absolute', deck: null, initialPosition: true
+    }
+    midi.applyControl(MidiControlPayloadSchema.parse({ ...initial, control: 'masterVolume', value: 0.7 }))
+    midi.applyControl(MidiControlPayloadSchema.parse({ ...initial, control: 'crossfader', value: 0.2 }))
+    expect(midi.crossfaderPosition).toBe(0.2)
+    expect(project.masterVolume).toBe(1)
+    project.masterVolume = 0.1
+    starting.value = false
+    await nextTick()
+    expect(linearToTaperPosition(project.masterVolume, MAX_MASTER_DB)).toBeCloseTo(0.7)
+    expect(sendMock).toHaveBeenCalledWith('PROJECT_SET_MASTER_VOLUME', { gain: project.masterVolume })
+    expect(sendMock).not.toHaveBeenCalledWith('TRACK_GAIN', expect.anything())
+    expect(sendMock).not.toHaveBeenCalledWith('TRACK_SET_TONE', expect.anything())
+    midi.applyControl(MidiControlPayloadSchema.parse({ ...initial, control: 'masterVolume', value: 0 }))
+    expect(project.masterVolume).toBe(0)
   })
 
   it('uses the initial position to follow a matching dial immediately but eases a mismatch', () => {

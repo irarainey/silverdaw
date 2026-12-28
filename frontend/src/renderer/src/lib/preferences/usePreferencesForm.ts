@@ -212,8 +212,8 @@ export function usePreferencesForm(): PreferencesForm {
       const previous = effectiveMidiDevicePreferences(initial, identifier)
       return (
         next.scrubAudioEnabled !== previous.scrubAudioEnabled ||
-        !!next.lockMixerControls !== !!previous.lockMixerControls ||
-        !!next.lockScratchFader !== !!previous.lockScratchFader ||
+        next.lockMixerControls !== previous.lockMixerControls ||
+        next.lockScratchFader !== previous.lockScratchFader ||
         next.crossfaderDirection !== previous.crossfaderDirection ||
         next.scratchTravelPercent !== previous.scratchTravelPercent ||
         next.cueOutput?.typeName !== previous.cueOutput?.typeName ||
