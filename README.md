@@ -215,6 +215,8 @@ the stem models again.
 
 ## Documentation
 
+- **[What's new in Silverdaw 2.0.0](docs/whats-new-2.0.0.md)** — faster stem
+  separation, smoother editing, MIDI deck improvements and key fixes.
 - **[Installation guide](INSTALL.md)** — installation, updates and troubleshooting.
 - **[Developer Guide](docs/developer-guide.md)** — architecture, internals,
   build and run instructions, and contributor workflows.
