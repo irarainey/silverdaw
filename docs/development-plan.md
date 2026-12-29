@@ -1,10 +1,18 @@
 # Silverdaw — Technical Design & Implementation Plan
 
-**Current release: [2.0.0](#release-acceptance-200).**
+**Current release: [2.1.0](#release-acceptance-210).**
 Release checks and completed phases describe the builds at the time.
 For current behaviour, see the [developer guide](developer-guide.md).
 The [backlog](#11-feature-backlog-candidate-enhancements) distinguishes
 implemented features from proposals.
+
+## Release acceptance (2.1.0)
+
+The maintainer designated **2.1.0** as the released version on 2026-12-29.
+[Stem separation](developer-guide.md#stem-separation) now uses the vocal and
+rhythm models by default for Other. Progress follows the selected parts, and
+missing models no longer trigger a switch to the alternate model. See the
+[2.1.0 changelog](../CHANGELOG.md#210) for the full list.
 
 ## Release acceptance (2.0.0)
 
@@ -1159,7 +1167,7 @@ for when to use them.
 { "type": "PROJECT_SET_VIEW", "payload": { "pxPerSecond": 80.0, "scrollX": 1240 } }
 
 // Backend → Renderer (state updates and events)
-{ "type": "READY", "payload": { "version": "2.0.0" } }
+{ "type": "READY", "payload": { "version": "2.1.0" } }
 { "type": "PROJECT_STATE", "payload": { "filePath": null, "name": "Untitled",
   "bpm": 100, "projectLengthMs": 0, "viewPxPerSecond": 60,
   "viewScrollX": 0, "playheadMs": 0,
