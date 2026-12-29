@@ -1,7 +1,6 @@
 // Manifest for the htdemucs fine-tuned 4-stem model (vocals/drums/bass/other).
 //
-// This is Silverdaw's BACKUP separation engine — used when the higher-quality
-// RoFormer packs aren't installed (or the user forces the backup). The weights
+// This is Silverdaw's opt-in alternate separation model. The weights
 // are a byte-identical re-host of the community ONNX export at
 // `huggingface.co/StemSplitio/htdemucs-ft-onnx` (MIT-licensed), served from
 // Silverdaw's own `huggingface.co/silverdaw/htdemucs-ft-onnx` so every model

@@ -188,7 +188,74 @@ test('Stem dialogs show the configured GPU method while checking and downloading
   await check.evaluate(async ({ pending }) => (await pending)())
   const download = page.getByRole('alertdialog', { name: 'Stem Separation Models' })
   await expect(download.getByRole('status').filter({ hasText: badge })).toBeVisible()
+  await expect(download).not.toContainText(/alternate four-stem model/i)
   await download.getByRole('button', { name: 'Cancel' }).click()
+})
+
+test('Selecting Vocals and Other explains why the missing rhythm model is needed', async ({ silverdaw }) => {
+  const { page, electronApp } = silverdaw
+  await electronApp.evaluate(({ ipcMain }, channels) => {
+    ipcMain.removeHandler(channels.getRhythmPackState)
+    ipcMain.handle(channels.getRhythmPackState, () => ({ installed: false, totalBytes: 1024, presentBytes: 0 }))
+  }, IPC.stems)
+  const { start } = await openGpuStemPicker(silverdaw)
+  await page.getByRole('checkbox', { name: 'Other', exact: true }).check()
+  await start.click()
+  const download = page.getByRole('alertdialog', { name: 'Stem Separation Models' })
+  await expect(download.getByRole('listitem')).toHaveText(['Rhythm model'])
+  await expect(download).toContainText('the vocal and rhythm models remove vocals, drums and bass')
+  await expect(download).toContainText('saves only the stems you select')
+  await download.getByRole('button', { name: 'Cancel' }).click()
+  await expect(download).toBeHidden()
+})
+
+test('Vocals and Other shows the remaining work on Other without a third download', async ({ silverdaw }) => {
+  const { page, electronApp, userDataDir } = silverdaw
+  const { start, progress } = await openGpuStemPicker(silverdaw)
+  const report = await stubStemProgress(page)
+  await electronApp.evaluate(({ ipcMain }, { channels, path }) => {
+    for (const channel of [channels.getVocalPackPath, channels.getRhythmPackPath]) {
+      ipcMain.removeHandler(channel)
+      ipcMain.handle(channel, () => path)
+    }
+    ipcMain.removeHandler(channels.getRhythmPackState)
+    ipcMain.handle(channels.getRhythmPackState, () => ({ installed: true }))
+    ipcMain.removeHandler(channels.getModelState)
+    ipcMain.handle(channels.getModelState, () => ({ installed: false, totalBytes: 1024, presentBytes: 0 }))
+  }, { channels: IPC.stems, path: join(userDataDir, 'mock.onnx') })
+  await page.getByRole('checkbox', { name: 'Other', exact: true }).check()
+  await start.click()
+  await expect(progress).toContainText('Separating on GPU')
+  const rows = progress.getByRole('listitem')
+  await expect(rows).toHaveCount(2)
+  const chunks = { completed: 3, total: 7, byStem: { vocals: 3, drums: 0, bass: 0, other: 4 } }
+  await report({ stage: 'load-model', detail: 'preload-rhythm', percent: 43, chunks })
+  await expect(progress).toContainText('Loading the model for the Other stem')
+  await report({ stage: 'separate', detail: 'drums+bass', percent: 57, chunks: { ...chunks, completed: 4 } })
+  await expect(progress).toContainText('Separating the Other stem')
+  await expect(rows.last()).toContainText('1/4 chunks')
+  await expect(rows.last()).toContainText('Separating…')
+  await expect(progress).not.toContainText(/drums|bass|rhythm/i)
+})
+
+test('The alternate model bypasses Windows ML without overwriting the saved provider', async ({ silverdaw }) => {
+  const { dialog, open, gpu } = await openGpuPreferences(silverdaw, [
+    { name: 'OpenVINOExecutionProvider', installed: true }
+  ])
+  const intel = gpu.getByRole('radio', { name: 'Intel OpenVINO' })
+  const alternate = dialog.getByRole('checkbox', { name: /Always use the single alternate four-stem model/ })
+  await intel.check()
+  await alternate.check()
+  await expect(intel).toBeDisabled()
+  await expect(gpu.getByRole('radio', { name: 'CPU' })).toBeChecked()
+  await expect(gpu.getByRole('radio', { name: 'DirectML' })).toBeEnabled()
+  await expect(dialog.getByRole('slider', { name: 'GPU pace' })).toBeHidden()
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await open()
+  await expect(alternate).toBeChecked()
+  await alternate.uncheck()
+  await expect(intel).toBeChecked()
 })
 
 test('AMD HIP stays active through the rhythm pass', async ({ silverdaw }) => {

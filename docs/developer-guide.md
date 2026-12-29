@@ -128,8 +128,8 @@ backend/                 JUCE audio engine + WebSocket bridge (C++17, CMake)
                          waveform peaks, automation snapshots and per-stem
                          cleanup enhancers. Shared helpers centralise smoothing
                          and BPM analysis.
-    stems/               ONNX stem-separation orchestration (RoFormer + htdemucs
-                         backup, GPU→CPU fallback); invokes the enhancers in dsp/
+    stems/               ONNX stem-separation orchestration (RoFormer + htdemucs-ft,
+                         GPU→CPU fallback); invokes the enhancers in dsp/
     plugins/             VST3 catalogue, scanner, hosted inserts and editor windows
     mixdown/             Offline stereo mixdown and aligned per-track export
     project/             juce::ValueTree state + UndoManager, .silverdaw save /
@@ -2998,23 +2998,31 @@ to combine the following requirements and prompt only for missing models:
 | --- | --- |
 | Vocals | Mel-Band RoFormer (vocal pack) |
 | Drums, bass or both | BS-RoFormer (rhythm pack). An installed vocal pack helps reduce vocal bleed but isn't required. |
-| Other with fewer than four stems selected | htdemucs-ft (backup) for Other, plus the models for the other selected parts |
-| All four | Both RoFormer packs. Other is the mixture minus vocals, drums and bass. |
+| Any selection including Other | Both RoFormer packs. Other is the mixture minus vocals, drums and bass. |
 
-**Always use the backup model** (`stems.useBackupModel`) requests only
-htdemucs-ft. Its four specialists download together, but only the ones
-needed for the run perform inference. A four-part separation still computes
-Other by subtraction. The engine can use a backup specialist if it receives
-no pack path for that part. The picker doesn't silently choose the backup
-when a user removes a pack.
+The default path calculates Other from the same unprocessed estimates for
+every selection. Only requested outputs are cleaned up, written and imported.
+`STEM_PRELOAD` and `STEM_SEPARATE` send either the RoFormer paths or
+`useBackupModel: true` with the alternate `modelDir`, never both. The
+alternate requires all four files even for one stem. If a required model
+disappears, separation stops rather than switching models. If the optional
+vocal model fails to load or produce a valid estimate, rhythm-only jobs
+use the original mix. Cancellation still stops the job.
+
+**Always use the single alternate four-stem model** (`stems.useBackupModel`)
+requests only htdemucs-ft. This slower, experimental option downloads four
+specialists together. It runs the Other specialist for partial selections
+that include Other and uses subtraction for all four. Windows ML providers
+are disabled for this model. Preload and separation use the CPU instead,
+without changing the saved provider. Explicit DirectML remains available.
 
 ### Model downloads and removal
 
 In **Preferences ▸ Stems**, **Download Models** shows the remaining
 download size for both RoFormer packs (874 MB on a new install). If one
-is installed, **Download Remaining Model** fetches the other. The backup
-(1.18 GB) is available on demand from **Separate Stems**, not through
-that button.
+is installed, **Download Remaining Model** fetches the other. **Separate
+Stems** lists only missing models. It asks for the **Single alternate
+four-stem model** (1.18 GB) only when the user enabled it in Preferences.
 
 Electron main's [ModelStore](../frontend/src/main/stems/modelStore.ts)
 checks the size and SHA-256 of each new download before moving it into
@@ -3026,10 +3034,10 @@ New rhythm downloads use the two-stem BS-RoFormer export (162 MiB instead
 of 257 MiB). The original four-stem export still works offline. When it's
 active, there are two ways to update:
 
-- **Preferences ▸ Stems ▸ Download Smaller Model** updates only the drums
-  and bass model, even if the vocal model is missing.
-- **Separate Stems** shows the offer on opening unless **Always use the
-  backup model** is on. Select **Drums** or **Bass**, tick the optional
+- **Preferences ▸ Stems ▸ Download Smaller Model** updates only the rhythm
+  model, even if the vocal model is missing.
+- **Separate Stems** shows the offer on opening unless the alternate model
+  is on. Select **Drums**, **Bass** or **Other**, tick the optional
   download box and press **Start** to confirm the download.
 
 Silverdaw checks the new file before replacing its own download. If the
@@ -3058,8 +3066,8 @@ leftovers from earlier builds. No current method uses them.
 Opening the picker checks for a rhythm update but doesn't load models.
 Selecting a stem sends `STEM_PRELOAD` for the installed models it uses.
 Vocals needs only the vocal pack. Drums and Bass share the rhythm pack and
-use the vocal pack first if installed. For Other alone or a forced backup,
-the picker sends `modelDir` and the first selected specialist in `stems`.
+use the vocal pack first if installed. Other needs both packs. Only the
+alternate model preloads `modelDir` and the first selected specialist in `stems`.
 The worker creates ONNX sessions without running inference. Changing the
 selection keeps shared sessions and releases unused speculative loads.
 Clearing the selection sends `STEM_PRELOAD_CANCEL`.
@@ -3085,7 +3093,9 @@ resample the source window while waiting for the first session.
 The job reuses matching sessions and loads any remaining models when it
 needs them. An in-flight load that the job doesn't need gets a cancellation
 request. Closing the picker or opening a download prompt sends
-`STEM_PRELOAD_CANCEL`.
+`STEM_PRELOAD_CANCEL`. ONNX session options share their load cancellation
+flag across clones. `loadCancellable()` clears it before starting each
+serial load's cancellation watcher.
 
 Removing or locating a model sends `STEM_MODEL_INVALIDATE` for that pack.
 The worker checks file identity, size and modification time at preload and
@@ -3113,14 +3123,14 @@ Both RoFormer models use a 2,048-point STFT with a 441-sample hop at
 44.1 kHz with a periodic Hann window. `MelRoformerVocals` applies a complex
 mask and blends 11-second chunks with Hamming weights. `BsRoformerRhythm`
 reads the two- or four-stem output shape from the session and reconstructs
-only the requested drums and bass outputs per 8-second chunk.
-Selecting both shares one pass.
+the needed drums and bass outputs per 8-second chunk. Selecting both or
+requesting Other uses both outputs of a single pass.
 Both spectral engines have identity tests.
 
 Each htdemucs specialist processes a normalised 7.8-second stereo window
 (343,980 samples). It returns drums, bass, Other and vocals in that order.
 The backend keeps the specialist's own part and blends overlapping windows
-with triangular weights. Only the backup vocal model uses extra passes on
+with triangular weights. Only the htdemucs-ft vocal model uses extra passes on
 **Best**: the backend realigns and averages four time-shifted estimates.
 
 ### Stem progress and cancellation
@@ -3130,8 +3140,10 @@ Separation runs on a worker, outside the audio callback. The engine sends
 changes or progress reaches 100%. The optional `chunks` field counts completed
 and total model chunks across all passes, including internal vocal removal.
 `chunks.byStem` shows each stem's total. When `chunks.sharedRhythm` is true,
-drums and bass show the same chunks, counted once in the job total. A residual
-`other` needs no extra chunks.
+drums and bass show the same chunks, counted once in the job total. When
+neither is requested, the Other row counts the rhythm chunks and any
+internal vocal pass. The dialog describes preparation and separation of
+Other rather than naming tracks that won't be added.
 
 The engine learns average vocal and rhythm chunk times in this process,
 separately for CPU and GPU. This includes input preparation, inference and
@@ -3187,8 +3199,9 @@ abandons outstanding imports.
 
 Before sending `STEM_PARTIAL`, the engine checks the staged WAV's format,
 frame count and audio data length, builds waveform peaks and renames the
-file. Cancellation discards unpublished files and peaks. On `STEM_FAILED`,
-including cancellation, the renderer finishes importing published stems
+file. Cancellation discards unpublished files and peaks. The worker removes
+the job folder after failure or cancellation only if it is empty. On
+`STEM_FAILED`, including cancellation, the renderer finishes importing published stems
 and retries any failed partial import once. Errors other than cancellation
 stay in **Stem Separation Failed** until dismissed, unless the user has
 already confirmed exit.
@@ -3255,8 +3268,8 @@ An inference retry changes the provider or its settings, not the model.
 
 When Windows ranks a Radeon GPU first, Silverdaw recommends **AMD HIP**
 if the catalogue offers the AMD GPU provider, otherwise **DirectML**.
-`amd-hip` selects `AMDGPUExecutionProvider` with `profile=hip` for all
-passes, including rhythm-only jobs and backup models. This avoids automatic
+`amd-hip` selects `AMDGPUExecutionProvider` with `profile=hip` for both
+RoFormer models, including rhythm-only jobs. This avoids automatic
 MIGraphX compilation. Each model must have GPU node assignments. HIP
 [preloading](#model-preloading) follows the memory budget and releases
 each session after its pass. No card-specific export or compiled model
@@ -3380,17 +3393,17 @@ pattern caching to avoid a second large workspace.
 ### Stem memory and threading
 
 The RoFormer engines run one inference at a time. Both reuse tensor
-storage, FFT buffers and a precomputed synthesis envelope. Only the
-requested rhythm stems need full-length output buffers.
+storage, FFT buffers and a precomputed synthesis envelope. The rhythm pass
+allocates full-length buffers for selected outputs and any needed by Other.
 
 When both packs are available, the rhythm engine subtracts the vocal
 estimate before cleanup to reduce bleed. It reuses the estimate if vocals
 were requested or runs an internal vocal pass otherwise. Without the vocal
 pack it uses the original mix.
 
-Jobs that need neither a backup specialist nor a residual reuse the decoded
+Jobs that need neither an htdemucs-ft specialist nor a residual reuse the decoded
 audio directly. Otherwise, the engine keeps a normalised mix for those
-steps. In a four-stem job, once vocal cleanup finishes, the engine reuses
+steps. For a residual, once vocal cleanup finishes, the engine reuses
 the buffer holding the sum of vocals, drums and bass for **Other**. It
 releases the mix before cleaning up **Other**.
 
@@ -3432,7 +3445,7 @@ vocal subtraction. It can slightly change the output near silence.
 If one of these vendor providers rejects the rewritten graph, loading fails rather
 than silently switching providers.
 
-Backup models still load from disk unchanged. On DirectML,
+The htdemucs-ft models still load from disk unchanged. On DirectML,
 the largest temporal attention calculations run in four groups
 of independent bands for vocals or independent heads for rhythm. Each group
 still sees every frame. This reduces temporary storage without shortening
@@ -3457,7 +3470,7 @@ changes only the new WAVs, never the source.
 
 | Stem | Processing |
 | --- | --- |
-| Vocals | For backup vocals, `VocalDebleeder` uses the mixture minus the vocal to reduce instrument bleed. RNNoise then reduces noise and `VocalEnhancer` applies a high-pass filter and downward expander. |
+| Vocals | For htdemucs-ft vocals, `VocalDebleeder` uses the mixture minus the vocal to reduce instrument bleed. RNNoise then reduces noise and `VocalEnhancer` applies a high-pass filter and downward expander. |
 | Drums | `DrumEnhancer` filters low frequencies, reduces quiet spill and emphasises the attack of each hit. |
 | Bass | `BassEnhancer` filters and expands the signal, then adds upper harmonics to help the bass carry on small speakers. |
 | Other | `OtherEnhancer` reduces low-frequency and spectral noise, then widens the stereo image while preserving the mono sum. |
@@ -4935,7 +4948,7 @@ The sidebar has eight tabs:
   renderer. It accepts `KeyZ` (default) or `KeyM` and applies only when
   no physical deck is selected.
 - **Stems** — [model downloads, location and removal](#stem-separation),
-  forced backup, per-stem cleanup and optional GPU acceleration.
+  forced htdemucs-ft, per-stem cleanup and optional GPU acceleration.
 - **Developer** — diagnostic logging, log folder, DevTools access, MIDI Monitor
   and **Clear Caches…**.
 
@@ -5140,11 +5153,11 @@ omits the Windows port identifier. Nothing is uploaded automatically.
   `amd-directx` map to `directml` without changing `useGpu`),
   `stems.gpuPace` (`full` by default, `moderate` or `gentle`),
   `stems.quality` (last preset, initially Balanced),
-  `stems.useBackupModel` (force the htdemucs backup for every stem,
+  `stems.useBackupModel` (force htdemucs-ft for every stem,
   default off), and the per-stem cleanup toggles + strengths (`enhanceVocals` /
   `enhanceDrums` / `enhanceBass` / `enhanceOther` and their `*Strength`).
 - **Located model directories** — optional override paths to existing on-disk
-  copies of each separation model: `paths.stemModelDir` (htdemucs backup),
+  copies of each separation model: `paths.stemModelDir` (htdemucs-ft),
   `paths.vocalPackDir` and `paths.rhythmPackDir` (the RoFormer packs). Empty =
   use the app-managed download location: a discoverable `Silverdaw\Models`
   folder in the user's home folder for both development and packaged builds

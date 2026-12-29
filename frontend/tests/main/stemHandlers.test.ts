@@ -8,6 +8,7 @@ import { logMain } from '@main/log'
 import { getManagedModelsRoot } from '@main/preferences'
 import { PrefsService } from '@main/prefsService'
 import { BS_ROFORMER_RHYTHM_MANIFEST as compactRhythm, ORIGINAL_RHYTHM } from '@main/stems/bsRoformerRhythmModel'
+import { HTDEMUCS_FT_MANIFEST as alternate } from '@main/stems/htdemucsModel'
 import { MEL_BAND_ROFORMER_MANIFEST as vocal } from '@main/stems/melBandRoformerModel'
 import { ModelStore } from '@main/stems/modelStore'
 import { StemGpuStorage } from '@main/stems/stemGpuStorage'
@@ -23,6 +24,18 @@ vi.mock('electron', () => ({
   }
 }))
 vi.mock('@main/log', () => ({ logMain: vi.fn() }))
+vi.mock(import('@main/stems/htdemucsModel'), async (importOriginal) => {
+  const original = await importOriginal()
+  const manifest = original.HTDEMUCS_FT_MANIFEST
+  return {
+    ...original,
+    HTDEMUCS_FT_MANIFEST: {
+      ...manifest,
+      files: manifest.files.map(file => ({ ...file, sizeBytes: 1 })),
+      totalBytes: manifest.files.length
+    }
+  }
+})
 vi.mock(import('@main/stems/bsRoformerRhythmModel'), async (importOriginal) => {
   const original = await importOriginal()
   function fixture(manifest: typeof original.ORIGINAL_RHYTHM, data: string) {
@@ -63,13 +76,15 @@ async function seedVocal(dir: string): Promise<void> {
 
 describe('stem model removal IPC', () => {
   let dir: string
+  let prefs: PrefsService
   const channels = IPC.stems
 
   beforeEach(async () => {
     home = await mkdtemp(join(tmpdir(), 'silverdaw-stems-'))
     dir = join(getManagedModelsRoot(), vocal.id)
     const storage = new StemGpuStorage(getManagedModelsRoot(), home)
-    registerStemHandlers({ getMainWindow: () => null, prefs: new PrefsService(), storage })
+    prefs = new PrefsService()
+    registerStemHandlers({ getMainWindow: () => null, prefs, storage })
   })
 
   afterEach(async () => {
@@ -77,6 +92,17 @@ describe('stem model removal IPC', () => {
     vi.unstubAllGlobals()
     handlers.clear()
     await rm(home, { recursive: true, force: true })
+  })
+
+  it('returns the alternate directory only for an explicit choice and a complete installation', async () => {
+    const folder = join(getManagedModelsRoot(), alternate.id)
+    await mkdir(folder, { recursive: true })
+    for (const file of alternate.files) await writeFile(join(folder, file.fileName), 'x')
+    expect(await invoke(channels.getModelDir)).toBe('')
+    prefs.get().stems.useBackupModel = true
+    expect(await invoke(channels.getModelDir)).toBe(folder)
+    await rm(join(folder, alternate.files[0].fileName))
+    expect(await invoke(channels.getModelDir)).toBe('')
   })
 
   it('prefers the compact graph when both versions are present and counts both for removal', async () => {

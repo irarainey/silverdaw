@@ -82,12 +82,14 @@ export function stemStageLabel(
       case 'gpu-provider': return 'Setting up GPU acceleration…'
       case 'gpu-retry': return 'Reloading the model on the GPU…'
       case 'gpu-fallback': return 'Loading the model on the CPU instead…'
+      case 'other-preparation': return 'Loading models for the Other stem…'
       case 'vocal-removal': return 'Loading the model that removes vocals…'
     }
     if (part) return `Loading the model for ${part}…`
   }
   if (stage === 'separate') {
     if (chunks && chunks.completed >= chunks.total) return STAGE_LABELS.cleanup
+    if (detail === 'other-preparation') return 'Preparing the mix for the Other stem…'
     if (detail === 'vocal-removal') return 'Removing vocals from the mix…'
     return part ? `Separating ${part}…` : STAGE_LABELS.separate
   }
@@ -113,7 +115,8 @@ export function stemProgressRow(stem: StemName, active: StemSeparationActiveStat
   const finishing = active.stage === 'cleanup' && isStemProgressFor(stem, active.detail)
   const separating = status === 'processing' && active.stage === 'separate'
   let message = status ? STEM_STATUS_LABELS[status] : 'Waiting'
-  if (cleanup !== undefined) message = 'Cleaning up…'
+  if (separating && active.detail === 'other-preparation') message = 'Preparing…'
+  else if (cleanup !== undefined) message = 'Cleaning up…'
   else if (status === 'finishing' && !finishing) message = 'Separated'
   else if (active.stage === 'load-model' && (status === 'processing' || isStemProgressFor(stem, active.detail))) {
     message = 'Loading model…'

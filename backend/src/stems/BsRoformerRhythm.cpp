@@ -72,7 +72,7 @@ struct BsRoformerRhythm::Impl
         const auto outShape = sessions.outputShape(pass, 2);
         if (outShape.size() != 5 || outShape[0] != 1 || (outShape[1] != 2 && outShape[1] != 4) ||
             !std::equal(inShape.begin() + 1, inShape.end(), outShape.begin() + 2))
-            throw StemSeparationError(StemFailureCode::Inference, "Unsupported drums and bass model output shape.");
+            throw StemSeparationError(StemFailureCode::Inference, "Unsupported rhythm model output shape.");
         const auto outFloats = static_cast<size_t>(outShape[1]) * Spec::kSpecFloats;
         const int clen = std::min(numSamples, Spec::kChunkSamples);
         performance.setupMs = elapsedMs(setupStarted);

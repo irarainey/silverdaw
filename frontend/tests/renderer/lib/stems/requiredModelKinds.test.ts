@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { requiredModelKinds } from '@/lib/stems/stemSeparationFlow'
 
 describe('requiredModelKinds', () => {
-  it('returns only the backup when the user forces it, regardless of selection', () => {
+  it('returns only the alternate model when explicitly selected', () => {
     expect(requiredModelKinds(['vocals', 'drums', 'bass', 'other'], true)).toEqual(['htdemucs'])
     expect(requiredModelKinds(['vocals'], true)).toEqual(['htdemucs'])
+    expect(requiredModelKinds(['other'], true)).toEqual(['htdemucs'])
   })
 
   it('downloads both RoFormer packs together for the default four-stem set', () => {
@@ -21,17 +22,12 @@ describe('requiredModelKinds', () => {
     expect(requiredModelKinds(['drums', 'bass'], false)).toEqual(['rhythmPack'])
   })
 
-  it('adds the backup when "other" is requested without the full four-stem set', () => {
-    expect(requiredModelKinds(['other'], false)).toEqual(['htdemucs'])
-    expect(requiredModelKinds(['drums', 'bass', 'other'], false)).toEqual([
-      'rhythmPack',
-      'htdemucs'
-    ])
-  })
-
-  it('rides the residual for "other" when all four stems are produced (no backup)', () => {
-    expect(requiredModelKinds(['vocals', 'drums', 'bass', 'other'], false)).not.toContain(
-      'htdemucs'
-    )
+  it('uses both default models for every partial selection containing Other', () => {
+    for (const stems of [
+      ['other'], ['vocals', 'other'], ['drums', 'other'], ['bass', 'other'],
+      ['vocals', 'bass', 'other'], ['vocals', 'drums', 'other'], ['drums', 'bass', 'other']
+    ] as const) {
+      expect(requiredModelKinds(stems, false)).toEqual(['vocalPack', 'rhythmPack'])
+    }
   })
 })

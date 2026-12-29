@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.1.0
+
+### Changed
+
+- Separating Other now uses the vocal and rhythm models by default.
+- Stem progress now describes the parts you selected.
+- The experimental alternate four-stem model no longer uses Windows ML providers.
+
+### Fixed
+
+- Cancelling a model preload no longer stops the next stem separation.
+- Missing models no longer switch stem separation to the alternate model.
+- Problems with unused models no longer block stem separation.
+- Drums and Bass can still be separated if the optional vocal model fails.
+- Stem separation now explains when the selected Windows ML GPU is unavailable.
+- Failed or cancelled separations no longer leave empty stem folders.
+- Fixed accidental text selection and cramped model labels in the stem dialogs.
+
 ## 2.0.0
 
 ### Added

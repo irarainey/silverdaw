@@ -112,7 +112,8 @@ BsRoformerRhythmStems runStemRhythmWithVocalOverlap(
     {
         return separator.separate(request.rhythmModelFile, mixture, sessions, overlap, onProgress,
                                   callbacks.shouldCancel, onModelState, request.jobId,
-                                  {request.selects("drums"), request.selects("bass")});
+                                  {request.selects("drums") || request.selects("other"),
+                                   request.selects("bass") || request.selects("other")});
     };
 
     if (! vocalCleanup.hasPending())

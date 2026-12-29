@@ -1,6 +1,8 @@
 #include "TestRegistry.h"
 
 #if defined(SILVERDAW_STEM_SEPARATION)
+#include "OnnxStemSeparator.h"
+#include "StemAudioFiles.h"
 #include "StemOnnxSessions.h"
 #include "RoformerPipeline.h"
 #if defined(SILVERDAW_ONNXRUNTIME_DIRECTML)
@@ -15,6 +17,133 @@ namespace silverdaw::tests
 {
 namespace
 {
+juce::File writeTestModel(const juce::File& file, const char* encoded)
+{
+    juce::MemoryOutputStream graph;
+    require(juce::Base64::convertFromBase64(graph, encoded) &&
+                file.replaceWithData(graph.getData(), graph.getDataSize()), "write synthetic ONNX model");
+    return file;
+}
+
+StemSeparationRequest makeRoformerRequest(const juce::File& root)
+{
+    StemSeparationRequest request;
+    // Expand a 0.25 + 0i vocal mask; multiply each rhythm spectrum by 0.25 and 0.5.
+    request.roformerModelFile = writeTestModel(root.getChildFile("vocal.onnx"),
+        "CAg6eQoNCgF4EgFzIgVTaGFwZQoRCgFtCgFzEgF5IgZFeHBhbmQSBHRlc3QqEQgCEAEiCAAAgD4AAAAAQgFtWh0KAXgS"
+        "GAoWCAESEgoCCAEKAwiCEAoDCM0ICgIIAmIdCgF5EhgKFggBEhIKAggBCgMIghAKAwjNCAoCCAJCBAoAEAw=");
+    request.rhythmModelFile = writeTestModel(root.getChildFile("rhythm.onnx"),
+        "CAg6jQIKHwoBchICcngiCVVuc3F1ZWV6ZSoLCgRheGVzQAGgAQcKEAoCcngKAW0SAnJ5IgNNdWwKHwoBaRICaXgiCVVu"
+        "c3F1ZWV6ZSoLCgRheGVzQAGgAQcKEAoCaXgKAW0SAml5IgNNdWwSBHRlc3QqGQgBCAIIAQgBCAEQASIIAACAPgAAAD9C"
+        "AW1aHQoBchIYChYIARISCgIIAQoCCAIKAwiBCAoDCKEGWh0KAWkSGAoWCAESEgoCCAEKAggCCgMIgQgKAwihBmIiCgJy"
+        "eRIcChoIARIWCgIIAQoCCAIKAggCCgMIgQgKAwihBmIiCgJpeRIcChoIARIWCgIIAQoCCAIKAggCCgMIgQgKAwihBkIECgAQDA==");
+    request.sourceName = "mix";
+    request.sourceFile = root.getChildFile("mix.wav");
+    juce::AudioBuffer<float> source(2, 4410);
+    source.clear();
+    source.setSample(0, 2000, 0.5f);
+    source.setSample(1, 2200, -0.75f);
+    writeStemWav(request.sourceFile, source, {});
+    return request;
+}
+
+void testPartialOther()
+{
+    const auto root = makeTempDir("stem-residual");
+    auto request = makeRoformerRequest(root);
+    auto separator = makeOnnxStemSeparator();
+    const auto run = [&](const char* name, std::vector<juce::String> outputs)
+    {
+        request.stems = outputs;
+        request.outputDir = root.getChildFile(name);
+        require(request.outputDir.createDirectory().wasOk(), "create test output folder");
+        std::vector<juce::String> published;
+        const auto result = separator->separate(request, [](const StemProgress&) {},
+            [&](const StemResultFile& file) { published.push_back(file.stem); }, [] { return false; });
+        require(published == outputs && result.stems.size() == outputs.size() &&
+                    request.outputDir.getNumberOfChildFiles(juce::File::findFiles, "*.wav") == static_cast<int>(outputs.size()),
+                "write and publish only the selected outputs");
+        return result.stems.back().file;
+    };
+    const auto full = run("full", {"vocals", "drums", "bass", "other"});
+    require(full.hasIdenticalContentTo(run("other", {"other"})), "Other alone matches the full residual");
+    require(full.hasIdenticalContentTo(run("pair", {"vocals", "other"})), "Vocals + Other matches the full residual");
+}
+
+void testOptionalVocalFailure()
+{
+    const auto root = makeTempDir("stem-optional-vocal");
+    auto request = makeRoformerRequest(root);
+    auto separator = makeOnnxStemSeparator();
+    const auto run = [&](const char* name, std::vector<juce::String> stems)
+    {
+        request.stems = std::move(stems);
+        request.outputDir = root.getChildFile(name);
+        require(request.outputDir.createDirectory().wasOk(), "create test output folder");
+        StemProgress last{};
+        const auto result = separator->separate(request, [&](const StemProgress& tick) { last = tick; },
+                                                [](const StemResultFile&) {}, [] { return false; });
+        require(last.completedChunks == 1 && last.chunks.total == 1 && result.stems.size() == request.stems.size(),
+                "only the rhythm pass counts when optional vocals fail");
+        return result.stems;
+    };
+    request.roformerModelFile = root.getChildFile("removed.onnx");
+    const auto dry = run("rhythm-only", {"drums", "bass"});
+    require(request.roformerModelFile.replaceWithText("broken graph"), "create unreadable vocal model");
+    require(dry[0].file.hasIdenticalContentTo(run("drums", {"drums"})[0].file) &&
+                dry[1].file.hasIdenticalContentTo(run("bass", {"bass"})[0].file),
+            "a vocal load failure leaves the original mix for either rhythm stem");
+
+    // Same mask shape as the valid graph, but returns NaN during inference.
+    request.roformerModelFile = writeTestModel(root.getChildFile("invalid.onnx"),
+        "CAg6eQoNCgF4EgFzIgVTaGFwZQoRCgFtCgFzEgF5IgZFeHBhbmQSBHRlc3QqEQgCEAEiCAAAwH8AAAAAQgFtWh0KAXgS"
+        "GAoWCAESEgoCCAEKAwiCEAoDCM0ICgIIAmIdCgF5EhgKFggBEhIKAggBCgMIghAKAwjNCAoCCAJCBAoAEAw=");
+    const auto pair = run("pair", {"drums", "bass"});
+    require(dry[0].file.hasIdenticalContentTo(pair[0].file) && dry[1].file.hasIdenticalContentTo(pair[1].file),
+            "invalid optional vocals must not affect either rhythm output");
+    for (const auto* required : {"vocals", "other"})
+    {
+        try
+        {
+            run(required, {required});
+            require(false, "required vocal inference must not be skipped");
+        }
+        catch (const stems::InvalidStemOutput&) {}
+    }
+}
+
+void testMissingDefaultModels()
+{
+    auto separator = makeOnnxStemSeparator();
+    StemSeparationRequest request;
+    request.modelDir = makeTempDir("stem-stale-pack");
+    request.roformerModelFile = request.modelDir.getChildFile("removed-vocal.onnx");
+    request.rhythmModelFile = request.modelDir.getChildFile("removed-rhythm.onnx");
+    const auto expectMissing = [&](std::vector<juce::String> stems, const char* model)
+    {
+        request.stems = std::move(stems);
+        try
+        {
+            separator->separate(request, [](const StemProgress&) {}, [](const StemResultFile&) {}, [] { return false; });
+            require(false, "missing required model must stop separation");
+        }
+        catch (const StemSeparationError& error)
+        {
+            require(error.code == StemFailureCode::Model && juce::String(error.what()).contains(model),
+                    "report the missing default model instead of trying an alternate specialist");
+        }
+    };
+    expectMissing({"vocals"}, "vocal model");
+    expectMissing({"drums", "bass"}, "rhythm model");
+    expectMissing({"other"}, "vocal model");
+    request.roformerModelFile = juce::File();
+    request.rhythmModelFile = juce::File();
+    expectMissing({"vocals"}, "vocal model");
+    request.useBackupModel = true;
+    require(request.modelDir.getChildFile("htdemucs_ft_vocals.onnx").replaceWithText("stub"), "seed one specialist");
+    expectMissing({"vocals"}, "alternate model");
+}
+
 void testGpuPacing()
 {
     require(stems::gpuPauseMs(StemGpuPace::Full, 900) == 0 &&
@@ -197,6 +326,20 @@ void testVendorDeviceLoss()
             "a generic DXGI error is not device loss");
 }
 
+void testAlternateProvider()
+{
+    StemOnnxSessions sessions;
+    StemSeparationRequest request;
+    request.useBackupModel = true;
+    request.useGpu = true;
+    for (const auto* choice : {stems::intelProvider, stems::nvidiaProvider, stems::amdHip})
+    {
+        request.gpuProvider = choice;
+        require(!sessions.configure(request) && sessions.gpuProvider().isEmpty(),
+                "alternate model bypasses Windows ML without trying another GPU provider");
+    }
+}
+
 juce::File identityModel()
 {
     juce::MemoryOutputStream graph;
@@ -207,6 +350,20 @@ juce::File identityModel()
     const auto file = makeTempDir("vendor-retry").getChildFile("original.onnx");
     require(file.replaceWithData(graph.getData(), graph.getDataSize()), "write original model");
     return file;
+}
+
+void testCancelledPreloadDoesNotCancelNextLoad()
+{
+    const auto path = identityModel().getFullPathName();
+    Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "preload-cancellation");
+    Ort::SessionOptions provider;
+    {
+        auto preload = provider.Clone();
+        preload.SetLoadCancellationFlag(true);
+    }
+    auto next = provider.Clone();
+    const auto session = stems::loadCancellable(env, next, [] { return false; }, path.toWideCharPointer());
+    require(session->GetOutputCount() == 1, "a cancelled preload must not cancel the next model load");
 }
 
 void testVendorChunkRecovery()
@@ -406,6 +563,9 @@ void testHybridGpuProviderSelection()
 
 void addStemGpuTests(std::vector<TestCase>& tests)
 {
+    tests.push_back({"stem partial Other matches the full RoFormer residual", testPartialOther});
+    tests.push_back({"stem rhythm jobs recover from broken optional vocals", testOptionalVocalFailure});
+    tests.push_back({"stem missing default models never select alternate weights", testMissingDefaultModels});
     tests.push_back({"stem reduced GPU pace scales pauses and honours cancellation", testGpuPacing});
     tests.push_back({"stem RoFormer pipeline preserves window order and cancellation", testRoformerPipeline});
     tests.push_back({"stem GPU session retention follows the active adapter", testStemGpuSessionRetention});
@@ -413,6 +573,8 @@ void addStemGpuTests(std::vector<TestCase>& tests)
     tests.push_back(
         {"stem DirectML memory pressure permits only one reduced-memory attempt", testDirectMLMemoryRecovery});
 #ifdef SILVERDAW_WINDOWS_ML
+    tests.push_back({"stem cancelled preload does not cancel the next model load", testCancelledPreloadDoesNotCancelNextLoad});
+    tests.push_back({"stem alternate model bypasses Windows ML", testAlternateProvider});
     tests.push_back({"stem Windows ML device loss blocks GPU retries", testVendorDeviceLoss});
     tests.push_back({"stem Windows ML chunk recovery uses the original CPU model", testVendorChunkRecovery});
     tests.push_back({"stem AMD HIP checks the rhythm export and memory before dual preload", testAmdHipPasses});

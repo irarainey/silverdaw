@@ -57,6 +57,15 @@ describe('stemStageLabel', () => {
     expect(stemStageLabel('separate', { completed: 3, total: 3 })).toBe('Finishing stems…')
   })
 
+  it('shows progress for Other through preparation, separation and cleanup', () => {
+    const chunks = { completed: 2, total: 7, byStem: { vocals: 0, drums: 0, bass: 0, other: 7 } }
+    expect(stemStageLabel('load-model', chunks, 'other-preparation')).toBe('Loading models for the Other stem…')
+    expect(stemStageLabel('separate', chunks, 'other-preparation')).toBe('Preparing the mix for the Other stem…')
+    expect(stemChunkLabel('other', chunks)).toBe('2/7 chunks')
+    expect(stemStageLabel('separate', chunks, 'other')).toBe('Separating the Other stem…')
+    expect(stemStageLabel('cleanup', chunks, 'other')).toBe('Finishing the Other stem…')
+  })
+
   it('shows the slower vocal worker after all 73 model chunks but before publication', () => {
     const active: StemSeparationActiveState = {
       jobId: 'job', startedAt: 0, target: { sourceItemId: 'source', sourceName: 'Track' },

@@ -286,14 +286,13 @@ pinned SHA-256 hashes. Adopting existing model files checks expected names and
 byte sizes; it does not rehash them. Separately, before optimising either
 RoFormer graph in memory, the GPU loader checks its size and SHA-256.
 
-### htdemucs fine-tuned — 4-stem separation model (backup)
+### htdemucs fine-tuned — single alternate four-stem model
 
 - **Licence**: MIT — © Meta Platforms, Inc. (Demucs). ONNX export ©
   StemSplitio, also MIT.
-- **Use**: the backup model supplies **Other** when the selection omits
-  vocals, drums or bass. **Always use the backup model** selects htdemucs-ft
-  for the whole job. With all four stems selected, Silverdaw calculates
-  **Other** by subtraction even in backup mode.
+- **Use**: **Always use the single alternate four-stem model** selects
+  htdemucs-ft instead of both RoFormer models. With all four stems selected,
+  Silverdaw still calculates **Other** by subtraction.
 - **Source**: <https://huggingface.co/StemSplitio/htdemucs-ft-onnx>
   (re-hosted byte-identically by Silverdaw at
   <https://huggingface.co/silverdaw/htdemucs-ft-onnx> so every model ships from

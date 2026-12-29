@@ -11,7 +11,7 @@ defineProps<{ model: StemModelState }>()
     class="space-y-1 rounded bg-sky-500/15 p-3 text-xs text-zinc-200"
     aria-live="polite"
   >
-    <p>A smaller drums and bass model is available.</p>
+    <p>A smaller rhythm model is available.</p>
     <p class="text-[11px] text-zinc-300">
       <template v-if="model.located">
         Switching models leaves your located file untouched.

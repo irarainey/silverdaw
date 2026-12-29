@@ -127,7 +127,21 @@ export function beginStemSeparation(
 }
 
 export function isStemProgressFor(stem: StemName, detail?: string): boolean {
+  if (detail === 'other-preparation') return stem === 'other'
   return detail === stem || ((detail === 'drums+bass' || detail === 'vocal-removal') && (stem === 'drums' || stem === 'bass'))
+}
+
+/** Describe internal passes by the output the user is waiting for. */
+function outputDetail(stems: readonly StemName[], detail?: string): string | undefined {
+  if (!stems.includes('other')) return detail
+  const drums = stems.includes('drums')
+  const bass = stems.includes('bass')
+  if (detail === 'drums+bass' && !(drums && bass)) return drums ? 'drums' : bass ? 'bass' : 'other'
+  if (!drums && !bass) {
+    if (detail === 'vocal-removal') return 'other-preparation'
+    if (detail === 'preload-rhythm') return 'other'
+  }
+  return detail
 }
 
 /**
@@ -154,11 +168,12 @@ export function applyStemProgress(payload: StemProgressPayload): void {
     providerNotice = 'gpu-switch'
   }
   const status: StemSeparationActiveState['status'] = payload.stage === 'prepare' ? {} : { ...active.status }
+  const detail = outputDetail(active.stems, payload.detail)
   for (const stem of active.stems) {
     const previous = status[stem]
     // Once a WAV is handed off, only import/placement can change its status.
     if (previous && previous !== 'processing' && previous !== 'finishing') continue
-    const current = isStemProgressFor(stem, payload.detail)
+    const current = isStemProgressFor(stem, detail)
     if (current && payload.stage === 'separate') {
       status[stem] = payload.chunks && payload.chunks.completed === payload.chunks.total
         ? 'finishing'
@@ -178,10 +193,10 @@ export function applyStemProgress(payload: StemProgressPayload): void {
     vocalCleanupPercent: payload.vocalCleanupPercent,
     percent: Math.max(active.percent, payload.percent),
     stage: payload.stage,
-    detail: payload.detail
+    detail
   }
   if (!active.chunks?.completed && payload.chunks?.completed) logStemAction(state.value, 'first-chunk')
-  if (active.stage !== payload.stage || active.detail !== payload.detail ||
+  if (active.stage !== payload.stage || active.detail !== detail ||
       active.chunks?.completed !== payload.chunks?.completed) {
     logStemAction(state.value, `progress detail=${payload.detail || '-'}`)
   }

@@ -7,7 +7,7 @@ import { useTransportStore } from '@/stores/transportStore'
 import type { StemMethod, StemProviderName } from '@shared/bridge-protocol'
 import type { StemGpuStatus } from '@shared/types'
 
-const props = defineProps<{ gpu: StemGpuStatus | null; gpuError: boolean; busy: boolean }>()
+const props = defineProps<{ gpu: StemGpuStatus | null; gpuError: boolean; busy: boolean; alternate: boolean }>()
 const emit = defineEmits<{ installing: [name: StemProviderName, cancelled?: boolean] }>()
 const method = defineModel<StemMethod>({ required: true })
 const transport = useTransportStore()
@@ -95,13 +95,13 @@ watch([() => transport.connected, () => props.gpu?.available], check, { immediat
             v-model="method"
             type="radio"
             name="stem-method"
-            :disabled="!row.installed"
+            :disabled="alternate || !row.installed"
             :value="row.name"
             :aria-label="labels[row.name]"
           >
           <span class="shrink-0 font-medium text-zinc-200">{{ labels[row.name] }}</span>
           <span
-            v-if="row.preferred"
+            v-if="row.preferred && !alternate"
             :class="recommendationClass"
           >Recommended</span>
           <span
@@ -132,7 +132,7 @@ watch([() => transport.connected, () => props.gpu?.available], check, { immediat
           <button
             type="button"
             :aria-label="`Install ${labels[row.name]}`"
-            :disabled="busy"
+            :disabled="busy || alternate"
             class="dialog-btn-primary shrink-0 py-1 text-[11px] outline-none focus:border-sky-400"
             @click="install(row.name)"
           >
@@ -157,6 +157,9 @@ watch([() => transport.connected, () => props.gpu?.available], check, { immediat
         <span class="ml-auto text-[11px]">Built in</span>
       </label>
     </div>
+    <p v-if="alternate">
+      Windows ML providers are unavailable for the alternate model.
+    </p>
     <p
       v-if="gpuError"
       role="alert"

@@ -101,6 +101,29 @@ bool parseSelectedStems(const juce::var& payload, std::vector<juce::String>& out
     return ! out.empty();
 }
 
+bool readModelPaths(const juce::var& payload, StemSeparationRequest& request)
+{
+    const auto readPath = [&](const char* field, juce::File& file, bool directory)
+    {
+        if (!payload.hasProperty(field)) return true;
+        const auto path = tryGetRequiredString(payload, field);
+        if (!path || !juce::File::isAbsolutePath(*path)) return false;
+        file = juce::File(*path);
+        return directory || file.hasFileExtension("onnx");
+    };
+    if (payload.hasProperty("useBackupModel"))
+    {
+        const auto alternate = bridge::readOptionalBool(payload, "useBackupModel");
+        if (!alternate) return false;
+        request.useBackupModel = *alternate;
+    }
+    const bool hasPacks = payload.hasProperty("roformerModelPath") || payload.hasProperty("rhythmModelPath");
+    return request.useBackupModel == payload.hasProperty("modelDir") && request.useBackupModel != hasPacks &&
+           readPath("roformerModelPath", request.roformerModelFile, false) &&
+           readPath("rhythmModelPath", request.rhythmModelFile, false) &&
+           readPath("modelDir", request.modelDir, true);
+}
+
 } // namespace
 
 juce::File stemsOutputBaseDir(const juce::String& projectPath)
@@ -121,20 +144,8 @@ void handleStemPreload(const juce::var& payload, StemSeparator& separator, juce:
     }
     request.jobId = *jobId;
     request.useGpu = *gpu;
-    const auto readPath = [&](const char* field, juce::File& file, bool directory)
-    {
-        if (!payload.hasProperty(field)) return true;
-        const auto path = tryGetRequiredString(payload, field);
-        if (!path || !juce::File::isAbsolutePath(*path)) return false;
-        file = juce::File(*path);
-        return directory || file.hasFileExtension("onnx");
-    };
-    const bool hasPacks = payload.hasProperty("roformerModelPath") || payload.hasProperty("rhythmModelPath");
-    if (hasPacks == payload.hasProperty("modelDir") ||
-        (payload.hasProperty("stems") && (hasPacks || !parseSelectedStems(payload, request.stems))) ||
-        !readPath("roformerModelPath", request.roformerModelFile, false) ||
-        !readPath("rhythmModelPath", request.rhythmModelFile, false) ||
-        !readPath("modelDir", request.modelDir, true))
+    if (!readModelPaths(payload, request) ||
+        (payload.hasProperty("stems") && (!request.useBackupModel || !parseSelectedStems(payload, request.stems))))
     {
         log::warn("stems", "Invalid preload model paths job=" + *jobId);
         return;
@@ -162,17 +173,16 @@ void handleStemSeparate(const juce::var& payload,
     }};
     const auto sourceItemId = tryGetRequiredString(payload, "sourceItemId").value_or(juce::String{});
     const auto clipId = readOptionalString(payload, "clipId").value_or(juce::String{});
-    const auto modelDirStr = tryGetRequiredString(payload, "modelDir").value_or(juce::String{});
     const auto payloadSourceName = tryGetRequiredString(payload, "sourceName").value_or(juce::String{});
 
-    if (jobId.isEmpty() || sourceItemId.isEmpty() || modelDirStr.isEmpty())
+    if (jobId.isEmpty() || sourceItemId.isEmpty())
     {
-        failInvalid(bridge, jobId, clipId, "STEM_SEPARATE requires jobId, sourceItemId and modelDir.");
+        failInvalid(bridge, jobId, clipId, "STEM_SEPARATE requires jobId and sourceItemId.");
         return;
     }
 
-    std::vector<juce::String> selectedStems;
-    if (! parseSelectedStems(payload, selectedStems))
+    StemSeparationRequest request;
+    if (!parseSelectedStems(payload, request.stems))
     {
         failInvalid(bridge, jobId, clipId, "STEM_SEPARATE requires a non-empty stems selection.");
         return;
@@ -193,13 +203,11 @@ void handleStemSeparate(const juce::var& payload,
         return;
     }
 
-    // The htdemucs base directory. It is NOT required to exist: a fully
-    // pack-covered run (vocals from the vocal pack, drums/bass from the rhythm
-    // pack, `other` as the residual) uses no htdemucs weights at all, so the
-    // htdemucs folder may be absent. The separator validates exactly the weight
-    // files it actually needs, per stem, and fails with a precise "Missing model
-    // weight" error only when a stem genuinely falls back to the backup.
-    const auto modelDir = juce::File(modelDirStr);
+    if (!readModelPaths(payload, request))
+    {
+        failInvalid(bridge, jobId, clipId, "Invalid stem model paths. Check Preferences > Stems.");
+        return;
+    }
 
     const auto rawSourcePath = projectState.getLibraryItemFilePath(sourceItemId);
     if (rawSourcePath.isEmpty())
@@ -231,43 +239,18 @@ void handleStemSeparate(const juce::var& payload,
     juce::String folderName = juce::File(rawSourcePath).getFileNameWithoutExtension();
     if (folderName.isEmpty()) folderName = sourceName;
 
-    const auto outputDir = uniqueStemsOutputDir(folderName, stemsOutputBaseDir(projectPath));
-    const auto created = outputDir.createDirectory();
-    if (created.failed())
-    {
-        const juce::String advice = projectPath.isEmpty()
-            ? "Save the project in a folder you can write to, then try again."
-            : "Check the project folder permissions and free space, or use Save As to choose another folder.";
-        log::error("stems", "Cannot create " + outputDir.getFullPathName() + ": " + created.getErrorMessage());
-        stem_bridge::broadcastFailed(bridge, jobId, clipId, StemFailureCode::Io,
-                                     "Could not create the stems folder. " + created.getErrorMessage()
-                                         + "\n\n" + outputDir.getFullPathName() + "\n\n" + advice);
-        return;
-    }
-
-    StemSeparationRequest request;
     request.jobId = jobId;
     request.clipId = clipId;
     request.sourceName = sourceName;
     request.sourceFile = sourceFile;
-    request.modelDir = modelDir;
-    request.outputDir = outputDir;
     // Stamp each stem file with a unique GUID so regenerated stems never overwrite
     // earlier ones (including when an unsaved temp workspace is later merged into a
     // saved project's Stems folder).
     request.fileNameToken = juce::Uuid().toDashedString();
-    request.stems = std::move(selectedStems);
     const auto quality = readOptionalString(payload, "quality").value_or(juce::String{});
     request.overlap = overlapForStemQuality(quality);
     request.otherEnhance.fast = quality == "fast";
     request.shifts = shiftsForStemQuality(quality);
-    // Optional Mel-Band RoFormer ("Vocal Quality Pack") core .onnx. When the
-    // renderer supplies it (the pack is installed and enabled), vocals use it.
-    const auto roformerPath = readOptionalString(payload, "roformerModelPath").value_or(juce::String{});
-    if (roformerPath.isNotEmpty()) request.roformerModelFile = juce::File(roformerPath);
-    // Both rhythm exports supply drums and bass.
-    const auto rhythmPath = readOptionalString(payload, "rhythmModelPath").value_or(juce::String{});
-    if (rhythmPath.isNotEmpty()) request.rhythmModelFile = juce::File(rhythmPath);
     // Clip-scoped separation: when a timeline clip is named, extract only that
     // clip's window of the source ([inMs, inMs+durationMs)) so the stem files are
     // clip-length. A library-item separation (no clipId) leaves the window at
@@ -319,6 +302,21 @@ void handleStemSeparate(const juce::var& payload,
     request.dereverb.enabled = dereverbVar.isBool() && static_cast<bool>(dereverbVar);
     request.dereverb.strength = dereverbStrengthFromString(
         readOptionalString(payload, "dereverbStrength").value_or(juce::String{}));
+
+    request.outputDir = uniqueStemsOutputDir(folderName, stemsOutputBaseDir(projectPath));
+    const auto created = request.outputDir.createDirectory();
+    if (created.failed())
+    {
+        const juce::String advice = projectPath.isEmpty()
+            ? "Save the project in a folder you can write to, then try again."
+            : "Check the project folder permissions and free space, or use Save As to choose another folder.";
+        const auto path = request.outputDir.getFullPathName();
+        log::error("stems", "Cannot create " + path + ": " + created.getErrorMessage());
+        stem_bridge::broadcastFailed(bridge, jobId, clipId, StemFailureCode::Io,
+                                     "Could not create the stems folder. " + created.getErrorMessage()
+                                         + "\n\n" + path + "\n\n" + advice);
+        return;
+    }
 
     activeJobId = jobId;
     silverdaw::log::info(

@@ -359,7 +359,7 @@ const api = {
   // ─── Stem-separation model store ────────────────────────────────────────
   /** Fast presence check for the stem-separation model (size-only, no hashing). */
   getStemModelState: (): Promise<StemModelState> => ipcRenderer.invoke(IPC.stems.getModelState),
-  /** Directory the backend loads the ONNX sessions from. */
+  /** Empty unless the alternate model is selected and fully installed. */
   getStemModelDir: (): Promise<string> => ipcRenderer.invoke(IPC.stems.getModelDir),
   /** Model location + install + located-override status for the preferences UI. */
   getStemModelInfo: (): Promise<StemModelInfo> => ipcRenderer.invoke(IPC.stems.getModelInfo),

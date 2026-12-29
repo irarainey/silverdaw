@@ -89,12 +89,13 @@ private:
     std::thread worker;
 };
 
-// ORT checks the flag on the exact options passed to the constructor, not their parent.
 template <typename... ModelArgs>
 std::unique_ptr<Ort::Session> loadCancellable(Ort::Env& env, Ort::SessionOptions& options,
                                              const StemCancelFn& shouldCancel, ModelArgs... model)
 {
     throwIfStemCancelled(shouldCancel);
+    // ORT clones share the flag. Clear the previous load's cancellation before starting this load's watcher.
+    options.SetLoadCancellationFlag(false);
     const StemCancellationWatcher watcher(shouldCancel, [&] { options.SetLoadCancellationFlag(true); });
     try
     {

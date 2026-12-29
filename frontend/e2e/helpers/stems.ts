@@ -4,12 +4,12 @@ import { IPC } from '../../src/shared/ipc-channels'
 
 /** Pass the model check without downloading or opening the user's models. */
 export async function stubVocalPack(electronApp: ElectronApplication): Promise<void> {
-  await electronApp.evaluate(({ ipcMain }, channels) => {
+  await electronApp.evaluate(({ app, ipcMain }, channels) => {
     ipcMain.removeHandler(channels.getVocalPackState)
     ipcMain.handle(channels.getVocalPackState, () => ({ installed: true }))
     for (const channel of [channels.getVocalPackPath, channels.getRhythmPackPath]) {
       ipcMain.removeHandler(channel)
-      ipcMain.handle(channel, () => '')
+      ipcMain.handle(channel, () => channel === channels.getVocalPackPath ? `${app.getPath('userData')}\\stub-vocal.onnx` : '')
     }
   }, IPC.stems)
 }

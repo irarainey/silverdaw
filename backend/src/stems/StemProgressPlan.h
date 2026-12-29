@@ -46,6 +46,7 @@ struct StemProgressBand
 
     double percentAtChunk(int completed, int vocalCleanupPercent = -1) const;
     double percentAfterRhythm(double foreground, int vocalCleanupPercent) const;
+    void skipRemainingVocals(int completed, StemChunkTotals& totals);
 };
 
 struct StemProgressPlan
@@ -55,7 +56,7 @@ struct StemProgressPlan
 };
 
 StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int samples,
-                                      int stride, double overlap, bool vocalPack, bool rhythmPack,
+                                      int stride, double overlap, bool vocalPack,
                                       const StemChunkTimings& timings = {}, bool gpu = false);
 
 } // namespace silverdaw

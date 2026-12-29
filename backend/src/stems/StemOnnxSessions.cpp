@@ -144,11 +144,13 @@ void StemOnnxSessions::clear() noexcept
 
 bool StemOnnxSessions::configure(const StemSeparationRequest& request)
 {
+    // Windows ML providers are enabled only for the RoFormer graphs.
+    const bool requestGpu = request.useGpu && (!request.useBackupModel || request.gpuProvider == "directml");
     if (pace != request.gpuPace && provider.usesGpu) clear();
     pace = request.gpuPace;
 #ifdef SILVERDAW_WINDOWS_ML
     const auto generation = stems::windowsMLGeneration();
-    if (request.useGpu && (generation != providerGeneration || requestedProvider != request.gpuProvider || skipWindowsML))
+    if (requestGpu && (generation != providerGeneration || requestedProvider != request.gpuProvider || skipWindowsML))
     {
         requestedProvider = request.gpuProvider;
         providerGeneration = generation;
@@ -157,8 +159,8 @@ bool StemOnnxSessions::configure(const StemSeparationRequest& request)
     }
 #endif
     const StemStepTimer setup(request.jobId, "provider-setup", "requested=" +
-                              (request.useGpu ? request.gpuProvider : juce::String("cpu")));
-    const bool gpu = configure(request.useGpu);
+                              (requestGpu ? request.gpuProvider : juce::String("cpu")));
+    const bool gpu = configure(requestGpu);
     auto parked = idle.take();
     if (!parked.empty() && stems::canKeepWarm(provider, pace)) models.merge(parked);
     setup.finish("provider=" + provider.name() + " pace=" +

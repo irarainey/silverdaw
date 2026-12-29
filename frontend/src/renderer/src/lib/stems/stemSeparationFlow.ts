@@ -20,8 +20,8 @@ import {
   startDownloadRun,
   type DownloadRunHandle
 } from '@/lib/stems/stemModelDownloadRunner'
-import { MODEL_SOURCES, replacementDownload, type StemModelKind, type StemModelSource } from '@/lib/stems/stemModelSources'
-import { resolveStemRuntime, startStemPreload } from '@/lib/stems/stemModelPreload'
+import { MODEL_LABELS, MODEL_SOURCES, replacementDownload, requiredModelKinds, type StemModelKind, type StemModelSource } from '@/lib/stems/stemModelSources'
+import { resolveStemRuntime, startStemPreload, StemGpuUnavailableError } from '@/lib/stems/stemModelPreload'
 import { restoreStemProvider, preparationMessage, stemModelsReady } from '@/lib/stems/stemProviderStatus'
 import { useProjectStore } from '@/stores/projectStore'
 import { useLibraryStore, libraryItemDisplayName } from '@/stores/libraryStore'
@@ -336,6 +336,7 @@ export interface StemModelFlowState {
   totalBytes: number
   fileName: string
   models: readonly StemModelKind[]
+  calculatesOther: boolean
   error: string
 }
 
@@ -367,22 +368,7 @@ export function useStemModelFlow(): Readonly<Ref<StemModelFlowState | null>> {
 
 // ─── Model sources ──────────────────────────────────────────────────────────
 
-export type { StemModelKind } from '@/lib/stems/stemModelSources'
-
-/** The engine can use an installed vocal pack before rhythm, but does not require it. */
-export function requiredModelKinds(
-  stems: readonly StemName[],
-  useBackupModel: boolean
-): StemModelKind[] {
-  if (useBackupModel) return ['htdemucs']
-  const kinds: StemModelKind[] = []
-  const sel = new Set(stems)
-  if (sel.has('vocals')) kinds.push('vocalPack')
-  if (sel.has('drums') || sel.has('bass')) kinds.push('rhythmPack')
-  // With all four selected, Other is the residual of the other three stems.
-  if (sel.has('other') && sel.size < ALL_STEMS.length) kinds.push('htdemucs')
-  return kinds
-}
+export { requiredModelKinds, type StemModelKind } from '@/lib/stems/stemModelSources'
 
 // The not-yet-installed models to fetch when the user confirms, paired with byte
 // totals and on-disk seed bytes for initialising per-source monotonic progress.
@@ -441,6 +427,7 @@ function showDownloadFlow(
     totalBytes,
     fileName: '',
     models: missing.map(({ src }) => src.kind),
+    calculatesOther: !next.prefs.useBackupModel && next.stems.includes('other'),
     error: ''
   }
 }
@@ -549,16 +536,19 @@ async function dispatchSeparation(
   registerStemJob(jobId, target, stems)
   if (!gate) beginStemSeparation(jobId, target, stems)
   try {
-    const [modelDir, runtime] = await Promise.all([
-      window.silverdaw.getStemModelDir(),
-      resolving ?? resolveStemRuntime(prefs)
-    ])
+    const runtime = await (resolving ?? resolveStemRuntime(prefs, stems))
     const { useGpu } = runtime
     if (activePreparation !== preparation || snapshotStemSeparationState()?.jobId !== jobId) {
       log.info('stems', `skipped dispatch for abandoned preparation jobId=${jobId}`)
       return
     }
     if (!stemModelsReady.value) throw new Error(preparationMessage.value)
+    const paths = { vocalPack: runtime.roformerModelPath, rhythmPack: runtime.rhythmModelPath, htdemucs: runtime.modelDir }
+    const missing = requiredModelKinds(stems, prefs.useBackupModel).find(kind => !paths[kind])
+    if (missing) {
+      abandonActiveStemSeparation(`${MODEL_LABELS[missing]} is unavailable. Check Preferences > Stems and try again.`)
+      return
+    }
     const clip = target.clipId ? useProjectStore().clips[target.clipId] : undefined
     if (clip && clip.libraryItemId === target.sourceItemId) Object.assign(target, stemClipTiming(clip))
     if (
@@ -566,7 +556,6 @@ async function dispatchSeparation(
       jobId,
       sourceItemId: target.sourceItemId,
       clipId: target.clipId,
-      modelDir,
       ...runtime,
       sourceName: target.sourceName,
       stems: [...stems],
@@ -616,7 +605,9 @@ async function dispatchSeparation(
     if (activePreparation !== preparation) return
     forgetStemJob(jobId)
     clearStemSeparationState('preparation-failed')
-    showStemSeparationFailure('Could not prepare the selected models. Check Preferences > Stems and try again.')
+    showStemSeparationFailure(err instanceof StemGpuUnavailableError
+      ? err.message
+      : 'Could not prepare the selected models. Check Preferences > Stems and try again.')
     log.error('stems', `dispatch failed: ${err instanceof Error ? err.message : String(err)}`)
   } finally {
     if (activePreparation === preparation) activePreparation = null
