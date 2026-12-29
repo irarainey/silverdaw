@@ -73,6 +73,20 @@ function onCancel(): void {
                 {{ MODEL_LABELS[kind] }}
               </li>
             </ul>
+            <p
+              v-if="flow?.models.includes('htdemucs')"
+              class="text-sm text-zinc-300"
+            >
+              You chose the alternate model in Preferences ▸ Stems. It’s slower and experimental,
+              and doesn’t use Windows ML. Turn it off to use the vocal and rhythm models instead.
+            </p>
+            <p
+              v-else-if="flow?.calculatesOther"
+              class="text-sm text-zinc-300"
+            >
+              Other is what’s left after the vocal and rhythm models remove vocals, drums and bass.
+              Silverdaw saves only the stems you select.
+            </p>
             <p class="text-xs text-zinc-400">
               Silverdaw keeps these files on your computer until you remove them in Preferences.
             </p>

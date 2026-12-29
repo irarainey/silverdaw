@@ -10,7 +10,7 @@ import { useBackspinSettingsStore } from '@/stores/backspinSettingsStore'
 import { useScratchRealismSettingsStore } from '@/stores/scratchRealismSettingsStore'
 import { useScratchInputSettingsStore } from '@/stores/scratchInputSettingsStore'
 import { log } from '@/lib/log'
-import { applyStemProvider, useStemProviderFallback } from '@/lib/stems/stemProviderStatus'
+import { applyStemProvider, effectiveStemMethod, useStemProviderFallback } from '@/lib/stems/stemProviderStatus'
 import { DEFAULT_MIDI_DEVICE_PREFERENCES } from '@shared/types'
 import type {
   AppTheme,
@@ -334,8 +334,8 @@ export function usePreferencesForm(): PreferencesForm {
   const initialAutosaveSeconds = ref(30)
   const initialStemMethod = ref<StemMethod>('cpu')
   const initialGpuPace = ref<StemGpuPace>('full')
-  useStemProviderFallback(initialStemMethod, stemMethod)
   const initialUseBackupModel = ref(false)
+  useStemProviderFallback(initialStemMethod, stemMethod, initialUseBackupModel, useBackupModel)
   const initialEnhanceVocals = ref(false)
   const initialVocalEnhanceStrength = ref<VocalEnhanceStrength>('medium')
   const initialEnhanceDrums = ref(false)
@@ -742,7 +742,9 @@ export function usePreferencesForm(): PreferencesForm {
       stemPatch.otherEnhanceStrength = otherEnhanceStrength.value
     }
     if (Object.keys(stemPatch).length > 0) await window.silverdaw.setStemPrefs(stemPatch)
-    if (stemPatch.useGpu !== undefined) applyStemProvider(method)
+    if (stemPatch.useGpu !== undefined || stemPatch.useBackupModel !== undefined) {
+      applyStemProvider(effectiveStemMethod(method, useBackupModel.value))
+    }
   }
 
   return {

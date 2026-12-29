@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { formatModelSize } from '@/lib/stems/stemModelSources'
+import { effectiveStemMethod } from '@/lib/stems/stemProviderStatus'
 import { useStemModelManager } from '@/lib/stems/useStemModelManager'
 import StemModelRow from '@/components/StemModelRow.vue'
 import RhythmModelUpdate from '@/components/RhythmModelUpdate.vue'
@@ -19,6 +20,10 @@ const paceIndex = computed({
   set: (index: number) => { gpuPace.value = paces[index] ?? 'full' }
 })
 const useBackupModel = defineModel<boolean>('useBackupModel', { required: true })
+const effectiveMethod = computed({
+  get: () => effectiveStemMethod(stemMethod.value, useBackupModel.value),
+  set: (method: StemMethod) => { stemMethod.value = method }
+})
 const enhanceVocals = defineModel<boolean>('enhanceVocals', { required: true })
 const vocalEnhanceStrength = defineModel<StemEnhanceStrength>('vocalEnhanceStrength', {
   required: true
@@ -73,13 +78,14 @@ onMounted(refresh)
 <template>
   <section class="space-y-5">
     <StemMethodPicker
-      v-model="stemMethod"
+      v-model="effectiveMethod"
+      :alternate="useBackupModel"
       :gpu="gpu"
       :gpu-error="gpuError"
       :busy="busy"
       @installing="(name, cancelled) => emit('installing', name, cancelled)"
     />
-    <div v-if="gpu?.available && stemMethod !== 'cpu'">
+    <div v-if="gpu?.available && effectiveMethod !== 'cpu'">
       <div class="flex items-center gap-3">
         <label
           for="stem-gpu-pace"
@@ -110,7 +116,8 @@ onMounted(refresh)
         Separation models
       </h2>
       <p class="mb-2 text-zinc-500">
-        Silverdaw downloads missing models when needed. Use Locate to choose your own copy.
+        Download Models installs the vocal model and the rhythm model for drums and bass.
+        Use Locate to choose your own copy.
       </p>
 
       <RhythmModelUpdate
@@ -183,20 +190,23 @@ onMounted(refresh)
       </p>
 
       <div class="mt-3 space-y-1.5">
-        <StemModelRow
-          v-for="(model, kind) in models"
-          :key="kind"
-          :kind="kind"
-          :model="model"
-          :cache-bytes="cacheBytes?.[kind]"
-          :busy="busy"
-          :aria-busy="changing === kind"
-          @remove="remove(kind)"
-          @clear-cache="clearCache(kind)"
-          @locate="locate(kind)"
-        />
+        <div class="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-12 gap-y-1.5">
+          <StemModelRow
+            v-for="(model, kind) in models"
+            :key="kind"
+            :kind="kind"
+            :model="model"
+            :cache-bytes="cacheBytes?.[kind]"
+            :busy="busy"
+            :aria-busy="changing === kind"
+            @remove="remove(kind)"
+            @clear-cache="clearCache(kind)"
+            @locate="locate(kind)"
+          />
+        </div>
         <p class="text-[11px] text-zinc-500">
-          The backup model is needed when you choose Other without all four stems.
+          To get Other, Silverdaw uses both default models to remove vocals, drums and bass
+          from the mix. Only the stems you select are saved.
         </p>
         <p
           v-if="cacheError"
@@ -222,10 +232,11 @@ onMounted(refresh)
         >
         <span class="flex-1">
           <span class="block font-medium text-zinc-200">
-            Always use the backup model
+            Always use the single alternate four-stem model
           </span>
           <span class="mt-0.5 block text-zinc-500">
-            Use the lower-quality model for every stem, even if the others are installed.
+            This experimental model is slower than the vocal and rhythm models.
+            It uses the CPU instead of Windows ML. You can still select DirectML.
           </span>
         </span>
       </label>

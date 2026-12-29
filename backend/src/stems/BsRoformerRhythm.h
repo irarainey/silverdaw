@@ -7,11 +7,6 @@
 // the SAME level as the input mixture, so the hybrid separator can keep
 // `other = mix - (vocals + drums + bass)` mixture-consistent. The original
 // four-stem export also returns two unused outputs.
-//
-// Compiled only when SILVERDAW_ENABLE_STEM_SEPARATION is on (it needs ONNX
-// Runtime); the hybrid path falls back to the htdemucs drums/bass specialists
-// when a rhythm model is not configured, so this is purely an opt-in quality
-// upgrade.
 
 #include <functional>
 #include <memory>

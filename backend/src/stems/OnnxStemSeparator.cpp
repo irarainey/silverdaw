@@ -59,6 +59,19 @@ juce::File modelFileFor(const juce::File& modelDir, const char* stem)
     return modelDir.getChildFile(juce::String("htdemucs_ft_") + stem + ".onnx");
 }
 
+void checkAlternateModel(const StemSeparationRequest& request)
+{
+    if (!request.useBackupModel) return;
+    if (request.modelDir == juce::File() || request.roformerModelFile != juce::File() ||
+        request.rhythmModelFile != juce::File() ||
+        !std::all_of(kStemNames.begin(), kStemNames.end(), [&](const char* stem)
+        {
+            return modelFileFor(request.modelDir, stem).existsAsFile();
+        }))
+        throw StemSeparationError(StemFailureCode::Model,
+                                  "The alternate model is incomplete. Check Preferences > Stems.");
+}
+
 const char* modelDetail(StemModelState state, const char* purpose)
 {
     if (state == StemModelState::GpuRetry) return "gpu-retry";
@@ -122,8 +135,9 @@ class OnnxStemSeparator : public StemSeparator
   public:
     int preloadModels(const StemSeparationRequest& request, const StemPreloadStopFn& stop) override
     {
+        checkAlternateModel(request);
+        const auto backup = request.useBackupModel;
         sessions.configure(request);
-        const auto backup = request.modelDir != juce::File();
         const auto first = request.firstStem();
         const auto firstFile = backup ? modelFileFor(request.modelDir, first.toRawUTF8()) : request.roformerModelFile;
         sessions.releasePreloaded(firstFile, request.rhythmModelFile);
@@ -168,6 +182,31 @@ class OnnxStemSeparator : public StemSeparator
             if (!completed) sessions.clear();
         }};
         throwIfStemCancelled(shouldCancel);
+        const auto isSelected = [&request](const char* stem) { return request.selects(stem); };
+        checkAlternateModel(request);
+        const bool usesAlternate = request.useBackupModel;
+        bool haveVocalPack = request.requestsVocalPack() && request.roformerModelFile.existsAsFile();
+        const bool requireVocals = isSelected("vocals") || isSelected("other");
+        const bool useRhythmPack = request.needsRhythmPack();
+        const bool mixtureConsistency = request.usesResidual();
+        if (!usesAlternate)
+        {
+            if (requireVocals && !haveVocalPack)
+                throw StemSeparationError(StemFailureCode::Model,
+                                          "The vocal model is unavailable. Check Preferences > Stems.");
+            if (useRhythmPack && (!request.requestsRhythmPack() || !request.rhythmModelFile.existsAsFile()))
+                throw StemSeparationError(StemFailureCode::Model,
+                                          "The rhythm model is unavailable. Check Preferences > Stems.");
+        }
+        // ORT leaves two logical processors outside its pool. Use at most those
+        // two for stereo cleanup, keeping single-worker machines sequential.
+        const int denoiseWorkers = request.vocalEnhance.enabled && isSelected("vocals")
+                                       ? std::min(kModelChannels, stems::inferenceIntraOpThreads())
+                                       : 1;
+        const auto firstFile = usesAlternate ? modelFileFor(request.modelDir, request.firstStem().toRawUTF8())
+                                             : haveVocalPack ? request.roformerModelFile : juce::File();
+
+        const bool needsNormalisedMix = mixtureConsistency || usesAlternate;
         report({"load-model", 0.0, request.useGpu ? "gpu-provider" : "provider"});
         bool usingGpu = sessions.configure(request);
         throwIfStemCancelled(shouldCancel);
@@ -175,93 +214,61 @@ class OnnxStemSeparator : public StemSeparator
         StemProgress preparing{"prepare", 0.0, request.useGpu && !usingGpu ? "gpu-fallback" : provider};
         preparing.gpuProvider = sessions.gpuProvider();
         report(preparing);
-
-        // Which engine produces each stem. The optional RoFormer quality packs are
-        // the primary engine when installed: vocals come from the vocal pack and
-        // drums/bass from the rhythm pack. htdemucs is the BACKUP — used per
-        // stem only when that stem's pack is absent (or the renderer withheld it
-        // because the user forced the backup model). `other` is the residual
-        // mixture - (vocals + drums + bass) whenever all four stems are produced.
-        const bool haveVocalPack = request.roformerModelFile != juce::File() &&
-                                   request.roformerModelFile.existsAsFile();
-        const bool haveRhythmPack = request.rhythmModelFile != juce::File() &&
-                                    request.rhythmModelFile.existsAsFile();
-        const auto isSelected = [&request](const char* stem) { return request.selects(stem); };
-        const bool useRhythmPack = haveRhythmPack && request.requestsRhythmPack();
-        // ORT leaves two logical processors outside its pool. Use at most those
-        // two for stereo cleanup, keeping single-worker machines sequential.
-        const int denoiseWorkers = request.vocalEnhance.enabled && isSelected("vocals")
-                                       ? std::min(kModelChannels, stems::inferenceIntraOpThreads())
-                                       : 1;
-        // A rhythm-only job can still use the vocal pack to remove vocal bleed.
-        juce::File vocalSessionFile;
-        if (haveVocalPack && (isSelected("vocals") || useRhythmPack))
-            vocalSessionFile = request.roformerModelFile;
-        else if (isSelected("vocals"))
-            vocalSessionFile = modelFileFor(request.modelDir, "vocals");
-        const auto firstFile = !useRhythmPack && vocalSessionFile == juce::File()
-                                   ? modelFileFor(request.modelDir, request.firstStem().toRawUTF8())
-                                   : vocalSessionFile;
         sessions.releasePreloaded(firstFile, useRhythmPack ? request.rhythmModelFile : juce::File());
-        const bool allFourSelected = isSelected("vocals") && isSelected("drums") &&
-                                     isSelected("bass") && isSelected("other");
 
-        // True when this stem will be produced by the htdemucs backup (so its
-        // weight file must be present). `other` is covered by the residual when
-        // all four stems are produced, so it only needs htdemucs on a partial
-        // selection that still includes `other`.
-        const auto stemUsesBackup = [&](const juce::String& s)
+        // Optional vocal removal can fail during early GPU loading or during inference.
+        const auto runFirstModelStep = [&](const auto& step)
         {
-            if (s == "vocals") return ! haveVocalPack;
-            if (s == "drums" || s == "bass") return ! haveRhythmPack;
-            if (s == "other") return ! allFourSelected;
-            return true;
+            if (!haveVocalPack || requireVocals) return step();
+            const auto skipVocals = [&](const std::exception& error)
+            {
+                throwIfStemCancelled(shouldCancel);
+                sessions.invalidate("vocalPack");
+                haveVocalPack = false;
+                log::warn("stems", "Skipping optional vocal removal job=" + request.jobId + ": " + error.what());
+            };
+            try
+            {
+                step();
+            }
+            catch (const StemSeparationError& error)
+            {
+                if (error.code != StemFailureCode::Model && error.code != StemFailureCode::Inference) throw;
+                skipVocals(error);
+            }
+            catch (const Ort::Exception& error)
+            {
+                skipVocals(error);
+            }
         };
-
-        // Validate only the htdemucs weights actually needed: a fully pack-covered
-        // run requires no htdemucs model on disk at all.
-        bool needsNormalisedMix = allFourSelected;
-        for (const auto* stem : kStemNames)
-        {
-            if (! isSelected(stem) || ! stemUsesBackup(juce::String(stem))) continue;
-            needsNormalisedMix = true;
-            if (! modelFileFor(request.modelDir, stem).existsAsFile())
-                throw StemSeparationError(StemFailureCode::Model,
-                                          juce::String("Missing model weight: ") +
-                                              modelFileFor(request.modelDir, stem).getFullPathName());
-        }
-
-        throwIfStemCancelled(shouldCancel);
-
-        const bool removeVocalsBeforeRhythm = haveVocalPack && useRhythmPack;
-        const bool internalVocals = removeVocalsBeforeRhythm && !isSelected("vocals");
-        if (context.audio && usingGpu && (context.audio->pending() || removeVocalsBeforeRhythm))
+        if (context.audio && usingGpu && (context.audio->pending() || (haveVocalPack && useRhythmPack)))
         {
             const auto first = std::find_if(kStemNames.begin(), kStemNames.end(), isSelected);
             if (first == kStemNames.end())
                 throw StemSeparationError(StemFailureCode::Invalid, "No stem selected.");
-            const bool vocals = haveVocalPack && vocalSessionFile != juce::File();
-            const bool rhythm = !vocals && useRhythmPack && !isSelected("vocals");
-            const auto name = vocals ? juce::String("vocals") : rhythm ? juce::String("rhythm")
-                                                                       : "htdemucs-" + juce::String(*first);
-            const auto file = vocals ? vocalSessionFile : rhythm ? request.rhythmModelFile
-                                                                 : modelFileFor(request.modelDir, *first);
+            const bool rhythm = !haveVocalPack && useRhythmPack;
+            const auto name = usesAlternate ? "htdemucs-" + juce::String(*first)
+                                            : juce::String(rhythm ? "rhythm" : "vocals");
+            const auto file = rhythm ? request.rhythmModelFile : firstFile;
             const StemModelStateFn loading = [&](StemModelState state, const juce::String& gpu)
             {
                 if (state == StemModelState::Ready) return;
-                const auto* purpose = internalVocals ? "vocal-removal" :
+                const auto* purpose = haveVocalPack && !isSelected("vocals") ? "vocal-removal" :
                                       rhythm && isSelected("drums") && isSelected("bass") ? "drums+bass" : *first;
                 StemProgress progress{"load-model", 0.0, modelDetail(state, purpose)};
                 progress.gpuProvider = gpu;
                 report(progress);
             };
-            sessions.prepareFirst({request.jobId, name, file, 0, shouldCancel, loading, vocals || rhythm},
-                                  rhythm ? 2 : 1);
+            runFirstModelStep([&]
+            {
+                sessions.prepareFirst({request.jobId, name, file, 0, shouldCancel, loading, !usesAlternate},
+                                      rhythm ? 2 : 1);
+            });
             preparing.gpuProvider = sessions.gpuProvider();
             usingGpu = preparing.gpuProvider.isNotEmpty();
             preparing.detail = usingGpu ? "gpu" : "cpu";
             report(preparing);
-            if (usingGpu && useRhythmPack && vocals) sessions.stageRhythm(request.jobId, request.rhythmModelFile);
+            if (usingGpu && haveVocalPack && useRhythmPack) sessions.stageRhythm(request.jobId, request.rhythmModelFile);
         }
         auto input = context.audio ? context.audio->take() : readStemAudio(request, request.sourceFile, shouldCancel);
         const auto padding = input.padding;
@@ -287,10 +294,10 @@ class OnnxStemSeparator : public StemSeparator
         const double overlap = std::clamp(request.overlap, 0.0, kMaxOverlap);
         const int stride = std::max(1, static_cast<int>(kSegmentSamples * (1.0 - overlap)));
 
-        const auto plan = makeStemProgressPlan(request, numSamples, stride, overlap, haveVocalPack, haveRhythmPack,
-                                               sessions.progressTimings(), usingGpu);
+        auto plan = makeStemProgressPlan(request, numSamples, stride, overlap, haveVocalPack,
+                                         sessions.progressTimings(), usingGpu);
         std::array<double, kStemNames.size()> cleanupMs{};
-        const auto& rhythmBand = plan.bands[isSelected("drums") ? 1 : 2];
+        const auto& rhythmBand = plan.bands[isSelected("drums") || mixtureConsistency ? 1 : 2];
         bool rhythmDone = false;
         std::atomic<int> vocalPercent{-1};
         StemProgress progress{"prepare", plan.bands.front().base, "", 0, plan.chunks};
@@ -312,22 +319,19 @@ class OnnxStemSeparator : public StemSeparator
         StemSeparationResult result;
         const auto memInfo = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
 
-        // Residual-into-other mixture consistency: htdemucs-ft is a bag of four
-        // INDEPENDENT specialists, so the stems don't reconstruct the mixture and
-        // leave a residual of unclaimed signal. When the user is extracting all
-        // four sources, synthesise `other` as the exact residual
-        // mixture - (vocals + drums + bass) instead of running the other
-        // specialist: this folds every unclaimed component back into the catch-all
-        // stem (the full residual) and skips one model run. kStemNames lists
-        // `other` last, so the three extracted sources are always summed first.
-        // This is also what lets a fully pack-covered run need no htdemucs at all.
-        const bool mixtureConsistency = allFourSelected;
+        // Sum the raw estimates before any optional cleanup, including unpublished stems.
         juce::AudioBuffer<float> extractedSum;
         if (mixtureConsistency)
         {
             extractedSum.setSize(kModelChannels, numSamples);
             extractedSum.clear();
         }
+        const auto accumulate = [&](const juce::AudioBuffer<float>& source)
+        {
+            if (!mixtureConsistency) return;
+            for (int ch = 0; ch < kModelChannels; ++ch)
+                extractedSum.addFrom(ch, 0, source, ch, 0, numSamples);
+        };
 
         // Drums and bass share a single rhythm pass.
         BsRoformerRhythmStems rhythmStems;
@@ -375,18 +379,16 @@ class OnnxStemSeparator : public StemSeparator
         for (size_t s = 0; s < kStemNames.size(); ++s)
         {
             const auto* stem = kStemNames[s];
-            if (! isSelected(stem)) continue;
+            const bool rhythmSource = juce::String(stem) == "drums" || juce::String(stem) == "bass";
+            if (!isSelected(stem) && !(mixtureConsistency && rhythmSource)) continue;
             throwIfStemCancelled(shouldCancel);
             if (juce::String(stem) == "other") finishRhythm();
-            const auto& band = plan.bands[s];
+            auto& band = plan.bands[s];
             const double stemBase = band.base;
             const double stemSpan = band.separation + band.cleanup;
             // One rhythm pass feeds both rows; cleanup is still per stem.
-            const char* stemDetail =
-                (plan.chunks.sharedRhythm &&
-                 (juce::String(stem) == "drums" || juce::String(stem) == "bass"))
-                    ? "drums+bass"
-                    : stem;
+            const bool sharedPass = useRhythmPack && (plan.chunks.sharedRhythm || mixtureConsistency);
+            const char* stemDetail = rhythmSource && sharedPass ? "drums+bass" : stem;
             const char* sepDetail = band.vocalLead > 0 ? "vocal-removal" : stemDetail;
             const int before = progress.completedChunks;
             const auto chunkProgress = [&](int done)
@@ -436,38 +438,36 @@ class OnnxStemSeparator : public StemSeparator
                         shouldCancel, modelState, request.jobId);
 
                     // Subtract the unprocessed estimate before handing it to cleanup.
-                    if (removeVocalsBeforeRhythm)
+                    if (useRhythmPack)
                         subtractVocals(stemBuffer);
                     else
                         rawMix = {};
                 }
-                else if (useRhythmPack && (juce::String(stem) == "drums" ||
-                                           juce::String(stem) == "bass"))
+                else if (useRhythmPack && rhythmSource)
                 {
                     // Subtract the vocal estimate when available to reduce bleed.
                     if (! rhythmDone)
                     {
-                        if (removeVocalsBeforeRhythm)
+                        if (band.vocalLead > 0)
                         {
-                            if (internalVocals)
+                            log::info("stems", "pre-removing vocals for rhythm (internal vocal pass)");
+                            runFirstModelStep([&]
                             {
-                                silverdaw::log::info("stems",
-                                    "pre-removing vocals for rhythm (internal vocal pass)");
                                 const auto vocalForRemoval = roformerVocals.separate(
                                     request.roformerModelFile, rawMix, sessions, overlap,
                                     [&](double f) { chunkProgress(juce::roundToInt(f * band.vocalLead)); },
                                     shouldCancel, modelState, request.jobId);
+                                // Keep the mix untouched until the entire pass succeeds.
                                 subtractVocals(vocalForRemoval);
-                                sepDetail = stemDetail;
-                                chunkProgress(band.vocalLead);
-                            }
-                            silverdaw::log::info("stems",
-                                "drums/bass via BS-RoFormer rhythm pack (vocal-removed input)");
+                                accumulate(vocalForRemoval);
+                            });
+                            if (!haveVocalPack)
+                                band.skipRemainingVocals(progress.completedChunks - before, progress.chunks);
+                            sepDetail = stemDetail;
+                            chunkProgress(band.vocalLead);
                         }
-                        else
-                        {
-                            silverdaw::log::info("stems", "drums/bass via BS-RoFormer rhythm pack");
-                        }
+                        log::info("stems", haveVocalPack ? "drums/bass via BS-RoFormer rhythm pack (vocal-removed input)"
+                                                        : "drums/bass via BS-RoFormer rhythm pack");
 
                         rhythmStems = runStemRhythmWithVocalOverlap(
                             roformerRhythm, request, rawMix, sessions, overlap, vocalCleanup,
@@ -493,7 +493,7 @@ class OnnxStemSeparator : public StemSeparator
                     }
                     stemBuffer = std::move(juce::String(stem) == "drums" ? rhythmStems.drums : rhythmStems.bass);
                 }
-                else
+                else if (usesAlternate)
                 {
                     // Vocals get test-time augmentation (shifts) in "best" quality;
                     // every other specialist runs single-pass (shifts=1).
@@ -511,23 +511,15 @@ class OnnxStemSeparator : public StemSeparator
                             d[i] = d[i] * norm.std + norm.mean;
                     }
                 }
+                else
+                    throw StemSeparationError(StemFailureCode::Model, "No default model for the selected stem.");
 
-                // Accumulate the extracted (denormalised) sources so `other` can be
-                // built as the residual once the three specialists have run.
-                if (mixtureConsistency)
-                {
-                    for (int ch = 0; ch < kModelChannels; ++ch)
-                    {
-                        const float* src = stemBuffer.getReadPointer(ch);
-                        float* acc = extractedSum.getWritePointer(ch);
-                        for (int i = 0; i < numSamples; ++i)
-                            acc[i] += src[i];
-                    }
-                }
+                accumulate(stemBuffer);
             }
             separation.finish("chunks=" + juce::String(progress.completedChunks - before));
 
             throwIfStemCancelled(shouldCancel);
+            if (!isSelected(stem)) continue;
             const auto outFile = request.outputDir.getChildFile(stemFileName(request, stem));
             const auto tempFile = outputs.stage(outFile);
             const StemResultFile resultFile{
@@ -618,7 +610,7 @@ class OnnxStemSeparator : public StemSeparator
                 // The residual is clean when built from a full RoFormer hybrid
                 // (clean vocals + rhythm), so gentle the widener / spectral pass.
                 auto otherOpts = request.otherEnhance;
-                otherOpts.cleanModel = mixtureConsistency && haveVocalPack && haveRhythmPack;
+                otherOpts.cleanModel = mixtureConsistency && haveVocalPack && useRhythmPack;
                 silverdaw::log::info("stems",
                                      juce::String("applied other cleanup strength=")
                                          + otherEnhanceStrengthToString(request.otherEnhance.strength)

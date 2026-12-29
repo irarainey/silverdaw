@@ -24,6 +24,10 @@ export function windowsMLPackage(method: StemMethod): StemProviderName | undefin
   return method
 }
 
+export function effectiveStemMethod(method: StemMethod, useBackupModel: boolean): StemMethod {
+  return useBackupModel && windowsMLPackage(method) ? 'cpu' : method
+}
+
 export const preparationMessage = computed(() => {
   const name = windowsMLPackage(configuredGpuProvider.value ?? 'cpu')
   if (name && stemProviderStatus.value?.providers.some(row => row.name === name && row.download === 'installing'))
@@ -44,9 +48,10 @@ export function applyStemProvider(method: StemMethod): void {
   configuredGpuProvider.value = method === 'cpu' ? undefined : method
 }
 
-export function restoreStemProvider({ useGpu, gpuProvider }: StemPrefsDto, query: () => boolean): void {
-  applyStemProvider(useGpu ? gpuProvider : 'cpu')
-  if (!useGpu || !windowsMLPackage(gpuProvider)) return
+export function restoreStemProvider({ useGpu, gpuProvider, useBackupModel }: StemPrefsDto, query: () => boolean): void {
+  const method = effectiveStemMethod(useGpu ? gpuProvider : 'cpu', useBackupModel)
+  applyStemProvider(method)
+  if (!windowsMLPackage(method)) return
   // A lost reply must neither erase the preference nor leave Start disabled.
   providerCheck.value = setTimeout(endProviderCheck, PROVIDER_CHECK_TIMEOUT_MS)
   if (!query()) endProviderCheck()
@@ -81,10 +86,12 @@ export async function handleStemProviderStatus(status: StemProviderStatus): Prom
 }
 
 /** A removed provider changes the saved baseline, not an unrelated edit in the open dialog. */
-export function useStemProviderFallback(initial: Ref<StemMethod>, draft: Ref<StemMethod>): void {
-  watch([stemProviderStatus, initial], ([status, provider]) => {
-    if (missingStemProvider(provider, status)) initial.value = 'directml'
-    if (missingStemProvider(draft.value, status)) draft.value = 'directml'
+export function useStemProviderFallback(
+  initial: Ref<StemMethod>, draft: Ref<StemMethod>, initialAlternate: Ref<boolean>, alternate: Ref<boolean>
+): void {
+  watch([stemProviderStatus, initial, alternate], ([status, provider]) => {
+    if (!initialAlternate.value && missingStemProvider(provider, status)) initial.value = 'directml'
+    if (!alternate.value && missingStemProvider(draft.value, status)) draft.value = 'directml'
   })
 }
 

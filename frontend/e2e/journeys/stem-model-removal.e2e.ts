@@ -83,6 +83,15 @@ test('Stems removes a confirmed download but never offers to delete a located co
   const vocal = dialog.getByRole('group', { name: 'Vocal model' })
   const update = dialog.getByRole('button', { name: /Download Smaller Model/ })
   await expect(update).toBeVisible()
+  for (const name of ['Vocal model', 'Rhythm model', 'Single alternate four-stem model']) {
+    const label = dialog.getByText(name, { exact: true })
+    await expect(label).toBeVisible()
+    expect(await label.evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return range.getClientRects().length
+    })).toBe(1)
+  }
   await expect(dialog).toContainText('leaves your located file untouched')
   const remove = vocal.getByRole('button', { name: 'Remove…', exact: true })
   const clear = vocal.getByRole('button', { name: 'Clear AMD Cache…' })
@@ -96,7 +105,7 @@ test('Stems removes a confirmed download but never offers to delete a located co
   await expect(clear).toHaveCount(0)
   await expect(vocal).toContainText('Installed')
   await expect(vocal).toContainText('1 MB')
-  const rhythm = dialog.getByRole('group', { name: 'Drums and bass model' })
+  const rhythm = dialog.getByRole('group', { name: 'Rhythm model' })
   await rhythm.getByRole('button', { name: 'Remove Download…' }).click()
   const downloadDialog = page.getByRole('alertdialog', { name: 'Remove Separation Model' })
   await expect(downloadDialog).toContainText('free up 256 MB')

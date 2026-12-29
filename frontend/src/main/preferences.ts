@@ -70,11 +70,7 @@ export interface StemPrefs {
   gpuProvider: StemGpuPreference
   gpuPace: StemGpuPace
   quality: StemQuality
-  // The MIT RoFormer quality packs (Vocal + Rhythm) are the primary separation
-  // engine and are used automatically whenever they are installed. htdemucs is
-  // the BACKUP, used per stem only when that stem's pack is absent. Set this to
-  // force the htdemucs backup for every stem even when the packs are installed
-  // (e.g. for speed or troubleshooting). Default off.
+  // Persisted name for the opt-in alternate four-stem model.
   useBackupModel: boolean
   enhanceVocals: boolean
   vocalEnhanceStrength: VocalEnhanceStrength

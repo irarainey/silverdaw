@@ -35,10 +35,10 @@ function confirm(cacheOnly: boolean): void {
   <div
     role="group"
     :aria-label="label"
-    class="text-[11px]"
+    class="col-span-full grid grid-cols-subgrid items-center text-[11px]"
   >
-    <div class="flex items-center gap-2">
-      <span class="w-32 shrink-0 text-zinc-300">{{ label }}</span>
+    <span class="whitespace-nowrap text-zinc-300">{{ label }}</span>
+    <div class="flex flex-wrap items-center gap-2">
       <span
         class="mr-auto rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase"
         :class="model?.installed ? 'bg-emerald-500/15 text-emerald-300' : 'bg-zinc-700/40 text-zinc-400'"
@@ -68,7 +68,7 @@ function confirm(cacheOnly: boolean): void {
     </div>
     <div
       v-if="cacheBytes"
-      class="mt-1 flex items-center gap-2 pl-3 text-zinc-400"
+      class="col-span-full mt-1 flex items-center gap-2 pl-3 text-zinc-400"
     >
       <span class="mr-auto">AMD cache</span>
       <span class="font-mono">{{ formatModelSize(cacheBytes) }}</span>

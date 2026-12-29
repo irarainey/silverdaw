@@ -84,14 +84,10 @@ struct StemSeparationRequest
     double startMs = 0.0;
     double lengthMs = 0.0;
     juce::var attribution;
-    // Directory holding the four htdemucs-ft .onnx files.
+    // A directory alone must never enable the alternate model.
+    bool useBackupModel = false;
     juce::File modelDir;
-    // Optional Mel-Band RoFormer ("Vocal Quality Pack") .onnx core. When set and
-    // its file exists, the VOCALS stem is produced by this higher-quality model
-    // instead of the htdemucs vocal specialist; drums/bass still come from
-    // htdemucs and `other` stays the residual. Empty = htdemucs vocals (default).
     juce::File roformerModelFile;
-    // Optional BS-RoFormer graph for drums and bass. Empty uses htdemucs.
     juce::File rhythmModelFile;
     // Directory the stems are written to (created by the command).
     juce::File outputDir;
@@ -101,22 +97,29 @@ struct StemSeparationRequest
     // is later merged into a saved project's Stems folder. Empty keeps the legacy
     // "<sourceName> - <stem>.wav" name.
     juce::String fileNameToken;
-    // Canonical names of the stems the user chose to extract. Empty means all
-    // four; implementations skip inference for any stem not listed.
+    // Output selection only. Empty means all four.
     std::vector<juce::String> stems;
     bool selects(const char* stem) const
     {
         return stems.empty() || std::find(stems.begin(), stems.end(), juce::String(stem)) != stems.end();
     }
     juce::String firstStem() const { return stems.empty() ? juce::String("vocals") : stems.front(); }
+    bool needsRhythmPack() const
+    {
+        return !useBackupModel && (selects("drums") || selects("bass") || selects("other"));
+    }
+    bool usesResidual() const
+    {
+        return selects("other") && (!useBackupModel || (selects("vocals") && selects("drums") && selects("bass")));
+    }
     bool requestsRhythmPack() const
     {
-        return rhythmModelFile != juce::File() && (selects("drums") || selects("bass"));
+        return rhythmModelFile != juce::File() && needsRhythmPack();
     }
     bool requestsVocalPack() const
     {
         // Rhythm uses the vocal pack for bleed removal even without a vocal output.
-        return roformerModelFile != juce::File() && (selects("vocals") || requestsRhythmPack());
+        return !useBackupModel && roformerModelFile != juce::File() && (selects("vocals") || needsRhythmPack());
     }
     // Higher overlap smooths window joins at the cost of more model runs.
     static constexpr double kBalancedOverlap = 0.15;

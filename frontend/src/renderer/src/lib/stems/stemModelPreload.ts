@@ -1,28 +1,44 @@
 import { send as sendBridge } from '@/lib/bridgeService'
 import { log } from '@/lib/log'
-import { stemModelsReady, windowsMLPackage } from './stemProviderStatus'
-import type { StemName, StemPreloadPayload } from '@shared/bridge-protocol'
+import { effectiveStemMethod, GPU_PROVIDER_LABELS, stemModelsReady, windowsMLPackage } from './stemProviderStatus'
+import { requiredModelKinds } from './stemModelSources'
+import type { StemName, StemPreloadPayload, StemRuntime } from '@shared/bridge-protocol'
 import type { StemPrefsDto } from '@shared/types'
 
+export class StemGpuUnavailableError extends Error {}
+
 /** Resolve installed packs and the effective provider without starting a download. */
-export async function resolveStemRuntime(prefs: StemPrefsDto) {
-  const [gpu, vocals, rhythm] = await Promise.all([
+export async function resolveStemRuntime(prefs: StemPrefsDto, stems: readonly StemName[]): Promise<StemRuntime> {
+  const method = effectiveStemMethod(prefs.useGpu ? prefs.gpuProvider : 'cpu', prefs.useBackupModel)
+  const kinds = requiredModelKinds(stems, prefs.useBackupModel)
+  const [gpu, modelDir, vocals, rhythm] = await Promise.all([
     window.silverdaw.getStemGpuStatus().catch((err) => {
       log.warn('stems', `getStemGpuStatus failed: ${String(err)}`)
       return { available: false }
     }),
-    prefs.useBackupModel ? '' : window.silverdaw.getVocalPackPath(),
-    prefs.useBackupModel ? '' : window.silverdaw.getRhythmPackPath()
+    prefs.useBackupModel ? window.silverdaw.getStemModelDir() : undefined,
+    prefs.useBackupModel ? undefined : window.silverdaw.getVocalPackPath().catch((err) => {
+      if (kinds.includes('vocalPack')) throw err
+      log.warn('stems', `Skipping optional vocal removal: ${String(err)}`)
+      return undefined
+    }),
+    kinds.includes('rhythmPack') ? window.silverdaw.getRhythmPackPath() : undefined
   ])
-  if (prefs.useGpu && !gpu.available && windowsMLPackage(prefs.gpuProvider)) {
-    throw new Error('The selected Windows ML GPU is unavailable.')
+  if (!gpu.available && windowsMLPackage(method)) {
+    throw new StemGpuUnavailableError(
+      `The GPU for ${GPU_PROVIDER_LABELS[method]} is unavailable. In Preferences > Stems, choose CPU or DirectML if available.`
+    )
   }
-  const useGpu = prefs.useGpu && gpu.available
-  return {
+  const useGpu = method !== 'cpu' && gpu.available
+  const provider = {
     useGpu,
-    gpuProvider: useGpu ? prefs.gpuProvider : undefined,
-    ...(useGpu && prefs.gpuPace !== 'full' ? { gpuPace: prefs.gpuPace } : {}),
-    roformerModelPath: vocals || undefined,
+    gpuProvider: useGpu ? method : undefined,
+    ...(useGpu && prefs.gpuPace !== 'full' ? { gpuPace: prefs.gpuPace } : {})
+  }
+  if (prefs.useBackupModel) return { ...provider, useBackupModel: true, modelDir: modelDir ?? '' }
+  return {
+    ...provider,
+    roformerModelPath: vocals && (rhythm || kinds.includes('vocalPack')) ? vocals : undefined,
     rhythmModelPath: rhythm || undefined
   }
 }
@@ -33,7 +49,6 @@ export function startStemPreload(jobId: string) {
   let picking = true
   let revision = 0
   let sent: StemPreloadPayload | undefined
-  let runtime: Awaited<ReturnType<typeof resolveStemRuntime>> | undefined
   let resolving: ReturnType<typeof resolveStemRuntime> | undefined
 
   function cancel(): void {
@@ -49,24 +64,20 @@ export function startStemPreload(jobId: string) {
     const active = () => picking && current === revision && stemModelsReady.value
     const settings = await prefs
     if (!active()) return
-    if (!runtime) {
-      resolving ??= resolveStemRuntime(settings).finally(() => { resolving = undefined })
-      runtime = await resolving
-      if (!active()) return
-    }
-    const { roformerModelPath, rhythmModelPath, ...provider } = runtime
-    const models: StemPreloadPayload = { jobId, ...provider }
-    if (settings.useBackupModel || first === 'other') {
+    if (settings.useBackupModel) {
       if (sent?.stems?.[0] === first) return
       cancel()
-      if (!(await window.silverdaw.getStemModelState()).installed || !active()) return
-      models.modelDir = await window.silverdaw.getStemModelDir()
-      if (!active()) return
+    }
+    resolving = resolveStemRuntime(settings, stems).finally(() => {
+      if (current === revision) resolving = undefined
+    })
+    const runtime = await resolving
+    if (!active()) return
+    const models: StemPreloadPayload = { jobId, ...runtime }
+    if (models.useBackupModel) {
+      if (!models.modelDir) return
       models.stems = [first]
     } else {
-      if (stems.includes('drums') || stems.includes('bass')) models.rhythmModelPath = rhythmModelPath
-      // Rhythm removes vocals first if the vocal pack is available.
-      if (stems.includes('vocals') || models.rhythmModelPath) models.roformerModelPath = roformerModelPath
       if (!models.roformerModelPath && !models.rhythmModelPath) return cancel()
       if (sent?.roformerModelPath === models.roformerModelPath && sent?.rhythmModelPath === models.rhythmModelPath) return
     }
@@ -79,6 +90,7 @@ export function startStemPreload(jobId: string) {
     prefs,
     select(stems: StemName[]) {
       ++revision
+      resolving = undefined
       void update(stems, revision).catch(err => {
         log.warn('stems', `preload unavailable job=${jobId}: ${String(err)}`)
       })

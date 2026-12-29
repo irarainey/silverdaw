@@ -162,8 +162,8 @@ struct StemSeparator::PreloadSelection
             return selected.requestsRhythmPack() && selected.rhythmModelFile == picker.rhythmModelFile;
         if (model == StemPreloadModel::Vocals)
             return selected.requestsVocalPack() && selected.roformerModelFile == picker.roformerModelFile;
-        return selected.modelDir == picker.modelDir && !selected.requestsVocalPack() &&
-               !selected.requestsRhythmPack() && selected.firstStem() == picker.firstStem();
+        return selected.useBackupModel && picker.useBackupModel && selected.modelDir == picker.modelDir &&
+               selected.firstStem() == picker.firstStem();
     }
 };
 
@@ -298,7 +298,7 @@ std::unique_lock<std::timed_mutex> StemSeparator::waitForPreload(const StemProgr
         if (selection)
         {
             const auto& job = selection->selected;
-            const bool rhythm = job.selects("drums") || job.selects("bass");
+            const bool rhythm = job.requestsRhythmPack();
             if (model == StemPreloadModel::Rhythm && rhythm) detail = "preload-rhythm";
             if (model == StemPreloadModel::Vocals && rhythm && !job.selects("vocals")) detail = "vocal-removal";
             if ((model == StemPreloadModel::Vocals || model == StemPreloadModel::Backup) && job.selects("vocals"))
@@ -346,6 +346,11 @@ void runStemSeparationJob(StemSeparationRequest request, StemSeparator& separato
         std::atomic<bool>& flag;
         ~BusyReset() { flag.store(false); }
     } busyReset{busyFlag};
+    const juce::ScopeGuard removeEmptyOutput{[&]
+    {
+        // Non-recursive deletion leaves partial results and any other files intact.
+        if (outcome != "ready" && request.outputDir.isDirectory()) request.outputDir.deleteFile();
+    }};
     struct PerformanceCompletion
     {
         StemPerformanceTrace& performance;

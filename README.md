@@ -159,9 +159,9 @@ Together they can separate all four stems in one job.
   If the vocal model is installed, Silverdaw removes vocals first, even
   when you don't select **Vocals**. You don't need to download it just
   to separate drums or bass.
-- **Other** contains the remaining instruments and sounds. If you select
-  all four stems, Silverdaw creates **Other** by subtracting vocals, drums
-  and bass from the mix. This avoids an extra download.
+- **Other** is what's left after the vocal and rhythm models remove vocals,
+  drums and bass from the mix. You get the same result whether you select
+  **Other** alone or all four stems. Silverdaw saves only the parts you select.
 
 Silverdaw starts loading installed models as you select stems. You can
 click **Start** straight away. Depending on your GPU, available memory and
@@ -177,20 +177,16 @@ containing a copy you already have.
 > **Upgrading Silverdaw?** If you have the older 257 MB rhythm model, it
 > still works. To save 95 MB, choose **Download Smaller Model** in
 > **Preferences ▸ Stems** or tick **Download and use the smaller model**
-> when separating drums or bass. No need to remove the old model first.
+> when separating drums, bass or Other. No need to remove the old model first.
 
 Use **Remove…** or **Remove Download…** to delete a complete or partial
 download. Silverdaw keeps separate copies selected with **Locate…** and
 any stems you've already created.
 
-If you select **Other** without all four stems, Silverdaw uses the
-**backup model** (htdemucs-ft, 1.18 GB) to isolate that part directly.
-**Separate Stems** offers to download it if needed.
-
-If you already have the backup model and want to avoid downloading the
-default models, go to **Preferences ▸ Stems** and turn on **Always use
-the backup model**. This uses the backup for every stem, but the
-separation quality is lower.
+**Always use the single alternate four-stem model** in **Preferences ▸ Stems**
+replaces both default models with a slower, experimental option. Silverdaw
+asks before downloading it (1.18 GB). It uses the CPU instead of Windows ML
+without changing your saved provider. You can still select **DirectML**.
 
 ### Using your GPU
 

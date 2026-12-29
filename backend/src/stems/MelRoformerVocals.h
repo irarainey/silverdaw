@@ -6,10 +6,6 @@
 // peak normalisation). Produces an isolated VOCAL
 // stem at the SAME level as the input mixture, so the hybrid separator can keep
 // `other = mix - (vocals + drums + bass)` mixture-consistent.
-//
-// Compiled only when SILVERDAW_ENABLE_STEM_SEPARATION is on (it needs ONNX
-// Runtime); the hybrid path falls back to the htdemucs vocal specialist when a
-// RoFormer model is not configured, so this is purely an opt-in quality upgrade.
 
 #include <functional>
 #include <memory>

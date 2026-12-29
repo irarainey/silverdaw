@@ -1100,7 +1100,7 @@ The Electron process launches the JUCE backend as a child process on startup and
 | Key detection                | Web Audio and a renderer Web Worker   | The renderer decodes the audio, analyses chroma off the UI thread and stores the key on the library item when available. |
 | FFT                          | KISS FFT                              | Implemented as part of the BTrack vendor copy. No FFTW dependency.                                                                                            |
 | Time-stretch / pitch shift   | Rubber Band Library                   | Implemented for real-time per-clip warp / pitch-shift playback.                                                                                               |
-| Stem separation              | ONNX Runtime, RoFormer quality models and htdemucs-ft backup | CPU by default, optional Windows ML with DirectML fallback. See [Stem Separation](#6-stem-separation) for selection, downloads and GPU recovery. |
+| Stem separation              | ONNX Runtime, RoFormer models and optional htdemucs-ft | CPU by default. Windows ML providers are available only for RoFormer. See [Stem Separation](#6-stem-separation) for selection, downloads and GPU recovery. |
 | Vocal cleanup | RNNoise and built-in DSP | [Cleanup](developer-guide.md#stem-cleanup) adapts to the vocal model. Reverb reduction is a separate choice for each run. |
 | Compressed audio | Backend decode cache and renderer Web Audio | The backend uses LAME for MP3. The renderer converts M4A to WAV. See [Decoding compressed sources](developer-guide.md#decoding-compressed-sources). |
 
@@ -1214,7 +1214,7 @@ whether the renderer draws the single summary lane or the stacked L/R lanes.
 | Warping and pitch shift                     | JUCE backend (Rubber Band)                      |
 | BPM / beat detection                        | JUCE backend (BTrack; MiniBPM tempo cross-check) |
 | Key detection                               | Electron renderer (Web Audio chroma analysis)   |
-| Stem separation                             | JUCE backend (ONNX Runtime / RoFormer + htdemucs backup), model download in Electron main |
+| Stem separation                             | JUCE backend (ONNX Runtime / RoFormer + htdemucs-ft), model download in Electron main |
 | Folder index, saved analysis and personal tags | Electron main stores them separately from projects. The renderer queues detection and filters the results. |
 | Project files, playback and exported audio   | JUCE backend                                    |
 | Project state (source of truth)             | JUCE backend (ValueTree)                        |
@@ -3665,7 +3665,7 @@ robustness without changing the core editing model.
 | Warp engine multi-track sync                | Master transport clock + per-track latency compensation landed in Phase 1                                                                         |
 | Large bridge payloads stalling the I/O loop | The bridge is text-only. Bulk data uses disk caches plus small `*_READY` envelopes so IXWebSocket I/O threads never stream audio / peak payloads. |
 | PixiJS performance with many clips          | Pool and recycle display objects; only render clips in the visible viewport                                                                       |
-| Stem-model download UX                      | Gate separation on required RoFormer/backup models and show download progress. |
+| Stem-model download UX                      | Explain required model downloads before separation and show download progress. |
 | Memory pressure with many clips             | Stream audio with BufferingAudioSource; R1/R2 reduce waveform/viewport retention. Exercise dense projects during acceptance; reopen allocation profiling only for concrete failures and preserve existing evidence/guards. |
 | Rubber Band real-time latency               | Real-time mode uses preallocated buffers and explicit seek/reset handling. Check real warped material during hardware/listening acceptance; profile only a reproducible failure. |
 | VST3 plugin crashes                         | Scanning runs in a child process behind a persistent blacklist; a crash while hosting is recovered by the existing engine supervisor (ADR 0025)                                                    |

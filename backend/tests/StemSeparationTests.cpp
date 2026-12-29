@@ -302,6 +302,24 @@ void testJobPropagatesCancel()
 
     require(separator.cancelObserved, "separator observed the cancel flag");
     require(! busy.load(), "busy flag cleared after cancel");
+    require(!dir.exists(), "cancel before publication removes the empty job folder");
+}
+
+void testFailedStemOutputDirectory()
+{
+    const auto dir = makeTempDir("stem-failed-output");
+    auto bridge = makeSilentBridge();
+    FakeSeparator separator;
+    separator.beforeCancelCheck = [] { throw StemSeparationError(StemFailureCode::Model, "Cannot load model"); };
+    std::atomic<bool> busy{true}, cancel{false};
+    runStemSeparationJob(makeRequest(dir), separator, bridge, DecodedCache{}, cancel, busy);
+    require(!dir.exists(), "failure before publication releases the folder name for retry");
+
+    const auto published = dir.getChildFile("vocals.wav");
+    require(dir.createDirectory().wasOk() && published.replaceWithText("published"), "seed partial result");
+    busy.store(true);
+    runStemSeparationJob(makeRequest(dir), separator, bridge, DecodedCache{}, cancel, busy);
+    require(published.loadFileAsString() == "published", "failure preserves previously published stems");
 }
 
 void testProgressCoalescing()
@@ -1054,6 +1072,7 @@ void addStemSeparationTests(std::vector<TestCase>& tests)
     tests.push_back({"stem failure code strings", testFailureCodeStrings});
     tests.push_back({"stem job runs separator and clears busy", testJobRunsSeparatorAndClearsBusy});
     tests.push_back({"stem job propagates cancel", testJobPropagatesCancel});
+    tests.push_back({"stem failures remove only empty output folders", testFailedStemOutputDirectory});
     tests.push_back({"stem MP3 separation decodes the current source revision", testStemMp3Decode});
     tests.push_back({"stem audio preparation overlaps loading and propagates cancellation", testPendingAudioCancellation});
     tests.push_back({"stem job observes pool shutdown", testStemShutdownCancelsWorker});

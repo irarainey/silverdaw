@@ -86,8 +86,20 @@ double StemProgressBand::percentAfterRhythm(double foreground, int vocalCleanupP
     return foreground - separation * unfinished;
 }
 
+void StemProgressBand::skipRemainingVocals(int completed, StemChunkTotals& totals)
+{
+    // Keep progress earned so far and give the remaining span to the rhythm pass.
+    const int skipped = vocalLead - completed;
+    vocalLeadSpan = percentAtChunk(completed) - base;
+    vocalLead = completed;
+    chunks -= skipped;
+    totals.total -= skipped;
+    for (size_t index : {1u, 2u})
+        if (totals.byStem[index] > 0) totals.byStem[index] = chunks;
+}
+
 StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int samples,
-                                      int stride, double overlap, bool vocalPack, bool rhythmPack,
+                                      int stride, double overlap, bool vocalPack,
                                       const StemChunkTimings& timings, bool gpu)
 {
     const auto chunks = [&](int length)
@@ -97,10 +109,11 @@ StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int 
     const bool vocals = request.selects("vocals");
     const bool drums = request.selects("drums");
     const bool bass = request.selects("bass");
-    const bool rhythm = rhythmPack && (drums || bass);
-    const bool residual = vocals && drums && bass;
+    const bool residual = request.usesResidual();
+    const bool rhythm = request.needsRhythmPack();
     StemProgressPlan plan;
     auto& [vocalBand, drumBand, bassBand, otherBand] = plan.bands;
+    auto& rhythmBand = drums || residual ? drumBand : bassBand;
     const auto backupChunks = [&](int shifts = 1)
     {
         int count = 0;
@@ -108,20 +121,22 @@ StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int 
             count += 1 + static_cast<int>((static_cast<long long>(samples) - 1 + shift) / stride);
         return count;
     };
-    if (vocals)
-        vocalBand.chunks = vocalPack ? chunks(MelRoformerSpectral::kChunkSamples) : backupChunks(request.shifts);
-    if (rhythm)
+    if (request.useBackupModel)
     {
-        auto& band = drums ? drumBand : bassBand;
-        if (vocalPack && !vocals) band.vocalLead = chunks(MelRoformerSpectral::kChunkSamples);
-        band.chunks = band.vocalLead + chunks(BsRoformerSpectral::kChunkSamples);
+        if (vocals) vocalBand.chunks = backupChunks(request.shifts);
+        if (drums) drumBand.chunks = backupChunks();
+        if (bass) bassBand.chunks = backupChunks();
+        if (request.selects("other") && !residual) otherBand.chunks = backupChunks();
     }
     else
     {
-        if (drums) drumBand.chunks = backupChunks();
-        if (bass) bassBand.chunks = backupChunks();
+        if (vocals) vocalBand.chunks = chunks(MelRoformerSpectral::kChunkSamples);
+        if (rhythm)
+        {
+            if (vocalPack && !vocals) rhythmBand.vocalLead = chunks(MelRoformerSpectral::kChunkSamples);
+            rhythmBand.chunks = rhythmBand.vocalLead + chunks(BsRoformerSpectral::kChunkSamples);
+        }
     }
-    if (request.selects("other") && !residual) otherBand.chunks = backupChunks();
 
     const std::array<bool, kStemNames.size()> cleanup{
         request.vocalEnhance.enabled || request.dereverb.enabled, request.drumEnhance.enabled,
@@ -130,10 +145,11 @@ StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int 
         if (cleanup[i] && request.selects(kStemNames[i]))
             plan.bands[i].cleanup = timings.cleanupWeight(gpu, request, i, samples, rhythm);
 
-    // Both rhythm rows describe the same pass, but it only runs once.
+    // Charge internal work to the first requested output that needs it.
     plan.chunks.sharedRhythm = rhythm && drums && bass;
-    plan.chunks.byStem = {vocalBand.chunks, drumBand.chunks,
-                          plan.chunks.sharedRhythm ? drumBand.chunks : bassBand.chunks, otherBand.chunks};
+    plan.chunks.byStem = {vocalBand.chunks, drums ? drumBand.chunks : 0,
+                          rhythm && bass ? rhythmBand.chunks : bassBand.chunks,
+                          residual && !drums && !bass ? rhythmBand.chunks : otherBand.chunks};
     // An internal vocal pass counts towards the rhythm row but takes vocal-model time.
     const double vocalUnits = vocalPack && rhythm ? timings.vocalWeight(gpu) : 1.0;
     for (auto& band : plan.bands)
@@ -145,9 +161,8 @@ StemProgressPlan makeStemProgressPlan(const StemSeparationRequest& request, int 
     vocalBand.separation *= vocalUnits;
     if (vocalPack && rhythm && vocalBand.cleanup > 0)
     {
-        auto& shared = drums ? drumBand : bassBand;
-        shared.overlapsVocals = true;
-        shared.separation = std::max(shared.separation, vocalBand.cleanup);
+        rhythmBand.overlapsVocals = true;
+        rhythmBand.separation = std::max(rhythmBand.separation, vocalBand.cleanup);
         vocalBand.cleanup = 0;
     }
     double total = 0.0;

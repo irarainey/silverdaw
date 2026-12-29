@@ -41,6 +41,18 @@ describe('stemSeparationState', () => {
     clearStemSeparationState()
   })
 
+  it('attributes both internal passes to Other when no rhythm tracks are requested', () => {
+    beginStemSeparation('j1', { sourceItemId: 's1', sourceName: 'Loop' }, ['other'])
+    const tick = { jobId: 'j1', percent: 25, chunks: { completed: 1, total: 7 } }
+    applyStemProgress({ ...tick, stage: 'separate', detail: 'vocal-removal' })
+    expect(snapshotStemSeparationState()).toMatchObject({ detail: 'other-preparation', status: { other: 'processing' } })
+    applyStemProgress({ ...tick, stage: 'load-model', detail: 'preload-rhythm' })
+    expect(snapshotStemSeparationState()?.detail).toBe('other')
+    applyStemProgress({ ...tick, stage: 'separate', detail: 'drums+bass' })
+    expect(snapshotStemSeparationState()).toMatchObject({ detail: 'other', status: { other: 'processing' } })
+    clearStemSeparationState()
+  })
+
   it('keeps vocal finishing and placement visible during the shared rhythm pass', () => {
     beginStemSeparation('j1', { sourceItemId: 's1', sourceName: 'Loop', clipId: 'c1' }, ['vocals', 'drums', 'bass'])
     const tick = { jobId: 'j1', percent: 43, chunks: { completed: 3, total: 7 } }

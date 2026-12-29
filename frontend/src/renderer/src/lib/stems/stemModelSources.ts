@@ -1,3 +1,4 @@
+import type { StemName } from '@shared/bridge-protocol'
 import type {
   EnsureStemModelResult,
   LocateStemModelResult,
@@ -11,8 +12,18 @@ export type { StemModelKind } from '@shared/types'
 
 export const MODEL_LABELS: Record<StemModelKind, string> = {
   vocalPack: 'Vocal model',
-  rhythmPack: 'Drums and bass model',
-  htdemucs: 'Backup model'
+  rhythmPack: 'Rhythm model',
+  htdemucs: 'Single alternate four-stem model'
+}
+
+/** Other needs all three estimates, even when none of them will be imported. */
+export function requiredModelKinds(stems: readonly StemName[], useBackupModel: boolean): StemModelKind[] {
+  if (useBackupModel) return ['htdemucs']
+  if (stems.includes('other')) return ['vocalPack', 'rhythmPack']
+  const kinds: StemModelKind[] = []
+  if (stems.includes('vocals')) kinds.push('vocalPack')
+  if (stems.includes('drums') || stems.includes('bass')) kinds.push('rhythmPack')
+  return kinds
 }
 
 export function formatModelSize(bytes: number): string {

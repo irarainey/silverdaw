@@ -1031,13 +1031,13 @@ export interface MixdownStartPayload {
 export type MixdownCancelPayload = undefined
 
 /**
- * Separate a source's audio into the chosen stems (any of vocals/drums/bass/other) with the
- * htdemucs-ft ONNX model. Non-destructive: stems are written to disk and imported as new library
+ * Separate a source's audio into the chosen stems with ONNX models.
+ * Non-destructive: stems are written to disk and imported as new library
  * items; the source is untouched. `sourceItemId` is the resolved top-level source library item
  * to separate. When `clipId` is present (timeline separation), each stem is placed on a new track
  * aligned to that clip; when absent (library-source separation), stems are imported to the library
- * only. `modelDir` is the resolved model directory (renderer obtains it from main via IPC after
- * ensuring the weights are downloaded). Backend streams STEM_PROGRESS then STEM_READY / STEM_FAILED,
+ * only. Preload and separation use either RoFormer paths or the alternate directory.
+ * Backend streams STEM_PROGRESS then STEM_READY / STEM_FAILED,
  * correlated by `jobId`.
  */
 /** Quality preset trading separation speed against seam smoothness. Maps to the
@@ -1060,34 +1060,28 @@ export type DereverbStrength = StemEnhanceStrength
 
 export type StemModelKind = 'vocalPack' | 'rhythmPack' | 'htdemucs'
 
-/** Installed models only. No source, output directory or inference is needed while picking stems. */
-export type StemPreloadPayload = Pick<StemSeparatePayload,
-  'jobId' | 'roformerModelPath' | 'rhythmModelPath' | 'useGpu' | 'gpuProvider' | 'gpuPace'> &
-  Partial<Pick<StemSeparatePayload, 'modelDir' | 'stems'>>
+type StemModelPaths =
+  | { useBackupModel: true; modelDir: string; roformerModelPath?: never; rhythmModelPath?: never }
+  | {
+      useBackupModel?: false
+      modelDir?: never
+      /** Mel-Band RoFormer for vocals and optional vocal removal before rhythm inference. */
+      roformerModelPath?: string
+      /** BS-RoFormer for drums and bass. Both packs are needed for residual Other. */
+      rhythmModelPath?: string
+    }
 
-export interface StemSeparatePayload {
+export type StemRuntime = StemModelPaths & Pick<StemSeparatePayload, 'useGpu' | 'gpuProvider' | 'gpuPace'>
+
+/** Installed models only. No source, output directory or inference is needed while picking stems. */
+export type StemPreloadPayload = StemRuntime & { jobId: string; stems?: StemName[] }
+
+export type StemSeparatePayload = StemModelPaths & {
   jobId: string
   /** Resolved top-level source library item to separate. */
   sourceItemId: string
   /** Source clip for timeline placement; omit for library-source separation. */
   clipId?: string
-  modelDir: string
-  /**
-   * Optional Mel-Band RoFormer ("Vocal Quality Pack") core `.onnx` path. When
-   * present (the pack is installed and the user enabled it), the backend
-   * produces the VOCALS stem with this higher-quality model instead of the
-   * htdemucs vocal specialist; drums/bass still come from htdemucs and `other`
-   * stays the residual. Resolved by main from the pack's install directory.
-   */
-  roformerModelPath?: string
-  /**
-   * Optional BS-RoFormer rhythm pack `.onnx` path. When
-   * present (the pack is installed and the user enabled it), the backend
-   * produces the DRUMS and BASS stems with this higher-quality model (one run,
-   * both extracted) instead of the htdemucs drums/bass specialists; vocals and
-   * `other` are unaffected. Resolved by main from the pack's install directory.
-   */
-  rhythmModelPath?: string
   /** Friendly source name used for the stem WAV filenames and track names. */
   sourceName: string
   /** Stems the user chose to extract (non-empty). */

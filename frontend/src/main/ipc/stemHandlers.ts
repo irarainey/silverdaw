@@ -228,9 +228,12 @@ function registerModel(
     }
   })
 
-  const effectiveDir = async (): Promise<string> => (await pack.resolve(override())).directory
+  const installedDir = async (): Promise<string> => {
+    const { directory, state } = await pack.resolve(override())
+    return state.installed ? directory : ''
+  }
   const cacheBytes = () => ctx.storage.bytes(graphs)
-  return { getInfo, effectiveDir, corePath, remove, cacheBytes }
+  return { getInfo, installedDir, corePath, remove, cacheBytes }
 }
 
 export function registerStemHandlers(ctx: StemHandlersContext): void {
@@ -277,7 +280,7 @@ export function registerStemHandlers(ctx: StemHandlersContext): void {
     if (target !== 'download' && target !== 'cache') return { ok: false, error: 'Unknown removal request.' }
     return models[kind].remove(target === 'cache')
   })
-  ipcMain.handle(channels.getModelDir, models.htdemucs.effectiveDir)
+  ipcMain.handle(channels.getModelDir, () => ctx.prefs.get().stems.useBackupModel ? models.htdemucs.installedDir() : '')
   ipcMain.handle(channels.getModelInfo, models.htdemucs.getInfo)
   ipcMain.handle(channels.getVocalPackPath, models.vocalPack.corePath)
   ipcMain.handle(channels.getRhythmPackPath, models.rhythmPack.corePath)

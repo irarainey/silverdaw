@@ -20,7 +20,10 @@ import type { StemModelState } from '@shared/types'
 const selection = useStemSelection()
 const upgrade = ref<StemModelState>()
 const upgradeRhythm = ref(false)
-const rhythmSelected = computed(() => selection.value?.selected.drums || selection.value?.selected.bass)
+const rhythmSelected = computed(() => {
+  const stems = selection.value?.selected
+  return stems?.drums || stems?.bass || stems?.other
+})
 watch(rhythmSelected, selected => {
   if (!selected) upgradeRhythm.value = false
 })
@@ -89,7 +92,7 @@ function onStart(): void {
           </p>
         </div>
 
-        <div class="dialog-body space-y-4 text-xs">
+        <div class="dialog-body space-y-4 text-xs [&_label]:select-none">
           <p
             v-if="preparationMessage"
             role="status"
@@ -137,7 +140,7 @@ function onStart(): void {
               v-else
               class="text-[11px] text-zinc-300"
             >
-              Select Drums or Bass to update here, or go to Preferences ▸ Stems.
+              Select Drums, Bass or Other to update here, or go to Preferences ▸ Stems.
             </p>
           </RhythmModelUpdate>
 
