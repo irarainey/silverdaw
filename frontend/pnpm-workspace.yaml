@@ -38,8 +38,8 @@ overrides:
   js-yaml@4: ^4.3.2
   # electron-publish pins form-data 4.0.5.
   form-data: ^4.0.6
-  # app-builder-lib and node-gyp still request tar 7; the extraction fixes require 8.
-  tar@7: ^8.1.0
+  # app-builder-lib and node-gyp still request tar 7; the ReadEntry fix requires 8.1.4.
+  tar@7: ^8.1.4
   # tmp-promise pins tmp 0.2.5.
   tmp: ^0.2.6
   # Vue, ESLint and Electron tooling still request minimatch 9 or 10.
