@@ -228,7 +228,6 @@ function isInteractionBlocked(): boolean {
     trackExportRequest.value !== null ||
     diagnosticsBusy.value ||
     midiMonitorOpen.value ||
-    library.imports.length > 0 ||
     mixdownState.value !== null ||
     isStemFlowBusy() ||
     channelSplitSelection.value !== null ||

@@ -28,6 +28,7 @@ void addScratchProtocolTests(std::vector<TestCase>& tests);
 void addScratchSessionTests(std::vector<TestCase>& tests);
 void addScratchRecorderTests(std::vector<TestCase>& tests);
 void addAudioEngineTests(std::vector<TestCase>& tests);
+void addClipMovePlaybackTests(std::vector<TestCase>& tests);
 void addFxDspTests(std::vector<TestCase>& tests);
 void addLoudnessTests(std::vector<TestCase>& tests);
 void addEnvelopeFadeTests(std::vector<TestCase>& tests);

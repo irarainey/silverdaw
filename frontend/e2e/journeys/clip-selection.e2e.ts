@@ -8,20 +8,15 @@ import { findNode, findNodes, readProjectDocument } from '../helpers/projectDocu
 import { copyProjectFixtureWithClips } from '../helpers/projectFixtures'
 import { startNewProject, waitForStartupReady } from '../helpers/startup'
 import { makeTrackedTempDir } from '../helpers/tempDirs'
-import { firstTrackPoint, openClipEditorOnFirstTrack } from '../helpers/timeline'
+import { expectClipEdge, firstTrackPoint, openClipEditorOnFirstTrack } from '../helpers/timeline'
 
 async function waitForFirstClipEdge(page: Page): Promise<void> {
   await expect(page.getByTitle('Track already has a clip')).toBeDisabled()
   const canvas = page.locator('main canvas')
   await expect(canvas).toBeVisible()
   // These fixtures start with a one-second clip at the default 100 px/s zoom.
-  const first = await firstTrackPoint(page, 50)
   const edge = await firstTrackPoint(page, 100)
-  await expect.poll(async () => {
-    await page.mouse.move(first.x, first.y)
-    await page.mouse.move(edge.x, edge.y)
-    return canvas.evaluate((el) => getComputedStyle(el).cursor)
-  }).toBe('ew-resize')
+  await expectClipEdge(page, edge.x, edge.y)
 }
 
 test('trimming the left part of a reversed waveform saves the source tail', async ({ silverdaw }) => {
@@ -90,6 +85,42 @@ test('a duplicate keeps its brake through undo, redo and reopen', async ({ silve
   await waitForFirstClipEdge(page)
   await openClipEditorOnFirstTrack(page, 150)
   await expect(brake).toHaveAttribute('title', /Brake is on/)
+})
+
+test('selecting a short split takes Delete back from the Files browser', async ({ silverdaw }) => {
+  const { page, electronApp } = silverdaw
+  const projectFile = copyProjectFixtureWithClips(1, 1000)
+  await waitForStartupReady(page)
+  await stubOpenDialog(electronApp, [projectFile])
+  await page.getByRole('button', { name: 'Open Project…' }).click()
+  await waitForFirstClipEdge(page)
+
+  await page.getByRole('button', { name: 'Files', exact: true }).click()
+  const files = page.getByRole('tree', { name: 'Browsed folders and files' })
+  await expect(files).toBeFocused()
+  const middle = await firstTrackPoint(page, 50)
+  await page.keyboard.down('Alt')
+  await page.mouse.click(middle.x, middle.y)
+  await page.keyboard.up('Alt')
+  await page.keyboard.press('s')
+  await invokeMenuItem(page, 'File', 'Save', { exact: true })
+  const savedClips = () => {
+    const project = readProjectDocument(projectFile)
+    return project ? findNodes(project, 'CLIP') : []
+  }
+  await expect.poll(savedClips).toHaveLength(2)
+  const right = savedClips().find(clip => Number(clip.offsetMs) > 0)
+  if (!right) throw new Error('Missing right half of split')
+
+  const gap = await firstTrackPoint(page, 150)
+  await page.mouse.click(gap.x, gap.y)
+  await files.click()
+  await expect(files).toBeFocused()
+  const left = await firstTrackPoint(page, 25)
+  await page.mouse.click(left.x, left.y)
+  await page.keyboard.press('Delete')
+  await invokeMenuItem(page, 'File', 'Save', { exact: true })
+  await expect.poll(() => savedClips().map(clip => clip.id)).toEqual([right.id])
 })
 
 test('the status bar counts a clip range and updates as clips are toggled', async ({ silverdaw }) => {

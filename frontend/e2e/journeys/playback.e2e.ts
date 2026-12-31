@@ -27,11 +27,15 @@
 // extra proof. Pausing then asserts the opposite — that the value goes still —
 // which is what separates a running clock from a display that free-runs.
 
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { closeSilverdaw, expect, test } from '../fixtures/silverdaw'
-import { createToneWav } from '../helpers/audioFixtures'
+import { createToneWav, writeToneWav } from '../helpers/audioFixtures'
 import { stubOpenDialog } from '../helpers/dialogs'
 import { libraryItem } from '../helpers/library'
 import { startNewProject } from '../helpers/startup'
+import { stubStemProgress, stubVocalPack } from '../helpers/stems'
+import { expectClipEdge, firstTrackPoint } from '../helpers/timeline'
 
 const AUDIO_FILE = 'e2e-playback.wav'
 
@@ -39,6 +43,77 @@ const AUDIO_FILE = 'e2e-playback.wav'
 const TONE_SECONDS = 30
 /** A paused transport must hold still for this long to count as stopped. */
 const PAUSE_SETTLE_MS = 750
+
+test('an unsaved split plays the retained vocal at the deleted intro position', async ({ silverdaw }) => {
+  const { page, electronApp, userDataDir } = silverdaw
+  const addTrack = async (fileName: string): Promise<void> => {
+    await page.getByRole('button', { name: 'Add Track' }).click()
+    await stubOpenDialog(electronApp, [createToneWav({ fileName, seconds: 10, amplitude: 0 })])
+    await page.getByTitle('Import audio file...').click()
+    await expect(page.getByTitle('Import audio file...')).toHaveCount(0)
+  }
+  await startNewProject(page)
+  await addTrack('original.wav')
+  await expect(page.locator('main canvas')).toBeVisible()
+  // Keep the device quiet. The track meter is upstream of master volume.
+  await page.getByLabel('Master volume').fill('0')
+
+  // Only inference is simulated. Import the generated WAV as a stem in the unsaved workspace.
+  const dir = join(userDataDir, 'Temp', 'Silverdaw', 'stems', 'original-stems')
+  await mkdir(dir, { recursive: true })
+  const filePath = join(dir, 'vocals.wav')
+  writeToneWav(filePath, { seconds: 10, silentIntroSeconds: 4, amplitude: 0.1 })
+  await stubVocalPack(electronApp)
+  await stubStemProgress(page, [{ stem: 'vocals', filePath, durationMs: 10_000, sampleRate: 44_100, channelCount: 2 }])
+  const { x: origin, y: firstRow } = await firstTrackPoint(page, 0)
+  const edge = origin + 4
+  const left = origin + 50
+  await expectClipEdge(page, edge, firstRow)
+  await page.mouse.click(left, firstRow, { button: 'right' })
+  await page.getByText('Transform', { exact: true }).hover()
+  await page.getByText('Separate Stems', { exact: true }).click()
+  const picker = page.getByRole('dialog', { name: 'Separate Stems' })
+  await picker.getByRole('checkbox', { name: 'Vocals', exact: true }).check()
+  await picker.getByRole('button', { name: 'Start', exact: true }).click()
+  const tracks = page.getByTitle('Track already has a clip')
+  await expect(tracks).toHaveCount(2)
+  await page.getByTitle('Remove track', { exact: true }).first().click()
+  await expect(tracks).toHaveCount(1)
+  await addTrack('backing.wav')
+  const grips = page.getByTitle('Drag to reorder')
+  await grips.last().dragTo(grips.first())
+  await expect(page.getByTitle(/ click to rename$/).nth(1)).toContainText('Vocals')
+
+  // At the default 100 px/s, drag the retained half back by four seconds.
+  const introPx = 400
+  const cut = origin + introPx
+  const meter = page.getByTitle(/^Track peaks/).last()
+  const box = await meter.boundingBox()
+  if (!box) throw new Error('Missing vocal track meter')
+  const y = box.y + box.height / 2
+  const position = page.getByTitle('Bar.Beat.Sub', { exact: true })
+  const start = await position.innerText()
+  await expectClipEdge(page, edge, y)
+  await page.keyboard.down('Alt')
+  await page.mouse.click(cut, y)
+  await page.keyboard.up('Alt')
+  await page.keyboard.press('s')
+  await expectClipEdge(page, cut, y)
+  await page.mouse.click(left, y)
+  await page.keyboard.press('Delete')
+  await expectClipEdge(page, edge, y, false)
+  await page.mouse.move(left + introPx, y)
+  await page.mouse.down()
+  await page.mouse.move(left, y, { steps: 12 })
+  await page.mouse.up()
+  await page.keyboard.press('Home')
+  await expect(position).toHaveText(start)
+  await expectClipEdge(page, edge, y)
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  // The retained tone must register before the old four-second intro could finish.
+  await expect(meter).toHaveAttribute('title', /L: -20\.0 dB/, { timeout: 2500 })
+  await page.getByRole('button', { name: 'Pause', exact: true }).click()
+})
 
 test('the transport plays and the playhead advances', async ({ launchApp }) => {
   // Digital silence, deliberately. The playhead is driven by the device

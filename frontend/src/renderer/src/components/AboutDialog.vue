@@ -58,6 +58,10 @@ watch(
 function openExternal(url: string): void {
   window.silverdaw.openExternal(url)
 }
+
+function openTutorials(): void {
+  window.silverdaw.menuAction('help.tutorials')
+}
 </script>
 
 <template>
@@ -130,6 +134,16 @@ function openExternal(url: string): void {
               @click="openExternal('mailto:support@silverdaw.com')"
             >
               support@silverdaw.com
+            </button>
+          </p>
+          <p class="mt-2">
+            <button
+              type="button"
+              data-borderless-button="true"
+              class="cursor-pointer text-sky-400 underline-offset-2 hover:underline focus-visible:underline"
+              @click="openTutorials"
+            >
+              Watch Silverdaw tutorials on YouTube
             </button>
           </p>
           <p class="mt-3 text-zinc-500">

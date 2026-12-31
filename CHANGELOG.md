@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.1
+
+### Added
+
+- Help and About now link to Silverdaw tutorials on YouTube.
+
+### Fixed
+
+- Clicking a clip now gives the timeline keyboard focus so Delete works.
+- Audio import progress no longer blocks keyboard shortcuts.
+- Dragging a clip across a muted track no longer leaves it silent on return.
+
 ## 2.1.0
 
 ### Changed

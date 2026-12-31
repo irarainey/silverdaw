@@ -244,7 +244,6 @@ export function useDragHandlers(opts: DragHandlersOptions): DragHandlers {
     autoLastPoints = points
     autoGrabMs = points[autoPointIndex]!.timeMs - ms
     autoGrabYPx = valueToLaneY(param, points[autoPointIndex]!.value, top, lane.heightPx) - worldY
-    host.value.focus({ preventScroll: true })
     ui.setSelectedAutomationPoint({ trackId, paramId: param, index: autoPointIndex })
     project.setTrackAutomation(trackId, param, points, { gestureId: autoGestureId })
     stopAutomationActions = project.$onAction(action => {
@@ -431,6 +430,9 @@ export function useDragHandlers(opts: DragHandlersOptions): DragHandlers {
     const y = e.clientY - rect.top
     const bottomLimit = a.renderer.screen.height - (showScrollbar.value ? SCROLLBAR_HEIGHT : 0)
     if (y > bottomLimit) return
+
+    // The gestures below prevent the browser's default focus transfer.
+    host.value.focus({ preventScroll: true })
 
     // Preserve the established playhead grab gesture wherever its grab cursor is shown.
     if (!hitTestPlayhead(e.clientX, e.clientY) && tryBeginRangeSelection(e)) {

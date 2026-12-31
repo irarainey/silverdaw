@@ -150,6 +150,7 @@ export function buildMenus(opts: BuildMenusOptions): MenuDef[] {
       label: 'Help',
       items: [
         { label: 'Documentation', action: 'help.docs' },
+        { label: 'YouTube Tutorials', action: 'help.tutorials' },
         { label: 'Keyboard Shortcuts', action: 'help.shortcuts' },
         { label: 'Submit Feedback', action: 'help.reportIssue' },
         // Only present when diagnostic logging is on for this run — otherwise there is

@@ -5,7 +5,7 @@
 // real pointer input. Nothing is read back from the canvas — every assertion
 // around these calls is DOM state or the saved project document.
 
-import { type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
 /** Height of the ruler band in CSS px (`lib/timeline/constants.ts`). */
 const RULER_HEIGHT = 28
@@ -60,6 +60,16 @@ export async function dragRulerRange(page: Page, fromPx: number, toPx: number): 
 export async function firstTrackPoint(page: Page, offsetPx: number): Promise<{ x: number; y: number }> {
   const { firstContentX, rulerY } = await rulerGeometry(page)
   return { x: firstContentX + offsetPx, y: rulerY + RULER_HEIGHT / 2 + TRACK_HEIGHT / 2 }
+}
+
+/** Probe the trim cursor after Pixi has rebuilt the clip hit regions. */
+export async function expectClipEdge(page: Page, x: number, y: number, present = true): Promise<void> {
+  const canvas = page.locator('main canvas')
+  await expect.poll(async () => {
+    await page.mouse.move(x + 16, y)
+    await page.mouse.move(x, y)
+    return canvas.evaluate(el => getComputedStyle(el).cursor === 'ew-resize')
+  }).toBe(present)
 }
 
 export async function openClipEditorOnFirstTrack(page: Page, offsetPx: number): Promise<void> {

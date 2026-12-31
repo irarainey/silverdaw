@@ -46,6 +46,7 @@ constexpr DomainRegistrar kRegistrars[] = {
     {"ScratchSession", addScratchSessionTests},
     {"ScratchRecorder", addScratchRecorderTests},
     {"AudioEngine", addAudioEngineTests},
+    {"ClipMovePlayback", addClipMovePlaybackTests},
     {"FxDsp", addFxDspTests},
     {"Loudness", addLoudnessTests},
     {"EnvelopeFade", addEnvelopeFadeTests},

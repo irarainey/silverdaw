@@ -375,12 +375,11 @@ void testAudioEnginePrimeTracksForPlaybackIsSafeAndBounded()
     require(juce::Time::getMillisecondCounterHiRes() - tMute < 3000.0,
             "priming after a mute must stay bounded");
 
-    engine.setTrackAudible("t2", false);
     const auto tMove = juce::Time::getMillisecondCounterHiRes();
-    require(engine.moveClipToTrack("c1", "t2"),
+    require(engine.moveClipToTrack("c1", "t2", 0.0F),
             "a live move into a muted track should update engine graph membership");
     engine.setTrackAudible("t2", true);
-    require(engine.moveClipToTrack("c1", "t1"),
+    require(engine.moveClipToTrack("c1", "t1", 1.0F),
             "a live move back to an audible track should resynchronise before publication");
     require(juce::Time::getMillisecondCounterHiRes() - tMove < 1000.0,
             "live cross-track moves and unmute must stay bounded");

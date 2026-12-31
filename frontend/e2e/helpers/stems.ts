@@ -1,5 +1,5 @@
 import type { ElectronApplication, Page } from '@playwright/test'
-import type { StemProgressPayload } from '../../src/shared/bridge-protocol'
+import type { StemFile, StemProgressPayload, StemReadyPayload } from '../../src/shared/bridge-protocol'
 import { IPC } from '../../src/shared/ipc-channels'
 
 /** Pass the model check without downloading or opening the user's models. */
@@ -14,9 +14,9 @@ export async function stubVocalPack(electronApp: ElectronApplication): Promise<v
   }, IPC.stems)
 }
 
-/** Simulate recovery without running inference or depending on installed GPU drivers. */
-export async function stubStemProgress(page: Page) {
-  const job = await page.evaluateHandle(() => {
+/** Simulate progress or return fixture WAVs without loading a model. */
+export async function stubStemProgress(page: Page, stems?: StemFile[]) {
+  const job = await page.evaluateHandle((stems) => {
     const send = WebSocket.prototype.send
     let socket: WebSocket
     let jobId: string
@@ -29,9 +29,15 @@ export async function stubStemProgress(page: Page) {
       socket = this
       const { payload } = JSON.parse(data)
       jobId = payload.jobId
+      if (stems) {
+        const ready: StemReadyPayload = { jobId, sourceName: payload.sourceName, clipId: payload.clipId, stems }
+        const data = JSON.stringify({ type: 'STEM_READY', payload: ready })
+        queueMicrotask(() => socket.dispatchEvent(new MessageEvent('message', { data })))
+        return
+      }
       queueMicrotask(() => report({ stage: 'prepare', detail: 'gpu', gpuProvider: payload.gpuProvider, percent: 0 }))
     }
     return report
-  })
+  }, stems)
   return (tick: Omit<StemProgressPayload, 'jobId'>) => job.evaluate((report, tick) => report(tick), tick)
 }
