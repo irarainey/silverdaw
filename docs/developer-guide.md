@@ -194,7 +194,7 @@ out of monolithic implementation files.
 
 ## Current status and roadmap
 
-This guide describes **2.1.0**. For changes by version, see the
+This guide describes the current release, **2.1.1**. For changes by version, see the
 [changelog](../CHANGELOG.md). The [development plan](development-plan.md)
 separates release checks from proposed work. The
 [performance review](../frontend/performance/README.md) records the
@@ -5996,7 +5996,7 @@ reconfigure the Debug cache out from under your dev session.
 
 ## Packaging for Windows
 
-See the [2.1.0 release record](development-plan.md#release-acceptance-210).
+See the [2.1.1 release record](development-plan.md#release-acceptance-211).
 Building packages does not run the quality gates,
 publish a GitHub release or submit to the Microsoft Store.
 Previous releases' test and manual sign-offs are not evidence

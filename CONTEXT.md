@@ -1,6 +1,6 @@
 # Project Context — Silverdaw
 
-_Last reviewed: 2026-12-29 · Owner: @irarainey_
+_Last reviewed: 2026-12-31 · Owner: @irarainey_
 
 The small, always-on source of truth. Read this first. It is mostly an index —
 inline only what is `CRITICAL`; open the linked documents only when a task
@@ -18,7 +18,7 @@ WebSocket.
 
 Silverdaw is **publicly released** through the Microsoft Store and direct
 [downloads](INSTALL.md). The current release is
-**[2.1.0](docs/development-plan.md#release-acceptance-210)**.
+**[2.1.1](docs/development-plan.md#release-acceptance-211)**.
 See the [changelog](CHANGELOG.md) for
 changes by version and the [developer guide](docs/developer-guide.md) for
 current behaviour.

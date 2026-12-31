@@ -1,10 +1,17 @@
 # Silverdaw — Technical Design & Implementation Plan
 
-**Current release: [2.1.0](#release-acceptance-210).**
+**Current release: [2.1.1](#release-acceptance-211).**
 Release checks and completed phases describe the builds at the time.
 For current behaviour, see the [developer guide](developer-guide.md).
 The [backlog](#11-feature-backlog-candidate-enhancements) distinguishes
 implemented features from proposals.
+
+## Release acceptance (2.1.1)
+
+The maintainer designated **2.1.1** as the current release on 2026-12-31.
+Help and About now link to Silverdaw tutorials on YouTube. The
+[2.1.1 changelog](../CHANGELOG.md#211) covers fixes for clip status pills,
+keyboard shortcuts and playback after dragging a clip across a muted track.
 
 ## Release acceptance (2.1.0)
 
@@ -1167,7 +1174,7 @@ for when to use them.
 { "type": "PROJECT_SET_VIEW", "payload": { "pxPerSecond": 80.0, "scrollX": 1240 } }
 
 // Backend → Renderer (state updates and events)
-{ "type": "READY", "payload": { "version": "2.1.0" } }
+{ "type": "READY", "payload": { "version": "2.1.1" } }
 { "type": "PROJECT_STATE", "payload": { "filePath": null, "name": "Untitled",
   "bpm": 100, "projectLengthMs": 0, "viewPxPerSecond": 60,
   "viewScrollX": 0, "playheadMs": 0,
