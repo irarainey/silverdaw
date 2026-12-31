@@ -40,17 +40,8 @@ void handleClipMove(const juce::var& payload, silverdaw::AudioEngine& engine, si
     // Reapply destination track gain so cross-track moves preserve mute/solo audibility.
     // trackId is optional: present only for cross-track moves, absent for same-track drags.
     const juce::String newTrackId = readOptionalString(payload, "trackId").value_or(juce::String{});
-    if (newTrackId.isNotEmpty())
-    {
-        if (projectState.setClipTrack(clipId, newTrackId))
-        {
-            const float effective =
-                projectState.getEffectiveTrackGain(newTrackId);
-            engine.setClipGain(clipId, effective);
-            engine.setTrackAudible(newTrackId, effective > 0.0F);
-            engine.moveClipToTrack(clipId, newTrackId);
-        }
-    }
+    if (newTrackId.isNotEmpty() && projectState.setClipTrack(clipId, newTrackId))
+        engine.moveClipToTrack(clipId, newTrackId, projectState.getEffectiveTrackGain(newTrackId));
 }
 
 void handleClipTrim(const juce::var& payload, silverdaw::AudioEngine& engine, silverdaw::ProjectState& projectState)

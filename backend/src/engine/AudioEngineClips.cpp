@@ -198,7 +198,7 @@ bool AudioEngine::removeClip(const juce::String& clipId)
 }
 
 bool AudioEngine::moveClipToTrack(const juce::String& clipId,
-                                  const juce::String& trackId)
+                                  const juce::String& trackId, float destinationGain)
 {
     auto it = tracks.find(clipId);
     if (it == tracks.end() || trackId.isEmpty())
@@ -209,11 +209,14 @@ bool AudioEngine::moveClipToTrack(const juce::String& clipId,
 
     auto& track = *it->second;
     const juce::String oldTrackId = track.trackId;
-    if (oldTrackId == trackId) return true;
+    const bool destinationAudible = destinationGain > 0.0F;
+    setTrackAudible(trackId, destinationAudible);
+    if (oldTrackId == trackId) return setClipGain(clipId, destinationGain);
 
     busGraph.detachClip(clipId, track.transportSource.get(), false);
     track.trackId = trackId;
-    const bool destinationAudible = isTrackAudible(trackId);
+    // Post-FX gain belongs to the entire track. Set it after reparenting but before publication.
+    applyTrackGain(track, destinationGain);
 
     if (destinationAudible && track.transportSource != nullptr)
     {

@@ -62,6 +62,7 @@ describe('main menu action routing', () => {
       'view.toggleDevTools',
       'view.toggleFullScreen',
       'help.docs',
+      'help.tutorials',
       'help.shortcuts',
       'help.reportIssue'
     ])

@@ -146,6 +146,50 @@ describe('timeline clip selection', () => {
     expect(layer.getChildAt<Graphics>(2).context.strokeStyle.alpha).toBeLessThan(1)
   })
 
+  it('fits warp labels to the effective clip width and restores them when zooming in', () => {
+    const { clip, draw, layer, pxPerSecond } = setup()
+    clip.effectiveWarpActive = true
+    clip.effectiveDurationMs = 500
+    clip.startMs = 125
+    for (const zoom of [200, 95, 40, 200]) {
+      pxPerSecond.value = zoom
+      draw(false)
+      const badge = layer.children.at(-1) as Text
+      expect(badge.text).toBe(zoom === 200 ? 'WARP' : 'W')
+      const pill = (layer.children.at(-2) as Graphics).getLocalBounds()
+      const left = zoom * clip.startMs / 1000
+      expect(pill.minX).toBeGreaterThanOrEqual(left)
+      expect(pill.maxX).toBeLessThanOrEqual(left + zoom / 2)
+    }
+  })
+
+  it('keeps stacked status pills and pending warp inside a short clip', () => {
+    const { clip, draw, layer, pxPerSecond } = setup()
+    clip.semitones = 1
+    clip.locked = true
+    clip.brake = true
+    clip.effectiveWarpActive = true
+    for (const width of [20, 37.5, 45, 70, 100]) {
+      pxPerSecond.value = width
+      draw(false)
+      const badges = layer.children.slice(4)
+      const texts = badges.filter(child => child instanceof Text).map(child => child.text)
+      expect(texts).toContain(width < 68 ? '+' : 'W')
+      for (const child of badges) {
+        if (!(child instanceof Graphics)) continue
+        const bounds = child.getLocalBounds()
+        expect(bounds.minX).toBeGreaterThanOrEqual(0)
+        expect(bounds.maxX).toBeLessThanOrEqual(width)
+      }
+    }
+    clip.pendingAutoWarp = true
+    pxPerSecond.value = 20
+    draw(false)
+    const spinner = layer.children.at(-1) as Graphics
+    expect(spinner.x + spinner.getLocalBounds().minX).toBeGreaterThanOrEqual(0)
+    expect(spinner.x + spinner.getLocalBounds().maxX).toBeLessThanOrEqual(20)
+  })
+
   it('rotates only a visible pending warp indicator without replacing its waveform', () => {
     const { clip, draw, layer, renderer } = setup()
     clip.pendingAutoWarp = true

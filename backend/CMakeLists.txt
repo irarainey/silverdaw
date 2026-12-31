@@ -5,7 +5,7 @@ if(POLICY CMP0091)
 endif()
 
 project(SilverdawBackend
-    VERSION 2.1.0
+    VERSION 2.1.1
     DESCRIPTION "Silverdaw headless audio backend"
     LANGUAGES C CXX)
 
@@ -919,6 +919,7 @@ if(SILVERDAW_BUILD_TESTS)
         tests/PluginLatencyTests.cpp
         tests/RecordingTests.cpp
         tests/AudioEngineTests.cpp
+        tests/ClipMovePlaybackTests.cpp
         tests/FxDspTests.cpp
         tests/LoudnessTests.cpp
         tests/EnvelopeFadeTests.cpp

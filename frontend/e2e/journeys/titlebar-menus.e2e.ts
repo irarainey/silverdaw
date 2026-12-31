@@ -1,6 +1,6 @@
 import { expect, test } from '../fixtures/silverdaw'
 import { startNewProject } from '../helpers/startup'
-import { closeMenu, menuItem, openMenu } from '../helpers/menu'
+import { closeMenu, invokeMenuItem, menuItem, openMenu } from '../helpers/menu'
 import { windowHitTest } from '../helpers/windowHitTest'
 
 test('Light theme dims the menu shortcut with its disabled command', async ({ launchApp }) => {
@@ -19,6 +19,22 @@ test('Light theme dims the menu shortcut with its disabled command', async ({ la
   await expect(undo).toBeEnabled()
   await expect(undo).not.toHaveCSS('color', disabled)
   await expect(shortcut).not.toHaveCSS('color', disabled)
+})
+
+test('Help and About open the Silverdaw YouTube tutorial channel', async ({ silverdaw }) => {
+  const { page, electronApp } = silverdaw
+  await startNewProject(page)
+  const opened = await electronApp.evaluateHandle(({ shell }) => {
+    const urls: string[] = []
+    shell.openExternal = async url => { urls.push(url) }
+    return urls
+  })
+  const channel = 'https://www.youtube.com/@silverdaw_app'
+  await invokeMenuItem(page, 'Help', 'YouTube Tutorials')
+  await expect.poll(() => opened.jsonValue()).toEqual([channel])
+  await invokeMenuItem(page, 'Help', 'About Silverdaw')
+  await page.getByRole('dialog').getByRole('button', { name: /tutorials on YouTube/ }).click()
+  await expect.poll(() => opened.jsonValue()).toEqual([channel, channel])
 })
 
 test('inline links stay borderless and underline on keyboard focus', async ({ silverdaw: { page } }) => {

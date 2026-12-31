@@ -27,6 +27,7 @@ export interface ToneOptions {
    * without making a noise on the machine running the suite.
    */
   amplitude?: number
+  silentIntroSeconds?: number
   /** Optional second harmonic, amplitude modulation and edge fades. */
   harmonicGain?: number
   modulationHz?: number
@@ -59,6 +60,7 @@ export function writeToneWav(filePath: string, options: ToneOptions = {}): void 
     chordHz,
     channels = 2,
     amplitude = 0.5,
+    silentIntroSeconds = 0,
     harmonicGain = 0,
     modulationHz = 0,
     pulseBpm = 0,
@@ -91,7 +93,8 @@ export function writeToneWav(filePath: string, options: ToneOptions = {}): void 
 
   // The default leaves headroom, so a journey that adds gain cannot clip and
   // turn an assertion about levels into a false negative.
-  for (let frame = 0; frame < frameCount; frame++) {
+  const firstFrame = Math.max(0, Math.floor(silentIntroSeconds * sampleRate))
+  for (let frame = firstFrame; frame < frameCount; frame++) {
     const phase = (2 * Math.PI * frequencyHz * frame) / sampleRate
     const carrier = chordHz?.length
       ? chordHz.reduce((sum, hz) => sum + Math.sin(2 * Math.PI * hz * frame / sampleRate), 0) / chordHz.length

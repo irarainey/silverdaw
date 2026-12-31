@@ -127,6 +127,9 @@ export function handleMenuAction(action: string, ctx: MenuActionContext): void {
     case 'help.docs':
       void shell.openExternal('https://docs.silverdaw.com')
       break
+    case 'help.tutorials':
+      void shell.openExternal('https://www.youtube.com/@silverdaw_app')
+      break
     case 'help.shortcuts':
       // Versioned docs page — the path matches the running app's major.minor.
       void shell.openExternal(

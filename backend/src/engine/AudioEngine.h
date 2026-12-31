@@ -71,7 +71,7 @@ class AudioEngine : private AudioEngineGraphState,
     std::unique_ptr<juce::AudioFormatReader> createReaderForClip(const juce::File& filePath);
 
     bool removeClip(const juce::String& clipId);
-    bool moveClipToTrack(const juce::String& clipId, const juce::String& trackId);
+    bool moveClipToTrack(const juce::String& clipId, const juce::String& trackId, float destinationGain);
     bool setClipGain(const juce::String& clipId, float gain);
     void setPostFxTrackGain(bool enabled) noexcept { postFxTrackGain = enabled; }
 
